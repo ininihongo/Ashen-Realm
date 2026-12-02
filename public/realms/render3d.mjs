@@ -71,7 +71,7 @@ function makeGPU(canvas){
  attribute vec3 fromColor; attribute vec3 toColor;
  attribute vec4 foamDirection; attribute vec4 foamStrength;
  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase; uniform vec4 seaTime;
- varying mediump vec3 shade; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump float oceanLight;
+ varying mediump vec3 shade; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump float oceanLight; varying mediump vec2 foamWorld;
  ${OCEAN_SWELL_GLSL}
  void main(){
   float z=mix(surface.z,surface.w,phase);
@@ -84,25 +84,30 @@ function makeGPU(canvas){
   vec3 v=vec3(surface.xy,z+.012)-eye;
   float x=.70710678*(v.x-v.y),h=.70710678*(v.x+v.y);
   gl_Position=vec4(x*unit.x,(v.z*.69397406-h*.72)*unit.y,-(h*.69397406+v.z*.72)/224.,1.);
-  depth=z-bed.x;loc=bed.yzw;
+  depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
   shade=mix(fromColor,toColor,phase)*ambient;
   foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));
  }`;
  const fluidFragment=`precision mediump float;
- varying mediump vec3 shade; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump float oceanLight;
- uniform mediump vec3 ambient;
+ varying mediump vec3 shade; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump float oceanLight; varying mediump vec2 foamWorld;
+ uniform mediump vec3 ambient; uniform highp vec4 seaTime;
  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
  void main(){
   if(depth<=0.)discard;
   vec3 color=shade*(1.+.14*oceanLight)+vec3(.009,.027,.038)*max(0.,oceanLight);
   if(foam.z>.05){
    float speed=length(foam.xy);vec2 dir=speed>.01?foam.xy/speed:vec2(cos(loc.z*6.283),sin(loc.z*6.283));
+   vec2 f=foamWorld-dir*mod(seaTime.x*.34,32.);
    float a=dot(dir,loc.xy),b=dot(vec2(-dir.y,dir.x),loc.xy);
-   float lead=.10+.17*loc.z,thickness=.027+.038*foam.z;
-   float white=band(a,lead-thickness,lead)*band(b,-.33,-.05+.10*loc.z);
-   white+=.82*smoothstep(.25,.46,foam.z)*band(a,lead-.018,lead+.6*thickness)*band(b,.06+.032*loc.z,.33);
-   white+=.45*smoothstep(.60,.81,foam.z)*band(a,lead-.115,lead-.093)*band(b,-.13,.08);
-   color=mix(color,vec3(.89,.95,.92)*ambient,min(1.,white*foam.z)*smoothstep(0.,.035,depth));
+   vec2 grain=vec2(sin(6.28318*(f.x*.6875+f.y*.375)),sin(6.28318*(f.x*.3125-f.y*.8125)));
+   vec2 bubbles=fract(f*vec2(10.,14.)+grain*.24)-.5;
+   float speck=1.-smoothstep(.10,.38,length(bubbles));
+   float threads=1.-smoothstep(.035,.23,abs(sin(6.28318*(f.x*.9375-f.y*.59375)+grain.x)));
+   float arc=.19- .27*b*b+.08*grain.y;
+   float head=band(a,arc-.16,arc+.09)*(1.-smoothstep(.32,.59,abs(b)));
+   float trail=band(a,-.46,arc-.04)*(.32+.68*threads);
+   float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
+   color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
   }
   gl_FragColor=vec4(color,1.);
  }`;

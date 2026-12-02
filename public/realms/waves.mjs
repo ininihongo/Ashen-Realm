@@ -259,6 +259,43 @@ function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
  }
  return moved;
 }
+// Move foam concentration along wet edges after the pressure/volume step.
+// Direction is carried with the foam; where a bank blocks the incoming
+// direction, the concentration fans out along the open flanks instead.
+export function advectWaveFoam(w,bedAt,linked){
+ const incoming=new Map(),add=(id,n,x,y)=>{
+  const p=incoming.get(id)??[0,0,0];p[0]+=n;p[1]+=n*x;p[2]+=n*y;incoming.set(id,p);
+ };
+ const sources=Object.values(w.cells);
+ for(const q of sources){
+  const amount=q.foam*.91,a=bedAt(q.x,q.y);
+  if(amount<.017||a.head===null)continue;
+  const carry=w.momentum?.[a.id],dx=carry?.energy>.015?carry.dx:q.dx,dy=carry?.energy>.015?carry.dy:q.dy;
+  const len=Math.hypot(dx,dy),targets=[];
+  if(len>.01)for(const [x,y] of waveAxes){
+   const b=bedAt(q.x+x,q.y+y);if(!linked(a,b))continue;
+   const axis=(x*dx+y*dy)/len,peer=w.cells[b.id];
+   // Do not move the wake opposite the current; turns follow wet flanks.
+   const pressure=q.h-(peer?.h??0)+.25*(a.boundary-b.boundary);
+   if(axis<-.2)continue;
+   targets.push({b,x,y,score:Math.max(.04,.17+axis*.65+pressure)});
+  }
+  const total=targets.reduce((n,z)=>n+z.score,0);
+  let moved=0;
+  if(total>0)for(const z of targets){
+   if(!waveCell(w,z.b.x,z.b.y))continue;
+   const part=amount*.46*z.score/total;
+   add(z.b.id,part,z.x,z.y);moved+=part;
+  }
+  add(a.id,amount-moved,dx||0,dy||0);
+ }
+ for(const [id,q] of Object.entries(w.cells)){
+  const p=incoming.get(id);q.foam=p?Math.min(.96,p[0]):0;
+  if(p&&Math.hypot(p[1],p[2])>p[0]*.12){
+   const norm=Math.hypot(p[1],p[2]);q.dx=waveRound(p[1]/norm,.05);q.dy=waveRound(p[2]/norm,.05);
+  }
+ }
+}
 function publishWaves(s,w,detail){
  const out={},prior=s.waterMotion??{};
  for(const [id,q] of Object.entries(w.cells)){
@@ -338,7 +375,7 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   const a=bedAt(q.x,q.y);
   const velocity=waveClamp(q.v+(force[a.id]??0),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
   const level=waveClamp(q.h+velocity,-Math.min(.31,(a.head-a.floor)*.78),WAVE_MAX_CREST);
-  q.v=level===q.h+velocity?velocity:0;q.h=level;q.foam=Math.max(0,q.foam-.064);
+  q.v=level===q.h+velocity?velocity:0;q.h=level;
   if(a.sea&&a.head-a.floor<.31&&level>.045&&q.v>.046){
    const landing=waveAxes.map(([dx,dy])=>bedAt(q.x+dx,q.y+dy))
     .find(b=>!closed(b.x,b.y,a)&&(!b.sea||b.head-b.floor<.13)&&b.floor<=a.head+.25);
@@ -350,6 +387,8 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)waveForget(w,a.id);
  }
  const surfMoved=surfBreakers(s,w,bedAt,closed,geometry.sill,writeWater,climate?.wind??0);
+ if(surfMoved)cache.clear(); // Swash just changed which tiles are wet.
+ if(Object.values(w.cells).some(q=>q.foam>.015))advectWaveFoam(w,bedAt,linked);
  for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
  const detail=active.length?tickWaterDetail(s,w,active,bedAt,closed):{};
  if(!active.length&&s.waterDetail)delete s.waterDetail;

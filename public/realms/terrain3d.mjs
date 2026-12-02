@@ -173,10 +173,14 @@ export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
  if(speed>.001){u/=speed;v/=speed;}else{u=Math.cos(variant*6.283);v=Math.sin(variant*6.283);}
  // Thin, broken white ribbons lie across the advancing front. Ocean whitecaps
  // use the same momentum-driven surface state as rapids and shore run-up.
- const shift=.10+.17*variant,band=.027+.038*strength;
- const lines=[{u,v,start:shift-band,end:shift,lo:-.33,hi:-.05+variant*.1,strength}];
- if(strength>.28)lines.push({u,v,start:shift-.018,end:shift+band*.60,lo:.06+variant*.032,hi:.33,strength:strength*.82});
- if(strength>.65)lines.push({u,v,start:shift-.115,end:shift-.093,lo:-.13,hi:.08,strength:strength*.42});
+ const shift=.12+.14*variant,band=.032+.045*strength;
+ const lines=[];
+ for(let i=0;i<7;i++){
+  const n=hash(s.seed,x,y,525+i),pos=-.39+i*.113,l=.038+n*.05;
+  const edge=shift-.32*pos*pos+(n-.5)*.085;
+  if(strength>.07+i*.013)lines.push({u,v,start:edge-band,end:edge,lo:pos,hi:pos+l,strength:strength*(.67+n*.33)});
+  if(strength>.34&&i%2===0)lines.push({u,v,start:edge-.25-n*.12,end:edge-.20-n*.12,lo:pos-.04,hi:pos+l*.87,strength:strength*.47});
+ }
  return lines;
 }
 function clipWaterPoly(points,distance){
