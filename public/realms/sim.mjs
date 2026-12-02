@@ -195,7 +195,7 @@ function indoorWalk(s,p,d,dt,speed){
  const outside=doorPoint(b,.31),inside=doorPoint(b,-.28);
  const step=aim=>{
   const u=aim.x-p.x,v=aim.y-p.y,l=Math.hypot(u,v),m=Math.min(l,dt*speed);
-  if(l>.001){p.x+=u/l*m;p.y+=v/l*m;if(Math.abs(u)>.02)p.face=Math.sign(u);}
+  if(l>.001&&m>0){p.x+=u/l*m;p.y+=v/l*m;aimToward(p,u,v);}
   const here=roomAt(s,p.x,p.y)?.id??null;
   if(p.inside!==here){delete p.nav;waypointCache.delete(p);}
   if(p.role)syncHouseRoom(s,p);else p.inside=here;
@@ -279,7 +279,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(room&&distance(room,d)>room.radius+.12){
   const door=atBuilding(room),dx=door.x-p.x,dy=door.y-p.y,gap=Math.hypot(dx,dy);
   const step=Math.min(gap,speed*dt);
-  if(gap>0){p.x+=dx/gap*step;p.y+=dy/gap*step;if(Math.abs(dx)>.02)p.face=Math.sign(dx);}
+  if(gap>0&&step>0){p.x+=dx/gap*step;p.y+=dy/gap*step;aimToward(p,dx,dy);}
   if(distance(p,room)>=room.radius&&p.role!==2&&p.inside===room.id)p.inside=null;
   waypointCache.delete(p);return distance(p,d)<.18;
  }
@@ -298,7 +298,10 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
    const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
-   p.x=housePos.x;p.y=housePos.y;if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,nx,ny)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}if(Math.abs(dx)>.02)p.face=Math.sign(dx);
+   const movedX=housePos.x-p.x,movedY=housePos.y-p.y;
+   p.x=housePos.x;p.y=housePos.y;
+   aimToward(p,movedX,movedY);
+   if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,p.x,p.y)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}
   }
  };
  if(plan?.key===key&&!plan.path.length&&s.time<plan.retry)return false;
@@ -2192,9 +2195,9 @@ export function enableLivingFrontier(s){
  }
  return true;
 }
-function materializeTown(s,q){
+function materializeTown(s,q,regional=false){
  const d=stewardData(s);if(d.towns[q.id])return d.towns[q.id];
- const t=d.towns[q.id]={...q,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,nextGrowth:s.time+rate(s,150*strategicPace(s),'townGrowth')};
+ const t=d.towns[q.id]={...q,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,...(regional?{regional:true}:{}),nextGrowth:s.time+rate(s,150*strategicPace(s),'townGrowth')};
  // The central flag, indoor shops and homes occupy actual footprints and have actual residents.
  const flag=townHouse(s,t,'flag',q.x,q.y);
  if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);townLanes(s,flag,t.kind);t.streetPlan=2;
@@ -2236,7 +2239,7 @@ function materializeTown(s,q){
   persona(s,n);
   s.people[id]=n;t.roster.push(id);
  }
- t.initialCount=t.structures.length;noteWorld(s,'town.discovered',{town:t.id,name:t.name,kind:t.kind,stage:t.stage??null,leader:t.leader,structures:[...t.structures]});
+ t.initialCount=t.structures.length;noteWorld(s,regional?'town.established':'town.discovered',{town:t.id,name:t.name,kind:t.kind,stage:t.stage??null,leader:t.leader,structures:[...t.structures]});
  return t;
 }
 function planTradeSpur(s,b){
@@ -2469,22 +2472,40 @@ function advanceWave(s,d,dt){
  }
  if(distance(p,w)<=w.front&&distance(p,w)>prior&&groundHeight(s,p.x,p.y)<.37)p.hp=Math.max(1,p.hp-18);
 }
+const REGIONAL_TOWN_RADIUS=96,REGIONAL_TOWN_LIMIT=6,REGIONAL_DISTRICT_SPAN=SIDE*8;
+function populateRegionalTowns(s,d,players){
+ if(!s.frontier||!players.length||s.time<(d.nextRegionalSurvey??0))return;
+ // One real town per interval so placing lots, roads and residents cannot pile up in a single tick.
+ d.nextRegionalSurvey=s.time+5;
+ const starter=Object.values(s.frontier.sites).find(q=>!d.towns[q.id]&&!s.claims[q.id]);
+ if(starter){materializeTown(s,starter,true);return;}
+ if(Object.values(d.towns).filter(t=>t.regional&&!t.frontier).length>=REGIONAL_TOWN_LIMIT)return;
+ const survey=d.prewarm??={cursor:0,byRole:{}};
+ for(let i=0;i<players.length;i++){
+  const index=(survey.cursor+i)%players.length,p=players[index],r=p.role;
+  const x=Math.floor(p.x/REGIONAL_DISTRICT_SPAN)*REGIONAL_DISTRICT_SPAN+REGIONAL_DISTRICT_SPAN*.5;
+  const y=Math.floor(p.y/REGIONAL_DISTRICT_SPAN)*REGIONAL_DISTRICT_SPAN+REGIONAL_DISTRICT_SPAN*.5;
+  const key=x+','+y+':'+(s.atlas?.length??0);
+  let entry=survey.byRole[r];
+  // Store the small search result with the realm so a local host does not rescan after every reload.
+  if(entry?.key!==key){
+   const origin={x,y};
+   const sites=nearSites(s,x,y,REGIONAL_TOWN_RADIUS,s.settlementGen)
+    .filter(q=>!q.frontier&&distance(origin,q)<=REGIONAL_TOWN_RADIUS*SIDE).slice(0,2);
+   entry=survey.byRole[r]={key,sites};
+  }
+  const site=entry.sites.find(q=>!d.towns[q.id]&&!s.claims[q.id]);
+  if(site){survey.cursor=(index+1)%players.length;materializeTown(s,site,true);return;}
+ }
+}
 function directedTick(s,dt,active=[2]){
- const d=stewardData(s),hero=s.players[2];
+ const d=stewardData(s);
  if((d.nextDoorCheck??0)<=s.time){updateDoors(s);d.nextDoorCheck=s.time+.3;}
  if(s.time-d.lastSurvey>=2){
   d.lastSurvey=s.time;
   const players=active.map(i=>s.players[i]).filter(Boolean);
   for(const p of players)for(const q of visibleTownSeeds(s,p))materializeTown(s,q);
-  if(s.frontier&&(d.nextRegionalSurvey??0)<=s.time){
-   d.nextRegionalSurvey=s.time+7;
-   // Populate at most one unseen neighboring center per pass and limit remote
-   // bootstrap towns; closer settlements can always appear as players travel.
-   const unseen=Object.values(s.frontier.sites).find(q=>!d.towns[q.id])??
-    (Object.values(d.towns).filter(t=>t.generated&&t.kind!=='warcamp').length<14?
-     players.flatMap(p=>nearSites(s,p.x,p.y,9,s.settlementGen).filter(q=>!d.towns[q.id]&&distance(p,q)<115)).at(0):null);
-   if(unseen)materializeTown(s,unseen);
-  }
+  populateRegionalTowns(s,d,players);
   for(const b of buildingsOf(s,'flag').filter(b=>!b.generated))participantTown(s,b);
   const old=Object.values(d.towns).find(t=>!t.streetPlan&&t.kind!=='warcamp');
   if(old){

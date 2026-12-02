@@ -48,6 +48,12 @@ export function reliefProject(cam,x,y,height){
  const a=x-cam.x,b=y-cam.y,h=height-(cam.h3??0),z=cam.scale;
  return {x:cam.w*.5+(a*COS-b*SIN)*z,y:cam.h*.5+((a*SIN+b*COS)*QUAD_TILT-h*RISE)*z,depth:(a*SIN+b*COS)*RISE+h*QUAD_TILT};
 }
+// Inverse of the fixed 45-degree yaw, reduced to the integer vectors
+// already accepted by the local prediction and multiplayer motion protocol.
+export function keyboardWorldAxes(x,y,relief){
+ if(!relief)return [x,y];
+ return [Math.sign(x+y),Math.sign(y-x)];
+}
 export function screenShift3d(cam,x,y){
  const u=x/cam.scale,v=y/(cam.scale*QUAD_TILT);
  return {x:u*COS+v*SIN,y:-u*SIN+v*COS};

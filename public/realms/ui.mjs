@@ -6,7 +6,7 @@ import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from
 import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
-import {reliefHeight,reliefProject,reliefUnproject,screenShift3d} from './terrain3d.mjs';
+import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
@@ -105,7 +105,7 @@ function receive(v,a={}){
 function sample(now){
  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
  if(!mode||!keys.size||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
- const x=Number(keys.has('d'))-Number(keys.has('a')),y=Number(keys.has('s'))-Number(keys.has('w'));
+ const [x,y]=keyboardWorldAxes(Number(keys.has('d'))-Number(keys.has('a')),Number(keys.has('s'))-Number(keys.has('w')),drawingRelief);
  if(!x&&!y)return;
  if(mode==='solo'){
   const p=me();p.goal=null;replayRealmMotion(s,p,[[x,y,ms]]);return;
@@ -296,7 +296,7 @@ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.
 $('interact').onclick=()=>interact();
 $('attack').onclick=()=>attack();
 $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
-function zoom(dir){cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));if(cam.f>.52)pan=false;}
+function zoom(dir){if(keys.size)sample(performance.now());cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));if(cam.f>.52)pan=false;}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
 function screen(e){const b=canvas.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
@@ -1015,12 +1015,19 @@ function frame(t){
    const prev=interpolated.get(o.id);
    const a=prevSample?.actors.get(o.id),b=nextSample?.actors.get(o.id);
    let target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'&&a&&b?{x:a.x+(b.x-a.x)*w,y:a.y+(b.y-a.y)*w,inside:w<.5?a.inside:b.inside,houseHeight:a.inside===b.inside?a.houseHeight+(b.houseHeight-a.houseHeight)*w:w<.5?a.houseHeight:b.houseHeight}:o;
-   if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0});
+   if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
    else{
     const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:16));
     const x=(target.x-prev.x)*blend,y=(target.y-prev.y)*blend;
     prev.x+=x;prev.y+=y;prev.houseHeight=target.houseHeight??0;prev.houseRamp=target.houseRamp;prev.inside=target.inside??null;
     if(o.id===p.id){prev.face=(mode==='live'?liveLocal.face:o.face)??o.face;prev.aimX=(mode==='live'?liveLocal.aimX:o.aimX)??o.aimX;prev.aimY=(mode==='live'?liveLocal.aimY:o.aimY)??o.aimY;if(keys.size){walkFrames++;const size=Math.hypot(x,y);if(size>.0005)walkMoved++;walkPeak=Math.max(walkPeak,size);}}
+    else if(o.combatCue?.end>renderTime){
+     prev.aimX=o.aimX??prev.aimX;prev.aimY=o.aimY??prev.aimY;prev.face=o.face??prev.face;
+    }else{
+     const length=Math.hypot(x,y);
+     if(length>.0025){prev.aimX=x/length;prev.aimY=y/length;if(Math.abs(x)>.002)prev.face=Math.sign(x);}
+     else if(!Number.isFinite(prev.aimX)||!Number.isFinite(prev.aimY)){prev.aimX=o.aimX;prev.aimY=o.aimY;prev.face=o.face;}
+    }
     prev.stride=Math.min(1,Math.hypot(x,y)/Math.max(.03,renderDt*2));prev.gait+=Math.hypot(x,y)*8;
    }
   }
