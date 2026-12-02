@@ -1,4 +1,5 @@
-import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
+import {radioContext,radioScript,radioMutation} from './radio.mjs';
+import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -31,7 +32,7 @@ export function createRealm(seed,settlementGen=1){
   x.weapon='quarterstaff';x.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
   x.points=8;x.xp=0;x.vision={};x.quests={};x.lastAbility=0;
  }
- const s={v:1,seed:seed>>>0,settlementGen,time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+ const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
  // Both adventurers arrive with a locally surveyed starting clearing.
  reveal(s,p,8);reveal(s,a,8);return s;
@@ -65,7 +66,7 @@ export function blocked(s,x,y,except=null){
  if(s.directed&&wallBlocks(s,x,y))return true;
  const n=nodeAt(s,Math.floor(x),Math.floor(y));
  if(!s.directed)return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21||!!buildingAt(s,x,y,.11,except);
- const b=buildingAt(s,x,y,.28,except);
+ const b=Object.values(s.buildings).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&Math.hypot(o.x-x,o.y-y)<o.radius*1.09+.21);
  if(b&&b.type!=='flag'){
   const {w,h,gap}=roomBounds(b),{u,v}=roomLocal(b,x,y);
   const edge=Math.abs(u+w)<.14&&Math.abs(v)<h+.14||Math.abs(Math.abs(v)-h)<.14&&Math.abs(u)<w+.14;
@@ -87,7 +88,8 @@ function claim(s,b,range){
 export function roomBounds(b){return {w:b.radius*.85,h:b.radius*.68,gap:.47};}
 const passableDoor=b=>b.door?.open||b.door?.hp===0;
 const mainDirs=[[1,0],[0,1],[-1,0],[0,-1]];
-const dirOf=b=>mainDirs[b.facing??0]??mainDirs[0];
+export const buildingAngle=b=>Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2;
+const dirOf=b=>Number.isFinite(b.angle)?[Math.cos(b.angle),Math.sin(b.angle)]:mainDirs[b.facing??0]??mainDirs[0];
 export function roomLocal(b,x,y){
  const [dx,dy]=dirOf(b),a=x-b.x,c=y-b.y;return {u:a*dx+c*dy,v:c*dx-a*dy};
 }
@@ -249,12 +251,12 @@ export function predictRealmStep(s,p,dx,dy,dt){
  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
  const rate=5.2*((s.directed?roadPace(s,x,y):0)||(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s.seed,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
- const step=Math.min(.22,dt*rate),mx=dx/length*step,my=dy/length*step;
+ const step=Math.min(.22,dt*rate*(usesDuels(s)&&p.guardHeld?.62:1)),mx=dx/length*step,my=dy/length*step;
  if(!blocked(s,p.x+mx,p.y+my)){p.x+=mx;p.y+=my;}
  else if(!blocked(s,p.x+mx,p.y))p.x+=mx;
  else if(!blocked(s,p.x,p.y+my))p.y+=my;
  if(s.directed)p.inside=roomAt(s,p.x,p.y)?.id??null;
- if(dx)p.face=Math.sign(dx);
+ if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
  let used=0;
@@ -280,20 +282,25 @@ function nearNode(s,pos,kind,r=12,flag=null){
  }
  return best;
 }
-function harvest(s,p,k,mode){
+function harvest(s,p,k,mode,works=false){
  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
  if(distance(p,pos)>1.7)return 'Walk within reach first.';
- const kind=nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+ const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
  if(!kind&&!waterTile(t))return 'Nothing to gather here.';
- if(n?.ready>s.time)return 'This resource is still replenishing.';
+ if(n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
  if(kind==='tree'){
   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',3+(p.pack.hatchet?2:0));add(p.pack,'seed',1);return null;}
   add(p.pack,'wood',1);add(p.pack,'seed',1);s.nodes[k]={kind,ready:s.time+14};return null;
  }
- if(kind==='stump'){
+ if(kind==='stump'||kind==='sapling'){
   if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
   s.nodes[k]={kind:'clear',ready:0};bumpMap(s);add(p.pack,'wood',1);return null;
+ }
+ if((kind==='bush'&&mode==='cut')||(kind==='stone'&&mode==='haul')||(kind==='spring'&&mode==='cap')){
+  if(kind==='bush'){if(!(n?.ready>s.time))add(p.pack,'food',2);add(p.pack,'fiber',2);}
+  if(kind==='stone')add(p.pack,'stone',p.pack.pick?4:3);
+  s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;
  }
  if(kind==='bush'){add(p.pack,'food',2);add(p.pack,'fiber',2);s.nodes[k]={kind,ready:s.time+18};return null;}
  if(kind==='spring'||waterTile(t)){
@@ -305,9 +312,21 @@ function harvest(s,p,k,mode){
  return 'Nothing to gather here.';
 }
 function plant(s,p,x,y){
- if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||!['grass','forest'].includes(terrain(s.seed,x,y)))return false;
+ if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s.seed,x,y)))return false;
  const n=nodeAt(s,x,y);if(n&&n!=='clear'&&n!=='stump')return false;
  add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+40};bumpMap(s);return true;
+}
+const clearMode={tree:'cut',stump:'uproot',sapling:'uproot',bush:'cut',stone:'haul',spring:'cap'};
+const plotAdvice={tree:'Cut the trees, then uproot the stumps.',stump:'Uproot the stumps.',sapling:'Uproot the saplings.',bush:'Cut the bushes.',stone:'Haul away the stones.',spring:'Cap the springs.'};
+function buildObstruction(s,x,y,r,except=null){
+ for(let j=Math.floor(y-r);j<=Math.floor(y+r);j++)for(let i=Math.floor(x-r);i<=Math.floor(x+r);i++){
+  if(Math.hypot(i+.5-x,j+.5-y)>r)continue;
+  const b=except&&s.buildings[except];
+  if(b&&Math.hypot(i+.5-b.x,j+.5-b.y)<b.radius*1.09+.85)continue;
+  const n=nodeAt(s,i,j);
+  if(Object.hasOwn(clearMode,n))return plotAdvice[n]+' Clear all resources near the proposed foundation first.';
+ }
+ return null;
 }
 function plot(s,p,type,x,y){
  const def=record(BUILD,type);
@@ -327,6 +346,7 @@ function plot(s,p,type,x,y){
   if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s.seed,i,j))||terrain(s.seed,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
  }
+ if(s.directed&&s.settlementGen>=3){const reason=buildObstruction(s,x,y,def[2]*1.09+.85);if(reason)return reason;}
  if(!has(p.pack,def[1]))return 'Not enough materials in your pack.';
  const id=next(s,'b'),b={id,x,y,type,flag:flag??id,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
  s.buildings[id]=b;
@@ -369,7 +389,7 @@ function feed(s,p,b){
 }
 const noms=['Sable','Bryn','Aster','Fen','Torren','Rowan','Nia','Iona','Kit','Orrin','Mira','Vale','Edda','Hal'];
 function visitor(s,flag){
- const q=nearSites(s.seed,flag.x,flag.y,s.settlementGen===2?18:3,s.settlementGen)[0];
+ const q=nearSites(s.seed,flag.x,flag.y,s.settlementGen>=3?165:s.settlementGen===2?18:3,s.settlementGen)[0];
  if(!q)return;
  const id=next(s,'n'),name=noms[s.serial%noms.length],n=actor(id,q.x,q.y,null);
  Object.assign(n,{name,flag:flag.id,home:null,job:null,party:null,unit:null,mode:'visiting',welcome:0,settled:false,inside:null,bed:false,mealUntil:0,dest:null,workAt:0});
@@ -511,21 +531,20 @@ function connectToRoad(s,start,target,limit=1400,lot=null){
  if(!winner)return null;
  const result=[];for(let n=winner;n;n=n.p)result.push({x:n.x,y:n.y});return result.reverse();
 }
-function straightApron(s,b,facing){
- const lot={...b,facing},front=doorPoint(lot,.55),[dx,dy]=mainDirs[facing];
- const x=Math.floor(front.x),y=Math.floor(front.y),path=[];
- if(![0,1,2,3,4].some(i=>['major','town'].includes(roadTier(s,x+dx*i,y+dy*i))))return null;
- for(let i=0;i<=4;i++){
-  const u=x+dx*i,v=y+dy*i;
+function straightApron(s,b,facing,angle){
+ const lot={...b,facing,angle},front=doorPoint(lot,.55),[dx,dy]=dirOf(lot);
+ const ray=trail(front,{x:front.x+dx*4,y:front.y+dy*4}),path=[];
+ if(!ray.some(({x,y})=>['major','town'].includes(roadTier(s,x,y))))return null;
+ for(const {x:u,y:v} of ray){
   if(!roadClear(s,u,v,b.id))break;
   path.push({x:u,y:v});
-  if(['major','town'].includes(roadTier(s,u,v)))return {facing,path,score:path.length};
+  if(['major','town'].includes(roadTier(s,u,v)))return {facing,angle,path,score:path.length};
  }
  return null;
 }
-function streetApron(s,b,facing,t){
- const straight=straightApron(s,b,facing);if(straight)return straight;
- const lot={...b,facing},entrance=doorPoint(lot,.55),q={x:Math.floor(entrance.x),y:Math.floor(entrance.y)};
+function streetApron(s,b,facing,t,angle){
+ const straight=straightApron(s,b,facing,angle);if(straight)return straight;
+ const lot={...b,facing,angle},entrance=doorPoint(lot,.55),q={x:Math.floor(entrance.x),y:Math.floor(entrance.y)};
  if(!roadClear(s,q.x,q.y,b.id))return null;
  const flag=s.buildings[b.flag]??t;
  const road=nearestRoad(s,b,14);
@@ -533,8 +552,8 @@ function streetApron(s,b,facing,t){
  if(!target)return null;
  const path=connectToRoad(s,entrance,target,550,lot);
  if(!path)return null;
- const [dx,dy]=mainDirs[facing],alignment=(target.x-b.x)*dx+(target.y-b.y)*dy;
- return {facing,path,score:path.length-alignment*.035};
+ const [dx,dy]=dirOf(lot),alignment=(target.x-b.x)*dx+(target.y-b.y)*dy;
+ return {facing,angle,path,score:path.length-alignment*.035};
 }
 function nearestRoad(s,b,r){
  let out=null,best=Infinity;
@@ -554,18 +573,33 @@ function ensureHub(s,b){
  for(const [dx,dy] of mainDirs){
   const first={x:Math.floor(b.x+dx*(b.radius+.6)),y:Math.floor(b.y+dy*(b.radius+.6))};
   const last={x:first.x+dx*3,y:first.y+dy*3};
-  if(localStreet(s,trail(first,last)))return {x:first.x+.5,y:first.y+.5};
+  const spine=trail(first,last);
+  if(s.settlementGen>=3&&!b.generated&&spine.some(q=>!pavedVergeClear(s,q)))continue;
+  if(localStreet(s,spine))return {x:first.x+.5,y:first.y+.5};
  }
  return {x:p.x,y:p.y};
+}
+function pavedVergeClear(s,p){
+ return RESOURCE_VERGE.every(([dx,dy])=>!Object.hasOwn(clearMode,nodeAt(s,p.x+dx,p.y+dy)));
+}
+function frontageChoices(s,b){
+ if(s.settlementGen<3)return [0,1,2,3].map(facing=>({facing}));
+ const shift=(hash(s.seed,Math.floor(b.x),Math.floor(b.y),343)-.5)*.30;
+ return Array.from({length:12},(_,i)=>({facing:Math.round(i/3)%4,angle:i*Math.PI/6+shift}));
 }
 function attachStreet(s,b,{keep=false}={}){
  if(b.type==='flag')return !!ensureHub(s,b);
  const flag=s.buildings[b.flag];if(!flag)return false;
  ensureHub(s,flag);
- const f=keep?[b.facing??0]:[0,1,2,3];
- const candidates=f.map(i=>streetApron(s,b,i,flag)).filter(Boolean).sort((a,b)=>a.score-b.score);
+ const f=keep?[{facing:b.facing??0,angle:b.angle}]:frontageChoices(s,b);
+ const routeClear=p=>s.settlementGen<3||b.generated||p.path.every(tile=>pavedVergeClear(s,tile));
+ const candidates=f.map(({facing,angle})=>straightApron(s,b,facing,angle)).filter(p=>p&&routeClear(p)).sort((a,b)=>a.score-b.score);
+ if(!candidates.length)for(const {facing,angle} of f.filter((_,i)=>i%3===0||f.length<5)){
+  const route=streetApron(s,b,facing,flag,angle);if(route&&routeClear(route))candidates.push(route);
+ }
+ candidates.sort((a,b)=>a.score-b.score);
  const choice=candidates[0];if(!choice)return false;
- b.facing=choice.facing;
+ b.facing=choice.facing;if(Number.isFinite(choice.angle))b.angle=choice.angle;
  const last=choice.path.at(-1),hub=roadTier(s,last.x,last.y);
  if(hub!=='major'&&hub!=='town')setStreet(s,last.x,last.y,'dirt','town');
  const material=b.type==='tent'?'dirt':b.type==='market'?'stone':'dirt';
@@ -576,7 +610,8 @@ function attachStreet(s,b,{keep=false}={}){
 function townLanes(s,flag,kind){
  const center=ensureHub(s,flag),grid={x:Math.floor(center.x),y:Math.floor(center.y)};
  if(!localStreet(s,[grid]))return;
- const width={camp:4,farm:5,village:8,town:11,city:13}[kind]??7;
+ const width=(s.settlementGen>=3?{camp:7,farm:10,village:16,town:23,city:31}:{camp:4,farm:5,village:8,town:11,city:13})[kind]??7;
+ const lane=(...cells)=>s.settlementGen>=3?curvingTrail(cells.map(p=>({x:p.x+.5,y:p.y+.5}))):cells.flatMap((p,i)=>i?trail(cells[i-1],p).slice(i===1?0:1):[]);
  const corners=[];
  // Four winding arms fan out from market square. Each suitable arm gets cross-streets.
  for(let i=0;i<4;i++){
@@ -585,7 +620,10 @@ function townLanes(s,flag,kind){
   const a={x:grid.x+dx*4,y:grid.y+dy*4};
   const b={x:grid.x+dx*(width-2)+sx*bend,y:grid.y+dy*(width-2)+sy*bend};
   const c={x:grid.x+dx*width+sx*bend,y:grid.y+dy*width+sy*bend};
-  if(!localStreet(s,[...trail(grid,a),...trail(a,b).slice(1),...trail(b,c).slice(1)]))continue;
+  if(!localStreet(s,lane(grid,a,b,c))){
+   if(s.settlementGen>=3)localStreet(s,lane(grid,a));
+   continue;
+  }
   corners.push(c);
   for(const side of [-1,1]){
    const j={x:b.x+sx*side*4,y:b.y+sy*side*4};
@@ -595,7 +633,7 @@ function townLanes(s,flag,kind){
  if(kind==='city'||kind==='town')for(let i=0;i<corners.length;i++){
   const a=corners[i],b=corners[(i+1)%corners.length];if(distance(a,b)>width*1.7)continue;
   const bend={x:a.x+Math.round((b.x-a.x)*.63),y:a.y+Math.round((b.y-a.y)*.19)};
-  localStreet(s,[...trail(a,bend),...trail(bend,b).slice(1)]);
+  localStreet(s,lane(a,bend,b));
  }
 }
 function wallNearLot(s,x,y,r){
@@ -612,17 +650,50 @@ function legalLot(s,x,y,r){
  }
  return true;
 }
+function continentalLot(s,t,kind,anchor){
+ const r=townBody(s,kind),[cx,cy]=chunkAt(anchor.x,anchor.y),roads=new Map();
+ const add=(x,y)=>{
+  if(distance(anchor,{x:x+.5,y:y+.5})>42||distance(t,{x:x+.5,y:y+.5})>54)return;
+  roads.set(cellKey(x,y),{x:x+.5,y:y+.5});
+ };
+ for(let j=cy-3;j<=cy+3;j++)for(let i=cx-3;i<=cx+3;i++)
+  for(const k of existingRoads(s.seed,i,j,s.settlementGen).keys()){
+   const [x,y]=k.split(',').map(Number);add(x,y);
+  }
+ for(const [k,tier] of Object.entries(s.roadTypes))if(tier==='town'||tier==='major'){
+  const [x,y]=k.split(',').map(Number);add(x,y);
+ }
+ const candidates=[],seen=new Set();
+ for(const q of roads.values())for(let i=0;i<12;i++){
+  const a=i*Math.PI/6,c=Math.cos(a),z=Math.sin(a);
+  for(const gap of [r+1.63,r+2.72]){
+   const x=Math.floor(q.x-c*gap)+.5,y=Math.floor(q.y-z*gap)+.5,k=cellKey(x,y);
+   if(seen.has(k)||distance(t,{x,y})>55)continue;
+   seen.add(k);
+   const actual=Math.atan2(q.y-y,q.x-x)+(hash(s.seed,Math.floor(x),Math.floor(y),343)-.5)*.23;
+   candidates.push({x,y,angle:actual,facing:(Math.round(actual/(Math.PI/2))+4)%4,score:distance(anchor,{x,y})+hash(s.seed,Math.floor(x),Math.floor(y),346)*2.3});
+  }
+ }
+ candidates.sort((a,b)=>a.score-b.score);
+ for(const choice of candidates){
+  const {x,y,facing,angle}=choice;
+  if(!legalLot(s,x,y,r))continue;
+  if(straightApron(s,{x,y,radius:r,flag:t.flag},facing,angle))return choice;
+ }
+ return null;
+}
 function findLot(s,t,kind,anchor=t){
- const r=kind==='tent'?1.28:kind==='tower'?1.42:2.05;
+ if(s.settlementGen>=3)return continentalLot(s,t,kind,anchor);
+ const r=townBody(s,kind);
  const candidates=[];
  lots:for(let radius=3;radius<22;radius++)for(let v=-radius;v<=radius;v++)for(let u=-radius;u<=radius;u++){
   if(Math.max(Math.abs(u),Math.abs(v))!==radius)continue;
   const x=Math.floor(anchor.x)+.5+u,y=Math.floor(anchor.y)+.5+v;
   if(distance(t,{x,y})>33)continue;
   const b={x,y,radius:r,flag:t.flag};
-  const [fit]=[0,1,2,3].map(f=>straightApron(s,b,f)).filter(Boolean).sort((a,b)=>a.score-b.score);
+  const [fit]=frontageChoices(s,b).map(({facing,angle})=>straightApron(s,b,facing,angle)).filter(Boolean).sort((a,b)=>a.score-b.score);
   if(!fit||!legalLot(s,x,y,r))continue;
-  candidates.push({x,y,facing:fit.facing,score:radius+fit.score*.64+hash(s.seed,Math.floor(x),Math.floor(y),346)*1.7});
+  candidates.push({x,y,facing:fit.facing,angle:fit.angle,score:radius+fit.score*.64+hash(s.seed,Math.floor(x),Math.floor(y),346)*1.7});
   if(candidates.length>=8)break lots;
  }
  return candidates.sort((a,b)=>a.score-b.score)[0]??null;
@@ -686,10 +757,15 @@ function roadWork(s,n,r,dt){
   if(walk(s,n,atBuilding(source),dt))shift(source.stock,r.material,req,1);
   return;
  }
- if(nodeAt(s,tx,ty)==='tree'||nodeAt(s,tx,ty)==='stump'){
-  if(distance(n,point)>1.35){walk(s,n,point,dt);return;}
-  if(!r.due){r.due=s.time+3;r.phase='clearing';return;}
-  if(s.time>=r.due){harvest(s,n,k,nodeAt(s,tx,ty)==='tree'?'cut':'uproot');r.due=null;}
+ const verge=s.settlementGen>=3&&!isWall?RESOURCE_VERGE:[[0,0]];
+ const obstruction=verge.map(([dx,dy])=>({x:tx+dx,y:ty+dy}))
+  .map(q=>({...q,kind:s.settlementGen>=3?resourceAt(s,q.x,q.y):nodeAt(s,q.x,q.y)}))
+  .find(q=>s.settlementGen>=3?Object.hasOwn(clearMode,q.kind):q.kind==='tree'||q.kind==='stump');
+ if(obstruction){
+  const {x,y,kind}=obstruction,target={x:x+.5,y:y+.5};
+  if(distance(n,target)>1.35){walk(s,n,target,dt);return;}
+  if(r.phase!=='clearing'){r.due=s.time+3;r.phase='clearing';return;}
+  if(s.time>=r.due){harvest(s,n,cellKey(x,y),clearMode[kind],s.settlementGen>=3);r.due=null;r.phase='walking';}
   return;
  }
  let workPoint=point;
@@ -731,7 +807,7 @@ function openOrder(s,p,b,a){
  if(!has(totals(s,b),sell))return 'The storehouse cannot cover the sale.';
  const budget=things(buy).reduce((v,[k,n])=>v+itemPrice(k)*n,0);
  if(!has(totals(s,b,'bank'),{gold:budget}))return 'The bank cannot cover the purchases.';
- const target=nearSites(s.seed,b.x,b.y,s.settlementGen===2?36:7,s.settlementGen).find(q=>q.kind!=='camp');if(!target)return 'No settlement is in trade range.';
+ const target=nearSites(s.seed,b.x,b.y,s.settlementGen>=3?190:s.settlementGen===2?36:7,s.settlementGen).find(q=>q.kind!=='camp');if(!target)return 'No settlement is in trade range.';
  const reserves={};
  for(const [k,c] of things({...sell,gold:budget})){
   let left=c;
@@ -978,7 +1054,7 @@ function quest(s,p,q,a){
  return a.choice?'This quest is not ready for that action.':null;
 }
 function hit(s,attacker,target,w,k,mult=1){
- const armor=target.armor?GEAR[target.armor].defense:0;
+ const armor=GEAR[target.armor]?.defense??0;
  const guarded=(target.buffs?.guard??0)>s.time;
  const force=Math.max(1,w.damage*mult+(attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0));
  target.hp=Math.max(0,target.hp-force);
@@ -1036,6 +1112,268 @@ function projectiles(s,dt){
  }
  s.shots=living;
 }
+/* Directional combat uses a telegraphed wind-up, an authoritative impact, then recovery. */
+const bareHand={damage:5,time:.72,line:'melee',range:1,stat:'strength'};
+const usesDuels=s=>s.combatRules===2;
+const combatActors=s=>[...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)].filter(n=>n.hp>0&&!n.dead);
+const inSameSpace=(s,a,b)=>!a.inside&&!b.inside||a.inside===b.inside||
+ s.buildings[a.inside]?.type==='tower'||s.buildings[b.inside]?.type==='tower';
+function aimToward(n,x,y){
+ const len=Math.hypot(x,y);if(len<1e-5)return;
+ n.aimX=x/len;n.aimY=y/len;if(Math.abs(x)>.02)n.face=Math.sign(x);
+}
+function aimVector(n){
+ const x=n.aimX??n.face??1,y=n.aimY??0,l=Math.hypot(x,y);
+ return l>.0001?{x:x/l,y:y/l}:{x:1,y:0};
+}
+function isEnemyOf(s,a,b){
+ if(a===b||a.id===b.id)return false;
+ if(!!a.creature!==!!b.creature)return true;
+ if(a.creature)return false;
+ // Resident hostility only becomes armed war at the lowest standing, not ordinary diplomacy penalties.
+ const foe=a.role||a.party?b:b.role||b.party?a:null;
+ if(foe?.flag)return Object.values(s.director?.towns??{}).some(t=>t.flag===foe.flag&&(t.relation??0)<=-75);
+ return false;
+}
+function eventPoint(s,k,x,y,tx=x,ty=y){
+ s.fx.push({k,x,y,tx,ty,t:s.time});if(s.fx.length>45)s.fx.shift();
+}
+function healSpell(s,n,target){
+ if((n.mana??0)<17)return 'Healing needs 17 mana.';
+ const max=target.maxHp??100;
+ if(target.hp<=0||target.hp>=max)return 'That ally does not need healing.';
+ n.mana-=17;target.hp=Math.min(max,target.hp+27+(n.stats?.intelligence??1)*2);
+ eventPoint(s,'heal',n.x,n.y,target.x,target.y);return null;
+}
+function shieldSpell(s,n){
+ if((n.mana??0)<21)return 'Shield needs 21 mana.';
+ if((n.wardHP??0)>0)return 'Your ward is already active.';
+ n.mana-=21;n.wardHP=28+(n.stats?.intelligence??1)*3;
+ eventPoint(s,'ward',n.x,n.y);return null;
+}
+function playerSpell(s,n,spell,target){
+ if(WEAPONS[n.weapon]?.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
+ if((n.nextHit??0)>s.time)return 'Your magic is recovering.';
+ if(n.guardHeld)return 'Lower your guard first.';
+ let err;
+ if(spell==='heal'){
+  const a=target?(record(s.people,target)??Object.values(s.players).find(x=>x.id===target)):n;
+  if(!a||isEnemyOf(s,n,a)||distance(n,a)>6||!inSameSpace(s,n,a))return 'Healing needs a living ally within six tiles.';
+  err=healSpell(s,n,a);
+ }else if(spell==='shield')err=shieldSpell(s,n);
+ else return 'Choose Heal or Shield.';
+ if(!err){
+  n.nextHit=s.time+1.6;
+  n.combatCue={kind:spell,start:s.time,impact:s.time+.15,end:s.time+.75,...aimVector(n)};
+ }
+ return err;
+}
+function setGuard(s,n,held){
+ if(!held){n.guardHeld=false;return null;}
+ if(WEAPONS[n.weapon]?.line&&WEAPONS[n.weapon].line!=='melee')return 'Use a melee weapon or empty hands to block.';
+ if((n.combat?.impact??0)>s.time||(n.stamina??0)<8)return 'Recover before raising your guard.';
+ n.goal=null;
+ n.guardHeld=true;return null;
+}
+function strikeTiming(s,n,k,w){
+ const unique=.92+hash(s.seed,(n.id??'').length,[...(n.id??'')].reduce((a,x)=>a+x.charCodeAt(0),0),536)*.20;
+ const cooldown=Math.max(.87,w.time??1)*unique*(n.role?1.35:1.6);
+ const wind=w.line==='melee'?.25:w.line==='ranged'?.32:.42;
+ return {cooldown,wind};
+}
+function startDuelAttack(s,n,k,w,options={}){
+ if((n.nextHit??0)>s.time)return 'Weapon is recovering.';
+ if(n.guardHeld)return 'Lower your guard before attacking.';
+ if(w.ammo&&!options.unlimited&&!n.pack?.[w.ammo])return 'No '+w.ammo+' in your pack.';
+ const mana=w.line==='magic'?Math.max(8,w.mana??10):0;
+ if(mana&&(n.mana??0)<mana)return 'Not enough mana.';
+ if(w.line==='melee'&&(n.stamina??100)<7)return 'Not enough stamina.';
+ if(w.ammo&&!options.unlimited)add(n.pack,w.ammo,-1);
+ if(mana)n.mana-=mana;
+ if(w.line==='melee')n.stamina=(n.stamina??100)-7;
+ const {cooldown,wind}=strikeTiming(s,n,k,w),v=aimVector(n),impact=s.time+wind;
+ const strong=options.strong??false,crit=(n.buffs?.fortune??0)>s.time;
+ const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
+ if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
+ n.nextHit=s.time+cooldown;
+ n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+ n.combatCue={kind:w.line,start:s.time,impact,end:s.time+Math.min(.95,cooldown),x:v.x,y:v.y,range:w.range};
+ return null;
+}
+function playerDuelAttack(s,n,a,strong=false){
+ let k=n.weapon;
+ const door=a.door?record(s.buildings,a.door):null;
+ if(door&&WEAPONS[k]?.line&&WEAPONS[k].line!=='melee')return 'Equip a melee weapon to strike a door.';
+ const gun=door?null:nearest(Object.values(s.ballistae).filter(b=>b.role===n.role&&b.aim&&distance(n,b)<1.4),n);
+ if(gun){
+  k='ballista';
+ }else if(k==='ballista')return 'Deploy and aim the mini-ballista before firing.';
+ const w=WEAPONS[k]??bareHand;
+ if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65))return 'Stand within reach of a solid door.';
+ return startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:(n.buffs?.eye??0)>s.time&&w.line==='ranged'?(w.range+4)/w.range:1});
+}
+function rayCircle(x,y,vx,vy,run,actor,r){
+ const dx=actor.x-x,dy=actor.y-y,t=dx*vx+dy*vy;
+ const d2=dx*dx+dy*dy-t*t;if(d2>r*r)return Infinity;
+ const edge=Math.sqrt(Math.max(0,r*r-d2));
+ if(t+edge<0||t-edge>run)return Infinity;
+ return Math.max(0,t-edge);
+}
+function firstCover(s,x,y,vx,vy,run,exclude=null){
+ // Sample a thin swept segment rather than teleporting across doors, trees and walls on a slow update.
+ if(run<.02)return null;
+ const n=Math.ceil(run/.10);
+ for(let i=1;i<=n;i++){
+  const t=run*i/n,nx=x+vx*t,ny=y+vy*t;
+  if(blocked(s,nx,ny,exclude))return {t,b:buildingAt(s,nx,ny,.25,exclude)};
+ }
+ return null;
+}
+function closeInArc(s,from,to,v,range,cos=.55){
+ const dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy);
+ if(len>range+.10)return false;
+ if(len<.12)return true;
+ if((dx*v.x+dy*v.y)/len<cos)return false;
+ if(to.inside&&s.buildings[to.inside]?.type==='tower'&&from.inside!==to.inside)return true;
+ return !firstCover(s,from.x,from.y,dx/len,dy/len,len-.12);
+}
+function duelHit(s,a,b,w,k,mult){
+ if(b.hp<=0)return;
+ if(w.line==='melee'&&(b.guardHeld||(b.guardUntil??0)>s.time)){
+  const v=aimVector(b),dx=a.x-b.x,dy=a.y-b.y,l=Math.hypot(dx,dy);
+  if(l<.1||(dx*v.x+dy*v.y)/l>.45){
+   b.stamina=Math.max(0,(b.stamina??90)-18);
+   if(b.stamina>0){
+    eventPoint(s,'block',b.x,b.y);
+    // A successful guard still carries some force, but leaves no unavoidable chip damage.
+    return;
+   }
+   b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y);
+  }
+ }
+ hit(s,a,b,w,k,mult);
+ loseSoldier(s,b);
+}
+function finishDuelAttacks(s){
+ for(const n of combatActors(s)){
+  const a=n.combat;
+  if(!a||a.impact>s.time)continue;
+  n.combat=null;
+  const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
+  if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
+  if(a.w.line==='melee'){
+   const door=a.door?record(s.buildings,a.door):null;
+   if(door?.door?.hp>0){
+    const d=doorPoint(door),dist=distance(n,d);
+    if(dist<=a.w.range+.45&&(dist<.1||((d.x-n.x)*a.dir.x+(d.y-n.y)*a.dir.y)/dist>.5)){
+     door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage));
+     if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
+     eventPoint(s,'strike',n.x,n.y,d.x,d.y);
+    }
+    continue;
+   }
+   const targets=combatActors(s).filter(o=>isEnemyOf(s,n,o)&&inSameSpace(s,n,o)&&closeInArc(s,n,o,a.dir,a.w.range,a.wide?.30:.55)).sort((x,y)=>distance(x,n)-distance(y,n));
+   for(const target of targets.slice(0,a.wide?3:1)){
+    const tower=s.buildings[target.inside];
+    if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside)towerHit(s,tower,a.w.damage*a.mult);
+    else duelHit(s,n,target,a.w,a.k,a.mult);
+   }
+   continue;
+  }
+  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
+  s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
+   speed,skip:room?.type==='tower'?room.id:null,expires:s.time+Math.max(2,a.w.range/speed+1)});
+ }
+}
+function endShot(s,q,x,y){
+ // A short terminal trace allows the client to animate fast shots between cloud snapshots.
+ s.fx.push({k:'trace',ref:q.ref,x:q.x0,y:q.y0,tx:x,ty:y,t:s.time,born:q.born,line:q.w.line});
+ if(s.fx.length>45)s.fx.shift();
+}
+function freeShot(s,shot,dt,targets){
+ const n=targets.find(a=>a.id===shot.source)??record(s.foes,shot.source)??record(s.people,shot.source)??Object.values(s.players).find(p=>p.id===shot.source);
+ if(!n||shot.expires<s.time||shot.left<.02)return false;
+ const run=Math.min(shot.left,shot.speed*dt),{x,y,vx,vy}=shot;
+ let target=null,range=run;
+ for(const o of targets){
+  if(o.id===n.id||shot.skip&&o.inside===shot.skip)continue;
+  const building=s.buildings[o.inside];
+  if(building?.type==='tower'&&building.hp>0)continue;
+  const d=rayCircle(x,y,vx,vy,run,o,(o.wardHP??0)>0?.61:.35);
+  if(d<range){target=o;range=d;}
+ }
+ const cover=firstCover(s,x,y,vx,vy,range,shot.skip);
+ let center;
+ if(cover){
+  center={x:x+vx*cover.t,y:y+vy*cover.t};
+  if(cover.b?.type==='tower')towerHit(s,cover.b,shot.w.damage*shot.mult);
+  else eventPoint(s,'strike',center.x,center.y);
+ }else if(target){
+  center={x:target.x,y:target.y};
+  if(target.wardHP>0){
+   target.wardHP=Math.max(0,target.wardHP-shot.w.damage*shot.mult);
+   eventPoint(s,target.wardHP?'ward':'break',target.x,target.y);
+   endShot(s,shot,x+vx*range,y+vy*range);return false;
+  }
+  duelHit(s,n,target,shot.w,shot.k,shot.mult);
+ }else{
+  shot.x=x+vx*run;shot.y=y+vy*run;shot.left-=run;
+  if(shot.left>.02)return true;
+  center={x:shot.x,y:shot.y};
+ }
+ endShot(s,shot,center.x,center.y);
+ if(shot.w.line==='magic'){
+  eventPoint(s,'burst',center.x,center.y);
+  for(const other of targets)if(other!==target&&other!==n&&other.hp>0&&inSameSpace(s,target??n,other)){
+   const gap=distance(other,center);
+   if(gap>1.10)continue;
+   if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
+   if(other.wardHP>0)other.wardHP=Math.max(0,other.wardHP-shot.w.damage*.42);
+   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45);
+  }
+ }
+ return false;
+}
+function duelProjectiles(s,dt){
+ if(!s.shots.length)return;
+ const actors=combatActors(s);
+ s.shots=s.shots.filter(q=>q.free&&freeShot(s,q,dt,actors));
+}
+function perhapsGuard(s,n,w){
+ if(w.line!=='melee'||(n.guardUntil??0)>s.time||(n.blockBackAt??0)>s.time||(n.combat?.impact??0)>s.time)return false;
+ const threatening=nearest(combatActors(s).filter(o=>isEnemyOf(s,n,o)&&o.combat?.w?.line==='melee'&&inSameSpace(s,n,o)&&
+  o.combat.impact-s.time<.32&&distance(o,n)<2&&closeInArc(s,o,n,o.combat.dir,o.combat.w.range)),n);
+ if(!threatening)return false;
+ n.blockBackAt=s.time+1.9;
+ if(hash(s.seed,Math.floor(s.time*8),n.id.length,538)<.28)return false;
+ aimToward(n,threatening.x-n.x,threatening.y-n.y);n.guardUntil=s.time+.53;return true;
+}
+function aimNPC(s,n,target,w,k,bonus=1){
+ if(n.combat?.impact>s.time||(n.guardUntil??0)>s.time)return false;
+ if(perhapsGuard(s,n,w))return true;
+ if((n.nextHit??0)>s.time)return false;
+ const allies=combatActors(s).filter(o=>o!==n&&!isEnemyOf(s,n,o)&&inSameSpace(s,n,o));
+ if(w.line==='magic'){
+  const patient=[n,...allies].filter(o=>o.hp<(o.maxHp??100)*.7&&distance(n,o)<=5.8).sort((a,b)=>a.hp/(a.maxHp??100)-b.hp/(b.maxHp??100))[0];
+  if(patient&&(n.mana??0)>=17&&!healSpell(s,n,patient)){n.nextHit=s.time+2.1;n.combatCue={kind:'heal',start:s.time,impact:s.time+.15,end:s.time+.7,...aimVector(n)};return true;}
+  if(!n.wardHP&&(n.mana??0)>=21&&s.shots.some(q=>q.free&&q.source!==n.id&&rayCircle(q.x,q.y,q.vx,q.vy,Math.min(q.left,6),n,.55)<Infinity)&&!shieldSpell(s,n)){
+   n.nextHit=s.time+1.55;n.combatCue={kind:'shield',start:s.time,impact:s.time+.15,end:s.time+.7,...aimVector(n)};return true;
+  }
+ }
+ if(!target||distance(n,target)>w.range*bonus+.15||!inSameSpace(s,n,target))return false;
+ aimToward(n,target.x-n.x,target.y-n.y);const v=aimVector(n);
+ if(w.line!=='melee'&&allies.some(o=>rayCircle(n.x,n.y,v.x,v.y,Math.min(w.range*bonus,distance(n,target)),o,.43)<Infinity))return false;
+ return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
+}
+function combatStamina(s,dt){
+ for(const n of combatActors(s)){
+  if(n.guardHeld){
+   n.stamina=Math.max(0,(n.stamina??100)-10*dt);
+   if(n.stamina<=0)n.guardHeld=false;
+  }else if(!n.role)n.stamina=Math.min(100,(n.stamina??100)+9*dt);
+ }
+}
+
 function playerAttack(s,p,targetId,strong=false){
  const target=record(s.foes,targetId);
  if(!target||target.dead)return 'Select a living hostile creature.';
@@ -1060,6 +1398,11 @@ function playerAttack(s,p,targetId,strong=false){
  return null;
 }
 function npcAttack(s,n,bonus=1){
+ if(usesDuels(s)){
+  const w=WEAPONS[n.weapon]??bareHand;
+  const e=nearest(combatActors(s).filter(f=>isEnemyOf(s,n,f)&&distance(n,f)<=w.range*bonus+.15&&inSameSpace(s,n,f)),n);
+  aimNPC(s,n,e,w,n.weapon??'fist',bonus);return;
+ }
  const w=WEAPONS[n.weapon];if(!w||n.nextHit>s.time||w.ammo&&!n.pack[w.ammo]||w.mana&&(n.mana??100)<w.mana)return;
  const e=nearest(Object.values(s.foes).filter(f=>!f.dead&&distance(n,f)<=w.range*bonus),n);
  if(!e)return;
@@ -1071,8 +1414,8 @@ function ability(s,p,a){
  if(!own(STATS,k)||p.stats[k]<4)return 'Raise that SPECIAL stat to 4 first.';
  if((p.cooldowns?.[k]??0)>s.time)return 'That ability is recovering.';
  if(k==='strength'){
-  if(!a.target||p.weapon&&WEAPONS[p.weapon]?.line!=='melee')return 'Select a target and equip a melee weapon.';
-  const result=playerAttack(s,p,a.target,true);if(result)return result;
+  if((!usesDuels(s)&&!a.target)||p.weapon&&WEAPONS[p.weapon]?.line!=='melee')return 'Equip a melee weapon and face your foe.';
+  const result=usesDuels(s)?playerDuelAttack(s,p,a,true):playerAttack(s,p,a.target,true);if(result)return result;
  }else if(k==='perception'){p.buffs.eye=s.time+22;reveal(s,p);}
  else if(k==='endurance'){p.hp=Math.min(100,p.hp+30);p.stamina=Math.min(100,p.stamina+40);p.buffs.guard=s.time+10;}
  else if(k==='charisma'){
@@ -1083,7 +1426,69 @@ function ability(s,p,a){
  else if(k==='luck')p.buffs.fortune=s.time+35;
  (p.cooldowns??={})[k]=s.time+35;return null;
 }
+const enemyStyle=e=>e.tier===1?{damage:9,time:1.03,line:'melee',stat:'strength',range:1.2}
+ :e.tier===2?{damage:13,time:1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
+ :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13};
+function duelFoes(s,dt){
+ const residents=[...Object.values(s.players),...Object.values(s.people)].filter(n=>n.hp>0&&!n.dead);
+ for(const e of Object.values(s.foes)){
+  if(e.dead||e.hp<=0||e.event&&stewardData(s).events[e.event]?.stage!=='resolve')continue;
+  e.mana=Math.min(100,(e.mana??100)+2.7*dt);
+  const w=enemyStyle(e);
+  const danger=nearest(residents.filter(p=>distance(p,e)<(e.event?10:7.4)&&!p.bed&&inSameSpace(s,e,p)),e);
+  if(!danger){if(distance(e,{x:e.x0,y:e.y0})>.6&&!e.event)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);continue;}
+  if(e.combat?.impact>s.time||(e.guardUntil??0)>s.time)continue;
+  const tower=s.buildings[danger.inside];
+  const stage=tower?.type==='tower'&&tower.hp>0?tower:danger;
+  if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,2.65);continue;}
+  aimNPC(s,e,danger,w,'enemy');
+ }
+}
+function watchAssignments(s){
+ if((s.nextWatchAt??0)>s.time)return;
+ s.nextWatchAt=s.time+6;
+ const eligible=Object.values(s.people).filter(n=>n.hp>0&&n.settled&&!n.leader&&!n.party&&!n.unit&&!n.messenger&&!n.event);
+ const flags=Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0);
+ const refs=Object.values(s.foes).filter(e=>!e.dead);
+ const player=s.players[2];
+ for(const f of flags){
+  if(player&&distance(f,player)>70&&!refs.some(n=>distance(n,f)<20))continue;
+  const pop=eligible.filter(n=>n.flag===f.id),active=pop.filter(n=>n.watch).length;
+  const standing=Object.values(s.people).filter(n=>n.flag===f.id&&n.hp>0&&n.unit).length;
+  const want=f.generated&&pop.length?Math.min(5,Math.max(1,Math.floor((pop.length+2)/5))):Math.min(3,Math.floor(pop.length/4));
+  if(want<=active+standing)continue;
+  const options=pop.filter(n=>!n.watch&&!n.customJob&&n.task?.kind!=='road'&&!Object.values(s.markets).some(a=>a.runner===n.id||own(a.errands,n.id)));
+  options.sort((a,b)=>Number(!!a.job)-Number(!!b.job)||a.id.localeCompare(b.id));
+  for(const [i,n] of options.slice(0,want-active-standing).entries()){
+   let kind='melee',issued=null;
+   if(f.generated){
+    const tier=(i+active+standing)%3;
+    if(tier===1&&buildingsOf(s,'range',f.id).length){kind='ranged';issued='bow';}
+    if(tier===2&&buildingsOf(s,'university',f.id).length){kind='magic';issued='wand';}
+    issued??='quarterstaff';
+   }
+   n.watch={post:i+active+standing,issued,kind};
+   n.goal=null;n.bed=false;
+  }
+ }
+}
+function watchPatrol(s,n,f,dt){
+ const w=WEAPONS[n.weapon??n.watch.issued]??bareHand,k=n.weapon??n.watch.issued??'fist';
+ if(n.combat?.impact>s.time||(n.guardUntil??0)>s.time)return;
+ const foe=nearest(combatActors(s).filter(o=>isEnemyOf(s,n,o)&&distance(o,f)<=21&&distance(o,n)<13&&inSameSpace(s,n,o)),n);
+ if(foe){
+  if(distance(n,foe)>w.range*.90){walk(s,n,foe,dt,3.15);return;}
+  aimNPC(s,n,foe,w,k);return;
+ }
+ if(w.line==='magic'&&aimNPC(s,n,null,w,k))return;
+ const posts=[{x:f.x+1.8,y:f.y+.5},{x:f.x-1.8,y:f.y-.5},{x:f.x+.7,y:f.y+2},{x:f.x-.8,y:f.y-1.65}];
+ const marker=posts[(n.watch.post+Math.floor(s.time/12))%posts.length];
+ if(!blocked(s,marker.x,marker.y))walk(s,n,marker,dt,2.35);
+ else walk(s,n,atBuilding(f),dt,2.35);
+}
+
 function peopleTick(s,dt){
+ if(usesDuels(s))watchAssignments(s);
  const npcs=Object.values(s.people);
  for(const b of buildingsOf(s,'flag')){
   if(b.generated)continue;
@@ -1111,11 +1516,12 @@ function peopleTick(s,dt){
    const h=chooseHousing(s,n);if(!h||!feed(s,n,f)){
     if(!n.workAt)n.workAt=s.time+20;
     if(s.time<n.workAt)continue;
-    n.dest=nearSites(s.seed,n.x,n.y,s.settlementGen===2?18:3,s.settlementGen)[0]??dest;n.mode='leaving';
+    n.dest=nearSites(s.seed,n.x,n.y,s.settlementGen>=3?165:s.settlementGen===2?18:3,s.settlementGen)[0]??dest;n.mode='leaving';
     if(walk(s,n,n.dest,dt))delete s.people[n.id];continue;
    }
    n.home=h.id;n.settled=true;n.mode='resident';n.workAt=0;log(s,n.name+' moved into town.');continue;
   }
+  if(usesDuels(s)&&n.watch){n.bed=false;watchPatrol(s,n,f,dt);continue;}
   if(n.town&&s.directed&&!n.party&&!n.unit&&!isNight(s)&&townLeisure(s,n,dt))continue;
   const b=s.buildings[n.job],order=s.markets[n.job],urgent=order && (order.runner===n.id||order.abort&&own(order.errands,n.id));
   if(n.unit){n.bed=false;soldier(s,n,dt);continue;}
@@ -1151,6 +1557,7 @@ function peopleTick(s,dt){
  }
 }
 function foesTick(s,dt){
+ if(usesDuels(s)){duelFoes(s,dt);return;}
  for(const e of Object.values(s.foes)){
   if(e.dead)continue;
   if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve')continue;
@@ -1186,7 +1593,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false){
     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
    }
    if(p.hp>0){
-    p.stamina=Math.min(100,p.stamina+12*dt);p.mana=Math.min(100,p.mana+4*dt);
+    p.stamina=Math.min(100,p.stamina+(usesDuels(s)&&p.guardHeld?0:12)*dt);p.mana=Math.min(100,p.mana+4*dt);
     const need=p.stats.endurance>=4 ? .8 : 1;
     p.food=Math.max(0,p.food-dt*.053*need);p.water=Math.max(0,p.water-dt*.077*need);
     if(!p.food||!p.water)p.hp=Math.max(1,p.hp-dt*.35);
@@ -1195,7 +1602,8 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false){
    if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
   }
 
-  peopleTick(s,dt);foesTick(s,dt);projectiles(s,dt);
+  peopleTick(s,dt);foesTick(s,dt);
+  if(usesDuels(s)){combatStamina(s,dt);duelProjectiles(s,dt);finishDuelAttacks(s);}else projectiles(s,dt);
   if(s.directed)directedTick(s,dt);
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
  }
@@ -1205,6 +1613,7 @@ const msg=(ok,message)=>({ok,message});
 export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
+ if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
  if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
  const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:distance(p,b)<b.radius+r);
  const item=COMMODITIES.includes(a.item)?a.item:null;
@@ -1215,6 +1624,7 @@ export function applyRealm(s,role,a){
   const door=b.door??={hp:45,open:false,locked:false};
   if(door.hp<=0){err='The door has already been broken.';break;}
   if(a.mode==='strike'){
+   if(usesDuels(s)){err=playerDuelAttack(s,p,{door:b.id});break;}
    if(p.stamina<4||p.nextHit>s.time){err='Catch your breath before striking again.';break;}
    p.stamina-=4;p.nextHit=s.time+.45;
    door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7));
@@ -1242,7 +1652,7 @@ export function applyRealm(s,role,a){
  case 'earth':err=alterGround(s,p,a);break;
  case 'move':{
   const x=Number(a.x),y=Number(a.y);
-  if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>1000)return msg(false,'Choose a point within 1,000 tiles.');
+  if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>(s.settlementGen>=3?3900:1000))return msg(false,'Choose a nearer destination.');
   p.goal={x,y};p.task=null;break;
  }
  case 'stop':p.goal=null;p.task=null;break;
@@ -1251,6 +1661,7 @@ export function applyRealm(s,role,a){
   if(!near()||b.generated||!HOUSING.includes(b.type)||b.type==='home'){err='Choose nearby upgradeable housing.';break;}
   const t=HOUSING[HOUSING.indexOf(b.type)+1];
   if(buildingAt(s,b.x,b.y,BUILD[t][2]+.25,b.id)){err='Not enough space to expand.';break;}
+  if(s.directed&&s.settlementGen>=3){const reason=buildObstruction(s,b.x,b.y,BUILD[t][2]*1.09+.85,b.id);if(reason){err=reason;break;}}
   if(!pay(p.pack,BUILD[t][1])){err='Bring the upgrade materials in your pack.';break;}
   b.type=t;b.radius=BUILD[t][2];if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(p,10);break;
  }
@@ -1301,7 +1712,9 @@ export function applyRealm(s,role,a){
   if(a.mode==='pack'){add(p.pack,'ballista',1);delete s.ballistae[g.id];}else g.aim=!g.aim;
   break;
  }
- case 'attack':err=playerAttack(s,p,a.target);break;
+ case 'attack':err=usesDuels(s)?playerDuelAttack(s,p,a):playerAttack(s,p,a.target);break;
+ case 'guard':err=usesDuels(s)&&typeof a.held==='boolean'?setGuard(s,p,a.held):'Guard is not available.';break;
+ case 'spell':err=usesDuels(s)?playerSpell(s,p,a.spell,a.target):'Combat spells are not available.';break;
  case 'revive':
   if(p.hp>0){err='You are already standing.';break;}
   if(!pay(p.pack,{food:1,water:1})){err='Recover with one food and one water in your pack.';break;}
@@ -1396,19 +1809,21 @@ function provisioner(s,n,b,dt){
  const fail=harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)));
  n.task=fail&&bag?{kind:'supply-return'}:null;n.workAt=s.time+2.8;
 }
-export function enableDirector(s){
+export function enableDirector(s,{combat=false}={}){
+ if(combat)s.combatRules=2;
  s.directed=true;s.earth??={};s.waters??={};s.roadTypes??={};s.roadLinks??={};s.walls??={};s.footpaths??={};
  const d=stewardData(s);
  if(s.players[1])delete s.players[1];
  if(!d.disembodied){d.disembodied=true;reveal(s,s.players[2]);}
  return d;
 }
-function townHouse(s,t,kind,x,y,stock={},facing=null){
- const id='g'+t.id+':'+(++t.count),r=kind==='flag'?1:kind==='tent'?1.28:kind==='tower'?1.42:2.05;
+const townBody=(s,k)=>k==='flag'?1:k==='tent'?1.28:k==='tower'?1.42:s.settlementGen>=3?(k==='market'||k==='barracks'?2.55:2.25):2.05;
+function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
+ const id='g'+t.id+':'+(++t.count),r=townBody(s,kind);
  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
  s.buildings[id]=b;t.structures.push(id);if(kind==='flag'){t.flag=id;b.flag=id;b.nextVisitor=Infinity;}
  if(s.directed&&kind!=='flag'){
-  if(facing!=null)b.facing=facing;
+  if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];t.structures.pop();return null;}
  }
  claim(s,b,1);return b;
@@ -1427,21 +1842,25 @@ function materializeTown(s,q){
  if(q.stage==='growing'&&q.kind==='town')types.splice(6);
  if(q.stage==='flourishing'&&q.kind==='village')types.push('store','home','bank');
  if(q.stage==='flourishing'&&q.kind==='city')types.push('home','market','store','house','smith');
+ if(s.settlementGen>=3){
+  const additions={camp:['tent'],farm:['tent','house','gatherer'],village:['home','house','store','lumber','smith','house','range'],town:['home','house','market','store','home','range','lumber','mine','house','tower','gatherer','home'],city:['home','house','home','house','market','store','gatherer','lumber','home','range','tower','bank','home','house','smith','university','mine','house']};
+  types.push(...(additions[q.kind]??[]));
+ }
  const houses=[];
  for(let i=0;i<types.length;i++){
   const k=types[i],plot=findLot(s,t,k);
   if(!plot)continue;
-  const {x,y,facing}=plot;
+  const {x,y,facing,angle}=plot;
   const st=k==='store'?(q.kind==='camp'?{food:12,water:10,wood:6,stone:3}:{food:85,water:85,wood:26,stone:16,gold:4}):k==='bank'?{gold:95}:k==='market'?{food:12,water:12,wood:10}:{};
-  const b=townHouse(s,t,k,x,y,st,facing);
+  const b=townHouse(s,t,k,x,y,st,facing,angle);
   if(b&&HOUSING.includes(k))houses.push(b);
  }
- if(!houses.length){const lot=findLot(s,t,'tent');if(lot){const h=townHouse(s,t,'tent',lot.x,lot.y,{},lot.facing);if(h)houses.push(h);}}
+ if(!houses.length){const lot=findLot(s,t,'tent');if(lot){const h=townHouse(s,t,'tent',lot.x,lot.y,{},lot.facing,lot.angle);if(h)houses.push(h);}}
  ringWalls(s,t);
  const max=(q.stage==='growing'&&q.kind==='town'?7:q.stage==='flourishing'&&q.kind==='village'?11:q.stage==='flourishing'&&q.kind==='city'?22:({camp:3,farm:4,village:8,town:10,city:16}[q.kind]??4));
  const jobs=t.structures.map(x=>s.buildings[x]).filter(b=>own(JOBS,b.type));
  const roleNames=['Keeper','Warden','Merchant','Wayfinder','Craftsperson','Porter'];
- for(let i=0;i<max;i++){
+ for(let i=0;i<(s.settlementGen>=3?Math.min(36,Math.max(max,Math.round(t.structures.length*.95))):max);i++){
   const h=houses[i%houses.length]??flag,id='resident:'+q.id+':'+i;
   const name=noms[Math.floor(hash(s.seed,i,Math.floor(q.x)*61+Math.floor(q.y),118)*noms.length)]+' '+roleNames[i%roleNames.length];
   const n=actor(id,h.x,h.y,null);
@@ -1490,7 +1909,7 @@ function participantTown(s,b){
  if(b.generated)return Object.values(d.towns).find(t=>t.flag===b.id);
  if(d.towns[b.id])return d.towns[b.id];
  const t=d.towns[b.id]={id:b.id,flag:b.id,x:b.x,y:b.y,roster:[],structures:[],name:s.founding,kind:'settlement',leader:'p2',generated:false};
- if(s.settlementGen===2)planTradeSpur(s,b);
+ if(s.settlementGen>=2)planTradeSpur(s,b);
  noteWorld(s,'town.founded',{town:t.id,name:t.name,x:b.x,y:b.y,leader:t.leader});return t;
 }
 function neighborsForEvent(s,t){
@@ -1657,6 +2076,20 @@ function directedTick(s,dt){
  if(s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
  for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
  alliedLetters(s,d);messengerTick(s,d,dt);waterAndPlates(s,d);advanceWave(s,d,dt);
+}
+export function applyAutomaticRadio(s,id,proposal=null,source='local'){
+ const c=radioContext(s,id);if(!c||c.mode==='manual')return false;
+ const script=radioScript(c),intent=radioMutation(c,proposal??script)??radioMutation(c,script);if(!intent)return false;
+ const {reply,acceptedDecision,relation,job,quest}=intent;
+ let outcome=null;
+ if(job)outcome=applyDirector(s,{action:'dmJob',report:id,job,text:reply});
+ const said=outcome?.ok?outcome:applyDirector(s,{action:'radioReply',report:id,text:job?'That job needs a matching workplace and an available worker.':reply,
+    ...(acceptedDecision?{decision:acceptedDecision,relation}:{})});
+ if(!outcome?.ok&&!said.ok)return false;
+ const result=s.director.reports.find(r=>r.id===c.r.reply);if(result)result.source=source;
+ delete c.r.radioPending;
+ if(quest)applyDirector(s,{action:'dmQuest',person:c.n.id,...quest});
+ return true;
 }
 export function applyDirector(s,a){
  const d=enableDirector(s);
@@ -1929,7 +2362,7 @@ function startRaid(s,target,r){
 function fightRaid(s,d,e,roster,dt){
  const t=d.towns[e.plan.destination.town];if(!t||t.faction==='Broken Tusk'){e.outcome='the target is already occupied';return;}
  const flag=s.buildings[t.flag];
- const defenders=Object.values(s.people).filter(n=>n.hp>0&&(n.unit||n.party)&&n.flag===t.flag);
+ const defenders=Object.values(s.people).filter(n=>n.hp>0&&(n.unit||n.party||n.watch)&&n.flag===t.flag);
  const hero=s.players[2];
  for(const n of roster){
   if(defenders.some(a=>distance(n,a)<5)||hero.hp>0&&!hero.inside&&distance(hero,n)<5)continue;

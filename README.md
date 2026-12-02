@@ -1,5 +1,7 @@
 # Ember & Tide
 
+**Ashen Realms** is the current fantasy game at `/`. The original island game described below is retained at `/expedition`. For Dungeon Master radio modes, permissions, the public story pack, and optional operator configuration, see [Ashen Realms radio](campaign/radio-setup.md). Current release notes are in [campaign/releases](campaign/releases).
+
 Two ways to play:
 - **Connect live** opens a shared expedition. Player 2 copies an invite for Daedalus (Player 1). The invite works in another authorized browser, or Player 1 can use the private Site's MCP tool from chat. No bot drives Player 1 in a live room. The game clock pauses when a partner leaves or their connection expires (75 seconds).
 - **Play with bot** runs the original standalone game in the browser, with an autonomous Daedalus.

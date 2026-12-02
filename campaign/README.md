@@ -27,3 +27,5 @@ The baseline script sequence is assemble → load → outbound → resolve → r
 ## Job definitions and correspondence
 
 The public catalog can declare reusable planting jobs. A job has an ID, display label, batch size (1–10), and the ordered step list `take-seeds, find-woodland, plant-seed, repeat`. A resident carries physical seeds and plants only on clear, owned woodland tiles. The private campaign journal remembers job assignments and diplomatic outcomes without publishing transcripts. See [Director II](releases/director-2.md).
+
+For the automatic radio provider, operator opt-in, and how public content differs from private realm saves, see [radio setup](radio-setup.md). Edit and review reusable story hooks in [hooks.json](hooks.json), then increment its revision. The running game loads only bounded, validated content; state changes remain in the private realm.

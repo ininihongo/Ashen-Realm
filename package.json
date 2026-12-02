@@ -1,1 +1,10 @@
-{"name":"ember-and-tide","private":true,"type":"module","scripts":{"dev":"node worker/preview.mjs","build":"node worker/build.mjs","test":"node test.mjs && node test-live.mjs && node test-realms.mjs"}}
+{
+  "name": "ember-and-tide",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node worker/preview.mjs",
+    "build": "node worker/build.mjs",
+    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-radio.mjs && node test-combat.mjs && node test-continental.mjs"
+  }
+}

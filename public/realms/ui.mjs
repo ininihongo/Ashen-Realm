@@ -1,6 +1,7 @@
+import {ASHEN_REPOSITORY} from './radio.mjs';
 import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,waterAt,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,roomAt,doorPoint} from './sim.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,applyAutomaticRadio,roomAt,doorPoint} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {motionBuffer,createRealmTransport} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
@@ -14,12 +15,13 @@ const showQty=(obj={})=>list(obj).map(([k,v])=>v+' '+display(k)).join(' · ')||'
 const grade=n=>['','Plain','Fine','Superior','Masterwork','Legendary'][n??1]??'Plain';
 const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-'+k+'="'+esc(v)+'"').join(' ')+'>'+esc(text)+'</button>';
 const nice=n=>Number(n.toFixed(1));
-let s=createRealm(seed(),2),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+let s=createRealm(seed(),3),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
 let fps=60,frameMs=0,maxFrameMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
 const travel=motionBuffer();
-let catalogBusy=false,catalogLine='Rules bundled with the game';
+let modelReady=false,catalogBusy=false,catalogLine='Rules bundled with the game';
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
 const seenLetters=new Set();
+let guardKey=false;
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
@@ -37,6 +39,7 @@ async function request(a,gameplay=false){
 }
 function receive(v,a={}){
  if(!v.ok){if(a.action!=='status')hint(v.error||'Network request failed.');return false;}
+ if(typeof v.modelReady==='boolean')modelReady=v.modelReady;
  if(v.world||v.patch){
   const t=s.time;
   if(v.patch){
@@ -75,19 +78,27 @@ function sample(now){
  }
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
- travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;
+ travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  replayRealmMotion(s,localPose,[[x,y,ms]]);
 }
 function stopMotion(){
  if(keys.size){sample(performance.now());if(mode==='live')travel.stop();}
  keys.clear();inputClock=performance.now();
+ if(guardKey){guardKey=false;if(mode)action({action:'guard',held:false},true);}
 }
 function action(a,quiet=false){
  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
  return (async()=>{
   try{
    let res;
-   if(mode==='solo')res=applyRealm(s,role,a);
+   if(mode==='solo'){
+    const d=enableDirector(s),previous=d.serial;
+    if(a.action==='dmMode'&&['local','manual'].includes(a.mode)){d.radioMode=a.mode;res={ok:true,message:'Radio mode updated.'};}
+    else {
+     res=applyRealm(s,role,a);
+     if(res?.ok&&['chat','speak','parley'].includes(a.action)&&d.radioMode==='local')for(const q of d.reports.slice(-4))if(q.kind==='question'&&Number(q.id.slice(1))>previous)applyAutomaticRadio(s,q.id);
+    }
+   }
    else{
     sample(performance.now());
     if(a.action==='move'&&!keys.size){
@@ -113,7 +124,7 @@ async function fetchCatalog(){
 }
 setInterval(fetchCatalog,180000);
 function begin(){
- enableDirector(s);
+ enableDirector(s,{combat:true});
  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
@@ -138,7 +149,7 @@ async function live(code,create=false){
 $('live').onclick=()=>live(null,true);
 $('solo').onclick=()=>{
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
- mode='solo';role=2;s=createRealm(seed(),2);enableDirector(s);
+ mode='solo';role=2;s=createRealm(seed(),3);enableDirector(s).radioMode='local';
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
 $('resume').onclick=()=>{
@@ -210,12 +221,7 @@ canvas.addEventListener('pointerup',e=>{
   return;
  }
  const target=targetAt(pt);
- selected=target;
- if(target){
-  const dest=target.sel==='door'?doorPoint(s.buildings[target.id],me().inside===target.id?-.58:.58):target;
-  const reach=target.sel==='building'?.9:target.sel==='site'?3.5:target.sel==='enemy'?(WEAPONS[me().weapon]?.range??1):1.35;
-  if(distance(me(),target.sel==='building'?dest:target)>reach){pan=false;action({action:'move',x:dest.x,y:dest.y},true);}
- }else{selected={sel:'ground',label:'Terrain',x:pt.x,y:pt.y};pan=false;action({action:'move',x:pt.x,y:pt.y});}
+ selected=target??{sel:'ground',label:'Terrain',x:pt.x,y:pt.y};
  hud(true);
 });
 canvas.addEventListener('pointercancel',()=>drag=null);
@@ -231,7 +237,8 @@ function nearbyDoor(){
  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
 }
 async function attack(){
- const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a?nearbyDoor():null;
+ const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
+ if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
  if(door)return action({action:'door',id:door.id,mode:'strike'});
  if(a?.sel==='enemy')await action({action:'attack',target:a.id});else hint('Select a hostile creature or door first.');
 }
@@ -245,14 +252,14 @@ async function interact(){
   return open('building',a.id);
  }
  if(a.sel==='ground')return open('terrain',a);
- if(a.sel==='enemy')return attack();
+ if(a.sel==='enemy'){if(s.combatRules===2){hint('Face the enemy and press Space to attack.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
  if(a.sel==='person'){if(!s.directed||await action({action:'speak',id:a.id}))open('resident',a.id);}
  if(a.sel==='partner')open('radio');
  if(a.sel==='ballista')open('ballista',a.id);
  if(a.sel==='node'){
-  if(a.kind==='tree'||a.kind==='stump')open('node',a);
+  if(['tree','stump','sapling','stone','bush','spring'].includes(a.kind))open('node',a);
   else if(await action({action:'gather',target:a.id}))hint('Gathered from '+a.label.toLowerCase()+'.');
  }
 }
@@ -274,8 +281,8 @@ function hud(force=false){
  html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=cam.f<.14?'CLOUDMAP':cam.f>.69?'TACTICAL':'TRAVEL';
- $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'Click to walk. Select an object, then Interact. E opens or closes a nearby door.';
- $('attack').disabled=!['enemy','door'].includes(selected?.sel)&&!nearbyDoor();
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Click to select, then Interact. E opens or closes a nearby door.';
+ $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
  commands();
  if(force&&dialogContext)body();
@@ -380,27 +387,41 @@ function summary(){
    Object.values(s.people).filter(n=>n.flag===b.id).map(n=>'<p>'+esc(n.name)+' · '+esc(n.bed?'Resting':n.party?'Party companion':n.unit?n.unit.kind:n.inside?'Underground':n.task?.kind??(n.job?display(s.buildings[n.job].type):n.mode))+'</p>').join(''));
  return names.join('')||'<p>Build a claim flag to found a settlement.</p>';
 }
+function dmControls(){
+ if(!mode)return '';
+ const m=s.director?.radioMode??'manual';
+ const label={manual:'Manual (Daedalus chat)',local:'Automatic (game rules)',model:'Automatic (project AI)'}[m]??'Manual';
+ return '<h3>Dungeon Master radio</h3><p>Mode: <b>'+esc(label)+'</b></p>'+
+  '<div class="row">'+button('Game rules',{act:'dmMode',mode:'local'})+' '+button('Manual',{act:'dmMode',mode:'manual'})+
+  (mode==='live'&&modelReady?' '+button('Enable project AI',{act:'dmMode',mode:'model'}):'')+'</div>'+
+  (mode==='live'&&!modelReady?'<p class="dim">No project AI credential is configured. Game rules still answer automatically.</p>':'')+
+  '<p><a href="'+ASHEN_REPOSITORY+'" target="_blank" rel="noopener noreferrer">Public campaign repository</a> · Reusable lore and rules only. Your conversations and world journal stay in this realm.</p>';
+}
+function radioAvailability(){
+ const m=s.director?.radioMode??'manual';
+ return m==='model'?'Replies are generated in the background.':m==='local'?'Residents reply automatically using the game rules.':'In-game messages do not wake Daedalus automatically. Use your private DM code in ChatGPT.';
+}
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
  const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',room:'Realm and DM radio',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  let out='';
- if(which==='help')out='<p><b>WASD</b> or click ground to move. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Click an object to focus and walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. Press <b>Space</b> to strike a selected hostile or door, and <b>B</b> to build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Left click selects without moving. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> attacks in the direction you last moved. Hold <b>Q</b> to block with a melee weapon. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=mode==='live'?
   '<p>Seed '+s.seed+' · Dungeon Master has no avatar</p>'+
   (invite?'<p>Share this private radio code in your Daedalus chat. It lets the DM read correspondence and author campaign decisions without joining as a character.</p><input id="invite" readonly value="'+esc(invite)+'" aria-label="DM radio code"> '+button('Copy radio code',{act:'copy'}):'')+
-  '<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
-  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode?button('Return to lobby',{act:'lobby'}):'');
- if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Clear trees and stumps before building.</p>'+
+  dmControls()+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
+  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+dmControls()+(mode?button('Return to lobby',{act:'lobby'}):'');
+ if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Cut trees and uproot stumps, cut bushes, and haul any surface stone before placing a new foundation.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
- if(which==='saves')out=(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join('')||'<p>No earlier cloud worlds are stored in this browser.</p>';
+ if(which==='saves')out=(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join('')||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state))+'</small></span>'+
   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
- if(which==='quests'&&s.settlementGen===2){
-  const leads=nearSites(s.seed,p.x,p.y,28,2).slice(0,4);
+ if(which==='quests'&&s.settlementGen>=2){
+  const leads=nearSites(s.seed,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
   if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Approximate routes to the nearest settlements. Roads and terrain remain under fog until you get there.</p>'+
    leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
  }
@@ -431,15 +452,23 @@ function body(){
    '<ol>'+messages.map(r=>'<li>'+esc(r.kind==='question'?'You: '+r.text:r.speaker+': '+r.text)+'</li>').join('')+'</ol>'+
    qs.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item):q.kind==='hunt'?'Defeat the foe near the marked objective':'Visit the marked survey point'))+'</small></span>'+
     (q.state==='offered'?button('Accept',{act:'npcQuest',id:q.id,choice:'accept'}):q.state==='active'?button('Turn in',{act:'npcQuest',id:q.id,choice:'finish'}):'Complete')+'</div>').join('')+
-   '<form id="npcRadio" data-id="'+esc(n.id)+'"><input name="text" required maxlength="160" placeholder="Talk, ask, or suggest a job" aria-label="Question"><button>Send question</button></form><p class="dim">Local dialogue is immediate. Authored radio replies appear when the dungeon master checks in.</p>'+
+   '<form id="npcRadio" data-id="'+esc(n.id)+'"><input name="text" required maxlength="160" placeholder="Talk, ask, or suggest a job" aria-label="Question"><button>Send question</button></form><p class="dim">'+esc(radioAvailability())+'</p>'+
    (!n.unit&&!n.leader?button(n.party?'Release from party':'Invite to party',{act:'party',id:n.id}):''):'<p>This resident has moved on.</p>';
  }
- if(which==='node')out='<p>Walk within reach to gather.</p>'+ (context.kind==='tree'?
-  button('Gather fallen wood',{act:'gather',target:context.id})+' '+button('Cut down',{act:'gather',target:context.id,mode:'cut'}):
-  button('Uproot stump',{act:'gather',target:context.id,mode:'uproot'}));
- if(which==='ballista')out='<p>Stand beside it and select a hostile target to fire. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
+ if(which==='node'){
+  const resource=(name,mode)=>button(name,{act:'gather',target:context.id,...(mode?{mode}:{})});
+  out='<p>Walk within reach. Clearing removes a resource and frees the building site.</p>'+({
+   tree:()=>resource('Gather fallen wood')+' '+resource('Cut down','cut'),
+   stump:()=>resource('Uproot stump','uproot'),
+   sapling:()=>resource('Uproot sapling','uproot'),
+   bush:()=>resource('Gather berries')+' '+resource('Cut bush','cut'),
+   stone:()=>resource('Mine stone')+' '+resource('Haul away stone','haul'),
+   spring:()=>resource('Gather water')+' '+resource('Cap spring','cap'),
+  }[context.kind]?.()??resource('Gather'));
+ }
+ if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
  if(which==='radio')out=s.directed?
-  '<p class="dim">Local observations and questions are saved while you play. In-game messages do not wake the dungeon master automatically.</p><ol>'+
+  '<p class="dim">'+esc(radioAvailability())+'</p><ol>'+
    (s.director?.reports??[]).slice(-18).map(r=>'<li>'+esc(r.kind==='question'?'Question to '+r.speaker+': '+r.text:r.speaker+': '+r.text)+'</li>').join('')+'</ol>'+
    '<form id="radioForm"><input maxlength="160" required name="text" aria-label="Radio message" placeholder="Ask the dungeon master"><button>Send</button></form>':
   '<ol>'+s.log.filter(v=>/^(Daedalus|Player 2):/.test(v.text)).slice(-12).map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol><form id="radioForm"><input maxlength="160" required name="text" aria-label="Radio message" placeholder="Message the party"><button>Send</button></form>';
@@ -454,6 +483,7 @@ $('body').addEventListener('click',async e=>{
   net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||get(LIVE));return;
  }
  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
+ if(act==='dmMode'&&a.mode==='model'&&!confirm('Enable the project AI for this realm? Short excerpts of your in-game dialogue and relevant fictional context will be sent to OpenAI. Your ChatGPT chats and password are not used.'))return;
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
  if(act==='view')return open('building',a.id);
  if(act==='converse'){if(await action({action:'speak',id:a.id}))open('resident',a.id);return;}
@@ -500,22 +530,31 @@ $('body').addEventListener('submit',async e=>{
 function keydown(e){
  if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open||!mode||e.ctrlKey||e.metaKey||e.altKey)return;
  const k=e.key.toLowerCase();
- if(['arrowup','arrowdown','w','a','s','d','e','b',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
+ if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
  if('wasd'.includes(k)&&k.length===1){if(!keys.size){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);pan=false;}
  if(e.repeat)return;
  if(k==='e')interact();if(k===' ')attack();if(k==='b')open('build');
+ if(s.combatRules===2){
+  if(k==='q'&&!guardKey){
+   guardKey=true;
+   action({action:'guard',held:true}).then(ok=>{if(!ok)guardKey=false;});
+  }
+  if(k==='h')action({action:'spell',spell:'heal',...(selected?.sel==='person'?{target:selected.id}:{})});
+  if(k==='r')action({action:'spell',spell:'shield'});
+ }
  if(k==='escape'){placing=null;army=null;selected=null;pan=false;}
  if(/^[123]$/.test(k))chooseArmy({1:'melee',2:'ranged',3:'magic'}[k]);
  if('cgf'.includes(k)&&k.length===1)order({c:'charge',g:'hold',f:'follow'}[k]);
 }
 window.addEventListener('keydown',keydown);
 window.addEventListener('keyup',e=>{
- const k=e.key.toLowerCase();if(!keys.has(k))return;
+ const k=e.key.toLowerCase();if(k==='q'&&guardKey){guardKey=false;action({action:'guard',held:false},true);}
+ if(!keys.has(k))return;
  sample(performance.now());keys.delete(k);
  if(!keys.size){if(mode==='live')travel.stop();}
 });
-window.addEventListener('blur',()=>{if(keys.size)stopMotion();});
+window.addEventListener('blur',()=>{if(keys.size||guardKey)stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
 function updatePerformanceReadout(){
  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · recent draw peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
@@ -544,7 +583,7 @@ function frame(t){
   const frameStart=performance.now();
   const renderDt=Math.min(.06,Math.max(0,(t-renderAt)/1000));renderAt=t;
   if(resizeDirty)resize();
-  const from=Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
+  const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
   cam.scale=from*Math.pow(to/from,cam.f);
   const p=me(),seen=new Set();
   const delay=Math.min(.62,Math.max(.15,averageArrival*.00118));
@@ -587,14 +626,14 @@ function frame(t){
     const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:16));
     const x=(target.x-prev.x)*blend,y=(target.y-prev.y)*blend;
     prev.x+=x;prev.y+=y;
-    if(o.id===p.id){prev.face=(mode==='live'?liveLocal.face:o.face)??o.face;if(keys.size){walkFrames++;const size=Math.hypot(x,y);if(size>.0005)walkMoved++;walkPeak=Math.max(walkPeak,size);}}
+    if(o.id===p.id){prev.face=(mode==='live'?liveLocal.face:o.face)??o.face;prev.aimX=(mode==='live'?liveLocal.aimX:o.aimX)??o.aimX;prev.aimY=(mode==='live'?liveLocal.aimY:o.aimY)??o.aimY;if(keys.size){walkFrames++;const size=Math.hypot(x,y);if(size>.0005)walkMoved++;walkPeak=Math.max(walkPeak,size);}}
     prev.stride=Math.min(1,Math.hypot(x,y)/Math.max(.03,renderDt*2));prev.gait+=Math.hypot(x,y)*8;
    }
   }
   for(const id of interpolated.keys())if(!seen.has(id))interpolated.delete(id);
   const v=interpolated.get(p.id)??p;
   if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
-  drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000);
+  drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,mode==='live'?renderTime:s.time);
   if(placing&&cursor){
    const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
    ctx.strokeStyle='#ffd28b';ctx.fillStyle='#ffd28b60';ctx.lineWidth=2;ctx.setLineDash([6,5]);

@@ -27,8 +27,51 @@ export function terrain(seed,x,y){
 export const waterTile=k=>k==='ocean'||k==='river';
 const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
 const adj=['Ash','Willow','Briar','Fox','Iron','Moon','Thorn','Alder'];
-const REGIONAL_CHUNKS=14, regionalCache=new Map(), regionalRoadCache=new Map(), regionalStrokeCache=new Map();
-function regionSites(seed,rx,ry){
+const REGIONAL_CHUNKS=14, continentalSpan=96, regionalCache=new Map(), regionalRoadCache=new Map(), regionalStrokeCache=new Map();
+const regionFor=(v,g)=>g>=3?Math.floor((v+continentalSpan/2)/continentalSpan):Math.floor(v/REGIONAL_CHUNKS);
+function continentSites(seed,rx,ry){
+ const key='3/'+seed+'/'+cellKey(rx,ry);if(regionalCache.has(key))return regionalCache.get(key);
+ const out=[],m=continentalSpan/2;
+ const pick=(salt,index=0)=>hash(seed,rx+Math.imul(index+1,7417),ry,salt);
+ const valid=(cx,cy)=>{
+  if(Math.abs(cx-rx*continentalSpan)>m-5||Math.abs(cy-ry*continentalSpan)>m-5)return null;
+  const x=cx*SIDE+8.5,y=cy*SIDE+8.5;
+  if(Math.hypot(x,y)<62||out.some(q=>distance(q,{x,y})<72))return null;
+  const dry=[[0,0],[5,0],[-5,0],[0,5],[0,-5]].filter(([a,b])=>['grass','forest','sand','hill'].includes(terrain(seed,x+a,y+b))).length;
+  if(dry<4||waterTile(terrain(seed,x,y)))return null;
+  return {cx,cy,x,y};
+ };
+ const add=(markX,markY,role,order)=>{
+  for(let i=0;i<85;i++){
+   const r=i?Math.min(44,Math.sqrt(i)*4.8):0,a=i*2.399963+pick(409,order)*Math.PI*2;
+   const q=valid(markX+Math.round(Math.cos(a)*r),markY+Math.round(Math.sin(a)*r));
+   if(!q)continue;
+   const {cx,cy}=q,roll=hash(seed,cx,cy,392);
+   const stage=role==='hub'?(roll>.54?'flourishing':roll>.22?'established':'growing'):
+    roll<.27?'founding':roll<.58?'growing':roll<.85?'established':'flourishing';
+   const kind=role==='hub'?(stage==='flourishing'?'city':'town'):
+    stage==='founding'?'camp':stage==='growing'&&roll<.46?'farm':'village';
+   out.push({...q,id:cellKey(cx,cy),rx,ry,role,name:adj[Math.floor(hash(seed,cx,cy,390)*8)]+noun[Math.floor(hash(seed,cx,cy,391)*8)].toLowerCase(),kind,stage});
+   return q;
+  }
+ };
+ const ox=rx*continentalSpan,oy=ry*continentalSpan;
+ // A rumoured local stopping point keeps the starting frontier playable.
+ if(!rx&&!ry){
+  const a=pick(415)*Math.PI*2,r=5+Math.floor(pick(416)*6);
+  add(Math.round(Math.cos(a)*r),Math.round(Math.sin(a)*r),'satellite',0);
+ }
+ const core=add(ox+Math.floor((pick(394)-.5)*69),oy+Math.floor((pick(395)-.5)*69),'hub',1);
+ if(core)for(let i=2;i<4;i++){
+  if(i===3&&pick(417,i)<.23)continue;
+  const a=pick(418,i)*Math.PI*2,r=5+Math.floor(Math.pow(pick(419,i),.84)*52);
+  add(core.cx+Math.round(Math.cos(a)*r),core.cy+Math.round(Math.sin(a)*r),'satellite',i);
+ }
+ if(regionalCache.size>=1024)regionalCache.delete(regionalCache.keys().next().value);
+ regionalCache.set(key,out);return out;
+}
+function regionSites(seed,rx,ry,gen=2){
+ if(gen>=3)return continentSites(seed,rx,ry);
  const key=seed+'/'+cellKey(rx,ry);if(regionalCache.has(key))return regionalCache.get(key);
  const out=[],ox=rx*REGIONAL_CHUNKS,oy=ry*REGIONAL_CHUNKS;
  const salt=(r,k)=>hash(seed,rx+Math.imul(r,7417),ry,k);
@@ -59,7 +102,7 @@ function regionSites(seed,rx,ry){
  regionalCache.set(key,out);return out;
 }
 export function sitesFor(seed,cx,cy,gen=1){
- if(gen===2)return regionSites(seed,Math.floor(cx/REGIONAL_CHUNKS),Math.floor(cy/REGIONAL_CHUNKS)).find(q=>q.cx===cx&&q.cy===cy)??null;
+ if(gen>=2)return regionSites(seed,regionFor(cx,gen),regionFor(cy,gen),gen).find(q=>q.cx===cx&&q.cy===cy)??null;
  if(cx===1&&cy===0)return {id:'1,0',kind:'village',name:'Willowcross',x:22.5,y:3.5};
  if(cx===0&&cy===1)return {id:'0,1',kind:'farm',name:'Alderstead',x:3.5,y:22.5};
  if(cx===0&&cy===0||hash(seed,cx,cy,9)>.12)return null;
@@ -86,18 +129,32 @@ export function baseNode(seed,x,y,gen=1){
  if((t==='hill'||t==='forest')&&r>.997)return 'spring';
  return null;
 }
+export function resourceAt(s,x,y){
+ return s.nodes[cellKey(x,y)]?.kind??baseNode(s.seed,x,y,s.settlementGen);
+}
+export const RESOURCE_VERGE=[[0,0],[1,0],[0,1],[-1,0],[0,-1]];
+export function resourceSetback(s,x,y){
+ if(!s.directed||s.settlementGen<3)return false;
+ for(const [dx,dy] of RESOURCE_VERGE)if(roadAt(s,x+dx,y+dy))return true;
+ for(const b of Object.values(s.buildings??{})){
+  if(b.hp<=0)continue;
+  const r=b.radius*(Number.isFinite(b.angle)?1.09:1)+.85;
+  if((b.x-x-.5)**2+(b.y-y-.5)**2<r*r)return true;
+ }
+ return false;
+}
 export function nodeAt(s,x,y){
- const k=cellKey(x,y),override=s.nodes[k];
- if(override)return override.kind;
- const kind=baseNode(s.seed,x,y,s.settlementGen);
+ const kind=resourceAt(s,x,y);
+ if(!kind||kind==='clear')return kind;
+ if(resourceSetback(s,x,y))return null;
  return kind==='tree'&&roadAt(s,x,y)?null:kind;
 }
 export function nearSites(seed,x,y,r=5,gen=1){
  const [cx,cy]=chunkAt(x,y),out=[];
- if(gen===2){
-  for(let j=Math.floor((cy-r)/REGIONAL_CHUNKS);j<=Math.floor((cy+r)/REGIONAL_CHUNKS);j++)
-   for(let i=Math.floor((cx-r)/REGIONAL_CHUNKS);i<=Math.floor((cx+r)/REGIONAL_CHUNKS);i++)
-    for(const q of regionSites(seed,i,j))if(Math.abs(q.cx-cx)<=r&&Math.abs(q.cy-cy)<=r)out.push(q);
+ if(gen>=2){
+  for(let j=regionFor(cy-r,gen);j<=regionFor(cy+r,gen);j++)
+   for(let i=regionFor(cx-r,gen);i<=regionFor(cx+r,gen);i++)
+    for(const q of regionSites(seed,i,j,gen))if(Math.abs(q.cx-cx)<=r&&Math.abs(q.cy-cy)<=r)out.push(q);
  }else for(let j=cy-r;j<=cy+r;j++)for(let i=cx-r;i<=cx+r;i++){const q=sitesFor(seed,i,j);if(q)out.push(q);}
  return out.sort((a,b)=>distance(a,{x,y})-distance(b,{x,y})||a.id.localeCompare(b.id));
 }
@@ -125,48 +182,73 @@ export function trail(a,b){
  }
  return path;
 }
-function regionalLine(seed,a,b){
- const key=seed+'/'+[a.id,b.id].sort().join(';');
+// Sample a continuous spline, then rasterize every short segment so tile and fog topology stay continuous.
+export function curvingTrail(points){
+ const out=[];
+ for(let i=0;i+1<points.length;i++){
+  const a=points[Math.max(0,i-1)],b=points[i],c=points[i+1],d=points[Math.min(points.length-1,i+2)];
+  const count=Math.max(4,Math.ceil(distance(b,c)*2.3));let prior=b;
+  for(let j=1;j<=count;j++){
+   const t=j/count,t2=t*t,t3=t2*t;
+   const axis=(u,v,w,z)=>.5*((2*v)+(-u+w)*t+(2*u-5*v+4*w-z)*t2+(-u+3*v-3*w+z)*t3);
+   const p={x:axis(a.x,b.x,c.x,d.x),y:axis(a.y,b.y,c.y,d.y)};
+   for(const cell of trail(prior,p))if(out.at(-1)?.x!==cell.x||out.at(-1)?.y!==cell.y)out.push(cell);
+   prior=p;
+  }
+ }
+ return out.filter((cell,i)=>i===0||i+1>=out.length||out[i-1].x!==out[i+1].x||out[i-1].y!==out[i+1].y);
+}
+function regionalLine(seed,a,b,gen=2){
+ const key=gen+'/'+seed+'/'+[a.id,b.id].sort().join(';');
  if(regionalStrokeCache.has(key))return regionalStrokeCache.get(key);
  const [first,last]=[a,b].sort((i,j)=>i.id.localeCompare(j.id));
  const dx=last.x-first.x,dy=last.y-first.y,n=Math.hypot(dx,dy),side=hash(seed,a.cx,b.cy,411)>.5?1:-1;
  const way=(f,h)=>({x:first.x+dx*f-dy/n*h,y:first.y+dy*f+dx/n*h});
  let out=[];
- for(const w of [side*8,-side*8,0,19,-19,34,-34,47,-47]){
+ const bow=gen>=3?Math.min(n*.045,36):8;
+ for(const w of [side*bow,-side*bow,0,19,-19,34,-34,47,-47,...(gen>=3?[64,-64,82,-82]:[])]){
   const mid1=way(.27,w),mid2=way(.66,w*.65);
-  const line=[...trail(first,mid1),...trail(mid1,mid2).slice(1),...trail(mid2,last).slice(1)];
-  if(line.every(p=>terrain(seed,p.x,p.y)!=='ocean')){out=line;break;}
+  const line=gen>=3?curvingTrail([first,mid1,mid2,last]):[...trail(first,mid1),...trail(mid1,mid2).slice(1),...trail(mid2,last).slice(1)];
+  let wet=0,longest=0;
+  for(const p of line){wet=terrain(seed,p.x,p.y)==='ocean'?wet+1:0;longest=Math.max(longest,wet);if(longest>(gen>=3?8:0))break;}
+  if(longest<=(gen>=3?8:0)){out=line;break;}
  }
  if(regionalStrokeCache.size>=330)regionalStrokeCache.delete(regionalStrokeCache.keys().next().value);
- regionalStrokeCache.set(key,out);return out;
+ const chunks=new Map();
+ for(let i=0;i<out.length;i++){
+  const u=out[i],k=cellKey(...chunkAt(u.x,u.y));
+  if(!chunks.has(k))chunks.set(k,[]);
+  chunks.get(k).push({u,before:out[i-1],after:out[i+1]});
+ }
+ regionalStrokeCache.set(key,chunks);return chunks;
 }
-function regionalRoads(seed,cx,cy){
- const id=seed+'/'+cellKey(cx,cy);if(regionalRoadCache.has(id))return regionalRoadCache.get(id);
- const points=new Map(),tiers=new Map(),links=new Map(),rx=Math.floor(cx/REGIONAL_CHUNKS),ry=Math.floor(cy/REGIONAL_CHUNKS);
+function regionalRoads(seed,cx,cy,gen=2){
+ const id=gen+'/'+seed+'/'+cellKey(cx,cy);if(regionalRoadCache.has(id))return regionalRoadCache.get(id);
+ const points=new Map(),tiers=new Map(),links=new Map(),rx=regionFor(cx,gen),ry=regionFor(cy,gen);
+ const padding=gen>=3?6:3;
  const seen=new Set();
  const add=(a,b,isHighway)=>{
-  if(!a||!b||a.id===b.id||cx<Math.min(a.cx,b.cx)-3||cx>Math.max(a.cx,b.cx)+3||
-      cy<Math.min(a.cy,b.cy)-3||cy>Math.max(a.cy,b.cy)+3)return;
+  if(!a||!b||a.id===b.id||cx<Math.min(a.cx,b.cx)-padding||cx>Math.max(a.cx,b.cx)+padding||
+      cy<Math.min(a.cy,b.cy)-padding||cy>Math.max(a.cy,b.cy)+padding)return;
   const trace=[a.id,b.id].sort().join('/');if(seen.has(trace))return;seen.add(trace);
-  const line=regionalLine(seed,a,b);
-  for(let i=0;i<line.length;i++){
-   const u=line[i];if(Math.floor(u.x/SIDE)!==cx||Math.floor(u.y/SIDE)!==cy)continue;
-   const id=cellKey(u.x,u.y);noteLinkBits(links,id,u,line[i-1],line[i+1]);if(tiers.get(id)==='major')continue;
-   tiers.set(id,isHighway?'major':'town');points.set(id,terrain(seed,u.x,u.y)==='river'?'wood':isHighway?'stone':'dirt');
+  const line=regionalLine(seed,a,b,gen).get(cellKey(cx,cy))??[];
+  for(const {u,before,after} of line){
+   const id=cellKey(u.x,u.y);noteLinkBits(links,id,u,before,after);if(tiers.get(id)==='major')continue;
+   tiers.set(id,isHighway?'major':'town');points.set(id,waterTile(terrain(seed,u.x,u.y))?'wood':isHighway?'stone':'dirt');
   }
  };
  for(let y=ry-2;y<=ry+2;y++)for(let x=rx-2;x<=rx+2;x++){
-  const here=regionSites(seed,x,y),hub=here.find(q=>q.role==='hub');
+  const here=regionSites(seed,x,y,gen),hub=here.find(q=>q.role==='hub');
   if(hub){
    for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
-    const peer=regionSites(seed,x+dx,y+dy).find(q=>q.role==='hub');
-    if(peer&&Math.hypot(peer.cx-hub.cx,peer.cy-hub.cy)<=24)add(hub,peer,true);
+    const peer=regionSites(seed,x+dx,y+dy,gen).find(q=>q.role==='hub');
+    if(peer&&Math.hypot(peer.cx-hub.cx,peer.cy-hub.cy)<=(gen>=3?145:24))add(hub,peer,true);
    }
   }
   for(const q of here.filter(a=>a!==hub)){
    if(hub)add(q,hub,false);
    else{
-    const peer=nearSites(seed,q.x,q.y,19,2).find(a=>a.id!==q.id&&a.role==='hub');
+    const peer=nearSites(seed,q.x,q.y,gen>=3?135:19,gen).find(a=>a.id!==q.id&&a.role==='hub');
     if(peer)add(q,peer,false);
    }
   }
@@ -175,7 +257,7 @@ function regionalRoads(seed,cx,cy){
  regionalRoadCache.set(id,points);roadTierCache.set(points,tiers);roadLinkCache.set(points,links);return points;
 }
 export function existingRoads(seed,cx,cy,gen=1){
- if(gen===2)return regionalRoads(seed,cx,cy);
+ if(gen>=2)return regionalRoads(seed,cx,cy,gen);
  const id=seed+'/'+cellKey(cx,cy);if(roadsCache.has(id))return roadsCache.get(id);
  const pts=new Map(),tiers=new Map(),links=new Map(),seen=new Set();
  for(let j=cy-5;j<=cy+5;j++)for(let i=cx-5;i<=cx+5;i++){
@@ -289,7 +371,7 @@ export function groundHeight(s,x,y){
 }
 export function waterCapacity(s,x,y){
  const t=terrain(s.seed,x,y),n=baseNode(s.seed,x,y,s.settlementGen);
- if(n==='spring')return 21;
+ if(n==='spring'&&resourceAt(s,x,y)!=='clear'&&!resourceSetback(s,x,y))return 21;
  if(t==='river')return 35;
  if(t==='ocean')return Math.max(0,Math.ceil((tideLevel(s.time)-groundHeight(s,x,y)+.24)*65));
  if(t==='sand'&&groundHeight(s,x,y)<tideLevel(s.time))return 7;

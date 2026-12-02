@@ -229,13 +229,14 @@ async function req(path,body,ctx){
  assert.equal(r.status,200,await r.clone().text());return r.json();
 }
 const start=await req('/api/realms',{action:'create'});
-assert(start.invite&&start.key&&start.role===2&&start.world.settlementGen===2);
+assert(start.invite&&start.key&&start.role===2&&start.world.settlementGen===3);
 const rpc=async args=>JSON.parse((await req('/mcp',{id:7,jsonrpc:'2.0',method:'tools/call',params:{name:'play_ember_realms',arguments:args}})).result.content[0].text);
 const agent=await rpc({action:'status',key:start.invite});
 assert(agent.ok&&agent.result.ok&&agent.mode==='dungeon-master');
 assert(!(await rpc({action:'status',key:start.key})).ok);
 assert(!(await rpc({action:'move',x:3,y:0,key:start.invite})).result.ok);
 assert(!(await req('/api/realms',{action:'status',key:start.invite})).ok);
+await req('/api/realms',{action:'dmMode',mode:'manual',key:start.key});
 const inquiry=await req('/api/realms',{action:'chat',text:'What news of the frontier?',key:start.key,nonce:'ask'});
 const question=inquiry.world.director.reports.find(r=>r.kind==='question');
 assert(question);

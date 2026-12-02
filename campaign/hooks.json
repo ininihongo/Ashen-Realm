@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "director-2",
+  "revision": "frontier-radio-1",
   "hooks": [
     {
       "kind": "fair",
@@ -21,6 +21,16 @@
       "kind": "raid",
       "title": "The Broken Tusk raid",
       "premise": "A nearby orc band wants to seize the storehouses before winter."
+    },
+    {
+      "kind": "fair",
+      "title": "Lights over the Mileposts",
+      "premise": "Travelers from the distant road agree to stop in town for one night. The square is quiet until the lanterns come out."
+    },
+    {
+      "kind": "survey",
+      "title": "The Hundred-Mile Marker",
+      "premise": "A weathered road marker gives two different routes through the marches. The town wants a scout to check which one still holds."
     }
   ],
   "jobs": [
