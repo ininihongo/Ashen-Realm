@@ -69,12 +69,16 @@ const pond=()=>{
  assert(coast,'generated shore fixture');
  const {x,y,n}=coast;
  writeVoxelSolid(s,x,y,-4);writeVoxelSolid(s,x+1,y,n);
+ for(const [u,v] of [[x-1,y],[x,y-1],[x,y+1]])if(!marineWaterAt(s,u,v))writeVoxelSolid(s,u,v,8);
  for(const [u,v] of [[x+2,y],[x+1,y-1],[x+1,y+1]])writeVoxelSolid(s,u,v,8);
  assert(marineWaterAt(s,x,y)&&!marineWaterAt(s,x+1,y));
- for(let i=0;i<8;i++)splashWave(s,x,y,4);
- for(let i=0;i<18;i++)waves(s);
- assert(!Object.keys(s.voxelWater??{}).length,'ordinary coastal crests cannot leave unconnected physical water on dry land');
- assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s),'visual breakers take no extra stored ocean water');
+ for(let i=0;i<14;i++)splashWave(s,x,y,4);
+ let covered=false;for(let i=0;i<18;i++){
+  waves(s);covered ||= (s.voxelWater?.[cellKey(x+1,y)]??0)>0;
+  assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s),'breakers move reservoir water, not newly created water');
+ }
+ assert(covered,'an ordinary coastal breaker floods a connected, low shore');
+ assert(!s.voxelWater?.[cellKey(x+2,y)],'connected coastal breaker stops at a high dune');
  assert(Object.keys(s.waterMotion??{}).length,'coastal wave still propagates through connected water');
 }
 console.log('PASS: conserved pond pressure propagation and reflection, no idle movement, physical wall and momentum, wave animation without spawning inland water and save/reload.');

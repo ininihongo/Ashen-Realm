@@ -449,7 +449,7 @@ function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,time){
 }
 function waterDrawCache(backend,native,region,prior){
  const fixed=new Map(),marine=new Set(),uploaded=new Set(),snowDrawn=new Set(),active=new Map();
- let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true,lastTime=prior?.lastTime??null;
+ let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true,lastTime=prior?.lastTime??null,lastSpill=prior?.lastSpill??null;
  const packets=new Map();
  for(const {x,y,t,tidal} of native){
   const b=waterBatch(x,y);
@@ -457,7 +457,7 @@ function waterDrawCache(backend,native,region,prior){
   fixed.get(b).set(cellKey(x,y),t);
   if(tidal)affectWaterBatches(marine,x,y);
  }
- return {get packets(){return packets;},get lastTime(){return lastTime;},
+ return {get packets(){return packets;},get lastTime(){return lastTime;},get lastSpill(){return lastSpill;},
   clear(){
    for(const b of uploaded){backend.setWater(b,null);backend.setFluid?.(b,null);}
    for(const b of snowDrawn)backend.setWater(b+'/snow',null);
@@ -465,8 +465,9 @@ function waterDrawCache(backend,native,region,prior){
   const tide=Math.round(tideLevel(s)*48),rev=s.waterRevision??0,motion=s.waterMotionRevision??0;
   const nextVersion=tide+'/'+rev+'/'+motion;
   if(version!==nextVersion){
-   const duration=waterBlendDuration(time,lastTime);
-   version=nextVersion;lastTime=time;
+   const spill=s.waterSpillRevision??0,fast=lastSpill!==null&&lastSpill!==spill;
+   const duration=fast?Math.min(.095,waterBlendDuration(time,lastTime)):waterBlendDuration(time,lastTime);
+   version=nextVersion;lastTime=time;lastSpill=spill;
    const dirty=new Set();
    if(first){for(const b of fixed.keys())dirty.add(b);for(const b of prior?.packets.keys()??[])dirty.add(b);first=false;}
    if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}

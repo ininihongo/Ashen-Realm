@@ -386,7 +386,8 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
    if(!from.visible&&!to.visible)continue;
    cells.set(id,{point:[x,y],from,to});
   }
-  previous={key,version,cells,start:time,duration:waterBlendDuration(time,previous?.start??null)};
+  const spill=s.waterSpillRevision??0,blend=waterBlendDuration(time,previous?.start??null);
+  previous={key,version,cells,start:time,spill,duration:previous&&previous.spill!==spill?Math.min(.095,blend):blend};
   waters2d.set(canvas,previous);
  }
  const phase=waterBlend(time,previous.start,previous.duration);

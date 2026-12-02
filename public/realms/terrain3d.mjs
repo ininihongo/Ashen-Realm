@@ -149,7 +149,12 @@ export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,
  // Motion is not a water source: only authoritative wet cells can render it.
  if(base===null)return null;
  const motion=s.waterMotion?.[cellKey(x,y)],crest=(motion?.crest??0)+(motion?.lift??0);
- return Number.isFinite(crest)?Math.max(bed+.003,base+crest):base;
+ if(!Number.isFinite(crest))return base;
+ // A thin sheet is a thin sheet. Short-wavelength detail can ride it,
+ // but the rendered diamond cannot tower several times over its actual
+ // funded water column. Similar limits are applied to offshore swell.
+ const depth=base-bed,up=Math.min(.395,.014+depth*.72);
+ return Math.max(bed+Math.min(depth,.003),base+Math.min(up,crest));
 }
 export function waterDiamond(s,x,y,surface=null,corner=null){
  surface??=(u,v)=>waterRenderHead(s,u,v);

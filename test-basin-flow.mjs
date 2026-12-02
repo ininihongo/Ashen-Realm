@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector,advanceRealm} from './public/realms/sim.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
-import {groundHeight,cellKey,setRealmOptions,drawOceanWater,marineWaterAt} from './public/realms/world.mjs';
+import {groundHeight,groundCornerHeight,wallRun,cellKey,setRealmOptions,drawOceanWater,marineWaterAt} from './public/realms/world.mjs';
 import {placeLooseWater,tickVoxelTerrain,writeVoxelSolid} from './public/realms/voxels.mjs';
 import {carryWaterFlow} from './public/realms/waves.mjs';
 
@@ -38,4 +38,30 @@ const sum=s=>Object.values(s.voxelWater).reduce((a,b)=>a+b,0);
  assert.deepEqual(reloaded.voxelWater,s.voxelWater,'the offscreen basin and its outlet resume consistently after save/load');
  assert.equal(sum(s),28);
 }
-console.log('PASS: true water volume fills a hole, spills only after overtopping a real raised outlet, flows down a canyon across a chunk seam, and remains conserved after offscreen save/load.');
+// One extra scoop crosses the outlet and reaches the bottom, before
+// either the simulation clock or the ordinary flow scheduler advances.
+for(const dammed of [false,true]){
+ const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
+ setRealmOptions(s,{tideStrength:0,hazards:0,worldEvents:0,weatherIntensity:0});
+ const y=1,level=(x,u,h)=>writeVoxelSolid(s,x,u,Math.round((h-groundHeight(s,x+.5,u+.5))*10));
+ for(const [x,h] of [[14,.29],[15,.30],[16,.61],[17,.38],[18,.15],[19,-.08],[20,-.31],[21,.59]]){
+  level(x,y,h);level(x,y-1,x<=15?1.42:h+.23);level(x,y+1,x<=15?1.42:h+.23);
+  assert(!marineWaterAt(s,x,y));
+ }
+ level(13,y,1.4);
+ const lip=Math.max(groundHeight(s,16.5,1.5),Math.min(groundCornerHeight(s,16,1),groundCornerHeight(s,16,2)));
+ const floor=groundHeight(s,15.5,1.5),charges=Math.floor((lip+.1-floor)/.1)+1;
+ add(s,15,y,charges-1);add(s,14,y,charges);
+ if(dammed){const [gate]=wallRun({x:16,y:0},{x:16,y:2});s.walls[gate.id]=gate;}
+ const before=s.time;
+ assert(drawOceanWater(s,1));assert(placeLooseWater(s,15,y,1,true));
+ assert.equal(s.time,before,'the action has not advanced time');
+ if(dammed){assert.equal(mark(s,16,y),0,'the closed dam holds the overflowing basin');assert(!s.waterSpillRevision);}
+ else{
+  assert(mark(s,20,y)>0,'one funded overflow follows all five edges in the same action');
+  assert.equal(mark(s,16,y),0,'it did not leave a new puddle stranded at the lip');
+  assert.equal(s.waterSpillRevision,1,'the client sees one fast overflow update');
+ }
+ assert.equal(sum(s),charges*2);assert.equal(sum(s),s.waterCycle.taken-s.waterCycle.returned);
+}
+console.log('PASS: true water volume fills a hole, spills only after overtopping a real raised outlet, spills through the entire downhill reach in the triggering action, and remains conserved after offscreen save/load.');

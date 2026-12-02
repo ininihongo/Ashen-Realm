@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRealm,enableDirector} from './public/realms/sim.mjs';
 import {createRealm3d} from './public/realms/render3d.mjs';
 import {drawRealm} from './public/realms/render.mjs';
-import {waterBlend,waterBlendDuration} from './public/realms/terrain3d.mjs';
+import {waterBlend,waterBlendDuration,waterRenderHead} from './public/realms/terrain3d.mjs';
 
 const s=createRealm(123,3),p=s.players[2];enableDirector(s);
 p.vision={'0,0':Array(16).fill(65535)};Object.assign(p,{x:12,y:.5});
@@ -84,4 +84,9 @@ assert(frame(4.36));assert(frame(4.45));cam.x+=.4;assert(frame(4.55));
 assert.equal(terrainPaints,bakes,'waves and small camera moves reuse the same ground raster');
 assert.equal(cachedCopies,4);
 assert.equal(clipped,4);
+// A one-layer sheet may take on a crest without visually turning into a spike.
+const abrupt=createRealm(123,3);enableDirector(abrupt);
+abrupt.voxelWater={'0,0':1};abrupt.waterMotion={'0,0':{crest:2,lift:.3}};
+const base=waterRenderHead({...abrupt,waterMotion:{}},0,0),tip=waterRenderHead(abrupt,0,0);
+assert(tip>base&&tip-base<.10,'one real layer does not draw an unbounded shallow-water peak');
 console.log('PASS: GPU packet interpolation and welded cross-batch edges without frame uploads, wetting/draining masks, Classic fades, and bounded Canvas fallback.');

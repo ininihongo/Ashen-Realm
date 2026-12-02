@@ -1,6 +1,6 @@
 import {oceanWaveAt} from './ocean-swell.mjs';
 import {tickWaterDetail} from './detail-water.mjs';
-import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,sameRealmLand,wallBlocks} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
 
 const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
 const waveEdges=[[1,0],[0,1]];
@@ -39,7 +39,8 @@ function wavePush(w,x,y,v,dx=0,dy=0,foam=0){
 }
 export function waveDisplacement(s,x,y){return s.waterWaves?.cells?.[cellKey(x,y)]?.h??0;}
 export function waveBackwashReady(s,x,y){
- return (s.waterWaves?.runup?.[cellKey(x,y)]??0)<=s.time;
+ const id=cellKey(x,y),w=s.waterWaves;
+ return !w?.surfHeld?.[id]&&(w?.runup?.[id]??0)<=s.time;
 }
 export function waterKineticHead(s,x,y,dx,dy){
  const v=s.waterWaves?.momentum?.[cellKey(x,y)];
@@ -86,7 +87,6 @@ function windImpulse(s,w,active,c,bedAt,closed){
  if(s.time+WAVE_EPS<w.windAt)return;
  w.windAt=s.time+1.65;
  const wind=Math.max(0,c?.wind??0),tide=realmOption(s,'tideStrength');
- if(wind<.01&&tide<=0)return;
  for(const role of active.slice(0,4)){
   const p=s.players?.[role];if(!p||p.hp<=0||p.offline)continue;
   const px=Math.floor(p.x),py=Math.floor(p.y),wet=[];
@@ -102,9 +102,14 @@ function windImpulse(s,w,active,c,bedAt,closed){
    if(!other)continue;
    const shore=neighbors.find(b=>!b.sea&&b.floor<tideLevel(s)+.33&&b.floor>=tideLevel(s)-.04);
    if(!hit||shore){hit=a;peer=other;nearShore=shore;}
-   if(shore)break;
+   if(shore){
+    const probes=w.shoreProbes??={};
+    if(!probes[a.id]&&Object.keys(probes).length>=24)delete probes[Object.keys(probes)[0]];
+    probes[a.id]={x:a.x,y:a.y,until:s.time+12};
+    break;
+   }
   }
-  if(!hit||!peer)continue;
+  if(!hit||!peer||wind<.01&&tide<=0)continue;
   const power=waveClamp(.111+wind*.105+tide*.012,.105,.28);
   const dx=nearShore?nearShore.x-hit.x:hit.x-peer.x,dy=nearShore?nearShore.y-hit.y:hit.y-peer.y;
   wavePush(w,hit.x,hit.y,power,dx,dy);
@@ -139,27 +144,128 @@ function waveGeometryFor(s){
  };
  prior={rev,tile,sill,tiles};waveTerrainCache.set(s,prior);return prior;
 }
-// Open-water swell moves everywhere through one analytical boundary.
-// Breakers mark foam on water already connected to the sea; a normal
-// crest is not a bucket of permanent, collectible water on a dry tile.
-function markCoastBreakers(s,w,bedAt,closed,wind){
- for(const q of Object.values(w.cells)){
-  const a=bedAt(q.x,q.y);if(!a.sea||a.head-a.floor>.48)continue;
-  const ocean=oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time,a.head-a.floor,wind);
-  if(ocean.foam<.03&&q.h<.06)continue;
-  const shore=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy))
-   .find(b=>!b.sea&&b.floor<a.head+.28&&!closed(b.x,b.y,a));
-  if(!shore)continue;
-  q.foam=Math.max(q.foam,Math.min(.62,ocean.foam+Math.max(0,q.h-.05)*1.8));
-  q.dx=shore.x-a.x;q.dy=shore.y-a.y;
+// The offshore spectrum is the driving boundary. At a connected shore a
+// breaker moves finite water out of that same ocean reserve and back again.
+// Track short cardinal lanes, rather than painting arbitrary wet tiles or
+// continually pouring into dry inland depressions.
+const SURF_MAX_LANES=12,SURF_MAX_REACH=3,SURF_MAX_BREAKS=3;
+const surfFloor=(a,b,sill)=>Math.max(a.floor,b.floor,sill(a,b));
+const surfLink=(a,b,closed)=>!closed(a.x,a.y)&&!closed(b.x,b.y)&&!closed(b.x,b.y,a);
+function surfRemove(w,id){delete w.surfHeld[id];}
+function surfRelease(w,lanes,id,chain){
+ for(const c of chain)surfRemove(w,c.id);
+ delete lanes[id];
+}
+function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
+ const runup=a=>2.05*oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time,Math.max(.28,a.head-a.floor),wind).height;
+ if(typeof writeWater!=='function')return 0;
+ const lanes=w.surf??={},held=w.surfHeld??={};
+ let moved=0;
+ for(const [id,line] of Object.entries(lanes)){
+  const sea=bedAt(line.x,line.y),q=w.cells[id],local=sea.boundary+(q?.h??0);
+  const crest=sea.sea?sea.head+(line.natural?Math.max(runup(sea),local):local):-Infinity;
+  const chain=line.chain;
+  // A scoop or another legitimate consumer can remove tracked water.
+  // Never return that unit to the sea a second time or pull some other
+  // water in to replace it.
+  for(const c of chain){
+   c.n=Math.min(c.n,looseWaterAt(s,c.x,c.y));
+   if(!c.n)surfRemove(w,c.id);
+  }
+  if(!chain.some(c=>c.n)){delete lanes[id];continue;}
+  const tip=chain.at(-1),front=bedAt(tip.x,tip.y);
+  if(!line.ebbing&&(s.time>=line.ends||crest<front.floor+.018||(!line.natural&&(q?.v??0)<-.045)||!chain.every(c=>c.n)))line.ebbing=true;
+  if(!line.ebbing&&chain.length<SURF_MAX_REACH&&s.time>=line.step&&tip.n){
+   // Continue in a real connected strip, not into a low inland bowl
+   // just because it lies beyond the beach. Overtopped bulk runoff
+   // remains a separate gravity-driven process.
+   const b=bedAt(front.x+line.dx,front.y+line.dy);
+   if(!b.sea&&!held[b.id]&&b.floor>=front.floor-.018&&
+      crest>=surfFloor(front,b,sill)+.065&&
+      front.floor+looseWaterAt(s,front.x,front.y)*VOXEL_HEIGHT>=sill(front,b)-.012&&
+      surfLink(front,b,closed)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT&&drawOceanWater(s,1)){
+    if(writeWater(s,b.x,b.y,1,false)){
+     chain.push({id:b.id,x:b.x,y:b.y,n:1});held[b.id]=true;
+     wavePush(w,b.x,b.y,0,line.dx,line.dy,.56);
+     line.step=s.time+.17;moved++;
+    }else returnOceanWater(s,1);
+   }
+   continue;
+  }
+  if(!line.ebbing||s.time<line.step)continue;
+  // Ebb takes the outer edge back along its actual route. It cannot
+  // jump over a wall, an emptied intermediate tile or a newly-raised
+  // dune to refund the reservoir or make inland water disappear.
+  if(!tip.n){chain.pop();if(!chain.length)delete lanes[id];continue;}
+  const parent=chain.at(-2),back=parent?bedAt(parent.x,parent.y):sea;
+  const head=front.floor+looseWaterAt(s,tip.x,tip.y)*VOXEL_HEIGHT;
+  const limit=parent?Math.max(back.floor,sill(front,back)):(sea.sea?Math.max(sea.head,sill(front,back)):Infinity);
+  if(!surfLink(front,back,closed)||head<=limit+.002||parent&&!parent.n){
+   // A blocked, disconnected, or below-tide tail keeps its mass,
+   // becoming ordinary stored water once its return path is lost.
+   // Keep an open coastal tail across changing tide levels briefly.
+   if(s.time-line.ends<1.4)continue;
+   surfRelease(w,lanes,id,chain);continue;
+  }
+  if(parent&&!writeWater(s,parent.x,parent.y,tip.n,false)){
+   if(s.time-line.ends>=1.4)surfRelease(w,lanes,id,chain);
+   continue;
+  }
+  if(!writeWater(s,tip.x,tip.y,-tip.n,false)){
+   if(parent)writeWater(s,parent.x,parent.y,-tip.n,false);
+   continue;
+  }
+  if(parent){parent.n+=tip.n;held[parent.id]=true;}
+  else returnOceanWater(s,tip.n);
+  surfRemove(w,tip.id);chain.pop();line.step=s.time+.16;moved+=tip.n;
+  wavePush(w,back.x,back.y,0,-line.dx,-line.dy,.42);
+  if(!chain.length){
+   delete lanes[id];q&&(q.surfAt=s.time+.50);
+  }
  }
+ let openings=Object.keys(lanes).length,started=0;
+ if(openings>=SURF_MAX_LANES)return moved;
+ const probes=w.shoreProbes??{};
+ for(const [id,p] of Object.entries(probes))if(p.until<s.time)delete probes[id];
+ const candidates=new Set([...Object.keys(probes),...Object.keys(w.cells)]);
+ for(const id of candidates){
+  if(openings>=SURF_MAX_LANES||started>=SURF_MAX_BREAKS)break;
+  const q=w.cells[id],p=probes[id]??q,a=bedAt(p.x,p.y);
+  if(!a.sea||closed(a.x,a.y)||lanes[a.id]||q?.surfAt>s.time||p.surfAt>s.time)continue;
+  // Sample the same offshore phase that is rendered. Shoaling near the
+  // bank increases run-up; an explicitly traveling local wave can also
+  // drive it, but a falling crest alone never injects water.
+  const natural=probes[id]?runup(a):-Infinity;
+  const prior=probes[id]?2.05*oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time-.11,Math.max(.28,a.head-a.floor),wind).height:0;
+  const local=(q?.v??0)>.024?a.boundary+q.h:-Infinity;
+  const swell=natural>prior+.004?natural:-Infinity;
+  const crest=a.head+Math.max(0,local,swell);
+  if(crest<a.head+.073)continue;
+  const target=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy))
+   .find(b=>!b.sea&&!held[b.id]&&b.floor>=a.head-.025&&b.floor<a.head+.34&&
+    crest>=surfFloor(a,b,sill)+.064&&surfLink(a,b,closed)&&
+    (!b.head||crest>=b.head+.032)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT);
+  if(!target||!drawOceanWater(s,1))continue;
+  if(!writeWater(s,target.x,target.y,1,false)){returnOceanWater(s,1);continue;}
+  const dx=target.x-a.x,dy=target.y-a.y;
+  held[target.id]=true;
+  lanes[a.id]={x:a.x,y:a.y,dx,dy,chain:[{id:target.id,x:target.x,y:target.y,n:1}],step:s.time+.17,ends:s.time+.82,ebbing:false,natural:swell>=local};
+  // A breaker expends its advancing impulse; the swash tile's actual
+  // depth already rises from the transferred water. Foam follows it.
+  if(q){q.h=Math.max(0,q.h-.045);q.v*=.72;q.dx=dx;q.dy=dy;q.foam=Math.max(q.foam,.54);}
+  if(probes[id])probes[id].surfAt=s.time+1.18;
+  wavePush(w,target.x,target.y,0,dx,dy,.72);
+  openings++;started++;moved++;
+ }
+ return moved;
 }
 function publishWaves(s,w,detail){
  const out={},prior=s.waterMotion??{};
  for(const [id,q] of Object.entries(w.cells)){
-  const m=detail[id],crest=waveRound(q.h,.015),foam=waveRound(q.foam+(m?.froth??0),.06);
-  if(!crest&&foam<.06&&!m?.lift)continue;
-  out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy,...(m?.lift?{lift:m.lift}:{})};
+  const m=detail[id],swash=w.surfHeld?.[id],crest=swash?0:waveRound(q.h,.015),foam=waveRound(q.foam+(m?.froth??0),.06);
+  const lift=swash?0:m?.lift;
+  if(!crest&&foam<.06&&!lift)continue;
+  out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy,...(lift?{lift}:{})};
  }
  const older=Object.keys(prior),now=Object.keys(out);
  if(older.length!==now.length||now.some(id=>{
@@ -168,7 +274,7 @@ function publishWaves(s,w,detail){
 }
 // Fixed-step shallow pressure lattice. Pairwise pressure gradients exchange
 // momentum. There is no drag term in the wave equation; foam alone decays.
-export function tickWaterWaves(s,active,climate,{blocked}){
+export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
  if(!s.waterCycle)return 0;
  const w=waveState(s);
  if(!realmOption(s,'voxelDynamics')){
@@ -243,12 +349,12 @@ export function tickWaterWaves(s,active,climate,{blocked}){
   }
   if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)waveForget(w,a.id);
  }
- markCoastBreakers(s,w,bedAt,closed,climate?.wind??0);
+ const surfMoved=surfBreakers(s,w,bedAt,closed,geometry.sill,writeWater,climate?.wind??0);
  for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
  const detail=active.length?tickWaterDetail(s,w,active,bedAt,closed):{};
  if(!active.length&&s.waterDetail)delete s.waterDetail;
  for(const k of Object.keys(w.runup))if(w.runup[k]+1<s.time)delete w.runup[k];
  if(w.tick%5===0)for(const id of Object.keys(w.momentum))if(!(s.voxelWater?.[id]>0))delete w.momentum[id];
  if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+.36;publishWaves(s,w,detail);}
- return 0;
+ return surfMoved;
 }
