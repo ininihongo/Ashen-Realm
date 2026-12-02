@@ -133,17 +133,18 @@ export function joinedWaterCorner(s,x,y,surface){
  const ripple=(hash(s.seed,x,y,518)-.5)*.024;
  return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*reliefVertical(s);
 }
-// Discrete shades keep draw colors cacheable while leaving the edges of a
-// shallow pool substantially lighter than its bed or the open ocean.
+// Color describes the whole stack. A partial first block uses the same
+// light blue as a full first block; its fill controls transparency alone.
 const waterShades=Array.from({length:64},(_,i)=>{
- const f=i/63,stops=[[117,184,179],[56,132,154],[23,60,99],[12,33,64]];
+ const f=i/63,stops=[[120,201,236],[67,154,209],[31,93,153],[13,43,88]];
  const blend=Math.min(2.999,f*3),k=Math.floor(blend);
  return ['#',...stops[k].map((v,c)=>Math.round(mix(v,stops[k+1][c],blend-k)).toString(16).padStart(2,'0'))].join('');
 });
-export function waterColor(depth,light=0){
- const index=Math.round(63*(Math.log1p(Math.max(0,depth)*3)/Math.log(22)+light));
- return waterShades[Math.max(0,Math.min(63,index))];
+export function waterColor(depth){
+ const stack=Math.max(0,depth-1),index=Math.round(63*Math.log1p(stack*.8)/Math.log(8.2));
+ return waterShades[Math.min(63,index)];
 }
+export function waterOpacity(depth){return Math.max(0,Math.min(1,depth));}
 export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
  const base=waterSurfaceLevel(s,x,y,bed,kind);
  // Motion is not a water source: only authoritative wet cells can render it.
@@ -202,7 +203,7 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
 }
 export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL){
  // Color follows the fluid column, not the height of its crest.
- const shade=[.015,0,.027,-.010];
+ const tint=waterColor(storedDepth),opacity=waterOpacity(storedDepth);
  let count=0;
  // Both surfaces are linear on the very same triangles. Clip their
  // difference to zero so banks show through and no flat blue quad is drawn.
@@ -215,8 +216,7 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
   for(let j=1;j+1<wet.length;j++){
-   const depth=storedDepth*.64+(wet[0][3]+wet[j][3]+wet[j+1][3])*.36/3;
-   mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),waterColor(depth,shade[i]));count++;
+   mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
   }
   if(wet.length<3)continue;
   for(const {u,v,start,end,lo,hi,strength} of bands){
@@ -228,7 +228,7 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
    foam=clipWaterPoly(foam,p=>hi-along(p));
    const tint=foamShades[Math.min(5,Math.round(strength*5))];
    const raise=p=>[p[0],p[1],p[2]+.016];
-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint);count++;}
+   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*.75);count++;}
   }
  }
  return count;

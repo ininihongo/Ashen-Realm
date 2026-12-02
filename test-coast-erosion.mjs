@@ -49,13 +49,15 @@ function channel(){
  return s;
 }
 {
- const shallow=channel();put(shallow,1,0,1);
+ const shallow=channel();
+ for(const [x,y] of [[0,-1],[1,-1],[0,1],[1,1],[-1,0],[2,0]])writeVoxelSolid(shallow,x,y,20);
+ put(shallow,1,0,10);
  const before=waterSurfaceLevel(shallow,1,0),bright=tint(shallow,1,0);
- put(shallow,0,0,2);
+ put(shallow,0,0,13);
  timeStep(shallow);
- assert((shallow.voxelWater['1,0']??0)>=2,'real runoff can travel onto a tile with a lower existing wet surface');
- close(waterSurfaceLevel(shallow,1,0)-before,(shallow.voxelWater['1,0']-1)*.10);
- assert(tint(shallow,1,0)<bright,'a deeper stack renders visibly darker than one layer');
+ assert((shallow.voxelWater['1,0']??0)>10,'real runoff can travel onto a tile with a lower existing wet surface');
+ close(waterSurfaceLevel(shallow,1,0)-before,(shallow.voxelWater['1,0']-10)*.10);
+ assert(tint(shallow,1,0)<bright,'a deeper stack renders visibly darker than one full block');
  wet(shallow);
 }
 {
@@ -122,4 +124,4 @@ for(const protectedBy of ['stone','road','foundation','protected claim','disable
  for(let i=0;i<1000;i++)runCurrent(s);
  assert(!s.sedimentBed?.['0,0'],`${protectedBy} must not be eroded`);soil(s);wet(s);
 }
-console.log('PASS: smoother natural shore and dry stream channels, water flows over wet tiles, stacked voxels darken, slow conserving erosion, silt deposits, save/annex, and protected ground.');
+console.log('PASS: smoother natural shore and dry stream channels, water flows over wet tiles, stacked water blocks darken, slow conserving erosion, silt deposits, save/annex, and protected ground.');

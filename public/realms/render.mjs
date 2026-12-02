@@ -1,7 +1,7 @@
 import {makeOceanClock,paintOceanBands} from './ocean-swell.mjs';
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {tileElevation,waterColor,waterFoamBands,waterBlend,waterBlendDuration,waterMix} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -250,14 +250,15 @@ function mapArt(ctx,s,p,cam,c,owner){
     const t=raw==='river'?'sand':s.directed?surfaceAt(s,x,y):raw;
     const marineDepth=t==='ocean'?Math.max(0,tideLevel(s)-tileElevation(s,x,y)):null;
     if(marineDepth!==null||!shaded){
-     ctx.fillStyle=marineDepth!==null?waterColor(marineDepth):groundCss(...shade(x+.5,y+.5,false));
+     ctx.fillStyle=groundCss(...shade(x+.5,y+.5,false));
      // Water joins its neighboring tile by half a pixel; ground is sampled
      // continuously under the built surfaces rather than painted as squares.
      ctx.fillRect(tx,ty,z+(z>=1?.42:0),z+(z>=1?.42:0));
+     if(marineDepth!==null&&marineDepth>0){ctx.globalAlpha=waterOpacity(marineDepth);ctx.fillStyle=waterColor(marineDepth);ctx.fillRect(tx,ty,z,z);ctx.globalAlpha=1;}
     }
     if(raw==='river'&&!s.waterFeeds&&!s.waters?.[cellKey(x,y)]){
      const bed=tileElevation(s,x,y),head=waterSurfaceLevel(s,x,y,bed,raw);
-     if(head!==null){ctx.fillStyle=waterColor(head-bed);ctx.fillRect(tx,ty,z+.50,z+.50);}
+     if(head!==null){ctx.globalAlpha=waterOpacity(head-bed);ctx.fillStyle=waterColor(head-bed);ctx.fillRect(tx,ty,z,z);ctx.globalAlpha=1;}
     }
     if(z>5&&t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
     if(claim){
@@ -364,7 +365,7 @@ const waters2d=new WeakMap();
 const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0};
 function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t)};
+ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
 }
 function drawMovingWater(canvas,ctx,s,p,cam,time){
  const z=cam.scale,w=cam.w,h=cam.h;
@@ -381,7 +382,10 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
    const old=previous?.cells.get(id),[x,y]=old?.point??id.split(',').map(Number);
    if(Math.abs(x-rx)>rw||Math.abs(y-ry)>rh)continue;
    const m=s.waterMotion?.[id],bed=tileElevation(s,x,y),base=waterSurfaceLevel(s,x,y,bed);
-   const to=base!==null&&first.has(id)?{depth:base-bed+((m?.crest??0)+(m?.lift??0))*.18,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+   const kind=base!==null?terrain(s,x,y):null;
+   const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
+     kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
+   const to=base!==null&&first.has(id)?{depth:base-bed,baked,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
    const from=old?waterStyle(old.from,old.to,phase):previous?EMPTY_2D_WATER:to;
    if(!from.visible&&!to.visible)continue;
    cells.set(id,{point:[x,y],from,to});
@@ -400,8 +404,8 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
   if(sample.visible<=0)continue;
   // The minimap gradually reveals wet volume over its existing soil color
   // instead of switching the full tile on/off when a voxel crosses a border.
-  ctx.globalAlpha=sample.visible;
-  ctx.fillStyle=waterColor(sample.depth);ctx.fillRect(tx,ty,z+.50,z+.50);
+  ctx.globalAlpha=waterOpacity(sample.depth);
+  if(!sample.baked){ctx.fillStyle=waterColor(sample.depth);ctx.fillRect(tx,ty,z,z);}
   if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));

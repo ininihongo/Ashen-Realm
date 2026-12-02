@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector} from './public/realms/sim.mjs';
-import {tileElevation,reliefHeight,RELIEF_VERTICAL,waterColor,waterDiamond,reliefWater,waterFoamBands,waterRenderHead} from './public/realms/terrain3d.mjs';
+import {tileElevation,reliefHeight,RELIEF_VERTICAL,waterColor,waterOpacity,waterDiamond,reliefWater,waterFoamBands,waterRenderHead} from './public/realms/terrain3d.mjs';
 import {createRealm3d} from './public/realms/render3d.mjs';
 import {drawRealm} from './public/realms/render.mjs';
 
@@ -13,12 +13,14 @@ const readFaces=(x,y,foam=true)=>{
  const tris=[];reliefWater({tri:(...f)=>tris.push(f)},s,x,y,undefined,null,null,foam);return tris;
 };
 const luma=hex=>{const n=parseInt(hex.slice(1),16);return .21*(n>>16)+.72*(n>>8&255)+.07*(n&255);};
-assert(luma(waterColor(.06))>luma(waterColor(.45))+14);
-assert(luma(waterColor(.45))>luma(waterColor(5))+26);
+assert.equal(waterColor(.1),waterColor(1),'fractional fill never changes the first block hue');
+assert.equal(waterOpacity(.1),.1);assert.equal(waterOpacity(1),1);assert.equal(waterOpacity(5),1);
+assert(luma(waterColor(1))>luma(waterColor(2))&&luma(waterColor(2))>luma(waterColor(5))+26);
 const shallow=readFaces(0,0);
 s.voxelWater['0,0']=20;
 const deep=readFaces(0,0);
 const light=tris=>tris.reduce((a,t)=>a+luma(t[3]),0)/tris.length;
+assert(shallow.every(f=>Math.abs(f[4]-.4)<1e-8)&&deep.every(f=>f[4]===1),'Canvas faces carry fill opacity and full stacks stay opaque');
 assert(light(shallow)>light(deep)+18,'the actual relief triangles shade deeper water darker');
 s.voxelWater['0,0']=4;
 const still=readFaces(0,0);

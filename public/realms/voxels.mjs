@@ -195,6 +195,21 @@ function vsSill(s,a,b){
  const dx=b.x-a.x,dy=b.y-a.y,x=a.x+(dx>0?1:0),y=a.y+(dy>0?1:0);
  return Math.min(groundCornerHeight(s,x,y),groundCornerHeight(s,x+Math.abs(dy),y+Math.abs(dx)));
 }
+function waterEdgeRim(s,a,b,column){
+  if(!voxelBorder(s,a.x,a.y,b.x,b.y,false))return Infinity;
+  const dx=b.x-a.x,dy=b.y-a.y;
+  if(!dx||!dy)return vsSill(s,a,b);
+  // A diagonal can share through an open corner, never across a wall
+  // or between two shoulders higher than the current water surface.
+  const u=column(a.x+dx,a.y),v=column(a.x,a.y+dy);
+ const linked=u=>voxelBorder(s,a.x,a.y,u.x,u.y,false)&&voxelBorder(s,u.x,u.y,b.x,b.y,false);
+ if(!linked(u)||!linked(v))return Infinity;
+ // Do not use the sea as an intermediate bridge to a dry cell.
+ // Water entering it returns to the reservoir, even at a diagonal.
+ const rim=u=>!b.sea&&(u.sea??marineWaterAt(s,u.x,u.y,undefined,u.bed))?Infinity:
+  Math.max(u.bed,vsSill(s,a,u),vsSill(s,u,b));
+ return Math.min(rim(u),rim(v));
+}
 function spillColumn(s,x,y){
  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
  return {x,y,id:cellKey(x,y),bed,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
@@ -285,12 +300,13 @@ export function noticeVoxelSources(s,active){
    if((f.front[id]??-1)>=f.tick)continue;
    const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
    if(head===null||voxelObstruction(s,u,v,null,false))continue;
-   const marine=marineWaterAt(s,u,v);
-   if(marine?!!s.voxelWater?.[id]:vsCardinal.some(([dx,dy])=>{
-    const a=u+dx,b=v+dy,ground=vsHeight(s,a,b);
-    if(!voxelBorder(s,u,v,a,b,false))return false;
-    const other=waterSurfaceLevel(s,a,b,ground)??ground;
-    return head-other>VOXEL_HEIGHT+vsEps;
+   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v)};
+   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y)});
+   if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
+    const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
+    const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+    if(head-other<=VOXEL_HEIGHT+vsEps)return false;
+    return head>waterEdgeRim(s,a,b,column)+vsEps;
    })){wakeVoxel(s,u,v);woke++;}
   }
  }
@@ -310,19 +326,16 @@ export function noticeVoxelSources(s,active){
 // own existing water continue downstream in one pass. Arriving water
 // cannot jump a second tile that same pass.
 function vsWaterPass(s,cells,budget){
- const cache=new Map(),incoming=new Map(),outlet=[],edges=new Map(),touched=new Set();
+ const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
  const water=(x,y)=>{
   const id=cellKey(x,y);let q=cache.get(id);if(q)return q;
   const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
   const head=waterSurfaceLevel(s,x,y,bed,kind,sea),loose=looseWaterAt(s,x,y);
   q={id,x,y,bed,head,kind,sea,loose};cache.set(id,q);return q;
  };
- const reserve=(a,b,drop,native,spill=false)=>{
-  const isSea=b.sea&&s.waterCycle,key=a.id+'>'+b.id;
-  if(!isSea)incoming.set(b.id,(incoming.get(b.id)??0)+1);
-  const e=edges.get(key);
-  if(e)e.n++;
-  else edges.set(key,{a,b,n:1,drop,native,spill});
+ const reserve=(a,b,drop,native,spill=false,beach=false)=>{
+  if(!b.sea||!s.waterCycle)incoming.set(b.id,(incoming.get(b.id)??0)+1);
+  edges.push({a,b,n:1,drop,native,spill,beach});
  };
  for(const {x,y} of cells){
   const a=water(x,y),{id,bed,head,loose,sea}=a;
@@ -336,42 +349,57 @@ function vsWaterPass(s,cells,budget){
    if(Math.abs(dx)+Math.abs(dy)===1){
     const b=water(u,v),lift=waterKineticHead(s,x,y,dx,dy);
     if(b.sea&&b.head!==null&&head>b.head+.035&&head+lift>vsSill(s,a,b)+vsEps&&voxelBorder(s,x,y,u,v,false)){
-     reserve(a,b,head-b.head,false);edges.get(id+'>'+b.id).beach=true;
+     reserve(a,b,head-b.head,false,false,true);
      continue;
     }
    }
   }
-  let n=0;
-  for(;n<Math.min(stock,2);n++){
-   // A small native spring can round differently from a placed voxel.
-   const from=loose?head-n*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-n)*VOXEL_HEIGHT);
-   let best=null;
-   for(const [dx,dy] of vsCardinal){
-    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
-    if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea||!voxelBorder(s,x,y,b.x,b.y,false))continue;
-    // A basin retains water below its outlet. When the real, resting
-    // surface rises above the shared sill and can afford a full voxel,
-    // the overflow can descend into the next reach even if the dry
-    // outlet bed is higher than the bottom of the filled basin.
-    const sill=vsSill(s,a,b),lift=waterKineticHead(s,x,y,dx,dy),drop=from-(b.head??b.bed)-arriving*VOXEL_HEIGHT;
-    if(drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps)continue;
-    const rim=Math.max(sill,b.bed),clears=from>rim+VOXEL_HEIGHT+vsEps,spill=clears&&rim>a.bed+.035;
-    if(b.bed>a.bed+.006&&!clears)continue;
-    const delta=drop+Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
-    if(!best||delta>best.delta+vsEps)best={b,drop,delta,spill};
+  // Send at most one tenth-block to each eligible neighbor per pass.
+  // Start at the lowest target surface, then consider its solid bed.
+  // Equal-height ground can spread water; a lower bed can keep the
+  // last tenth moving. A flat one-tenth head difference rests instead
+  // of swapping back and forth forever at the ledger's precision.
+  const candidates=[];
+  for(const [dx,dy] of voxelOffsets){
+   const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+   if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
+   const sill=waterEdgeRim(s,a,b,water);
+   if(head<=sill+vsEps)continue;
+   const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
+   if(head-target<=VOXEL_HEIGHT+vsEps)continue;
+   const lift=waterKineticHead(s,x,y,dx,dy);
+   const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
+   candidates.push({b,sill,target,pressure,diagonal:!!(dx&&dy)});
+  }
+  candidates.sort((u,v)=>u.target-v.target||u.b.bed-v.b.bed||v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
+  let sent=0;
+  const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
+  const send=(z)=>{
+   const {b,sill,diagonal}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
+   const drop=from-target,rim=Math.max(sill,b.bed);
+   if(sent>=stock||drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps||
+      b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
+   const clears=from>rim+VOXEL_HEIGHT+vsEps;
+   if(b.bed>bed+.006&&!clears)return false;
+   reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035);
+   sent++;
+   return true;
+  };
+  let lowest=null;
+  for(const z of candidates){
+   // A low outlet catches the bulk of a drop. Do not spread over a
+   // nearly level shoulder while the lower routes still have room.
+   if(lowest&&z.target>lowest.target+.20+vsEps){
+    for(let i=0;i<2;i++){
+     const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
+     if(z.target<=t+.20+vsEps||!send(lowest))break;
+    }
+    const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
+    if(z.target>t+.20+vsEps&&sourceHead()-t>VOXEL_HEIGHT+vsEps)break;
    }
-   if(!best)break;
-   reserve(a,best.b,best.drop,!loose,best.spill);
+   if(send(z)&&!lowest)lowest=z;
   }
-  if(n===0)waterReflectFlow(s,x,y);
- }
- for(const e of edges.values()){
-  // Matching opposing allocations exchange no water and generate no
-  // fake pulses or erosion at equilibrium.
-  const other=edges.get(e.b.id+'>'+e.a.id);
-  if(other?.n&&e.n){
-   const cancel=Math.min(e.n,other.n);e.n-=cancel;other.n-=cancel;
-  }
+  if(!sent)waterReflectFlow(s,x,y);
  }
  // Debit the ocean catchments independently of new arrivals; they cannot
  // reinject the finite stock into another terrestrial tile.
@@ -379,7 +407,7 @@ function vsWaterPass(s,cells,budget){
   if(placeLooseWater(s,a.x,a.y,-a.loose)){returnOceanWater(s,a.loose);touched.add(a.id);}
  }
  const spills=[];
- for(const {a,b,n,drop,native,beach,spill} of edges.values()){
+ for(const {a,b,n,drop,native,beach,spill} of edges){
   if(n&&transferVoxelWater(s,a.x,a.y,b.x,b.y,n,native,drop)){
    if(beach)delete s.waterWaves.beach[a.id];else if(spill&&!b.sea)spills.push({a,b,n});touched.add(a.id);
   }
