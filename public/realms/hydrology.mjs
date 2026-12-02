@@ -118,6 +118,20 @@ export function advanceOceanCycle(s,active,c){
   const p=s.players?.[role];if(!p||p.hp<=0||p.offline)continue;
   const r=hydroRegion(s,state,p.x,p.y);if(r)fresh.add(r.id);
  }
+ // A materialized town participates in a forecast even when its
+ // region is off-screen. Add at most one catchment per rotation and
+ // never enumerate the procedural atlas or manufacture inland water.
+ if(state.tick%8===0&&((c.rain??0)>0||(c.snow??0)>0)){
+  const towns=Object.values(s.director?.towns??{}).filter(q=>!q.lost&&Number.isFinite(q.x+q.y));
+  if(towns.length){
+   const start=(state.townCursor??0)%towns.length;
+   for(let i=0;i<Math.min(8,towns.length);i++){
+    const n=(start+i)%towns.length,t=towns[n],key=cellKey(...hydroAt(t.x,t.y));
+    state.townCursor=(n+1)%towns.length;
+    if(!state.regions[key]){hydroRegion(s,state,t.x,t.y);break;}
+   }
+  }
+ }
  const keys=Object.keys(state.regions);
  const work=new Set([...fresh].slice(0,5));
  for(let i=0;i<Math.min(3,keys.length);i++)work.add(keys[(state.cursor+i)%keys.length]);

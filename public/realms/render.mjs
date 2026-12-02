@@ -1,13 +1,75 @@
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
+import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterRenderHead,waterFoamBands} from './terrain3d.mjs';
-const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
  {sand:'#ad9171',grass:'#998456',forest:'#785a43',hill:'#8b735c',peak:'#8c8b83'},
  {sand:'#989e96',grass:'#89968c',forest:'#647b75',hill:'#859299',peak:'#afb9bf'}
 ];
+const smooth=(lo,hi,v)=>{const t=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));return t*t*(3-2*t);};
+const lerp=(a,b,w)=>a+(b-a)*w;
+const colorVector=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
+const blendVector=(a,b,w)=>[lerp(a[0],b[0],w),lerp(a[1],b[1],w),lerp(a[2],b[2],w)];
+const clampColor=c=>Math.min(1,Math.max(0,c));
+const soilTints={seabed:colorVector('#4e615a'),shoal:colorVector('#9c966d'),mud:colorVector('#544d3b'),stone:colorVector('#777e7e'),rubble:colorVector('#92948a'),snow:colorVector('#e4eff0')};
+const groundKinds=['sand','grass','forest','hill','peak'];
+const groundField=(s,x,y,span,channel)=>{
+ const u=x/span,v=y/span,a=Math.floor(u),b=Math.floor(v),m=smooth(0,1,u-a),n=smooth(0,1,v-b);
+ return lerp(lerp(hash(s.seed,a,b,channel),hash(s.seed,a+1,b,channel),m),
+  lerp(hash(s.seed,a,b+1,channel),hash(s.seed,a+1,b+1,channel),m),n);
+};
+// Color is sampled at mesh vertices, not assigned to entire tiles or stamped
+// over the view. Every shared corner consumes the same neighboring materials,
+// so the raster interpolates smoothly across tile/biome boundaries.
+export function makeGroundShading(s,climate,snow=Math.round(climate.snowCover*12)/12,fade=Math.round(climate.blend*12)/12){
+ const cells=new Map(),vertices=new Map();
+ const p=Object.fromEntries(groundKinds.map(k=>[k,blendVector(colorVector(seasonGround[climate.index][k]),colorVector(seasonGround[climate.blendTo][k]),fade)]));
+ const tile=(x,y)=>{
+  const id=cellKey(x,y);let q=cells.get(id);
+  if(!q){
+   const kind=terrain(s,x,y),material=voxelType(s,x,y),d=s.tileEarth?.[id]??0;
+   q={kind,material,depth:d,height:tileElevation(s,x,y)};cells.set(id,q);
+  }
+  return q;
+ };
+ return function vertex(x,y,light=true){
+  const id=cellKey(x,y),key=id+(light?'+':'-');let color=vertices.get(key);
+  if(color)return color;
+  const mid=!Number.isInteger(x);
+  const i=Math.floor(x-.5),j=Math.floor(y-.5),a=tile(i,j),b=tile(i+1,j),c=tile(i,j+1),d=tile(i+1,j+1);
+  const t=mid?[a]:[a,b,c,d],avg=(key,value)=>t.reduce((n,q)=>n+Number(q[key]===value),0)/t.length;
+  const h=mid?a.height:(a.height+b.height+c.height+d.height)*.25;
+  let dx,dy;
+  if(mid){
+   dx=(tile(i+1,j).height-tile(i-1,j).height)*.5;dy=(tile(i,j+1).height-tile(i,j-1).height)*.5;
+  }else{
+   dx=(b.height+d.height-a.height-c.height)*.5;dy=(c.height+d.height-a.height-b.height)*.5;
+  }
+  const slope=Math.hypot(dx,dy),forest=avg('kind','forest'),river=avg('kind','river');
+  const moisture=Math.max(0,Math.min(1,.21+.51*forest+.15*river+.26*(groundField(s,x,y,11,811)-.5)));
+  const detail=groundField(s,x,y,3,812)-.5;
+  const cut=t.reduce((n,q)=>n+Math.max(0,-q.depth),0)/t.length;
+  const coast=(1-smooth(.10,.43,h))*smooth(-.30,-.01,h);
+  const high=smooth(.95,2.16,h),alpine=smooth(1.59,2.78,h);
+  const rock=Math.max(.78*avg('material','stone'),.68*alpine+.26*smooth(.18,1.15,slope));
+  let rgb=blendVector(p.grass,p.forest,moisture);
+  rgb=blendVector(rgb,p.hill,high*.84);
+  rgb=blendVector(rgb,p.peak,alpine*.90);
+  rgb=blendVector(rgb,p.sand,coast*.97);
+  rgb=blendVector(rgb,soilTints.shoal,river*.19*smooth(.24,1.15,h));
+  rgb=blendVector(rgb,soilTints.mud,Math.min(.40,cut*.033));
+  rgb=blendVector(rgb,soilTints.stone,rock);
+  rgb=blendVector(rgb,soilTints.rubble,avg('material','rubble')*.83);
+  rgb=blendVector(rgb,soilTints.seabed,(1-smooth(-.47,.09,h))*.93);
+  rgb=blendVector(rgb,soilTints.snow,snow*smooth(-.02,.58,h)*(.65+.24*alpine-.16*forest));
+  const len=Math.hypot(dx*2,dy*2,1),facing=light?(.815+.78*dx+.86*dy)/len:.815;
+  const grade=1+Math.max(-.29,Math.min(.14,(facing-.815)*.42))+detail*.055;
+  color=rgb.map(v=>clampColor(v*grade));vertices.set(key,color);
+  return color;
+ };
+}
+const groundCss=(r,g,b)=>'rgb('+Math.round(r*255)+','+Math.round(g*255)+','+Math.round(b*255)+')';
 const leafColors=[['#335941','#57905c','#577d4b','#eea29f'],['#33523b','#618551','#627a40','#e4a75f'],['#6f492d','#ab7546','#835831','#e5a358'],['#425b51','#648074','#647567','#a8ac92']];
 function seasonColor(a,b,t){
  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
@@ -15,7 +77,6 @@ function seasonColor(a,b,t){
 }
 const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
 const br={gatherer:'❋',flag:'⚑',tent:'⌂',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
-const shades=['#0000','#ffffff08','#001a200d','#ebd99009','#ffffff12'];
 const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
 function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
 function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
@@ -118,18 +179,58 @@ function building(ctx,b,x,y,z){
  if(z>16)label(ctx,br[b.type],x,y+r*.19,Math.max(10,Math.min(r*.52,24)),'#ebddbc');
 }
 let atlas=null;
-function mapArt(ctx,s,p,cam,c){
+// One shared color surface in the Classic map. Raster samples are barycentric
+// weights of the actual diamond vertices, not a blur of colored tile blocks.
+// The hard mask preserves fog boundaries, even when a display scales pixels.
+function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
+ if(!owner||cam.scale<3)return false;
+ const n=Math.min(8,Math.max(2,Math.round(cam.scale/4))),w=(x1-x0+1)*n,h=(y1-y0+1)*n;
+ if(w*h>900000)return false;
+ const pixels=ctx.createImageData?.(w,h);if(!pixels?.data)return false;
+ const weights=[];
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+  const u=(i+.5)/n,v=(j+.5)/n;
+  if(v<=u&&v<=1-u)weights.push([0,1-u-v,u-v,2*v]);
+  else if(u>=v&&u>=1-v)weights.push([1,u-v,u+v-1,2*(1-u)]);
+  else if(v>=u&&v>=1-u)weights.push([2,u+v-1,v-u,2*(1-v)]);
+  else weights.push([3,v-u,1-u-v,2*u]);
+ }
+ const {data}=pixels,scale=cam.scale,ox=(x0-cam.x)*scale+cam.w/2,oy=(y0-cam.y)*scale+cam.h/2;
+ ctx.save();ctx.beginPath();
+ for(let y=y0;y<=y1;y++){
+  let first=null;
+  for(let x=x0;x<=x1+1;x++){
+   if(x>x1||!explored(p,x,y)){
+    if(first!==null){ctx.rect(ox+(first-x0)*scale,oy+(y-y0)*scale,(x-first)*scale,scale);first=null;}continue;
+   }
+   first??=x;
+   const corners=[shade(x,y,false),shade(x+1,y,false),shade(x+1,y+1,false),shade(x,y+1,false)];
+   const center=shade(x+.5,y+.5,false),start=4*((y-y0)*n*w+(x-x0)*n);
+   for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const [edge,a,b,c]=weights[j*n+i],u=corners[edge],v=corners[(edge+1)%4],k=start+4*(j*w+i);
+    for(let d=0;d<3;d++)data[k+d]=(u[d]*a+v[d]*b+center[d]*c)*255;
+    data[k+3]=255;
+   }
+  }
+ }
+ ctx.clip();
+ const surface=owner.createElement('canvas');surface.width=w;surface.height=h;
+ const layer=surface.getContext('2d');
+ if(!layer?.putImageData){ctx.restore();return false;}
+ layer.putImageData(pixels,0,0);
+ ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
+ return true;
+}
+function mapArt(ctx,s,p,cam,c,owner){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
- const winterLight='#e4eff0',pal={...ground},plants=leafColors[c.index].map((v,i)=>seasonColor(v,leafColors[c.blendTo][i],b));
- for(const k of Object.keys(seasonGround[0])){
-  const base=seasonColor(seasonGround[c.index][k],seasonGround[c.blendTo][k],b);
-  pal[k]=seasonColor(base,winterLight,snow*(k==='forest'?.68:k==='sand'?.58:.87));
- }
+ const plants=leafColors[c.index].map((v,i)=>seasonColor(v,leafColors[c.blendTo][i],b));
+ const shade=makeGroundShading(s,c,snow,b);
  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
+ const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
   const mask=p.vision[cellKey(cx,cy)],sx=cx*SIDE,sy=cy*SIDE;if(!mask)continue;
@@ -144,26 +245,18 @@ function mapArt(ctx,s,p,cam,c){
     // Ocean datum is baked into the static atlas, but the finite mobile
     // freshwater, momentum and foam each stay out of its cache key.
     const t=raw==='river'?'sand':s.directed?surfaceAt(s,x,y):raw;
-    const material=voxelType(s,x,y);
     const marineDepth=t==='ocean'?Math.max(0,tideLevel(s)-tileElevation(s,x,y)):null;
-    ctx.fillStyle=marineDepth!==null?waterColor(marineDepth):material==='rubble'?'#91928a':material==='stone'&&!waterTile(t)?'#7f8684':pal[t];
-    ctx.fillRect(tx,ty,z+.50,z+.50);
+    if(marineDepth!==null||!shaded){
+     ctx.fillStyle=marineDepth!==null?waterColor(marineDepth):groundCss(...shade(x+.5,y+.5,false));
+     // Water joins its neighboring tile by half a pixel; ground is sampled
+     // continuously under the built surfaces rather than painted as squares.
+     ctx.fillRect(tx,ty,z+(z>=1?.42:0),z+(z>=1?.42:0));
+    }
     if(raw==='river'&&!s.waterFeeds&&!s.waters?.[cellKey(x,y)]){
      const bed=tileElevation(s,x,y),head=waterSurfaceLevel(s,x,y,bed,raw);
      if(head!==null){ctx.fillStyle=waterColor(head-bed);ctx.fillRect(tx,ty,z+.50,z+.50);}
     }
-    if(z>5){
-     ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
-     if(s.directed&&!waterTile(t)){const e=groundHeight(s,x,y);ctx.fillStyle=e<.2?'#443d3155':e>1.9?'#d5c6a62c':e>.9?'#d1c5a415':'#142c2530';ctx.fillRect(tx,ty,z,z);}
-     const shaped=s.tileEarth?.[cellKey(x,y)]??0;
-     if(shaped&&!waterTile(t)){
-      const shadow=Math.min(.5,.13+Math.abs(shaped)*.06);
-      ctx.fillStyle=shaped<0?'rgba(65,37,26,'+shadow+')':'rgba(207,163,107,'+shadow+')';
-      ctx.fillRect(tx,ty,z,z);
-     }
-
-     if(t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
-    }
+    if(z>5&&t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
     if(claim){
      ctx.fillStyle='#e6b35028';ctx.fillRect(tx,ty,z,z);
      if(z>6&&(!xx||!yy||xx===15||yy===15))stroke(ctx,tx,ty,tx+z,ty,'#e3bb6a4a',.7);
@@ -228,7 +321,7 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  mapArt(layer,s,p,{...cam,w:pw,h:ph},c);
+  mapArt(layer,s,p,{...cam,w:pw,h:ph},c,canvas.ownerDocument);
   atlas={surface,version,w,h,pw,ph,pad,x:cam.x,y:cam.y,scale:z};
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);

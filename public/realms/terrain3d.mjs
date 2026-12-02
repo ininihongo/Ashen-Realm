@@ -140,7 +140,7 @@ export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,
  const base=waterSurfaceLevel(s,x,y,bed,kind);
  // Motion is not a water source: only authoritative wet cells can render it.
  if(base===null)return null;
- const crest=s.waterMotion?.[cellKey(x,y)]?.crest;
+ const motion=s.waterMotion?.[cellKey(x,y)],crest=(motion?.crest??0)+(motion?.lift??0);
  return Number.isFinite(crest)?Math.max(bed+.003,base+crest):base;
 }
 export function waterDiamond(s,x,y,surface=null,corner=null){

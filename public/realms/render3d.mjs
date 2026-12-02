@@ -1,6 +1,6 @@
 import {cellKey,nodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {houseView,drawSky} from './render.mjs';
+import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
 import {ROOM_HEIGHT,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefWater,waterRenderHead} from './terrain3d.mjs';
 
@@ -13,13 +13,6 @@ function rgb(hex){
  }
  return c;
 }
-const colorMix=(a,b,f)=>'#'+rgb(a).map((v,i)=>Math.round((v*(1-f)+rgb(b)[i]*f)*255).toString(16).padStart(2,'0')).join('');
-const turfColors=[
- {grass:'#749755',forest:'#466a49',hill:'#827953',peak:'#8c9290',sand:'#baa57b',ocean:'#28515e',river:'#3d6971'},
- {grass:'#788d4d',forest:'#486947',hill:'#8b7d51',peak:'#939384',sand:'#c0ab7d',ocean:'#28515e',river:'#3d6971'},
- {grass:'#9a814f',forest:'#7b5840',hill:'#8e7357',peak:'#8e8e81',sand:'#aa906b',ocean:'#28515e',river:'#3d6971'},
- {grass:'#899589',forest:'#617466',hill:'#849093',peak:'#a6b2b8',sand:'#a7a795',ocean:'#28515e',river:'#3d6971'}
-];
 const roadColors={stone:'#b4aa93',wood:'#9f7956',dirt:'#b19b67'};
 export class RealmMesh {
  constructor(){this.values=[];this.layers=[];this.layer=2;}
@@ -36,6 +29,10 @@ export class RealmMesh {
   const col=rgb(color),r=col[0]*l,g=col[1]*l,bv=col[2]*l;
   this.layers.push(this.layer);
   for(const p of [a,b,c])this.values.push(p[0],p[1],p[2],r,g,bv);
+ }
+ groundTri(a,b,c,ac,bc,cc){
+  this.layers.push(this.layer);
+  this.values.push(a[0],a[1],a[2],ac[0],ac[1],ac[2],b[0],b[1],b[2],bc[0],bc[1],bc[2],c[0],c[1],c[2],cc[0],cc[1],cc[2]);
  }
  quad(a,b,c,d,color){this.tri(a,b,c,color);this.tri(a,c,d,color);}
  box(x,y,h,w,d,z,color,yaw=0){
@@ -108,12 +105,38 @@ function projectPolygons(mesh){
    pane.push((m[i]-m[i+1])*S,p*T-m[i+2]*R);
    depth+=p*R+m[i+2]*T;
   }
-  const coord=(j)=>Math.round(Math.max(0,Math.min(1,m[k+j]))*255);
-  items.push({pane,layer:mesh.layers[k/18]??2,depth:depth/3,r:coord(3),g:coord(4),b:coord(5)});
+  const layer=mesh.layers[k/18]??2,n=(offset,j)=>Math.round(Math.max(0,Math.min(1,m[k+offset+j]))*255);
+  const colors=layer===0?[0,6,12].map(offset=>[n(offset,3),n(offset,4),n(offset,5)]):null;
+  const component=(i)=>colors?Math.round((colors[0][i]+colors[1][i]+colors[2][i])/3):n(0,i+3);
+  const spread=colors?Math.max(...[0,1,2].map(i=>Math.max(colors[0][i],colors[1][i],colors[2][i])-Math.min(colors[0][i],colors[1][i],colors[2][i]))):0;
+  items.push({pane,layer,depth:depth/3,r:component(0),g:component(1),b:component(2),shade:spread>=9?colors:null});
  }
  return items.sort(reliefDepthOrder);
 }
 const reliefDepthOrder=(a,b)=>a.depth-b.depth||a.layer-b.layer;
+// Canvas has no mesh-gradient API. Each primary ramp is the barycentric
+// weight of its vertex, calculated from the opposite edge. Summing those
+// weights paints the same color interpolation as WebGL, including cliffs.
+function canvasGroundShade(ctx,points,colors,red,green,blue){
+ const [a,b,c]=points;
+ if(Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))<.8)return false;
+ const ramps=[];
+ for(let i=0;i<3;i++){
+  const P=points[i],Q=points[(i+1)%3],R=points[(i+2)%3];
+  const dx=R[0]-Q[0],dy=R[1]-Q[1],d2=dx*dx+dy*dy;
+  if(d2<.25)return false;
+  const t=((P[0]-Q[0])*dx+(P[1]-Q[1])*dy)/d2;
+  const gradient=ctx.createLinearGradient(Q[0]+dx*t,Q[1]+dy*t,P[0],P[1]);
+  if(!gradient?.addColorStop)return false;
+  const [r,g,b]=colors[i];
+  gradient.addColorStop(0,'#000');gradient.addColorStop(1,'rgb('+Math.round(r*red)+','+Math.round(g*green)+','+Math.round(b*blue)+')');
+  ramps.push(gradient);
+ }
+ ctx.fillStyle='#000';ctx.fill();ctx.globalCompositeOperation='lighter';
+ for(const ramp of ramps){ctx.fillStyle=ramp;ctx.fill();}
+ ctx.globalCompositeOperation='source-over';
+ return true;
+}
 function makeSoftware(){
  let still=[],wet=[],wetDirty=false;const waters=new Map();
  return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);},setWater(id,m){
@@ -125,7 +148,7 @@ function makeSoftware(){
   const live=projectPolygons(scene),scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72);
   const dx=cam.w*.5-(cam.x-cam.y)*S*scale,dy=cam.h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
   const dim=1-Math.min(.16,c.cloud*.12),red=dim*(night?.63:1),green=dim*(night?.72:1),blue=dim*(night?.87:1);
-  let i=0,j=0,k=0,last=-1;
+  let i=0,j=0,k=0,last=-1,gradients=0;
   while(i<still.length||j<live.length||k<wet.length){
    const A=still[i],B=live[j],C=wet[k];
    const f=A&&(!B||reliefDepthOrder(A,B)<=0)&&(!C||reliefDepthOrder(A,C)<=0)?still[i++]:
@@ -141,7 +164,12 @@ function makeSoftware(){
     const x=(a+u+e)/3,y=(b+w+t)/3,k=1+.35/Math.max(4,scale);
     ctx.moveTo(x+(a-x)*k,y+(b-y)*k);ctx.lineTo(x+(u-x)*k,y+(w-y)*k);ctx.lineTo(x+(e-x)*k,y+(t-y)*k);
    }else{ctx.moveTo(a,b);ctx.lineTo(u,w);ctx.lineTo(e,t);}
-   ctx.closePath();ctx.fill();
+   ctx.closePath();
+   // Cap the software-only gradient cost at distant or heavily detailed views.
+   // The mean vertex color remains appropriate for subpixel triangles.
+   if(f.shade&&scale>=12&&gradients<960&&canvasGroundShade(ctx,[[a,b],[u,w],[e,t]],f.shade,red,green,blue)){
+    gradients++;last=-1;
+   }else ctx.fill();
   }
   return true;
  }};
@@ -152,19 +180,12 @@ function ribbon(mesh,s,x,y,u,v,width,color){
  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
 }
 function paintLand(s,p,cam,climate,region){
- const model=new RealmMesh(),terrainCells=[],native=[],snow=Math.round(climate.snowCover*10)/10,fade=Math.round(climate.blend*12)/12;
- const palette={};for(const [k,v] of Object.entries(turfColors[climate.index])){
-  palette[k]=colorMix(colorMix(v,turfColors[climate.blendTo][k],fade),'#e3edf0',waterTile(k)?0:snow*.82);
- }
- const paletteShade=Object.fromEntries(Object.entries(palette).map(([k,v])=>[k,[v,colorMix(v,'#ffffde',.045),colorMix(v,'#27373a',.052)]]));
+ const model=new RealmMesh(),terrainCells=[],native=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
   if(!explored(p,x,y))continue;
   const t=terrain(s,x,y),v=hash(s.seed,x,y,82);
   const material=voxelType(s,x,y);
-  const use=material==='rubble'?'#92948a':material==='stone'&&!waterTile(t)?'#828883':null;
-  const h=reliefHeight(s,x+.5,y+.5),base=use??(t==='river'?'#786f53':t==='ocean'?'#586d68':null)??paletteShade[t]?.[Math.floor(v*3)]??'#778367';
-  const tone=Math.round(Math.max(-4,Math.min(7,h*2)));
-  terrainCells.push({x,y,color:colorMix(base,tone<0?'#24393b':'#e9d8a0',Math.abs(tone)*.018)});
+  terrainCells.push({x,y});
   const tidal=tidalCell(s,x,y,t);
   if(t==='river'||tidal)native.push({x,y,t,tidal});
   model.layer=1;
@@ -187,7 +208,8 @@ function paintLand(s,p,cam,climate,region){
  }
  const {vertices,faces}=stitchedRelief(s,terrainCells);
  model.layer=0;
- for(const f of faces)model.tri(vertices[f.a],vertices[f.b],vertices[f.c],f.color);
+ const colors=vertices.map(([x,y])=>shade(x,y));
+ for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
  return {model,native};
 }
 const WATER_BATCH=12;
@@ -254,7 +276,7 @@ function waterDrawCache(backend,native,region){
    }
   }
   for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
-   motions.set(id,[m.crest??0,m.foam??0,m.x??0,m.y??0].join('/'));
+   motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0].join('/'));
   }
   const touched=(id)=>{
    const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);

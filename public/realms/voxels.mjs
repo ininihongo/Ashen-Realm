@@ -172,7 +172,7 @@ function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  if(fromNative){if(!consumeNativeWater(s,x,y,n))return false;wakeVoxel(s,x,y);}
  else placeLooseWater(s,x,y,-n);
  erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
- if(sink)returnOceanWater(s,n);
+ if(sink&&!returnOceanWater(s,n))return false;
  carryWaterFlow(s,x,y,u,v,drop,sink);
  return true;
 }
@@ -183,6 +183,28 @@ export function noticeVoxelSources(s,active){
  const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
  if(s.time<(f.scanAt??0))return;
  f.scanAt=s.time+1.2;
+ // Round-robin persistent liquid instead of a visibility-only scan.
+ // Only cells with an open downhill head are reactivated. A still lake
+ // uses no ongoing fine simulation, even when a player is nearby.
+ if(s.time>=(f.remoteAt??0)){
+  f.remoteAt=s.time+1.2;
+  const pools=Object.keys(s.voxelWater??{}),stored=Object.keys(s.waterFeeds??{}),total=pools.length+stored.length;
+  let scanned=0,woke=0;
+  while(scanned<Math.min(total,36)&&woke<6){
+   const i=(f.remoteCursor??0)%total,id=i<pools.length?pools[i]:stored[i-pools.length];
+   f.remoteCursor=(i+1)%total;scanned++;
+   if((f.front[id]??-1)>=f.tick)continue;
+   const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
+   if(head===null||voxelObstruction(s,u,v,null,false))continue;
+   const marine=marineWaterAt(s,u,v);
+   if(marine?!!s.voxelWater?.[id]:voxelOffsets.slice(0,4).some(([dx,dy])=>{
+    const a=u+dx,b=v+dy,ground=vsHeight(s,a,b);
+    if(!voxelBorder(s,u,v,a,b,false))return false;
+    const other=waterSurfaceLevel(s,a,b,ground)??ground;
+    return head-other>VOXEL_HEIGHT+vsEps;
+   })){wakeVoxel(s,u,v);woke++;}
+  }
+ }
  const tick=f.scanIndex??0;f.scanIndex=(tick+1)%7;
  for(const role of active){
   const p=s.players?.[role];if(!p||p.hp<=0)continue;
@@ -201,6 +223,27 @@ function advanceVoxelWater(s,x,y,changed){
  const sea=marineWaterAt(s,x,y,kind,bed);
  // Tide fills the generated coast but does not create finite inland runoff.
  if(sea){if(q&&s.waterCycle&&placeLooseWater(s,x,y,-q)){returnOceanWater(s,q);return true;}return false;}
+ // An ordinary breaker sends a top layer up the beach, then its
+ // actual backwash follows the open route to the sea. Don't make a
+ // declining wave fill successively lower inland cells like a pump.
+ const shore=s.waterWaves?.beach?.[id];
+ if(shore&&q){
+  const {x:u,y:v}=shore,dx=u-x,dy=v-y,key=cellKey(u,v);
+  const from=waterSurfaceLevel(s,x,y,bed,kind),down=waterSurfaceLevel(s,u,v);
+  const a=x+(dx===1?1:0),b=y+(dy===1?1:0);
+  const sill=Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)));
+  const lift=waterKineticHead(s,x,y,dx,dy);
+  if(Math.abs(dx)+Math.abs(dy)===1&&down!==null&&from!==null&&from>down+.035&&from+lift>sill+vsEps&&
+     marineWaterAt(s,u,v)&&voxelBorder(s,x,y,u,v,false)){
+   if(changed.has(key))return false; // Retry an occupied outlet next pass, not inland.
+   if(transferVoxelWater(s,x,y,u,v,1,false,from-down)){
+    delete s.waterWaves.beach[id];changed.add(id);changed.add(key);return true;
+   }
+  }
+  // A closed or newly raised sill is a real obstruction. Let gravity
+  // route the water normally if the beach was physically blocked.
+ }
+
  for(let step=0;step<2;step++){
   const from=waterSurfaceLevel(s,x,y,bed,kind);
   if(from===null)return step>0;

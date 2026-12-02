@@ -1,3 +1,4 @@
+import {tickWaterDetail} from './detail-water.mjs';
 import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
 
 const WAVE_STEP=.18,WAVE_MAX_CELLS=240,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
@@ -111,7 +112,7 @@ function waveRunup(s,w,bedAt,closed,writeWater){
    // A crest runs over water already on the beach as well as bare
    // sand. The existing column contributes to the opposing water head.
    const head=b.head??b.floor,clearance=b.head===null?.022:VOXEL_HEIGHT*.68;
-   if(b.sea||(b.head===null&&b.floor<a.head-.045)||head>top-clearance||looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT||
+   if(b.sea||w.beach?.[key]||(b.head===null&&b.floor<a.head-.045)||head>top-clearance||looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT||
       w.runup[key]||closed(b.x,b.y,a)||top<=shoreSill(s,a,b))continue;
    if(!beach||head<(beach.head??beach.floor))beach=b;
   }
@@ -119,6 +120,7 @@ function waveRunup(s,w,bedAt,closed,writeWater){
   if(!writeWater(s,beach.x,beach.y,1,false)){returnOceanWater(s,1);continue;}
   const dx=beach.x-a.x,dy=beach.y-a.y,key=cellKey(beach.x,beach.y);
   w.runup[key]=s.time+.72;
+  (w.beach??={})[key]={x:a.x,y:a.y,until:s.time+5};
   // Run-up spends part of the crest; the remaining impulse reflects.
   q.v=-Math.abs(q.v)*.78;q.h-=.048;q.foam=Math.max(q.foam,.58);q.dx=dx;q.dy=dy;
   wavePush(w,beach.x,beach.y,.026,dx,dy,.78);
@@ -127,16 +129,16 @@ function waveRunup(s,w,bedAt,closed,writeWater){
  }
  return count;
 }
-function publishWaves(s,w){
+function publishWaves(s,w,detail){
  const out={},prior=s.waterMotion??{};
  for(const [id,q] of Object.entries(w.cells)){
-  const crest=waveRound(q.h,.015),foam=waveRound(q.foam,.06);
-  if(!crest&&foam<.06)continue;
-  out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy};
+  const m=detail[id],crest=waveRound(q.h,.015),foam=waveRound(q.foam+(m?.froth??0),.06);
+  if(!crest&&foam<.06&&!m?.lift)continue;
+  out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy,...(m?.lift?{lift:m.lift}:{})};
  }
  const older=Object.keys(prior),now=Object.keys(out);
  if(older.length!==now.length||now.some(id=>{
-  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y;
+  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.lift!==b.lift;
  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
 }
 // Fixed-step shallow pressure lattice. Pairwise pressure gradients exchange
@@ -146,6 +148,7 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
  const w=waveState(s);
  if(!realmOption(s,'voxelDynamics')){
   if(Object.keys(s.waterMotion??{}).length){s.waterMotion={};s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
+  if(s.waterDetail)delete s.waterDetail;
   w.next=s.time+.60;return 0;
  }if(s.time+WAVE_EPS<w.next)return 0;
  w.next=s.time+WAVE_STEP;w.tick++;
@@ -202,8 +205,11 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)delete w.cells[a.id];
  }
  const runup=waveRunup(s,w,bedAt,blocked,writeWater);
+ for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
+ const detail=active.length?tickWaterDetail(s,w,active,bedAt,blocked):{};
+ if(!active.length&&s.waterDetail)delete s.waterDetail;
  for(const k of Object.keys(w.runup))if(w.runup[k]+1<s.time)delete w.runup[k];
  if(w.tick%5===0)for(const id of Object.keys(w.momentum))if(!(s.voxelWater?.[id]>0))delete w.momentum[id];
- if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+.36;publishWaves(s,w);}
+ if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+.36;publishWaves(s,w,detail);}
  return runup;
 }
