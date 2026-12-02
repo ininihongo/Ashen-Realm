@@ -208,7 +208,7 @@ function mapArt(ctx,s,p,cam,c){
 }
 function drawCachedMap(canvas,ctx,s,p,cam,c){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');

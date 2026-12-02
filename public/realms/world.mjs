@@ -10,7 +10,7 @@ export const REALM_OPTIONS=Object.freeze({
  seasonalGrowth:scale('Seasonal plant effects','Time and environment','How strongly seasons change berry harvests and plant regrowth. 0 keeps the same growth all year.',0,2),
  hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
  tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
- voxelDynamics:sandboxRule('Material flow','Time and environment',0,1,1,1,'Let disturbed earth slump, exposed cliffs fracture, and water flow. 0 pauses terrain physics without undoing edits.'),
+ voxelDynamics:sandboxRule('Material flow','Time and environment',0,1,1,1,'Let water flow and quake-stressed ground settle or fracture. 0 pauses material flow without undoing edits.'),
  rainfall:scale('Rain refill','Time and environment','Water recovered during rainy periods.',0,3),
  fogRadius:sandboxRule('Base sight distance (tiles)','Travel and exploration',4,64,1,22,'Number of tiles a normal hero reveals while walking. Already surveyed map stays visible.'),
  playerSpeed:scale('Hero movement','Travel and exploration','Walking rate for keyboard controls and routes.',.3,3),
@@ -647,6 +647,11 @@ export function groundHeight(s,x,y){
  // edits are separate integer tenths, so no migration can flatten nearby tiles.
  return elevation(s,x,y)+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10-(s.footpaths?.[tile]??0)/100;
 }
+// Corners are shared by the four adjacent diamond tiles. Water uses
+// the same sill as the visible mesh rather than flowing through a ridge.
+export function groundCornerHeight(s,x,y){
+ return (groundHeight(s,x-.5,y-.5)+groundHeight(s,x+.5,y-.5)+groundHeight(s,x-.5,y+.5)+groundHeight(s,x+.5,y+.5))*.25;
+}
 export const FOUNDATION_GRADE=.15;
 export function foundationFootprint(s,x,y,r){
  let low=Infinity,high=-Infinity;
@@ -660,19 +665,22 @@ export function foundationFootprint(s,x,y,r){
  const tolerance=realmOption(s,'foundationTilt');
  return {tiles,range,tolerance,flat:range<=tolerance+1e-9};
 }
+// Only the generated sea and its immediate shore are tide-fed. A low
+// inland excavation is not connected to the ocean just because of its height.
+export function tidalCell(s,x,y,kind=terrain(s,x,y)){
+ return kind==='ocean'||kind==='sand'&&[[1,0],[-1,0],[0,1],[0,-1]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
+}
 export function waterCapacity(s,x,y){
- const t=terrain(s,x,y),n=baseNode(s,x,y);
- if(n==='spring'&&resourceAt(s,x,y)!=='clear'&&!resourceSetback(s,x,y))return 21;
- if(t==='river')return 35;
- if(t==='ocean')return Math.max(0,Math.ceil((tideLevel(s)-groundHeight(s,x,y)+.24)*65));
- if(t==='sand'&&groundHeight(s,x,y)<tideLevel(s))return 7;
- return 0;
+ const t=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5);
+ if(tidalCell(s,x,y,t)&&bed<tideLevel(s))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
+ if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))return 21;
+ return t==='river'?35:0;
 }
 export function surfaceAt(s,x,y){
  const t=terrain(s,x,y);
- if(groundHeight(s,x,y)<tideLevel(s)-.05)return t==='river'?'river':'ocean';
- if(t==='ocean')return 'sand';
- return t;
+ if(t==='river')return t;
+ if(groundHeight(s,x+.5,y+.5)<tideLevel(s)&&tidalCell(s,x,y,t))return 'ocean';
+ return t==='ocean'?'sand':t;
 }
 export function nativeWaterAt(s,x,y){
  const capacity=waterCapacity(s,x,y);
@@ -682,6 +690,16 @@ export const VOXEL_HEIGHT=.1;
 export const MOBILE_WATER_LIMIT=100;
 export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*VOXEL_HEIGHT;
 export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+// Render and route from the same finite fresh-water surface. Sea level
+// remains a tidal plane and is not raised by a bucket entering the coast.
+export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terrain(s,x,y)){
+ if(tidalCell(s,x,y,kind)&&bed<tideLevel(s))return tideLevel(s);
+ const mobile=mobileWaterDepth(s,x,y);
+ const native=nativeWaterAt(s,x,y);
+ const depth=mobile+Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT);
+ return depth>0?bed+depth:null;
+}
+export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
 export function waterAt(s,x,y){return nativeWaterAt(s,x,y)+looseWaterAt(s,x,y);}
 export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
  const edited=s.voxelStrata?.[cellKey(x,y)]?.[level];

@@ -1,6 +1,6 @@
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,nativeWaterAt,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
-import {wakeVoxel,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -398,7 +398,7 @@ function harvest(s,p,k,mode,works=false){
   const loose=Math.min(amount,looseWaterAt(s,x,y));
   if(loose)placeLooseWater(s,x,y,-loose);
   if(amount>loose){const body=(s.waters??={})[k]??={used:0};body.used+=amount-loose;}
-  wakeVoxel(s,x,y);bumpMap(s);add(p.pack,'water',amount);return null;
+  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
  }
  if(kind==='tree'){
   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,3+(p.pack.hatchet?2:0)));add(p.pack,'seed',yieldCount(s,1));return null;}
@@ -450,7 +450,7 @@ function plot(s,p,type,x,y){
  if(s.directed&&wallNearLot(s,x,y,def[2]))return 'Keep building foundations clear of wall sections.';
  if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
  const checkTile=(i,j)=>{
-  if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s,i,j))||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
+  if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s,i,j))||s.directed&&looseWaterAt(s,i,j)||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
   return null;
  };
@@ -1879,7 +1879,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
 
   peopleTick(s,dt);foesTick(s,dt);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
-  if(s.directed){tickVoxelTerrain(s);directedTick(s,dt,active);}
+  if(s.directed){noticeVoxelSources(s,active);tickVoxelTerrain(s);directedTick(s,dt,active);}
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
   if(duels)battleFields.delete(s);
  }
@@ -2429,22 +2429,13 @@ function runCampaignEvent(s,d,e,dt){
 }
 function waterAndPlates(s,d,active=[2]){
  const previous=d.hydroTick??0;if(s.time-previous<4*realmClockPace(s))return;d.hydroTick=s.time;
- // Rain and surface runoff move a finite unit at a time downhill among recently used wet cells.
+ // Rain replenishes finite stocks; the material solver owns all runoff.
  const rain=s.calendar?.version===1?realmClimate(s).rain:(Math.floor(realmCalendarTime(s)/50)%5===3?1:0),refill=option(s,'rainfall')*rain;
- for(const [id,w] of Object.entries(s.waters).slice(-100)){
+ if(refill>0)for(const [id,w] of Object.entries(s.waters).slice(-100)){
   if(w.used<=0)continue;
   const [x,y]=id.split(',').map(Number),cap=waterCapacity(s,x,y);
-  if(rain&&refill>0){
-   const n=Math.floor(refill+hash(s.seed,x,y,Math.floor(s.time)));
-   if(w.used>=cap&&w.used-n<cap)bumpMap(s);
-   w.used=Math.max(0,w.used-n);if(n&&cap>0)wakeVoxel(s,x,y);continue;
-  }
-  const adjacent=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>[x+dx,y+dy]);
-  const source=adjacent.filter(([a,b])=>groundHeight(s,a,b)>groundHeight(s,x,y)&&nativeWaterAt(s,a,b)>2).sort(([a,b],[c,e])=>groundHeight(s,c,e)-groundHeight(s,a,b))[0];
-  if(source&&cap){
-   const key=cellKey(...source),from=s.waters[key]??={used:0};
-   from.used++;w.used--;
-  }
+  const n=Math.floor(refill+hash(s.seed,x,y,Math.floor(s.time)));
+  if(n&&cap>0){w.used=Math.max(0,w.used-n);if(!w.used)delete s.waters[id];wakeVoxel(s,x,y);markWaterChanged(s);}
  }
  if(!option(s,'hazards')||(d.geoAt??0)>s.time)return;
  d.geoAt=s.time+rate(s,150*realmClockPace(s),'hazards');
@@ -2456,7 +2447,7 @@ function waterAndPlates(s,d,active=[2]){
  const q=plateField(s,selected.x,selected.y);
  if(q.border>1.5||Math.abs(q.stress)<.72)return;
  const k=cellKey(selected.x,selected.y),step=q.stress>0?1:-1;
- s.earth[k]=clamp((s.earth[k]??0)+step,-32,32);eraseTracks(s,selected.x,selected.y);bumpMap(s);
+ s.earth[k]=clamp((s.earth[k]??0)+step,-32,32);eraseTracks(s,selected.x,selected.y);wakeVoxelFault(s,selected.x,selected.y);bumpMap(s);
  const record={chunk:k,delta:step/10,plate:q.plate,stress:q.stress};
  noteWorld(s,'geology.shift',{...record});
  if(Math.abs(q.stress)>1.18&&hash(s.seed,selected.x,selected.y,Math.floor(s.time))>.62){
@@ -2934,7 +2925,7 @@ function alterGround(s,p,a){
  if(a.mode==='pour'){
   if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
   if(!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
-  pay(p.pack,{water:1});bumpMap(s);
+  pay(p.pack,{water:1});
   noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
  }
  const change=a.mode==='dig'?-1:a.mode==='fill'||a.mode==='stone'?1:0;
@@ -3318,7 +3309,7 @@ export function realmCustomEvent(s,p,kind,townId,rival){
   const plan={id:'e'+(++d.serial),kind,origin:t?.id??null,destination:dest,script:['shift-ground','damage-foundations','record-impact']};
   noteWorld(s,'event.planned',{plan});
   const step=(s.earth[cell]??0)>=32?-1:1;
-  s.earth[cell]=(s.earth[cell]??0)+step;
+  s.earth[cell]=(s.earth[cell]??0)+step;wakeVoxelFault(s,cx,cy);
   eraseTracks(s,cx,cy);bumpMap(s);let structures=0;
   for(const b of buildingsOf(s))if(cellKey(...chunkAt(b.x,b.y))===cell){b.hp=Math.max(0,b.hp-18);structures++;}
   pushReport(s,'Dungeon Master','An earthquake shook '+(t?.name??'the local frontier')+'.','hazard');

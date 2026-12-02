@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {createRealm,enableDirector,applyRealm,advanceRealm} from './public/realms/sim.mjs';
-import {cellKey,groundHeight,voxelType,waterAt,setRealmOptions,annexWorld} from './public/realms/world.mjs';
+import {createRealm,enableDirector,applyRealm,advanceRealm,realmCustomEvent} from './public/realms/sim.mjs';
+import {cellKey,groundHeight,voxelType,waterAt,nativeWaterAt,waterSurfaceLevel,setRealmOptions,annexWorld,wallRun} from './public/realms/world.mjs';
 import {wakeVoxel,writeVoxelSolid,placeLooseWater,tickVoxelTerrain} from './public/realms/voxels.mjs';
 const world=()=>{const s=createRealm(123,3);enableDirector(s);return s;};
 const clocks=s=>{s.time=(s.voxelFlow?.next??s.time)+.01;return tickVoxelTerrain(s);};
@@ -24,7 +24,10 @@ const shapes=(s,x,y)=>{const p=s.players[2];Object.assign(p,{x:x+.5,y:y+.5,insid
 }
 {
  const s=world();writeVoxelSolid(s,0,0,8);wakeVoxel(s,0,0);
- const original=sum(s.tileEarth);assert.equal(clocks(s).solid,0);
+ const original=sum(s.tileEarth);
+ for(let i=0;i<5;i++)assert.equal(clocks(s).solid,0,'solid earth stays put without a fault');
+ assert.equal(amount(s,'0,0'),8);
+ assert(realmCustomEvent(s,{x:.5,y:.5},'earthquake').ok);
  const next=clocks(s);assert(next.solid>0);
  assert.equal(amount(s,'0,0'),7);assert.equal(sum(s.tileEarth),original);
  for(let i=0;i<35;i++)clocks(s);
@@ -32,9 +35,9 @@ const shapes=(s,x,y)=>{const p=s.players[2];Object.assign(p,{x:x+.5,y:y+.5,insid
  assert.equal(clocks(s).solid,0,'cohesive banks settle to a stable slope');
 }
 {
- const s=world();writeVoxelSolid(s,0,0,5,'stone');wakeVoxel(s,0,0);
+ const s=world();writeVoxelSolid(s,0,0,5,'stone');wakeVoxel(s,0,0,true);
  clocks(s);assert.equal(clocks(s).solid,0);assert.equal(amount(s,'0,0'),5);
- const tall=world();writeVoxelSolid(tall,0,0,18,'stone');wakeVoxel(tall,0,0);
+ const tall=world();writeVoxelSolid(tall,0,0,18,'stone');wakeVoxel(tall,0,0,true);
  assert.equal(voxelType(tall,0,0),'stone');const solidBefore=sum(tall.tileEarth);
  clocks(tall);assert(clocks(tall).solid>0);
  const displaced=18-amount(tall,'0,0');assert(displaced>=3&&displaced<=5);
@@ -45,10 +48,12 @@ const shapes=(s,x,y)=>{const p=s.players[2];Object.assign(p,{x:x+.5,y:y+.5,insid
  assert(dig('dig').ok,'rubble can be gathered back as stone');
 }
 {
- const s=world();writeVoxelSolid(s,15,0,8);s.claims['0,0']='mine';s.claims['1,0']='different';
- wakeVoxel(s,15,0);assert(placeLooseWater(s,15,0,1));
- for(let i=0;i<10;i++)clocks(s);
- assert(!Object.keys({...s.voxelWater,...s.tileEarth}).some(k=>k.startsWith('16,')),'no transfers into someone else’s land');
+ const s=world();writeVoxelSolid(s,16,0,-4);for(const [x,y] of [[14,0],[15,-1],[15,1]])writeVoxelSolid(s,x,y,2);s.claims['0,0']='mine';s.claims['1,0']='different';
+ assert(placeLooseWater(s,15,0,1));
+ const barrier=wallRun({x:16,y:0},{x:16,y:2})[0];s.walls[barrier.id]=barrier;
+ clocks(s);assert.equal(s.voxelWater['16,0'],undefined,'a wall holds back the water');
+ delete s.walls[barrier.id];
+ clocks(s);assert.equal(s.voxelWater['16,0'],1,'water ignores a political border when the ground is open');
  assert(setRealmOptions(s,{voxelDynamics:0}).ok);
  const snapshot=JSON.stringify(s.tileEarth);assert.equal(clocks(s).solid,0);assert.equal(JSON.stringify(s.tileEarth),snapshot);
 }
@@ -67,7 +72,29 @@ const shapes=(s,x,y)=>{const p=s.players[2];Object.assign(p,{x:x+.5,y:y+.5,insid
  advanceRealm(s,.5,[2]);
  assert(s.voxelWater['1,0']===1&&p.pack.water===4,'simulation ticks flow without clicking again');
 }
-console.log('PASS: water moves first, soil slumps and rests, unstable multi-layer stone fractures, material and water conserved, claims protected, and atlas/save persistence.');
+{
+ const s=world();setRealmOptions(s,{rainfall:0,hazards:0,worldEvents:0});
+ // A controlled spring, with a fall across two local cells and a lower sink.
+ s.nodes['2,4']={kind:'clear'};s.nodes['2,5']={kind:'clear'};
+ s.nodes['0,0']={kind:'spring'};writeVoxelSolid(s,1,0,-2);writeVoxelSolid(s,2,0,-4);
+ const before=nativeWaterAt(s,0,0),h=groundHeight(s,2.5,.5);
+ for(let i=0;i<27;i++)advanceRealm(s,.30,[2]);
+ assert(before>nativeWaterAt(s,0,0),'a natural spring starts running without a click');
+ assert(s.voxelWater['2,0']>0,'water travels through a shallower tile into the deepest one');
+ assert(waterSurfaceLevel(s,2,0)>h);
+ assert.equal(sum(s.voxelWater)+(nativeWaterAt(s,0,0)),before,'spring, stream and basin preserve total units');
+ assert(s.waterRevision>0,'changes are separately versioned for the water mesh');
+ assert.equal(s.tileEarth['0,0'],undefined,'autonomous runoff does not wake solid erosion');
+}
+{
+ const s=world();
+ for(const k of [[0,-1],[-1,0],[0,1],[1,-1],[1,1]])writeVoxelSolid(s,...k,15,'stone');
+ writeVoxelSolid(s,1,0,-5);
+ placeLooseWater(s,0,0,1);
+ assert.equal(clocks(s).water,0,'a lower bed does not pull water through an elevated sill');
+ assert.equal(s.voxelWater['0,0'],1);
+}
+console.log('PASS: water obeys terrain and dams, quake-driven soil slumps and rests, unstable multi-layer stone fractures, material and water conserved, and atlas/save persistence.');
 
 // Actual bundled HTTP route: the same host tick controls both browsers.
 process.env.EMBER_SELFTEST='1';

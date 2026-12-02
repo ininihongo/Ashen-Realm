@@ -1,6 +1,6 @@
-import {groundHeight,cellKey,surfaceAt,waterTile,tideLevel,hash,mobileWaterDepth} from './world.mjs';
+import {groundHeight,cellKey,terrain,tidalCell,hash,waterSurfaceLevel} from './world.mjs';
 
-export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72;
+export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
 const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
@@ -32,17 +32,17 @@ const mix=(a,b,t)=>a+(b-a)*t;
 export function reliefHeight(s,x,y){
  const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b;
  const h=tileElevation(s,a,b),dx=u-.5,dy=v-.5;
- if(Math.abs(dx)+Math.abs(dy)<1e-12)return h;
+ if(Math.abs(dx)+Math.abs(dy)<1e-12)return h*RELIEF_VERTICAL;
  if(Math.abs(dx)>=Math.abs(dy)){
   const q=a+(dx>0?1:0),t=.5+dy/(2*Math.abs(dx));
-  return mix(h,mix(joinedCorner(s,q,b),joinedCorner(s,q,b+1),t),2*Math.abs(dx));
+  return RELIEF_VERTICAL*mix(h,mix(joinedCorner(s,q,b),joinedCorner(s,q,b+1),t),2*Math.abs(dx));
  }
  const q=b+(dy>0?1:0),t=.5+dx/(2*Math.abs(dy));
- return mix(h,mix(joinedCorner(s,a,q),joinedCorner(s,a+1,q),t),2*Math.abs(dy));
+ return RELIEF_VERTICAL*mix(h,mix(joinedCorner(s,a,q),joinedCorner(s,a+1,q),t),2*Math.abs(dy));
 }
 export function reliefDiamond(s,x,y,joined=true){
- const h=tileElevation(s,x,y),corner=(a,b)=>[a,b,joined?joinedCorner(s,a,b):h];
- return [corner(x,y),corner(x+1,y),corner(x+1,y+1),corner(x,y+1),[x+.5,y+.5,h]];
+ const h=tileElevation(s,x,y),corner=(a,b)=>[a,b,(joined?joinedCorner(s,a,b):h)*RELIEF_VERTICAL];
+ return [corner(x,y),corner(x+1,y),corner(x+1,y+1),corner(x,y+1),[x+.5,y+.5,h*RELIEF_VERTICAL]];
 }
 export function reliefProject(cam,x,y,height){
  const a=x-cam.x,b=y-cam.y,h=height-(cam.h3??0),z=cam.scale;
@@ -80,18 +80,30 @@ export function reliefUnproject(s,cam,screenX,screenY,height=null){
   return {x:cam.x+u*COS+a*SIN,y:cam.y-u*SIN+a*COS};
  };
  if(height!==null)return at(height);
- // A downward orthographic ray, nearest surface first. Bound the search by
- // simulation height limits; refined binary intersection keeps Shift-click precise.
- const top=(cam.h3??0)+11,bottom=(cam.h3??0)-11;
- let previous=top;
- for(let z=top;z>=bottom;z-=.40){
-  const p=at(z);
-  if(reliefHeight(s,p.x,p.y)>=z){
-   let lo=z,hi=previous;
-   for(let i=0;i<10;i++){const m=(lo+hi)*.5,o=at(m);if(reliefHeight(s,o.x,o.y)>=m)lo=m;else hi=m;}
-   return at((lo+hi)*.5);
+ // Intersect the projected triangles front-to-back along the orthographic
+ // ray. Fixed-height sampling could jump over thin exposed banks.
+ const top=(cam.h3??0)+26,bottom=(cam.h3??0)-26;
+ const start=at(top),end=at(bottom),dx=start.x-end.x,dy=start.y-end.y;
+ let x=Math.floor(start.x),y=Math.floor(start.y);
+ let tx=(start.x-x)/dx,ty=(start.y-y)/dy;
+ const stepX=1/dx,stepY=1/dy,depth=top-bottom;
+ for(let t=0;t<=1;){
+  const next=Math.min(tx,ty,1),pts=reliefDiamond(s,x,y),flat=pts.map(v=>reliefProject(cam,...v));
+  let hit=Infinity;
+  for(let i=0;i<4;i++){
+   const a=flat[i],b=flat[(i+1)%4],c=flat[4];
+   const ux=b.x-a.x,uy=b.y-a.y,vx=c.x-a.x,vy=c.y-a.y,px=screenX-a.x,py=screenY-a.y;
+   const det=ux*vy-uy*vx;if(Math.abs(det)<1e-8)continue;
+   const m=(px*vy-py*vx)/det,n=(ux*py-uy*px)/det;
+   if(m< -1e-8||n< -1e-8||m+n>1+1e-8)continue;
+   const z=pts[i][2]+(pts[(i+1)%4][2]-pts[i][2])*m+(pts[4][2]-pts[i][2])*n;
+   const q=(top-z)/depth;if(q>=t-1e-8&&q<=next+1e-8)hit=Math.min(hit,q);
   }
-  previous=z;
+  if(Number.isFinite(hit))return at(top-hit*depth);
+  if(next===1)break;
+  if(tx<=next+1e-10){x--;tx+=stepX;}
+  if(ty<=next+1e-10){y--;ty+=stepY;}
+  t=next;
  }
  return at(cam.h3??0);
 }
@@ -100,12 +112,46 @@ export function emitReliefTile(mesh,s,x,y,color,joined=true){
  for(let i=0;i<4;i++)mesh.tri(p[i],p[(i+1)%4],p[4],color);
  return p;
 }
-export function reliefWater(mesh,s,x,y,kind=surfaceAt(s,x,y)){
- const loose=mobileWaterDepth(s,x,y);
- if(!loose&&!waterTile(kind))return;
- const h=kind==='ocean'?tideLevel(s):tileElevation(s,x,y)+Math.max(kind==='river'?.1:0,loose);
- const z=h+.015,n=hash(s.seed,x,y,45),color=kind==='ocean'?(n>.58?'#245a71':'#24556d'):(n>.52?'#40838c':'#3a7a85');
- mesh.quad([x,y,z],[x+1,y,z],[x+1,y+1,z],[x,y+1,z],color);
+const waterCornerTiles=[[-1,-1],[0,-1],[-1,0],[0,0]];
+export function joinedWaterCorner(s,x,y,surface){
+ let low=Infinity,total=0,count=0;
+ for(const [dx,dy] of waterCornerTiles){
+  const head=surface(x+dx,y+dy);if(head===null)continue;
+  total+=head;low=Math.min(low,head);count++;
+ }
+ // An isolated water voxel tapers to a point rather than ending in a
+ // vertical wall. Connected tiles evaluate the identical shared vertex.
+ if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*RELIEF_VERTICAL;
+ const ripple=(hash(s.seed,x,y,518)-.5)*.024;
+ return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*RELIEF_VERTICAL;
+}
+export function waterDiamond(s,x,y,surface=null,corner=null){
+ surface??=(u,v)=>waterSurfaceLevel(s,u,v,tileElevation(s,u,v));
+ const head=surface(x,y);if(head===null)return null;
+ corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
+ // Same four corner vertices and raised center as the solid diamond.
+ // The tiny crown is visual only; physics always uses the raw water head.
+ const mid=(head+.012+hash(s.seed,x,y,519)*.013)*RELIEF_VERTICAL;
+ return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
+}
+export function reliefWater(mesh,s,x,y,kind=terrain(s,x,y),surface=null,corner=null){
+ const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
+ const ground=reliefDiamond(s,x,y),sea=tidalCell(s,x,y,kind);
+ const blues=sea?['#2c6380','#306b86','#2b617b','#37718d']:['#3d8d9c','#46a0ac','#387f93','#4aa5b1'];
+ let count=0;
+ // Both surfaces are linear on the very same triangles. Clip their
+ // difference to zero so banks show through and no flat blue quad is drawn.
+ for(let i=0;i<4;i++){
+  const face=[i,(i+1)%4,4],wet=[];
+  const drape=(a,b,t)=>[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)+.012];
+  for(let j=0;j<3;j++){
+   const a=face[j],b=face[(j+1)%3],da=water[a][2]-ground[a][2],db=water[b][2]-ground[b][2];
+   if(da>0)wet.push(drape(water[a],water[a],0));
+   if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db)));
+  }
+  for(let j=1;j+1<wet.length;j++){mesh.tri(wet[0],wet[j],wet[j+1],blues[i]);count++;}
+ }
+ return count;
 }
 
 // A connected region is one indexed topology. Shared corner IDs keep shoulders

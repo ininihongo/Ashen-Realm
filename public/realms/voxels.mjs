@@ -1,4 +1,4 @@
-import {cellKey,chunkAt,groundHeight,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterCapacity,wallBlocks} from './world.mjs';
+import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,tideLevel,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
 // names layers that differ from the locally generated substrate.
@@ -9,7 +9,6 @@ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
 const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
 const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
 const vsMarkMap=s=>s.mapRevision=(s.mapRevision??0)+1;
-const vsClaim=(s,x,y)=>s.claims?.[cellKey(...chunkAt(x,y))];
 const vsStructures=new WeakMap();
 function voxelObstruction(s,x,y,from,solid){
  if(from&&wallBlocks(s,(from.x+x)/2+.5,(from.y+y)/2+.5))return true;
@@ -28,17 +27,27 @@ function voxelObstruction(s,x,y,from,solid){
  return bucket.footprints.has(cellKey(x,y))||(solid&&!!s.roads?.[cellKey(x,y)]);
 }
 function voxelBorder(s,x,y,u,v,solid){
- const claim=vsClaim(s,x,y),other=vsClaim(s,u,v);
- if(claim!==other||s.buildings?.[claim]?.generated||!sameRealmLand(s,vsPoint(x,y),vsPoint(u,v)))return false;
+ if(!sameRealmLand(s,vsPoint(x,y),vsPoint(u,v)))return false;
  return !voxelObstruction(s,u,v,{x,y},solid);
 }
-export function wakeVoxel(s,x,y){
+export function wakeVoxel(s,x,y,geological=false){
  const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
  for(const [dx,dy] of [[0,0],...voxelOffsets]){
   const k=cellKey(x+dx,y+dy);
   if(!Object.hasOwn(f.front,k)&&Object.keys(f.front).length>=VOXEL_FRONT_MAX)continue;
+  if(geological)(f.fault??={})[k]=f.tick+26;
   f.front[k]=f.tick+26;
  }
+}
+// Release stressed slopes at a new fault seam, not simply because a
+// player walked by or poured water. At most one chunk perimeter per event.
+export function wakeVoxelFault(s,cx,cy){
+ const west=cx*SIDE,north=cy*SIDE;
+ for(let i=0;i<SIDE;i++){
+  wakeVoxel(s,west+i,north,true);wakeVoxel(s,west+i,north+SIDE-1,true);
+  wakeVoxel(s,west,north+i,true);wakeVoxel(s,west+SIDE-1,north+i,true);
+ }
+ wakeVoxel(s,west+SIDE/2,north+SIDE/2,true);
 }
 export function writeVoxelSolid(s,x,y,to,kind=null){
  const key=cellKey(x,y),previous=vsEdit(s,x,y),edits=s.tileEarth??={};
@@ -63,35 +72,62 @@ export function exchangeVoxel(s,x,y,u,v,n,material){
  if(a-n< -VOXEL_HAND_LIMIT||b+n>VOXEL_HAND_LIMIT||!b&&Object.keys(s.tileEarth??{}).length>=VOXEL_EDIT_MAX)return false;
  writeVoxelSolid(s,x,y,a-n);
  writeVoxelSolid(s,u,v,b+n,material);
- wakeVoxel(s,x,y);wakeVoxel(s,u,v);
+ wakeVoxel(s,x,y,true);wakeVoxel(s,u,v,true);
  return true;
 }
 export function placeLooseWater(s,x,y,count){
  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
  if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
  if(n+count)water[k]=n+count;else delete water[k];
- wakeVoxel(s,x,y);return true;
+ wakeVoxel(s,x,y);markWaterChanged(s);return true;
 }
 function transferVoxelWater(s,x,y,u,v,n,fromNative){
+ const source=cellKey(x,y);
+ if(fromNative&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
  if(!placeLooseWater(s,u,v,n))return false;
  if(fromNative){
-  const w=(s.waters??={})[cellKey(x,y)]??={used:0};w.used+=n;
+  const w=(s.waters??={})[source]??={used:0};w.used+=n;
   wakeVoxel(s,x,y);
  }else placeLooseWater(s,x,y,-n);
  return true;
 }
+// Seed a bounded drip of finite springs and streams around active heroes.
+// Already-running fronts continue in fog. No atlas-wide scan per frame.
+export function noticeVoxelSources(s,active){
+ if(!realmOption(s,'voxelDynamics'))return;
+ const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
+ if(s.time<(f.scanAt??0))return;
+ f.scanAt=s.time+1.2;
+ const tick=f.scanIndex??0;f.scanIndex=(tick+1)%7;
+ for(const role of active){
+  const p=s.players?.[role];if(!p||p.hp<=0)continue;
+  const x=Math.floor(p.x)-5,y=Math.floor(p.y)-5;
+  for(let j=tick;j<121;j+=7){
+   const u=x+j%11,v=y+Math.floor(j/11);
+   // Skip sea without loading any water state and do not wake dry sinks.
+   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick)wakeVoxel(s,u,v);
+  }
+ }
+}
 function advanceVoxelWater(s,x,y,changed){
  const id=cellKey(x,y),q=looseWaterAt(s,x,y),native=q?0:nativeWaterAt(s,x,y);
  if(!(q||native)||voxelObstruction(s,x,y,null,false))return false;
- // The open ocean remains an ocean, not an unbounded source of simulated
- // droplets. Eligible spring and stream cells release finite stock downhill.
- if(!q&&terrain(s,x,y)==='ocean')return false;
+ const kind=terrain(s,x,y),bed=vsHeight(s,x,y);
+ const sea=tidalCell(s,x,y,kind)&&bed<tideLevel(s);
+ // Tide fills the generated coast but does not create finite inland runoff.
+ if(sea)return false;
  for(let step=0;step<2;step++){
-  const from=vsHeight(s,x,y)+(q?VOXEL_HEIGHT*looseWaterAt(s,x,y):Math.min(.25,VOXEL_HEIGHT*nativeWaterAt(s,x,y)));
+  const from=waterSurfaceLevel(s,x,y,bed,kind);
+  if(from===null)return step>0;
   let best=null;
   for(const [dx,dy] of voxelOffsets.slice(0,4)){
-   const u=x+dx,v=y+dy,key=cellKey(u,v),n=looseWaterAt(s,u,v),delta=from-vsHeight(s,u,v)-n*VOXEL_HEIGHT;
-   if(changed.has(key)||n>=MOBILE_WATER_LIMIT||delta<=VOXEL_HEIGHT+vsEps||!voxelBorder(s,x,y,u,v,false))continue;
+   const u=x+dx,v=y+dy,key=cellKey(u,v),n=looseWaterAt(s,u,v);
+   if(changed.has(key)||n>=MOBILE_WATER_LIMIT||!voxelBorder(s,x,y,u,v,false))continue;
+   const floor=vsHeight(s,u,v),head=waterSurfaceLevel(s,u,v,floor)??floor,delta=from-head;
+   if(delta<=VOXEL_HEIGHT+vsEps)continue;
+   const a=x+(dx===1?1:0),b=y+(dy===1?1:0);
+   const sill=Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)));
+   if(from<=sill+vsEps)continue;
    if(!best||delta>best.delta+vsEps)best={u,v,delta,key};
   }
   if(!best)return step>0;
@@ -138,12 +174,12 @@ export function tickVoxelTerrain(s){
  const wet=new Set(),earth=new Set(),n=Math.min(vsBudget,keys.length);
  for(let i=0;i<n;i++){
   const key=keys[(f.cursor+i)%keys.length],expires=f.front[key];
-  if(expires<f.tick){delete f.front[key];continue;}
+  if(expires<f.tick){delete f.front[key];if(f.fault)delete f.fault[key];continue;}
   const [x,y]=key.split(',').map(Number);
   if(!wet.has(key)&&advanceVoxelWater(s,x,y,wet))water++;
-  if(f.tick%2===0&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
+  if(f.tick%2===0&&(f.fault?.[key]??0)>=f.tick&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
  }
  f.cursor=(f.cursor+n)%Math.max(1,keys.length);
- if(water||solid)vsMarkMap(s);
+ if(solid)vsMarkMap(s);
  return {water,solid};
 }

@@ -1,8 +1,8 @@
-import {cellKey,nodeAt,surfaceAt,waterTile,waterAt,looseWaterAt,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,hash,distance} from './world.mjs';
+import {cellKey,nodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,waterSurfaceLevel,tideLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky} from './render.mjs';
 import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefHeight,reliefProject,reliefCenter,stitchedRelief,reliefWater} from './terrain3d.mjs';
+import {ROOM_HEIGHT,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefWater} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -31,7 +31,8 @@ export class RealmMesh {
   const ax=b[0]-a[0],ay=b[1]-a[1],az=b[2]-a[2],bx=c[0]-a[0],by=c[1]-a[1],bz=c[2]-a[2];
   const nx=ay*bz-az*by,ny=az*bx-ax*bz,nz=ax*by-ay*bx,len=Math.hypot(nx,ny,nz)||1;
   const direction=(nx*-.39+ny*-.43+nz*.815)/len;
-  const l=.71+Math.max(0,direction)*.34+Math.max(0,-direction)*.045;
+  const l=this.layer===0?.54+Math.max(0,direction)*.57+Math.max(0,-direction)*.028:
+  .71+Math.max(0,direction)*.34+Math.max(0,-direction)*.045;
   const col=rgb(color),r=col[0]*l,g=col[1]*l,bv=col[2]*l;
   this.layers.push(this.layer);
   for(const p of [a,b,c])this.values.push(p[0],p[1],p[2],r,g,bv);
@@ -65,7 +66,7 @@ function makeGPU(canvas){
  gl.attachShader(program,compile(gl.VERTEX_SHADER,vertex));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);
  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
  const p=gl.getAttribLocation(program,'pos'),c=gl.getAttribLocation(program,'color'),eye=gl.getUniformLocation(program,'eye'),unit=gl.getUniformLocation(program,'unit'),ambient=gl.getUniformLocation(program,'ambient');
- const terrain=gl.createBuffer(),objects=gl.createBuffer();let count=0;
+ const terrain=gl.createBuffer(),water=gl.createBuffer(),objects=gl.createBuffer();let count=0,wetCount=0;
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(program);
  function upload(buffer,mesh,usage){
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
@@ -79,7 +80,7 @@ function makeGPU(canvas){
   gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);
   gl.drawArrays(gl.TRIANGLES,0,n);
  }
- return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},
+ return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},setWater:m=>{wetCount=upload(water,m,gl.DYNAMIC_DRAW);},
   render(cam,scene,c,night){
    if(gl.isContextLost())return false;
    gl.viewport(0,0,canvas.width,canvas.height);
@@ -87,7 +88,7 @@ function makeGPU(canvas){
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);
    const lum=1-Math.min(.16,c.cloud*.12);
    gl.uniform3f(ambient,lum*(night?.63:1),lum*(night?.72:1),lum*(night?.87:1));
-   draw(terrain,count);draw(objects,upload(objects,scene,gl.STREAM_DRAW));return true;
+   draw(terrain,count);draw(water,wetCount);draw(objects,upload(objects,scene,gl.STREAM_DRAW));return true;
   }};
 }
 // Some embedded browsers restrict WebGL. Keep the same 3D geometry and
@@ -104,18 +105,21 @@ function projectPolygons(mesh){
   const coord=(j)=>Math.round(Math.max(0,Math.min(1,m[k+j]))*255);
   items.push({pane,layer:mesh.layers[k/18]??2,depth:depth/3,r:coord(3),g:coord(4),b:coord(5)});
  }
- return items.sort((a,b)=>a.layer-b.layer||a.depth-b.depth);
+ return items.sort(reliefDepthOrder);
 }
+const reliefDepthOrder=(a,b)=>a.depth-b.depth||a.layer-b.layer;
 function makeSoftware(){
- let still=[];
- return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);},render(cam,scene,c,night,ctx){
+ let still=[],wet=[];
+ return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);},setWater:m=>{wet=projectPolygons(m);},render(cam,scene,c,night,ctx){
   ctx.fillStyle='#14232d';ctx.fillRect(0,0,cam.w,cam.h);
   const live=projectPolygons(scene),scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72);
   const dx=cam.w*.5-(cam.x-cam.y)*S*scale,dy=cam.h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
   const dim=1-Math.min(.16,c.cloud*.12),red=dim*(night?.63:1),green=dim*(night?.72:1),blue=dim*(night?.87:1);
-  let i=0,j=0,last=-1;
-  while(i<still.length||j<live.length){
-   const f=j>=live.length||i<still.length&&(still[i].layer<live[j].layer||still[i].layer===live[j].layer&&still[i].depth<=live[j].depth)?still[i++]:live[j++];
+  let i=0,j=0,k=0,last=-1;
+  while(i<still.length||j<live.length||k<wet.length){
+   const A=still[i],B=live[j],C=wet[k];
+   const f=A&&(!B||reliefDepthOrder(A,B)<=0)&&(!C||reliefDepthOrder(A,C)<=0)?still[i++]:
+    B&&(!C||reliefDepthOrder(B,C)<=0)?live[j++]:wet[k++];
    const v=f.pane,a=v[0]*scale+dx,b=v[1]*scale+dy,u=v[2]*scale+dx,w=v[3]*scale+dy,e=v[4]*scale+dx,t=v[5]*scale+dy;
    if(Math.min(a,u,e)>cam.w||Math.max(a,u,e)<0||Math.min(b,w,t)>cam.h||Math.max(b,w,t)<0)continue;
    const r=f.r*red|0,g=f.g*green|0,bv=f.b*blue|0,col=r<<16|g<<8|bv;
@@ -138,19 +142,21 @@ function ribbon(mesh,s,x,y,u,v,width,color){
  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
 }
 function paintLand(s,p,cam,climate,region){
- const model=new RealmMesh(),terrainCells=[],snow=Math.round(climate.snowCover*10)/10,fade=Math.round(climate.blend*12)/12;
+ const model=new RealmMesh(),terrainCells=[],native=[],snow=Math.round(climate.snowCover*10)/10,fade=Math.round(climate.blend*12)/12;
  const palette={};for(const [k,v] of Object.entries(turfColors[climate.index])){
   palette[k]=colorMix(colorMix(v,turfColors[climate.blendTo][k],fade),'#e3edf0',waterTile(k)?0:snow*.82);
  }
  const paletteShade=Object.fromEntries(Object.entries(palette).map(([k,v])=>[k,[v,colorMix(v,'#ffffde',.045),colorMix(v,'#27373a',.052)]]));
  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
   if(!explored(p,x,y))continue;
-  const t=surfaceAt(s,x,y),v=hash(s.seed,x,y,82);
+  const t=terrain(s,x,y),v=hash(s.seed,x,y,82);
   const material=voxelType(s,x,y);
   const use=material==='rubble'?'#92948a':material==='stone'&&!waterTile(t)?'#828883':null;
-  terrainCells.push({x,y,color:use??paletteShade[t]?.[Math.floor(v*3)]??'#778367'});
+  const h=reliefHeight(s,x+.5,y+.5),base=use??(t==='river'?'#786f53':t==='ocean'?'#586d68':null)??paletteShade[t]?.[Math.floor(v*3)]??'#778367';
+  const tone=Math.round(Math.max(-4,Math.min(7,h*2)));
+  terrainCells.push({x,y,color:colorMix(base,tone<0?'#24393b':'#e9d8a0',Math.abs(tone)*.018)});
+  if(t==='river'||tidalCell(s,x,y,t))native.push({x,y,t});
   model.layer=1;
-  if(waterTile(t)||looseWaterAt(s,x,y))reliefWater(model,s,x,y,t);
   const tier=roadTier(s,x,y);
   if(tier){
    const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
@@ -161,9 +167,9 @@ function paintLand(s,p,cam,climate,region){
   }
   model.layer=2;
   if(!waterTile(t)&&(!tier||tier==='foot')){
-   let n=nodeAt(s,x,y);if(n==='spring'&&!waterAt(s,x,y))n='stone';
-   if(n&&n!=='clear')addLandscapeModel(model,n,x+.5,y+.5,reliefHeight(s,x+.5,y+.5),v,climate);
-   if(material==='rubble'&&!looseWaterAt(s,x,y)){
+   const n=nodeAt(s,x,y);if(n==='spring')native.push({x,y,t});
+   if(n&&n!=='clear'&&n!=='spring')addLandscapeModel(model,n,x+.5,y+.5,reliefHeight(s,x+.5,y+.5),v,climate);
+   if(material==='rubble'){
     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
    }
   }
@@ -171,7 +177,28 @@ function paintLand(s,p,cam,climate,region){
  const {vertices,faces}=stitchedRelief(s,terrainCells);
  model.layer=0;
  for(const f of faces)model.tri(vertices[f.a],vertices[f.b],vertices[f.c],f.color);
- return model;
+ return {model,native};
+}
+function paintWater(s,p,region,native){
+ const mesh=new RealmMesh(),seen=new Set(),heads=new Map(),corners=new Map();mesh.layer=1;
+ const head=(x,y)=>{
+  const id=cellKey(x,y);
+  if(!heads.has(id))heads.set(id,waterSurfaceLevel(s,x,y,tileElevation(s,x,y)));
+  return heads.get(id);
+ };
+ const corner=(x,y)=>{
+  const id=cellKey(x,y);
+  if(!corners.has(id))corners.set(id,joinedWaterCorner(s,x,y,head));
+  return corners.get(id);
+ };
+ for(const {x,y,t} of native){seen.add(cellKey(x,y));reliefWater(mesh,s,x,y,t,head,corner);}
+ for(const id of Object.keys(s.voxelWater??{})){
+  if(seen.has(id))continue;
+  const [x,y]=id.split(',').map(Number);
+  if(Math.abs(x-region.x)>region.r||Math.abs(y-region.y)>region.r||!explored(p,x,y))continue;
+  reliefWater(mesh,s,x,y,undefined,head,corner);
+ }
+ return mesh;
 }
 export function realmVisualHeight(s,o,offset=0){
  const b=o.inside&&s.buildings[o.inside];
@@ -181,7 +208,7 @@ function ring(ctx,q,r,color){
  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
 }
 export function createRealm3d(canvas){
- let surface=null,backend=null,version=null;
+ let surface=null,backend=null,version=null,wetVersion=null,native=[];
  const buildingModels=new Map();
  const ready=()=>{
   if(!backend){
@@ -205,8 +232,10 @@ export function createRealm3d(canvas){
   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
   const region={x:rx,y:ry,r:Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
-  const key=[s.seed,rx,ry,region.r,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10),Math.round(tideLevel(s)*7)].join('/');
-  if(version!==key){backend.setTerrain(paintLand(s,p,cam,c,region));version=key;}
+  const key=[s.seed,rx,ry,region.r,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+  if(version!==key){const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);native=land.native;version=key;wetVersion=null;}
+  const wetKey=(s.waterRevision??0)+'/'+Math.round(tideLevel(s)*48);
+  if(wetVersion!==wetKey){backend.setWater(paintWater(s,p,region,native));wetVersion=wetKey;}
   const scene=new RealmMesh(),floors=new Map(),labels=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
