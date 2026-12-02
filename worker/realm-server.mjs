@@ -153,7 +153,8 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
   if(hit)return realmView(g,role,now,{...hit.result,modelReady:false},row.revision,baseline,identity);
   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
-  if(!patched&&!motion&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity);
+  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity);
+  Realms.setRealmFacing(g.world.players[role],a.aim);
   const active=partyMembers(g,now);
   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
   for(const [id,actor] of Object.entries(g.world.players))if(Number(id)>2){actor.offline=!active.includes(Number(id));if(actor.offline)actor.guardHeld=false;}

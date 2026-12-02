@@ -58,6 +58,18 @@ export function screenShift3d(cam,x,y){
  const u=x/cam.scale,v=y/(cam.scale*QUAD_TILT);
  return {x:u*COS+v*SIN,y:-u*SIN+v*COS};
 }
+// Use the hero's plane, not a ray into distant hills. The orthographic
+// projection of the heading then points to the cursor at any zoom.
+export function pointerWorldAim(cam,hero,height,px,py,relief){
+ const origin=relief?reliefProject(cam,hero.x,hero.y,height):{
+  x:cam.w*.5+(hero.x-cam.x)*cam.scale,y:cam.h*.5+(hero.y-cam.y)*cam.scale
+ };
+ const dx=px-origin.x,dy=py-origin.y;
+ if(Math.hypot(dx,dy)<Math.min(8,Math.max(2,cam.scale*.16)))return null;
+ const delta=relief?screenShift3d(cam,dx,dy):{x:dx,y:dy};
+ const l=Math.hypot(delta.x,delta.y);
+ return [delta.x/l,delta.y/l];
+}
 export function reliefCenter(s,cam,eye){
  return reliefHeight(s,cam.x,cam.y)+(eye?.inside?(eye.houseHeight??0)*ROOM_HEIGHT:0);
 }

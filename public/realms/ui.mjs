@@ -3,10 +3,10 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {SIDE,DAY,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot} from './sim.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
-import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes} from './terrain3d.mjs';
+import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
@@ -45,7 +45,7 @@ $('partyJoin').onsubmit=e=>{
  e.preventDefault();if(!incoming)return;
  const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
 };
-let guardKey=false;
+let guardKey=false,pointer=null,localAim=null;
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
@@ -115,6 +115,21 @@ function sample(now){
  travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  replayRealmMotion(s,localPose,[[x,y,ms]]);
 }
+function aimHero(hero,relief=drawingRelief){
+ if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
+  const b=canvas.getBoundingClientRect(),x=pointer.x-b.left,y=pointer.y-b.top;
+  if(x>=0&&y>=0&&x<=b.width&&y<=b.height){
+   const dir=pointerWorldAim(cam,hero,relief?realmVisualHeight(s,hero,.56):0,x,y,relief);
+   if(dir)localAim=dir;
+  }
+ }
+ return localAim;
+}
+function pendingAim(){
+ const p=me();
+ if(!localAim||p.hp<=0)return null;
+ return !p.mouseFacing||Math.hypot(localAim[0]-p.aimX,localAim[1]-p.aimY)>.025?localAim:null;
+}
 function stopMotion(){
  if(keys.size){sample(performance.now());if(mode==='live')travel.stop();}
  keys.clear();inputClock=performance.now();
@@ -128,6 +143,7 @@ function action(a,quiet=false){
    let res;
    if(mode==='solo'){
     enableDirector(s);
+    aimHero(interpolated.get(me().id)??me());setRealmFacing(me(),localAim);
     if(a.action==='partyStock')res=realmEditStock(s,role,a);
     else if(a.action==='realmOptions')res=setRealmOptions(s,a.settings);
     else if(a.action==='partyGhost'){me().ghost=!me().ghost;res={ok:true,message:me().ghost?'Ghost mode enabled.':'Ghost mode disabled.'};}
@@ -138,9 +154,12 @@ function action(a,quiet=false){
    else{
     const mark=performance.now();
     sample(mark);
+    const aim=aimHero(interpolated.get(me().id)??me());
+    if(aim)a={...a,aim};
     if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
      if(combatPresentation.busy())return false;
      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+     setRealmFacing(actor,aim);
      feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)),mark);
     }
     if(a.action==='move'&&!keys.size){
@@ -233,7 +252,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);}
  $('radio').textContent='Guide';
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
+ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -255,7 +274,7 @@ async function live(code,create=false,join=null){
   }
   begin();
   net?.close();
-  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role)});
+  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role),getAim:pendingAim});
   net.start(key);setTimeout(fetchCatalog,1800);
   if(SELF)void refreshBackupStatus();
   if(create)open('room');else if(join?.action==='partyJoin')hint(v.result?.message??'Joined the campaign.');
@@ -345,10 +364,12 @@ function targetAt(pt){
 }
 canvas.addEventListener('pointerdown',e=>{
  if(!mode)return;
+ if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
  drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false};canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove',e=>{
- cursor=screen(e);if(!drag)return;
+ if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
+ if(placing)cursor=screen(e);if(!drag)return;
  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.hypot(dx,dy)>7)drag.travel=true;
  if(drag.travel){pan=true;const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;}
@@ -369,7 +390,8 @@ canvas.addEventListener('pointerup',e=>{
  selected=e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
  hud(true);
 });
-canvas.addEventListener('pointercancel',()=>drag=null);
+canvas.addEventListener('pointercancel',()=>{drag=null;pointer=null;});
+canvas.addEventListener('pointerleave',()=>{pointer=null;});
 function targetNow(){
  if(!selected)return null;
  if(selected.sel==='door'){const b=s.buildings[selected.id];return b&&!houseLevel({...me(),...interpolated.get(me().id)})?{...selected,...doorPoint(b),door:b.door}:null;}
@@ -444,7 +466,7 @@ function hud(force=false){
  html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
- $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Click to select, then Interact. E opens or closes a nearby door.';
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Mouse to face. Click to select, then Interact. E opens or closes a nearby door.';
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
  commands();
@@ -711,7 +733,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<p><b>WASD</b> to move. Left click selects without moving. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> attacks in the direction you last moved. Hold <b>Q</b> to block with a melee weapon. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left click selects without moving. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> attacks in the direction you face. Hold <b>Q</b> to block with a melee weapon. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?'<p class="dim">'+esc(backupLine)+'</p>'+button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
@@ -1021,7 +1043,7 @@ function frame(t){
     const x=(target.x-prev.x)*blend,y=(target.y-prev.y)*blend;
     prev.x+=x;prev.y+=y;prev.houseHeight=target.houseHeight??0;prev.houseRamp=target.houseRamp;prev.inside=target.inside??null;
     if(o.id===p.id){prev.face=(mode==='live'?liveLocal.face:o.face)??o.face;prev.aimX=(mode==='live'?liveLocal.aimX:o.aimX)??o.aimX;prev.aimY=(mode==='live'?liveLocal.aimY:o.aimY)??o.aimY;if(keys.size){walkFrames++;const size=Math.hypot(x,y);if(size>.0005)walkMoved++;walkPeak=Math.max(walkPeak,size);}}
-    else if(o.combatCue?.end>renderTime){
+    else if(o.role&&o.mouseFacing||o.combatCue?.end>renderTime){
      prev.aimX=o.aimX??prev.aimX;prev.aimY=o.aimY??prev.aimY;prev.face=o.face??prev.face;
     }else{
      const length=Math.hypot(x,y);
@@ -1039,7 +1061,15 @@ function frame(t){
   }
   if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
   const selection=targetNow(),combatClock=mode==='live'?renderTime:s.time;
-  drawingRelief=viewStyle==='relief'&&cam.scale>=11&&landscape3d.draw(ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
+  const wantRelief=viewStyle==='relief'&&cam.scale>=11&&landscape3d.available();
+  if(wantRelief)cam.h3=reliefCenter(s,cam,v);
+  const aim=aimHero(v,wantRelief);
+  if(aim&&p.hp>0){
+   if(mode==='solo')setRealmFacing(p,aim);
+   else if(localPose)setRealmFacing(localPose,aim);
+   v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+  }
+  drawingRelief=wantRelief&&landscape3d.draw(ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
   if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
   const displayView=drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(placing&&cursor){

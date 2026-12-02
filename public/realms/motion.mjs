@@ -70,7 +70,7 @@ export function createCombatPresentation(){
   clear(){note=null;awaiting=0;consumed=null;}
  };
 }
-export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false}){
+export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null}){
  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  async function send(a,gameplay=false){
@@ -84,7 +84,8 @@ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCo
      if(!running)return null;
      const packet=motion.take();
      try{
-      const body={key,...a,...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
+      const aim=a.aim??getAim();
+      const body={key,...a,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
       const v=await request(body,gameplay);
       if(v?.ok)motion.ack(v.ack);
       if(running&&v)apply(v,a);

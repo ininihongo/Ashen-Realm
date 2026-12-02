@@ -195,7 +195,7 @@ function indoorWalk(s,p,d,dt,speed){
  const outside=doorPoint(b,.31),inside=doorPoint(b,-.28);
  const step=aim=>{
   const u=aim.x-p.x,v=aim.y-p.y,l=Math.hypot(u,v),m=Math.min(l,dt*speed);
-  if(l>.001&&m>0){p.x+=u/l*m;p.y+=v/l*m;aimToward(p,u,v);}
+  if(l>.001&&m>0){p.x+=u/l*m;p.y+=v/l*m;if(!p.mouseFacing)aimToward(p,u,v);}
   const here=roomAt(s,p.x,p.y)?.id??null;
   if(p.inside!==here){delete p.nav;waypointCache.delete(p);}
   if(p.role)syncHouseRoom(s,p);else p.inside=here;
@@ -279,7 +279,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(room&&distance(room,d)>room.radius+.12){
   const door=atBuilding(room),dx=door.x-p.x,dy=door.y-p.y,gap=Math.hypot(dx,dy);
   const step=Math.min(gap,speed*dt);
-  if(gap>0&&step>0){p.x+=dx/gap*step;p.y+=dy/gap*step;aimToward(p,dx,dy);}
+  if(gap>0&&step>0){p.x+=dx/gap*step;p.y+=dy/gap*step;if(!p.mouseFacing)aimToward(p,dx,dy);}
   if(distance(p,room)>=room.radius&&p.role!==2&&p.inside===room.id)p.inside=null;
   waypointCache.delete(p);return distance(p,d)<.18;
  }
@@ -300,7 +300,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
    const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
    const movedX=housePos.x-p.x,movedY=housePos.y-p.y;
    p.x=housePos.x;p.y=housePos.y;
-   aimToward(p,movedX,movedY);
+   if(!p.mouseFacing)aimToward(p,movedX,movedY);
    if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,p.x,p.y)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}
   }
  };
@@ -359,7 +359,7 @@ export function predictRealmStep(s,p,dx,dy,dt){
   };
   if(!stepTo(p.x+mx,p.y+my)&&!(mx&&stepTo(p.x+mx,p.y))&&my)stepTo(p.x,p.y+my);
  }
- if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);
+ if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
  let used=0;
@@ -1314,6 +1314,13 @@ const inSameSpace=(s,a,b)=>matchingHouseFloor(a,b)&&(!a.inside&&!b.inside||a.ins
 function aimToward(n,x,y){
  const len=Math.hypot(x,y);if(len<1e-5)return;
  n.aimX=x/len;n.aimY=y/len;if(Math.abs(x)>.02)n.face=Math.sign(x);
+}
+// A hero may walk independently of a validated, explicit facing direction.
+export function setRealmFacing(p,vector){
+ if(!p||p.hp<=0||!Array.isArray(vector)||vector.length!==2)return false;
+ const [x,y]=vector;
+ if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>1||Math.abs(y)>1||Math.hypot(x,y)<.01)return false;
+ aimToward(p,x,y);p.mouseFacing=true;return true;
 }
 function aimVector(n){
  const x=n.aimX??n.face??1,y=n.aimY??0,l=Math.hypot(x,y);

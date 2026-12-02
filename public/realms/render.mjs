@@ -42,6 +42,7 @@ function person(ctx,o,x,y,z,color,combatTime){
  shape(ctx,[[x-r*.65,y-r*.21],[x+r*.65,y-r*.21],[x+r*.49,y+r*.47],[x-r*.49,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':color);
  dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
  ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
+ if(o.role&&Number.isFinite(o.aimX)&&z>=11)dot(ctx,x+Math.cos(forward)*r*.31,y-r*.62+Math.sin(forward)*r*.31,r*.095,'#302923');
  if(guarded){
   const ux=Math.cos(forward),uy=Math.sin(forward);
   const px=x+r*.8*ux,py=y+r*.8*uy;

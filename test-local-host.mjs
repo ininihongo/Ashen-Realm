@@ -51,6 +51,11 @@ try{
  const joined=await cmd(guest,inviteRequest);assert(joined.ok,joined.error);
  assert.equal(joined.world.players[joined.role].pack.wood,source.world.players[2].pack.wood+20);
  assert(!(await cmd(stranger,inviteRequest)).ok);
+ const look=await cmd(guest,{action:'status',room,aim:[-.6,.8]});
+ assert.equal(look.world.players[joined.role].aimX,-.6);
+ const remote=(await hostCmd('status')).world.players[joined.role];
+ assert.equal(remote.aimX,-.6);assert.equal(remote.aimY,.8);
+ assert.equal(remote.x,joined.world.players[joined.role].x);assert.equal(remote.y,joined.world.players[joined.role].y);
  assert(!(await cmd(guest,{action:'partyStock',room,targetRole:2,item:'wood',amount:1})).result.ok);
  assert((await hostCmd('partyPerms',{targetRole:joined.role,permissions:['ghost','kick','event'],aiAllowed:true})).result.ok);
  assert((await cmd(guest,{action:'partyGhost',room})).result.ok);
