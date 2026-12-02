@@ -146,9 +146,9 @@ function waveGeometryFor(s){
 }
 // The offshore spectrum is the driving boundary. At a connected shore a
 // breaker moves finite water out of that same ocean reserve and back again.
-// Track short cardinal lanes, rather than painting arbitrary wet tiles or
-// continually pouring into dry inland depressions.
-const SURF_MAX_LANES=12,SURF_MAX_REACH=3,SURF_MAX_BREAKS=3;
+// A breaker is a contiguous band of short swash routes. Each column keeps
+// its own return path, so an ebb cannot refund water through a new barrier.
+const SURF_MAX_LANES=24,SURF_MAX_REACH=3,SURF_MAX_BREAKS=3,SURF_HALF_WIDTH=3;
 const surfFloor=(a,b,sill)=>Math.max(a.floor,b.floor,sill(a,b));
 const surfLink=(a,b,closed)=>!closed(a.x,a.y)&&!closed(b.x,b.y)&&!closed(b.x,b.y,a);
 function surfRemove(w,id){delete w.surfHeld[id];}
@@ -157,13 +157,22 @@ function surfRelease(w,lanes,id,chain){
  delete lanes[id];
 }
 function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
- const runup=a=>2.05*oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time,Math.max(.28,a.head-a.floor),wind).height;
+ const shoaling=new Map();
+ const runup=a=>{
+  let height=shoaling.get(a.id);
+  if(height===undefined){height=2.05*oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time,Math.max(.28,a.head-a.floor),wind).height;shoaling.set(a.id,height);}
+  return height;
+ };
  if(typeof writeWater!=='function')return 0;
  const lanes=w.surf??={},held=w.surfHeld??={};
  let moved=0;
  for(const [id,line] of Object.entries(lanes)){
   const sea=bedAt(line.x,line.y),q=w.cells[id],local=sea.boundary+(q?.h??0);
-  const crest=sea.sea?sea.head+(line.natural?Math.max(runup(sea),local):local):-Infinity;
+  const driver=line.driver&&w.cells[line.driver];
+  const driven=driver?sea.boundary+driver.h-(line.loss??0):-Infinity;
+  const origin=line.natural&&line.origin?bedAt(line.origin.x,line.origin.y):null;
+  const swell=line.natural?(origin?.sea ? runup(origin)*.68+runup(sea)*.32-(line.loss??0):runup(sea)):-Infinity;
+  const crest=sea.sea?sea.head+Math.max(local,driven,swell):-Infinity;
   const chain=line.chain;
   // A scoop or another legitimate consumer can remove tracked water.
   // Never return that unit to the sea a second time or pull some other
@@ -174,7 +183,7 @@ function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
   }
   if(!chain.some(c=>c.n)){delete lanes[id];continue;}
   const tip=chain.at(-1),front=bedAt(tip.x,tip.y);
-  if(!line.ebbing&&(s.time>=line.ends||crest<front.floor+.018||(!line.natural&&(q?.v??0)<-.045)||!chain.every(c=>c.n)))line.ebbing=true;
+  if(!line.ebbing&&(s.time>=line.ends||crest<front.floor+.018||(!line.natural&&((driver??q)?.v??0)<-.045)||!chain.every(c=>c.n)))line.ebbing=true;
   if(!line.ebbing&&chain.length<SURF_MAX_REACH&&s.time>=line.step&&tip.n){
    // Continue in a real connected strip, not into a low inland bowl
    // just because it lies beyond the beach. Overtopped bulk runoff
@@ -226,6 +235,20 @@ function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
  let openings=Object.keys(lanes).length,started=0;
  if(openings>=SURF_MAX_LANES)return moved;
  const probes=w.shoreProbes??{};
+ const canLand=(a,b,crest)=>!b.sea&&!held[b.id]&&b.floor>=a.head-.025&&b.floor<a.head+.34&&
+  crest>=surfFloor(a,b,sill)+.064&&surfLink(a,b,closed)&&
+  (!b.head||crest>=b.head+.032)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT;
+ const land=(a,b,dx,dy,natural,origin=null,loss=0)=>{
+  if(!drawOceanWater(s,1))return false;
+  if(!writeWater(s,b.x,b.y,1,false)){returnOceanWater(s,1);return false;}
+  held[b.id]=true;
+  lanes[a.id]={x:a.x,y:a.y,dx,dy,chain:[{id:b.id,x:b.x,y:b.y,n:1}],step:s.time+.17,ends:s.time+.82,
+   ebbing:false,natural,...(origin?(natural?{origin:{x:origin.x,y:origin.y},loss}:{driver:origin.id,loss}):{})};
+  if(probes[a.id])probes[a.id].surfAt=s.time+1.18;
+  wavePush(w,b.x,b.y,0,dx,dy,.72-loss*4);
+  openings++;moved++;
+  return true;
+ };
  for(const [id,p] of Object.entries(probes))if(p.until<s.time)delete probes[id];
  const candidates=new Set([...Object.keys(probes),...Object.keys(w.cells)]);
  for(const id of candidates){
@@ -241,21 +264,36 @@ function surfBreakers(s,w,bedAt,closed,sill,writeWater,wind){
   const swell=natural>prior+.004?natural:-Infinity;
   const crest=a.head+Math.max(0,local,swell);
   if(crest<a.head+.073)continue;
-  const target=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy))
-   .find(b=>!b.sea&&!held[b.id]&&b.floor>=a.head-.025&&b.floor<a.head+.34&&
-    crest>=surfFloor(a,b,sill)+.064&&surfLink(a,b,closed)&&
-    (!b.head||crest>=b.head+.032)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT);
-  if(!target||!drawOceanWater(s,1))continue;
-  if(!writeWater(s,target.x,target.y,1,false)){returnOceanWater(s,1);continue;}
-  const dx=target.x-a.x,dy=target.y-a.y;
-  held[target.id]=true;
-  lanes[a.id]={x:a.x,y:a.y,dx,dy,chain:[{id:target.id,x:target.x,y:target.y,n:1}],step:s.time+.17,ends:s.time+.82,ebbing:false,natural:swell>=local};
-  // A breaker expends its advancing impulse; the swash tile's actual
-  // depth already rises from the transferred water. Foam follows it.
+  const target=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy)).find(b=>canLand(a,b,crest));
+  if(!target)continue;
+  const dx=target.x-a.x,dy=target.y-a.y,risingNaturally=swell>=local;
+  if(!land(a,target,dx,dy,risingNaturally))continue;
+  started++;
+  // Walk along the connected shore on both sides of the landing. A
+  // neighboring column is funded only if the arriving crest overtops
+  // its own sill and reaches it across open sea and open beach edges.
+  const rims=[{sign:-1,sea:a,land:target},{sign:1,sea:a,land:target}];
+  for(let width=1;width<=SURF_HALF_WIDTH; width++)for(const edge of rims){
+   if(!edge.sea||openings>=SURF_MAX_LANES)continue;
+   const tx=-dy*edge.sign,ty=dx*edge.sign;
+   const sea=bedAt(edge.sea.x+tx,edge.sea.y+ty),b=bedAt(edge.land.x+tx,edge.land.y+ty);
+   if(!sea.sea||lanes[sea.id]||w.cells[sea.id]?.surfAt>s.time||probes[sea.id]?.surfAt>s.time){edge.sea=null;continue;}
+   const loss=width*.010;
+   // The breaker shares head sideways, while the local swell still
+   // determines where the edges lag or break up.
+   const near=risingNaturally ? .68*swell+.32*runup(sea):local+(sea.boundary-a.boundary);
+   const shoulder=Math.min(crest,sea.head+near)-loss;
+   if(!surfLink(edge.sea,sea,closed)||
+      Math.min(edge.sea.head,sea.head)<=sill(edge.sea,sea)+.002||
+      !surfLink(edge.land,b,closed)||shoulder<surfFloor(edge.land,b,sill)+.028||
+      !canLand(sea,b,shoulder)||!land(sea,b,dx,dy,risingNaturally,a,loss)){
+    edge.sea=null;continue;
+   }
+   edge.sea=sea;edge.land=b;
+  }
+  // The breaker expends its impulse once, while the sheet's actual
+  // depth and foam come from the finite volume transferred above.
   if(q){q.h=Math.max(0,q.h-.045);q.v*=.72;q.dx=dx;q.dy=dy;q.foam=Math.max(q.foam,.54);}
-  if(probes[id])probes[id].surfAt=s.time+1.18;
-  wavePush(w,target.x,target.y,0,dx,dy,.72);
-  openings++;started++;moved++;
  }
  return moved;
 }

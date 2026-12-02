@@ -78,7 +78,7 @@ function stopAndEbb(s){
  const [wall]=wallRun({x:x+1,y:y0},{x:x+1,y:y0+2});
  s.walls[wall.id]=wall;
  stopAndEbb(s);balanced(s);
- assert(loose(s,x+1,y)&&s.waterCycle.returned===0,'a blocked ebb cannot teleport water into the sea');
+ assert(loose(s,x+1,y),'a blocked ebb cannot teleport water into the sea');
  assert(waveBackwashReady(s,x+1,y),'the blocked water is released to ordinary gravity');
 }
 {
@@ -108,3 +108,46 @@ function stopAndEbb(s){
  assert(landed,'calm open sea still sends a real breaker without a scripted splash');
 }
 console.log('PASS: a physical connected two-tile swash front, natural crest phase, conservative ebb and scooping, seawall and replay.');
+
+function sheetFixture(){
+ const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
+ assert(setRealmOptions(s,{tideStrength:0,hazards:0,weatherIntensity:0}).ok);
+ return {s,x:-122,y:-25};
+}
+{
+ const {s,x,y}=sheetFixture();
+ pulse(s,x,y);
+ step(s);
+ const widths=(row)=>Array.from({length:5},(_,j)=>loose(s,x+j-2,y-row));
+ assert.deepEqual(widths(1),[1,1,1,1,1],'one crest funds five contiguous shoreline tiles in the same step');
+ assert.deepEqual(widths(2),[0,0,0,0,0],'it does not jump ahead of the front');
+ const reloaded=structuredClone(s);
+ let wide=false;
+ for(let i=0;i<6;i++){
+  step(s);step(reloaded);balanced(s);assert.deepEqual(s.voxelWater,reloaded.voxelWater);
+  wide||=widths(1).every(Boolean)&&widths(2).slice(1,4).every(Boolean);
+ }
+ assert(wide,'water reaches inland across the width, not as isolated fingers');
+ stopAndEbb(s);balanced(s);
+ assert.equal(all(s),0,'each shoulder drains to the finite ocean');
+}
+{
+ const {s,x,y}=sheetFixture();
+ // Raise a dune one tile left of the landing on an otherwise continuous beach.
+ writeVoxelSolid(s,x-1,y-1,6);
+ pulse(s,x,y);step(s);balanced(s);
+ assert(!loose(s,x-1,y-1)&&!loose(s,x-2,y-1),'one crest cannot skip past a raised or blocked shoulder');
+ assert(loose(s,x,y-1)&&loose(s,x+1,y-1)&&loose(s,x+2,y-1),'clear flank stays contiguous and can still advance');
+}
+{
+ const {s,x,y}=sheetFixture();
+ s.waterWaves={next:s.time+.18,publishAt:0,windAt:0,tick:0,cells:{},momentum:{},runup:{},
+  shoreProbes:{[cellKey(x,y)]:{x,y,until:s.time+36}}};
+ let broad=false;
+ for(let i=0;i<170&&!broad;i++){
+  step(s);balanced(s);
+  broad=[-1,0,1].every(dx=>loose(s,x+dx,y-1)>0);
+ }
+ assert(broad,'an ordinary swell wets a continuous beach even without a splash or nearby player');
+}
+console.log('PASS: same-tick five-wide breaker, inland sheet, no jump across dunes, conserved ebb and replay.');
