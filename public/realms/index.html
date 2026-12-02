@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="Ember & Tide: Ashen Realms. Explore a new world, build a settlement, and lead your company in live co-op."><link rel="stylesheet" href="/realms/view.css"><title>Ember & Tide · Ashen Realms</title></head>
+<body>
+<header class="mast"><a href="/"><span class="sigil">✶</span> EMBER <em>&</em> TIDE</a><span class="edition">ASHEN REALMS <span>◆</span> FRONTIER CAMPAIGN</span><div><button id="room">Realm</button><button id="help">Controls</button></div></header>
+<main>
+<section class="play" aria-label="Realm map">
+<div class="viewport"><canvas id="map" tabindex="0" aria-label="Explorable map. Move with WASD or click. Use arrow keys to zoom."></canvas>
+<div class="atlas"><div class="caps" id="region">FRONTIER</div><b id="phase">DAY 1</b></div>
+<div class="scale"><button id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLabel">TRAVEL</output><button id="zoomIn" aria-label="Zoom in">+</button></div>
+<div id="notice" role="status"></div>
+<div class="lobby" id="lobby"><section><div class="badge">✶</div><p class="caps">A FANTASY FRONTIER</p><h1>Ashen <em>Realms</em></h1><p>Raise a banner in the wilds. Settle a town, forge a company, and see how far the road goes.</p><div class="join"><button id="live" class="prim">Start cloud realm</button><button id="solo">Start solo realm</button><button id="resume" hidden>Continue saved realm</button></div><p class="dim">Daedalus lives in the realm as an autonomous steward. Radio is asynchronous and is not a second player connection.</p><output id="lobbyStatus" role="status"></output></section></div></div>
+<div class="ribbon"><div id="focus">Click a point to move. Click an object to inspect it.</div><button id="interact">Interact <kbd>E</kbd></button><button id="attack">Attack</button><button id="build">Build <kbd>B</kbd></button><button id="interior" hidden>Inside / Exit</button></div>
+<div class="commands"><span>COMPANIES</span><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge"><kbd>C</kbd> Charge</button><button data-order="hold"><kbd>G</kbd> Hold</button><button data-order="follow"><kbd>F</kbd> Follow</button></div>
+</section>
+<aside aria-label="Campaign panel">
+<section class="panel character"><p class="caps">YOUR HERO</p><div class="herohead"><h2 id="heroTitle">Wayfarer</h2><span id="connection">LOBBY</span></div><div id="meters"></div><div class="equip" id="gear"></div><p id="nextStep" class="frontier-step"></p></section>
+<div class="tabs"><button id="pack">Pack</button><button id="special">SPECIAL</button><button id="quests">Quests</button><button id="ledger">Town ledger</button><button id="radio">Radio</button></div>
+<section class="panel log"><p class="caps">REALM CHRONICLE</p><ol id="events"></ol></section>
+</aside></main>
+<footer><span>EMBER &amp; TIDE / ASHEN REALMS</span><a href="/expedition">Original island campaign</a><span>WASD · CLICK TO WALK · ↑ / ↓ TO ZOOM</span></footer>
+<dialog id="dialog"><header><p class="caps">ASHEN REALMS</p><button id="close" aria-label="Close">×</button></header><h2 id="title"></h2><div id="body"></div></dialog>
+<script type="module" src="/realms/ui.mjs"></script></body></html>

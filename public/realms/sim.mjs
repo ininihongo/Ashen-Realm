@@ -1,0 +1,1436 @@
+import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,waterTile,nearSites,sitesFor,costTile,roadAt,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
+import {stewardData,stewardTick,noteWorld,persona,pushReport,reportNearSteward,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
+import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const homeOf=(s,e)=>s.buildings[e.home];
+const own=(o,k)=>Object.hasOwn(o,k);
+const record=(o,k)=>typeof k==='string'&&own(o,k)?o[k]:null;
+const timeOf=s=>s.time%DAY;
+export const isNight=s=>timeOf(s)>=140||timeOf(s)<10;
+const position=(x,y)=>({x,y});
+const bags=(o={})=>({...o});
+const things=o=>Object.entries(o).filter(([,n])=>n>0);
+const count=o=>things(o).reduce((a,[,n])=>a+n,0);
+const has=(o,need)=>things(need).every(([k,n])=>(o[k]??0)>=n);
+function add(o,k,n){const next=(o[k]??0)+n;if(next>0)o[k]=next;else delete o[k];}
+function shift(from,to,k,n){n=Math.min(from[k]??0,n);if(n>0){add(from,k,-n);add(to,k,n);}return n;}
+function pay(o,cost){if(!has(o,cost))return false;for(const [k,n] of things(cost))add(o,k,-n);return true;}
+const stash=(s,k)=>s.buildings[k]?.stock;
+const next=(s,p)=>p+(++s.serial);
+function log(s,text){s.log.push({t:s.time,text});if(s.log.length>45)s.log.shift();}
+function grant(p,n){const was=Math.floor(p.xp/50);p.xp+=n;p.points+=Math.floor(p.xp/50)-was;}
+function actor(id,x,y,role){
+ return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
+  weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
+}
+export function createRealm(seed){
+ const p=actor('p2',-.2,0,2),a=actor('p1',1.4,0,1);
+ for(const x of [p,a]){
+  x.pack={wood:13,stone:7,fiber:3,food:5,water:5,gold:10,quarterstaff:1};
+  x.weapon='quarterstaff';x.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
+  x.points=8;x.xp=0;x.vision={};x.quests={};x.lastAbility=0;
+ }
+ const s={v:1,seed:seed>>>0,time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+ log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
+ // Both adventurers arrive with a locally surveyed starting clearing.
+ reveal(s,p,8);reveal(s,a,8);return s;
+}
+export function reveal(s,p,chart=0){
+ const r=(p.stats?.perception??1)>=4?7:4;
+ const rad=Math.max(chart,p.buffs?.eye>s.time?r+5:r);
+ const [cx,cy]=chunkAt(p.x,p.y);
+ if(!p.vision[cellKey(cx,cy)])p.vision[cellKey(cx,cy)]=Array(SIDE).fill(0);
+ for(let y=Math.floor(p.y-rad);y<=Math.floor(p.y+rad);y++)for(let x=Math.floor(p.x-rad);x<=Math.floor(p.x+rad);x++){
+  if((x+.5-p.x)**2+(y+.5-p.y)**2>rad**2)continue;
+  const [a,b]=chunkAt(x,y),k=cellKey(a,b);
+  if(!p.vision[k])p.vision[k]=Array(SIDE).fill(0);
+  const row=y-b*SIDE,mask=1<<(x-a*SIDE);
+  if(!(p.vision[k][row]&mask)){p.vision[k][row]|=mask;p.fogRevision=(p.fogRevision??0)+1;}
+ }
+}
+export function explored(p,x,y){
+ const [cx,cy]=chunkAt(x,y);return !!(p.vision[cellKey(cx,cy)]?.[Math.floor(y)-cy*SIDE]&(1<<(Math.floor(x)-cx*SIDE)));
+}
+export const buildingsOf=(s,type,flag)=>Object.values(s.buildings).filter(b=>(!type||b.type===type)&&(!flag||b.flag===flag)&&b.hp>0);
+const nearest=(xs,p)=>xs.reduce((best,x)=>!best||distance(p,x)<distance(p,best)?x:best,null);
+const buildingAt=(s,x,y,r=.2,except=null)=>Object.values(s.buildings).find(b=>b.hp>0&&b.id!==except&&Math.hypot(b.x-x,b.y-y)<b.radius+r);
+export function blocked(s,x,y,except=null){
+ const n=nodeAt(s,Math.floor(x),Math.floor(y));
+ return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21||!!buildingAt(s,x,y,.11,except);
+}
+function sector(s,x,y){return s.claims[cellKey(...chunkAt(x,y))];}
+function bumpMap(s){s.mapRevision=(s.mapRevision??0)+1;}
+function claim(s,b,range){
+ const [x,y]=chunkAt(b.x,b.y);
+ for(let j=y-range;j<=y+range;j++)for(let i=x-range;i<=x+range;i++){
+  if((x-i)**2+(y-j)**2>range**2)continue;
+  const k=cellKey(i,j);if(!s.claims[k]&&!sitesFor(s.seed,i,j)){s.claims[k]=b.flag;bumpMap(s);}
+ }
+}
+function atBuilding(b){return {x:b.x+b.radius+.5,y:b.y};}
+function depositDrop(s,p,pack,flag,offset=0){
+ if(!count(pack))return null;
+ const d={id:next(s,'d'),x:p.x+offset,y:p.y,pack:bags(pack),flag:flag??null,reserved:null};
+ s.drops[d.id]=d;return d;
+}
+function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d)d.qualities={...p.quality};p.pack={};p.quality={};return d;}
+const waypointCache=new WeakMap();
+class PathQueue {
+ constructor(){this.a=[];}
+ add(x){const a=this.a;let i=a.length;a.push(x);while(i){const p=(i-1)>>1;if(a[p].score<=x.score)break;a[i]=a[p];i=p;}a[i]=x;}
+ pop(){const a=this.a,top=a[0],end=a.pop();if(a.length){let i=0;while(i*2+1<a.length){let j=i*2+1;if(j+1<a.length&&a[j+1].score<a[j].score)j++;if(a[j].score>=end.score)break;a[i]=a[j];i=j;}a[i]=end;}return top;}
+}
+function legPath(s,start,target,wagon){
+ let sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
+ const open=new PathQueue(),seen=new Map(),h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
+ const zero={x:sx,y:sy,g:0,score:h(sx,sy),parent:null};open.add(zero);seen.set(cellKey(sx,sy),0);
+ let best=zero;
+ for(let n=0;n<950&&open.a.length;n++){
+  const cur=open.pop();
+  if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
+  if(cur.x===tx&&cur.y===ty){best=cur;break;}
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){
+   const x=cur.x+dx,y=cur.y+dy,k=cellKey(x,y), t=terrain(s.seed,x,y),rd=roadAt(s,x,y);
+   if(wagon&&waterTile(t)&&!rd||blocked(s,x+.5,y+.5)&&!(x===tx&&y===ty))continue;
+   const g=cur.g+(dx&&dy?Math.SQRT2:1)*(rd? .66 : costTile(s.seed,x,y));
+   if(g>=(seen.get(k)??Infinity))continue;
+   seen.set(k,g);open.add({x,y,g,score:g+h(x,y),parent:cur});
+  }
+ }
+ const path=[];for(let p=best;p?.parent;p=p.parent)path.push({x:p.x+.5,y:p.y+.5});
+ path.reverse();if(best.x===tx&&best.y===ty)path.push(target);return path;
+}
+function walk(s,p,d,dt,speed=3,wagon=false){
+ if(!d)return false;
+ if(p.inside&&p.role&&p.role===2)return false;
+ const remaining=distance(p,d);if(remaining<.11)return true;
+ // Residents leave from the same physical door they entered rather than attempting to path through a wall.
+ const room=buildingAt(s,p.x,p.y,0);
+ if(room&&distance(room,d)>room.radius+.12){
+  const door=atBuilding(room),dx=door.x-p.x,dy=door.y-p.y,gap=Math.hypot(dx,dy);
+  const step=Math.min(gap,speed*dt);
+  if(gap>0){p.x+=dx/gap*step;p.y+=dy/gap*step;if(Math.abs(dx)>.02)p.face=Math.sign(dx);}
+  if(distance(p,room)>=room.radius&&p.role!==2&&p.inside===room.id)p.inside=null;
+  waypointCache.delete(p);return distance(p,d)<.18;
+ }
+ const terminalObject=buildingAt(s,d.x,d.y,0);
+ let plan=waypointCache.get(p),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
+ const step=(target,tm)=>{
+  const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
+  if(dd<.045)return;
+  const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
+  let rate=speed*(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s.seed,x,y));
+  if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+  if(p.stats?.agility>=4)rate*=1.10;
+  const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+  if(!(wagon&&waterTile(terrain(s.seed,Math.floor(nx),Math.floor(ny)))&&!roadAt(s,Math.floor(nx),Math.floor(ny)))&&
+     (!blocked(s,nx,ny)||distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15)){
+   p.x=nx;p.y=ny;if(Math.abs(dx)>.02)p.face=Math.sign(dx);
+  }
+ };
+ if(plan?.key===key&&!plan.path.length&&s.time<plan.retry)return false;
+ if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
+  const cap=Math.min(1,18/remaining);
+  const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
+  let straight=true;
+  const checks=Math.ceil(distance(p,end)*5);
+  for(let q=1;q<checks;q++){
+   const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
+   if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&waterTile(terrain(s.seed,Math.floor(x),Math.floor(y)))&&!roadAt(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+  }
+  if(wagon&&remaining>3)straight=false;
+  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);
+ }
+ while(plan.path.length&&distance(p,plan.path[0])<.13)plan.path.shift();
+ if(plan.path.length){
+  const x=p.x,y=p.y;step(plan.path[0],dt);
+  if(p.x===x&&p.y===y){
+   const aim=plan.path[0],angle=Math.atan2(aim.y-y,aim.x-x);
+   for(const offset of [1,-1,1.6,-1.6,2.2,-2.2]){
+    const avoid={x:x+Math.cos(angle+offset)*.95,y:y+Math.sin(angle+offset)*.95};
+    if(blocked(s,avoid.x,avoid.y)||wagon&&waterTile(terrain(s.seed,Math.floor(avoid.x),Math.floor(avoid.y)))&&!roadAt(s,Math.floor(avoid.x),Math.floor(avoid.y)))continue;
+    step(avoid,dt);
+    if(x!==p.x||y!==p.y){plan.path.unshift(avoid);break;}
+   }
+   if(x===p.x&&y===p.y)waypointCache.set(p,{key,path:[],retry:s.time+.36,expires:s.time+.36});
+  }
+ }
+ return distance(p,d)<.18;
+}
+export const REALM_MOTION_MS=4000;
+export function predictRealmStep(s,p,dx,dy,dt){
+ const length=Math.hypot(dx,dy);if(!length||p.role===2&&p.inside)return;
+ const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
+ const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
+ const rate=5.2*(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s.seed,x,y))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
+ const step=Math.min(.22,dt*rate),mx=dx/length*step,my=dy/length*step;
+ if(!blocked(s,p.x+mx,p.y+my)){p.x+=mx;p.y+=my;}
+ else if(!blocked(s,p.x+mx,p.y))p.x+=mx;
+ else if(!blocked(s,p.x,p.y+my))p.y+=my;
+ if(dx)p.face=Math.sign(dx);
+}
+export function replayRealmMotion(s,p,path,budget=Infinity){
+ let used=0;
+ for(const [dx,dy,ms] of path){
+  let rest=Math.min(ms,budget-used);if(rest<=0)break;
+  used+=rest;
+  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step/1000);rest-=step;}
+ }
+ return used;
+}
+export function predictRealmGoal(s,p,dt){
+ if(p.hp<=0||!p.goal||p.inside)return;
+ if(walk(s,p,p.goal,dt,5.2))p.goal=null;
+}
+function nearNode(s,pos,kind,r=12,flag=null){
+ let best=null,v=Infinity;
+ for(let y=Math.floor(pos.y-r);y<=Math.floor(pos.y+r);y++)for(let x=Math.floor(pos.x-r);x<=Math.floor(pos.x+r);x++){
+  const d=distance(pos,{x:x+.5,y:y+.5});
+  if(d>r||d>=v||flag&&sector(s,x,y)!==flag)continue;
+  if(kind==='water'?!waterAt(s,x,y):nodeAt(s,x,y)!==kind)continue;
+  const node=s.nodes[cellKey(x,y)];if(node?.ready>s.time)continue;
+  best={x:x+.5,y:y+.5};v=d;
+ }
+ return best;
+}
+function harvest(s,p,k,mode){
+ if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+ const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
+ if(distance(p,pos)>1.7)return 'Walk within reach first.';
+ const kind=nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+ if(!kind&&!waterTile(t))return 'Nothing to gather here.';
+ if(n?.ready>s.time)return 'This resource is still replenishing.';
+ if(kind==='tree'){
+  if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',3+(p.pack.hatchet?2:0));add(p.pack,'seed',1);return null;}
+  add(p.pack,'wood',1);add(p.pack,'seed',1);s.nodes[k]={kind,ready:s.time+14};return null;
+ }
+ if(kind==='stump'){
+  if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
+  s.nodes[k]={kind:'clear',ready:0};bumpMap(s);add(p.pack,'wood',1);return null;
+ }
+ if(kind==='bush'){add(p.pack,'food',2);add(p.pack,'fiber',2);s.nodes[k]={kind,ready:s.time+18};return null;}
+ if(kind==='spring'||waterTile(t)){
+  if(!s.directed){add(p.pack,'water',3);return null;}
+  const amount=Math.min(3,waterAt(s,x,y));if(!amount)return 'This source is dry.';
+  const body=(s.waters??={})[k]??={used:0};body.used+=amount;if(!waterAt(s,x,y))bumpMap(s);add(p.pack,'water',amount);return null;
+ }
+ if(kind==='stone'){add(p.pack,'stone',p.pack.pick?4:3);if(hash(s.seed,x,y,Math.floor(s.time/20))>.42)add(p.pack,'ore',1);s.nodes[k]={kind,ready:s.time+14};return null;}
+ return 'Nothing to gather here.';
+}
+function plant(s,p,x,y){
+ if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||!['grass','forest'].includes(terrain(s.seed,x,y)))return false;
+ const n=nodeAt(s,x,y);if(n&&n!=='clear'&&n!=='stump')return false;
+ add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+40};bumpMap(s);return true;
+}
+function plot(s,p,type,x,y){
+ const def=record(BUILD,type);
+ if(!def||!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>7)return 'Choose a building site within seven tiles.';
+ if(type!=='flag'&&HOUSING.indexOf(type)>0)return 'Build a tent first and upgrade it in place.';
+ const flag=sector(s,x,y);
+ if(s.directed&&flag&&s.buildings[flag]?.generated)return 'The local leader owns this land.';
+ if(s.directed){
+  const rim=[groundHeight(s,x-def[2],y),groundHeight(s,x+def[2],y),groundHeight(s,x,y-def[2]),groundHeight(s,x,y+def[2])];
+  if(Math.max(...rim)-Math.min(...rim)>.26)return 'Level the terrain before laying this foundation.';
+ }
+ if(type==='flag'?flag||sitesFor(s.seed,...chunkAt(x,y)):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
+ if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
+ for(let j=Math.floor(y-def[2]);j<=Math.floor(y+def[2]);j++)for(let i=Math.floor(x-def[2]);i<=Math.floor(x+def[2]);i++){
+  if(distance({x:i+.5,y:j+.5},{x,y})>def[2]+.3)continue;
+  if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s.seed,i,j))||terrain(s.seed,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
+  if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
+ }
+ if(!pay(p.pack,def[1]))return 'Not enough materials in your pack.';
+ const id=next(s,'b'),b={id,x,y,type,flag:flag??id,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
+ s.buildings[id]=b;claim(s,b,1);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(p,10);log(s,display(type)+' built.');return null;
+}
+
+const profiles={
+ farm:{food:90,water:45,wood:12,fiber:20,stone:7,ore:8,crystal:5,gold:60},
+ village:{food:65,water:40,wood:45,fiber:30,stone:24,ore:18,crystal:8,gold:135},
+ town:{food:90,water:60,wood:70,fiber:35,stone:55,ore:28,crystal:13,gold:225},
+ city:{food:130,water:95,wood:110,fiber:55,stone:100,ore:48,crystal:25,gold:400}
+};
+function touchSite(s,q){
+ if(!s.known[q.id]){
+  const qty=profiles[q.kind];s.known[q.id]={...q,stock:bags(qty),last:s.time};
+ }
+ const out=s.known[q.id], days=Math.floor((s.time-out.last)/DAY);
+ if(days>0){
+  for(const k of ['food','water','wood','fiber','stone','ore','crystal','gold']){
+   const baseline=profiles[q.kind][k]??0, rate=Math.max(1,Math.floor(baseline*.12));
+   if((out.stock[k]??0)<baseline)add(out.stock,k,Math.min(days*rate,baseline-(out.stock[k]??0)));
+  }
+  out.last+=DAY*days;
+ }
+ return out;
+}
+const atAny=(s,p,type,flag=null,r=2.25)=>nearest(buildingsOf(s,type,flag).filter(b=>distance(p,b)<b.radius+r),p);
+function stockFor(s,b,type='store'){return buildingsOf(s,type,b.flag);}
+function totals(s,b,type='store'){
+ const out={};for(const a of stockFor(s,b,type))for(const [k,n] of things(a.stock))add(out,k,n);return out;
+}
+function feed(s,p,b){
+ let food=null,water=null;
+ for(const a of stockFor(s,b)){if(a.stock.food)food??=a;if(a.stock.water)water??=a;}
+ if(!food||!water)return false;
+ add(food.stock,'food',-1);add(water.stock,'water',-1);
+ p.mealUntil=s.time+DAY;return true;
+}
+const noms=['Sable','Bryn','Aster','Fen','Torren','Rowan','Nia','Iona','Kit','Orrin','Mira','Vale','Edda','Hal'];
+function visitor(s,flag){
+ const q=nearSites(s.seed,flag.x,flag.y,3)[0];
+ if(!q)return;
+ const id=next(s,'n'),name=noms[s.serial%noms.length],n=actor(id,q.x,q.y,null);
+ Object.assign(n,{name,flag:flag.id,home:null,job:null,party:null,unit:null,mode:'visiting',welcome:0,settled:false,inside:null,bed:false,mealUntil:0,dest:null,workAt:0});
+ s.people[id]=n;
+}
+function releaseDuty(s,n){
+ for(const d of Object.values(s.drops))if(d.reserved===n.id)d.reserved=null;
+ n.task=null;n.dest=null;n.inside=null;n.workAt=0;
+}
+function chooseHousing(s,n){
+ return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&Object.values(s.people).filter(p=>p.home===b.id).length<BUILD[b.type][3]),n);
+}
+function chooseWork(s,n){
+ const work=buildingsOf(s,null,n.flag).filter(b=>own(JOBS,b.type));
+ return work.map(b=>[b,Object.values(s.people).filter(x=>x.job===b.id&&!x.party&&!x.unit).length])
+ .filter(([b,n])=>n<(b.type==='market'?3:b.type==='store'?4:b.type==='smith'?1:2))
+ .sort(([a,an],[b,bn])=>an-bn||distance(n,a)-distance(n,b))[0]?.[0];
+}
+function reservedAt(s,b,k){
+ return Object.values(s.markets).reduce((n,o)=>n+(o.abort?0:o.reserves?.[b.id]?.[k]??0),0);
+}
+const freeAt=(s,b,k)=>Math.max(0,(b.stock[k]??0)-reservedAt(s,b,k));
+function findStock(s,b,k,kind='store'){return nearest(stockFor(s,b,kind).filter(f=>freeAt(s,f,k)>0),b);}
+function demandTool(s,n,b,key,dt){
+ if(!key||n.pack[key])return false;
+ const source=findStock(s,b,key);
+ if(!source)return false;
+ if(walk(s,n,atBuilding(source),dt))shift(source.stock,n.pack,key,1);
+ return true;
+}
+function forester(s,n,b,dt){
+ if(n.task?.kind!=='tree'&&(demandTool(s,n,b,'hatchet',dt)||demandTool(s,n,b,'shovel',dt)))return;
+ if(count(n.pack)-(n.pack.hatchet??0)-(n.pack.shovel??0)>=9)n.task={kind:'return'};
+ if(n.task?.kind==='return'){
+  if(walk(s,n,atBuilding(b),dt)){
+   const tmp={};for(const [k,v] of things(n.pack))if(k!=='hatchet'&&k!=='shovel')shift(n.pack,tmp,k,v);
+   depositDrop(s,n,tmp,n.flag);n.task=null;
+  }
+  return;
+ }
+ if(!n.task){
+  const d=nearNode(s,b,'stump',10,n.flag)??nearNode(s,b,'tree',15,n.flag);
+  if(!d){if(count(n.pack)>Number(!!n.pack.hatchet))n.task={kind:'return'};else walk(s,n,atBuilding(b),dt);return;}
+  n.task={kind:'tree',d};
+ }
+ const d=n.task.d,k=cellKey(Math.floor(d.x),Math.floor(d.y)),kind=nodeAt(s,Math.floor(d.x),Math.floor(d.y));
+ if(kind!=='tree'&&kind!=='stump'){n.task=null;return;}
+ if(distance(n,d)>1.05){walk(s,n,d,dt);n.workAt=0;return;}
+ if(!n.workAt)n.workAt=s.time+(kind==='stump'?(n.pack.shovel?2:4):(n.pack.hatchet?2:4.5));
+ if(s.time<n.workAt)return;
+ if(!harvest(s,n,k,kind==='tree'?'cut':'uproot')&&kind==='stump')plant(s,n,Math.floor(d.x),Math.floor(d.y));
+ n.task=null;n.workAt=0;
+}
+function miner(s,n,b,dt){
+ if(!n.inside&&n.task?.kind!=='exit'&&demandTool(s,n,b,'pick',dt))return;
+ if(n.task?.kind==='exit'){
+  if(!walk(s,n,atBuilding(b),dt))return;
+  const tmp={};for(const [k,v] of things(n.pack))if(k!=='pick')shift(n.pack,tmp,k,v);
+  depositDrop(s,n,tmp,n.flag);n.task=null;return;
+ }
+ if(!n.inside){
+  if(!walk(s,n,b,dt,2.45))return;
+  n.inside=b.id;n.workAt=s.time+(n.pack.pick?10:17);
+ }
+ if(s.time>=n.workAt){
+  const r=hash(s.seed,Math.floor(b.x),s.serial++,41);add(n.pack,'stone',n.pack.pick?7:4);
+  if(r>.70)add(n.pack,'ore',1+(r>.88?1:0));if(r>.945)add(n.pack,'crystal',1);
+  n.inside=null;n.task={kind:'exit'};n.workAt=0;
+ }
+}
+function hauler(s,n,b,dt,isBank){
+ const assigned=s.drops[n.task?.drop];
+ const eligible=d=>d.flag===b.flag&&(!d.reserved||d.reserved===n.id)&&(isBank?d.pack.gold>0:things(d.pack).some(([k])=>k!=='gold'));
+ if(count(n.pack)){
+  if(walk(s,n,atBuilding(b),dt)){for(const [k,c] of things(n.pack)){shift(n.pack,b.stock,k,c);if(n.quality[k])b.qualities[k]=Math.max(n.quality[k],b.qualities[k]??0);}n.quality={};n.task=null;}
+  return;
+ }
+ const d=(assigned&&eligible(assigned)?assigned:null)??nearest(Object.values(s.drops).filter(eligible),n);
+ if(!d){walk(s,n,atBuilding(b),dt);return;}
+ d.reserved=n.id;n.task={kind:'haul',drop:d.id};
+ if(!walk(s,n,d,dt))return;
+ for(const [k,c] of things(d.pack))if(isBank?k==='gold':k!=='gold'){shift(d.pack,n.pack,k,c);if(d.qualities?.[k])n.quality[k]=d.qualities[k];}
+ if(!count(d.pack))delete s.drops[d.id];else d.reserved=null;
+ n.task=null;
+}
+function planRoad(s,p,a){
+ const b=record(s.buildings,a.flag),end={x:a.x,y:a.y};
+ if(b?.type!=='flag'||distance(p,b)>8||!['dirt','wood','stone'].includes(a.kind)||!Number.isFinite(end.x+end.y)||distance(b,end)>100)return 'Start a road order at your flag and choose an endpoint within 100 tiles.';
+ const start=Number.isFinite(a.sx+a.sy)?{x:a.sx,y:a.sy}:atBuilding(b);
+ if(distance(start,b)>100)return 'Start point is outside work range.';
+ const tiles=trail(start,end).filter(t=>!buildingAt(s,t.x+.5,t.y+.5)&&roadAt(s,t.x,t.y)!==a.kind);
+ if(!tiles.length||tiles.some(t=>terrain(s.seed,t.x,t.y)==='ocean'||terrain(s.seed,t.x,t.y)==='river'&&a.kind!=='wood'))return 'Choose an open route. Use timber across rivers; roads cannot cross the ocean.';
+ const id=next(s,'r');s.roadJobs[id]={id,flag:b.id,tiles,kind:a.kind,i:0,worker:null,phase:'waiting',material:{},due:null};return null;
+}
+function roadWork(s,n,r,dt){
+ const tile=r.tiles[r.i];if(!tile){n.task=null;r.worker=null;return;}
+ const k=cellKey(tile.x,tile.y),point={x:tile.x+.5,y:tile.y+.5},req=r.kind==='dirt'?null:r.kind;
+ if(buildingAt(s,point.x,point.y)){r.phase='blocked';return;}
+ if(req&&!r.material[req]){
+  const b=s.buildings[r.flag],source=findStock(s,b,req);
+  if(!source){r.phase='awaiting '+req;return;}
+  r.phase='fetching '+req;
+  if(walk(s,n,atBuilding(source),dt))shift(source.stock,r.material,req,1);
+  return;
+ }
+ if(nodeAt(s,tile.x,tile.y)==='tree'||nodeAt(s,tile.x,tile.y)==='stump'){
+  if(distance(n,point)>1.35){walk(s,n,point,dt);return;}
+  if(!r.due){r.due=s.time+3;r.phase='clearing';return;}
+  if(s.time>=r.due){harvest(s,n,k,nodeAt(s,tile.x,tile.y)==='tree'?'cut':'uproot');r.due=null;}
+  return;
+ }
+ if(!walk(s,n,point,dt)){r.phase='walking';return;}
+ if(!r.due){r.due=s.time+(r.kind==='stone'?4:2.5);r.phase='laying '+r.kind;return;}
+ if(s.time<r.due)return;
+ if(req)add(r.material,req,-1);
+ s.roads[k]=r.kind;bumpMap(s);r.i++;r.due=null;
+ if(r.i>=r.tiles.length){
+  r.phase='complete';r.worker=null;n.task=null;dropBag(s,n);log(s,display(r.kind)+' road completed.');
+ }
+}
+
+function openOrder(s,p,b,a){
+ if(s.markets[b.id]&&!['done','cancelled'].includes(s.markets[b.id].phase))return 'Trade in progress.';
+ const sell={},buy={};
+ for(const [name,out] of [['sell',sell],['buy',buy]])for(const [k,n] of Object.entries(a[name]??{})){
+  if(!COMMODITIES.includes(k)||k==='gold'||!Number.isInteger(n)||n<0||n>500)return 'Use counts from 0 to 500 for trade goods.';
+  if(n)out[k]=n;
+ }
+ if(!count(sell)&&!count(buy))return 'Enter a buy or sell quantity.';
+ if(things(buy).some(([k])=>sell[k]))return 'Do not buy and sell the same good in a single order.';
+ if(!has(totals(s,b),sell))return 'The storehouse cannot cover the sale.';
+ const budget=things(buy).reduce((v,[k,n])=>v+itemPrice(k)*n,0);
+ if(!has(totals(s,b,'bank'),{gold:budget}))return 'The bank cannot cover the purchases.';
+ const target=nearSites(s.seed,b.x,b.y,7)[0];if(!target)return 'No settlement is in trade range.';
+ const reserves={};
+ for(const [k,c] of things({...sell,gold:budget})){
+  let left=c;
+  for(const q of stockFor(s,b,k==='gold'?'bank':'store')){
+   const available=Math.min(left,freeAt(s,q,k));if(!available)continue;
+   (reserves[q.id]??={})[k]=available;left-=available;if(!left)break;
+  }
+  if(left)return 'Some '+display(k).toLowerCase()+' is reserved for another caravan.';
+ }
+ s.markets[b.id]={id:next(s,'m'),flag:b.flag,market:b.id,phase:'loading',target:target.id,sell,buy,budget,staged:{},cargo:{},runner:null,errands:{},reserves,exchange:null,abort:false};
+ log(s,'Market order opened for '+target.name+'.');return null;
+}
+function unloadMarket(s,n,b,o){
+ for(const [k,c] of things(o.cargo))shift(o.cargo,o.staged,k,c);
+ for(const x of Object.values(o.errands))for(const [k,c] of things(x.carry))shift(x.carry,o.staged,k,c);
+ depositDrop(s,atBuilding(b),o.staged,b.flag);o.staged={};o.errands={};o.reserves={};
+ o.phase=o.abort?'cancelled':'done';n.task=null;o.runner=null;
+ log(s,o.abort?'Trade cancelled. The goods and gold that remained were unloaded.':'Caravan returned. The market unloaded its goods and gold.');
+}
+function exchangeMarket(s,o,q){
+ const stock=q.stock,receipt={sold:{},bought:{},earned:0,spent:0};
+ for(const [k,n] of things(o.sell)){
+  const price=Math.max(1,Math.floor(itemPrice(k)*.8)),c=Math.min(n,o.cargo[k]??0,Math.floor((stock.gold??0)/price));
+  shift(o.cargo,stock,k,c);shift(stock,o.cargo,'gold',c*price);if(c)receipt.sold[k]=c;receipt.earned+=c*price;
+ }
+ for(const [k,n] of things(o.buy)){
+  const price=itemPrice(k),c=Math.min(n,stock[k]??0,Math.floor((o.cargo.gold??0)/price));
+  shift(stock,o.cargo,k,c);shift(o.cargo,stock,'gold',c*price);if(c)receipt.bought[k]=c;receipt.spent+=c*price;
+ }
+ o.exchange=receipt;
+}
+function marketWorker(s,n,b,dt){
+ const o=s.markets[b.id], door=atBuilding(b);
+ if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,door,dt);return;}
+ if(o.runner===n.id){
+  const q=touchSite(s,sitesFor(s.seed,...o.target.split(',').map(Number)));
+  if(o.abort&&o.phase==='outbound')o.phase='returning';
+  if(o.phase==='outbound'){
+   if(walk(s,n,q,dt,2.4,true)){exchangeMarket(s,o,q);o.phase='returning';log(s,'Caravan reached '+q.name+' and made its exchange.');}
+  }else if(walk(s,n,door,dt,2.4,true))unloadMarket(s,n,b,o);
+  return;
+ }
+ let err=o.errands[n.id];
+ if(o.abort){
+  if(err){
+   if(walk(s,n,door,dt)){
+    for(const [k,v] of things(err.carry))shift(err.carry,o.staged,k,v);
+    delete o.errands[n.id];
+   }
+   return;
+  }
+  if(!o.runner&&Object.keys(o.errands).length===0&&walk(s,n,door,dt))unloadMarket(s,n,b,o);
+  return;
+ }
+ if(o.phase!=='loading'){walk(s,n,door,dt);return;}
+ if(err){
+  if(count(err.carry)){
+   if(walk(s,n,door,dt)){
+    shift(err.carry,o.staged,err.k,err.qty);delete o.errands[n.id];
+   }
+  }else{
+   const source=s.buildings[err.source];
+   if(!source?.stock[err.k]){delete o.errands[n.id];return;}
+   if(walk(s,n,atBuilding(source),dt)){
+    const booked=o.reserves?.[source.id], qty=Math.min(err.qty,booked?.[err.k]??0);
+    const moved=shift(source.stock,err.carry,err.k,qty);if(booked&&moved)add(booked,err.k,-moved);
+   }
+  }
+  return;
+ }
+ const required={...o.sell,gold:o.budget};
+ if(has(o.staged,required)){
+  if(walk(s,n,door,dt)){
+   o.cargo=o.staged;o.staged={};o.phase='outbound';o.runner=n.id;n.task={kind:'caravan'};log(s,'The market cart departed.');
+  }
+  return;
+ }
+ for(const [k,v] of things(required)){
+  const reserved=Object.values(o.errands).filter(e=>e.k===k).reduce((a,e)=>a+e.qty,0);
+  const remaining=v-(o.staged[k]??0)-reserved;if(remaining<=0)continue;
+  const source=stockFor(s,b,k==='gold'?'bank':'store').find(q=>{
+   const allocated=Object.values(o.errands).filter(e=>e.k===k&&e.source===q.id&&!count(e.carry)).reduce((v,e)=>v+e.qty,0);
+   return (o.reserves?.[q.id]?.[k]??0)>allocated;
+  });
+  if(!source)continue;
+  const atSource=Object.values(o.errands).filter(e=>e.k===k&&e.source===source.id&&!count(e.carry)).reduce((a,e)=>a+e.qty,0);
+  const qty=Math.min(remaining,Math.max(0,(o.reserves?.[source.id]?.[k]??0)-atSource),12);if(qty===0)continue;
+  o.errands[n.id]={k,source:source.id,qty,carry:{}};return;
+ }
+ walk(s,n,door,dt);
+}
+function addProduct(o,q,k,grade=1,n=1){add(o,k,n);q[k]=Math.max(q[k]??0,grade);}
+function smithOrder(s,p,b,a){
+ const gear=record(GEAR,a.item);
+ if(!gear)return 'Choose a weapon, armor, or tool.';
+ if(a.self){
+  if(!pay(p.pack,gear.cost))return 'Bring the required materials in your pack.';
+  const grade=Math.min(4,1+Math.floor((p.stats[gear.stat]-1)/2));
+  addProduct(p.pack,p.quality,a.item,grade);grant(p,8);log(s,'You forged '+gear.name+' ('+grades[grade]+').');return null;
+ }
+ if(b.queue.length>=12)return 'The forge already has twelve orders queued.';
+ const fromPack=a.source==='pack';
+ if(fromPack&&!pay(p.pack,gear.cost))return 'Your pack does not contain the full commission cost.';
+ if(!fromPack&&!has(totals(s,b),gear.cost))return 'The storehouse does not yet hold the required materials.';
+ b.queue.push({item:a.item,req:gear.cost,loaded:fromPack?bags(gear.cost):{},progress:0,role:fromPack?p.role:null});return null;
+}
+const grades=['','Plain','Fine','Superior','Masterwork','Legendary'];
+function smithWork(s,n,b,dt){
+ const o=b.queue[0], door=atBuilding(b);
+ if(!o){walk(s,n,door,dt);return;}
+ if(!has(o.loaded,o.req)){
+  if(count(n.pack)){
+   if(walk(s,n,door,dt))for(const [k,c] of things(n.pack))shift(n.pack,o.loaded,k,c);
+   return;
+  }
+  const [k,c]=things(o.req).find(([k,v])=>v>(o.loaded[k]??0)&&findStock(s,b,k))??[];
+  if(k){
+   const source=findStock(s,b,k);
+   if(walk(s,n,atBuilding(source),dt))shift(source.stock,n.pack,k,Math.min(freeAt(s,source,k),c-(o.loaded[k]??0)));
+  }
+  return;
+ }
+ if(!walk(s,n,door,dt))return;
+ o.progress+=dt;
+ if(o.progress<DAY*1.35)return;
+ if(o.role){addProduct(b.stock,b.qualities,o.item,5);}
+ else{
+  const d=depositDrop(s,n,{[o.item]:1},b.flag);
+  d.qualities={[o.item]:5};
+ }
+ b.queue.shift();log(s,'Legendary '+display(o.item)+' finished at the forge.');
+}
+function recruit(s,p,b,id){
+ const n=record(s.people,id),m=MILITARY[b.type];
+ if(!m||!n||n.flag!==b.flag||!n.settled||n.party||n.unit)return 'Choose a resident who is not already in service or in a party.';
+ if(s.markets[n.job]&&s.markets[n.job].runner===id)return 'Wait for the caravan to return.';
+ if(Object.values(s.markets).some(o=>own(o.errands,id)))return 'That merchant is loading a caravan.';
+ if(count(n.pack))dropBag(s,n);
+ releaseDuty(s,n);n.job=null;n.unit={kind:m.line,base:b.id,camp:null,stage:'equipment'};n.quality={};return null;
+}
+function soldier(s,n,dt){
+ const unit=n.unit, b=s.buildings[unit.base],arm=MILITARY[b.type];
+ if(!n.weapon||!n.armor){
+  const list=n.weapon?arm.armor:arm.arms,slot=n.weapon?'armor':'weapon';
+  const source=nearest(stockFor(s,b).filter(a=>list.some(k=>freeAt(s,a,k)>0)),n);
+  if(!source){walk(s,n,atBuilding(b),dt);return;}
+  if(walk(s,n,atBuilding(source),dt)){
+   const k=list.find(k=>freeAt(s,source,k)>0);if(k){shift(source.stock,n.pack,k,1);n[slot]=k;n.quality[k]=source.qualities[k]??1;}
+  }
+  return;
+ }
+ const weapon=WEAPONS[n.weapon];
+ if(weapon.ammo&&!n.pack[weapon.ammo]){
+  const src=findStock(s,b,weapon.ammo);
+  if(src){
+   n.inside=null;
+   if(walk(s,n,atBuilding(src),dt))shift(src.stock,n.pack,weapon.ammo,Math.min(16,freeAt(s,src,weapon.ammo)));
+   return;
+  }
+ }
+ const formation=s.formations[unit.camp];
+ if(!formation){
+  const tower=s.buildings[n.inside];
+  if(n.inside&&!tower?.hp)n.inside=null;
+  if(unit.kind!=='melee'&&!n.inside){
+   const free=nearest(buildingsOf(s,'tower',n.flag).filter(t=>Object.values(s.people).filter(a=>a.inside===t.id).length<4),n);
+   if(free&&walk(s,n,free,dt,2.85))n.inside=free.id;
+   if(free)return;
+  }
+  if(!n.inside)walk(s,n,atBuilding(b),dt);
+  npcAttack(s,n,tower?.hp?1.5:1);return;
+ }
+ n.inside=null;
+ let center=formation.base;
+ if(formation.order==='follow')center=s.players[formation.role];
+ if(formation.order==='charge'){
+  const target=nearest(Object.values(s.foes).filter(f=>f.hp>0&&distance(f,n)<28),n);
+  if(target){
+   const range=WEAPONS[n.weapon]?.range??1;
+   if(distance(n,target)>range*.9)walk(s,n,target,dt,3.8);
+   npcAttack(s,n);return;
+  }
+ }
+ if(formation.order==='hold'&&formation.anchored?.[n.id]){walk(s,n,formation.anchored[n.id],dt,3.3);npcAttack(s,n);return;}
+ const j=formation.members.indexOf(n.id),cols=Math.min(5,formation.members.length);
+ const pos={x:center.x+((j%cols)-(cols-1)/2)*.62+formation.followOffset.x*(formation.order==='follow'?1:0),y:center.y+Math.floor(j/cols)*.7+formation.followOffset.y*(formation.order==='follow'?1:0)};
+ walk(s,n,pos,dt,3.3);npcAttack(s,n);
+}
+export function formationLayout(n){
+ const width=Math.ceil(Math.sqrt(n)),result=[];
+ for(let row=0,i=0;i<n;row++){
+  const qty=Math.min(width,n-i);
+  for(let col=0;col<qty;col++,i++)result.push({x:(col-(qty-1)/2)*4.2,y:row*3.9});
+ }
+ return result;
+}
+function muster(s,p,b){
+ if(b.type!=='flag')return 'Select a claim flag.';
+ const people=Object.values(s.people).filter(n=>n.flag===b.id&&n.unit&&n.weapon&&n.armor&&n.hp>0);
+ if(!people.length)return 'Recruit and equip soldiers first.';
+ for(const [k,f] of Object.entries(s.formations))if(f.flag===b.id)delete s.formations[k];
+ const plan=[];
+ for(const kind of ['melee','ranged','magic']){
+  const ids=people.filter(n=>n.unit.kind===kind).map(n=>n.id);
+  for(let i=0;i<ids.length;i+=20)plan.push({kind,members:ids.slice(i,i+20)});
+ }
+ const layout=formationLayout(plan.length);
+ const furthest=Math.max(6,...buildingsOf(s,null,b.flag).map(a=>a.y+a.radius-b.y));
+ for(let i=0;i<plan.length;i++){
+  const id=next(s,'f'),offset=layout[i];
+  s.formations[id]={id,flag:b.id,...plan[i],base:{x:b.x+offset.x,y:b.y+furthest+3+offset.y},followOffset:{x:offset.x,y:3+offset.y},order:'hold',role:p.role};
+  for(const j of plan[i].members){s.people[j].unit.camp=id;s.people[j].inside=null;}
+ }
+ return null;
+}
+
+function enemy(s,key,x,y,tier=1){
+ if(s.foes[key])return;
+ const e=actor(key,x,y,null);
+ Object.assign(e,{x0:x,y0:y,hp:27+tier*15,maxHp:27+tier*15,tier,creature:tier===1?'Briar goblin':tier===2?'Wight bowman':'Ogre hexer',dead:false});
+ s.foes[key]=e;
+}
+function quest(s,p,q,a){
+ const rng=hash(s.seed,Math.floor(q.x),Math.floor(q.y),57);
+ const kind=rng<.35?'supplies':rng<.65?'scout':'hunt';
+ let v=p.quests[q.id];
+ if(!v){
+  const d={x:q.x+5+(rng*9),y:q.y+4+Math.floor(rng*7)};
+  const item=q.kind==='farm'?'stone':rng<.2?'food':'wood';
+  v=p.quests[q.id]={kind,name:kind==='hunt'?'Briar trouble':kind==='scout'?'Survey the old road':'Supplies for '+q.name,site:q.id,target:d,item,qty:5,state:'offered',foe:'q'+q.id};
+ }
+ if(a.choice==='accept'&&v.state==='offered'){
+  v.state='active';if(kind==='hunt')enemy(s,v.foe,v.target.x,v.target.y,q.kind==='city'?3:1);
+  log(s,v.name+' accepted.');return null;
+ }
+ if(a.choice==='finish'&&v.state==='active'){
+  if(kind==='supplies'&&!pay(p.pack,{[v.item]:v.qty}))return 'Bring '+v.qty+' '+display(v.item).toLowerCase()+'.';
+  if(kind==='scout'&&!v.visited)return 'Visit the marked survey point first.';
+  if(kind==='hunt'&&!s.foes[v.foe]?.dead)return 'The creature is still out there.';
+  if(kind==='supplies')add(q.stock,v.item,v.qty);
+  v.state='complete';const reward=Math.min(q.stock.gold??0,12+(q.kind==='city'?8:0));shift(q.stock,p.pack,'gold',reward);grant(p,45);
+  log(s,v.name+' complete.');return null;
+ }
+ return a.choice?'This quest is not ready for that action.':null;
+}
+function hit(s,attacker,target,w,k,mult=1){
+ const armor=target.armor?GEAR[target.armor].defense:0;
+ const guarded=(target.buffs?.guard??0)>s.time;
+ const force=Math.max(1,w.damage*mult+(attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0));
+ target.hp=Math.max(0,target.hp-force);
+ if(target.hp===0&&s.foes[target.id]){
+  if(target.dead)return;target.dead=true;
+  let loot={gold:4+target.tier*2,food:1};
+  if(target.tier>1)loot.crystal=1;
+  depositDrop(s,target,loot,sector(s,target.x,target.y));
+  if(attacker.role&&typeof attacker.xp==='number')grant(attacker,24);else if(attacker.party)grant(s.players[attacker.party],15);
+  log(s,target.creature+' defeated.');
+ }
+ s.fx.push({x:attacker.x,y:attacker.y,tx:target.x,ty:target.y,k:w.line,t:s.time});if(s.fx.length>45)s.fx.shift();
+}
+function towerHit(s,tower,force){
+ tower.hp=Math.max(0,tower.hp-force);
+ if(tower.hp===0){
+  for(const n of Object.values(s.people))if(n.inside===tower.id)n.inside=null;
+  log(s,'A watchtower has fallen.');
+ }
+}
+function loseSoldier(s,target){
+ if(target.unit&&target.hp<=0){dropBag(s,target);target.inside=null;}
+}
+function launch(s,attacker,target,w,k,mult=1,splash=false){
+ if(w.line==='melee'){
+  hit(s,attacker,target,w,k,mult);
+  if(splash)for(const e of Object.values(s.foes))if(e!==target&&!e.dead&&distance(target,e)<1.45)hit(s,attacker,e,w,k,mult*.6);
+  loseSoldier(s,target);return;
+ }
+ const speed=k==='ballista'?25:w.line==='ranged'?20:13;
+ (s.shots??=[]).push({x:attacker.x,y:attacker.y,tx:target.x,ty:target.y,id:target.id,source:attacker.id,
+  w,k,mult,splash,speed,expires:s.time+Math.max(1.2,distance(attacker,target)/speed+1),actor:{id:attacker.id,x:attacker.x,y:attacker.y,
+  role:attacker.role,party:attacker.party,quality:attacker.quality,stats:attacker.stats}});
+}
+function projectiles(s,dt){
+ const living=[];
+ for(const shot of s.shots??[]){
+  const target=record(s.foes,shot.id)??record(s.people,shot.id)??Object.values(s.players).find(p=>p.id===shot.id);
+  if(!target||target.hp<=0||shot.expires<s.time)continue;
+  const shelter=s.buildings[target.inside],t=shelter?.type==='tower'&&shelter.hp>0?shelter:target;
+  if(shot.w.line==='magic'){shot.tx=t.x;shot.ty=t.y;}
+  const dx=shot.tx-shot.x,dy=shot.ty-shot.y,d=Math.hypot(dx,dy),m=shot.speed*dt;
+  if(d>m){
+   shot.x+=dx/d*m;shot.y+=dy/d*m;living.push(shot);continue;
+  }
+  if(distance(t,{x:shot.tx,y:shot.ty})>(t.radius??.65))continue;
+  if(t!==target){towerHit(s,t,shot.w.damage*shot.mult);continue;}
+  const source=record(s.people,shot.source)??record(s.foes,shot.source)??Object.values(s.players).find(p=>p.id===shot.source);
+  hit(s,shot.actor,target,shot.w,shot.k,shot.mult);
+  if(target.dead&&source?.role)grant(source,24);
+  if(shot.splash)for(const e of Object.values(s.foes))if(e!==target&&!e.dead&&distance(e,target)<1.45){
+   hit(s,shot.actor,e,shot.w,shot.k,shot.mult*.6);if(e.dead&&source?.role)grant(source,24);
+  }
+  loseSoldier(s,target);
+ }
+ s.shots=living;
+}
+function playerAttack(s,p,targetId,strong=false){
+ const target=record(s.foes,targetId);
+ if(!target||target.dead)return 'Select a living hostile creature.';
+ let k=p.weapon, attacker=p, gun;
+ if(k==='ballista')return 'Deploy the mini-ballista before firing.';
+ gun=nearest(Object.values(s.ballistae).filter(b=>b.role===p.role&&distance(p,b)<1.4),p);
+ if(gun&&gun.aim){k='ballista';attacker={...p,x:gun.x,y:gun.y};}
+ const w=WEAPONS[k]??{damage:5,time:.65,line:'melee',range:1,stat:'strength'};
+ const reach=w.range+(p.buffs.eye>s.time&&w.line==='ranged'?4:0);
+ if(distance(attacker,target)>reach)return 'Target outside weapon range.';
+ if(p.nextHit>s.time)return 'Weapon is not ready.';
+ if(w.ammo&&!p.pack[w.ammo])return 'No '+w.ammo+' in your pack.';
+ if(w.mana&&p.mana<w.mana)return 'Not enough mana.';
+ if(w.line==='melee'&&p.stamina<4)return 'Not enough stamina.';
+ if(w.ammo)add(p.pack,w.ammo,-1);if(w.mana)p.mana-=w.mana;if(w.line==='melee')p.stamina-=4;
+ const crit=p.buffs.fortune>s.time||hash(s.seed,s.serial,Math.floor(s.time*20),19)<p.stats.luck*.02;
+ if(crit)p.buffs.fortune=0;
+ const surge=p.buffs.arcane>s.time&&w.line==='magic';if(surge)p.buffs.arcane=0;
+ p.nextHit=s.time+w.time;if(gun)gun.ready=p.nextHit;
+ const mult=(crit?1.75:1)*(surge?1.5:1);
+ launch(s,gun?{...p,x:gun.x,y:gun.y}:p,target,w,k,mult,k==='book'||strong);
+ return null;
+}
+function npcAttack(s,n,bonus=1){
+ const w=WEAPONS[n.weapon];if(!w||n.nextHit>s.time||w.ammo&&!n.pack[w.ammo]||w.mana&&(n.mana??100)<w.mana)return;
+ const e=nearest(Object.values(s.foes).filter(f=>!f.dead&&distance(n,f)<=w.range*bonus),n);
+ if(!e)return;
+ if(w.ammo)add(n.pack,w.ammo,-1);if(w.mana)n.mana=(n.mana??100)-w.mana;
+ n.nextHit=s.time+w.time*1.6;launch(s,n,e,w,n.weapon);
+}
+function ability(s,p,a){
+ const k=a.stat;
+ if(!own(STATS,k)||p.stats[k]<4)return 'Raise that SPECIAL stat to 4 first.';
+ if((p.cooldowns?.[k]??0)>s.time)return 'That ability is recovering.';
+ if(k==='strength'){
+  if(!a.target||p.weapon&&WEAPONS[p.weapon]?.line!=='melee')return 'Select a target and equip a melee weapon.';
+  const result=playerAttack(s,p,a.target,true);if(result)return result;
+ }else if(k==='perception'){p.buffs.eye=s.time+22;reveal(s,p);}
+ else if(k==='endurance'){p.hp=Math.min(100,p.hp+30);p.stamina=Math.min(100,p.stamina+40);p.buffs.guard=s.time+10;}
+ else if(k==='charisma'){
+  for(const n of Object.values(s.people))if(n.party===p.role&&distance(n,p)<10){n.hp=Math.min(100,n.hp+40);n.buffs.rally=s.time+20;}
+  for(const n of Object.values(s.players))if(n!==p&&distance(n,p)<8&&n.hp>0){n.hp=Math.min(100,n.hp+15);n.buffs.rally=s.time+12;}
+ }else if(k==='intelligence'){p.mana=Math.min(100,p.mana+40);p.buffs.arcane=s.time+25;}
+ else if(k==='agility')p.buffs.fleet=s.time+18;
+ else if(k==='luck')p.buffs.fortune=s.time+35;
+ (p.cooldowns??={})[k]=s.time+35;return null;
+}
+function peopleTick(s,dt){
+ const npcs=Object.values(s.people);
+ for(const b of buildingsOf(s,'flag')){
+  if(b.generated)continue;
+  if((b.nextVisitor??0)>s.time)continue;
+  const rooms=buildingsOf(s,null,b.id).filter(k=>HOUSING.includes(k.type)).reduce((v,a)=>v+BUILD[a.type][3],0);
+  const residents=npcs.filter(n=>n.flag===b.id&&(n.home||n.mode==='visiting')).length;
+  if(residents<rooms)visitor(s,b);
+  b.nextVisitor=s.time+8;
+ }
+ for(const n of npcs){
+  if(n.hp<=0||n.event)continue;
+  if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5);
+  const f=s.buildings[n.flag];if(!f)continue;
+  if(n.party){
+   const p=s.players[n.party],i=npcs.filter(a=>a.party===n.party).indexOf(n),d={x:p.x-(i%3)*.62-1.2,y:p.y+Math.floor(i/3)*.6+.5};
+   if(distance(n,d)>1.15)walk(s,n,d,dt,3.6);npcAttack(s,n);continue;
+  }
+  if(!n.settled){
+   const dest=n.dest??=atBuilding(f);
+   if(!walk(s,n,dest,dt))continue;
+   if(n.welcome<12){
+    const marks=buildingsOf(s,null,n.flag).filter(b=>b.type!=='flag');
+    n.welcome+=4;const v=marks[Math.floor(n.welcome/4)%marks.length]??f;n.dest=atBuilding(v);continue;
+   }
+   const h=chooseHousing(s,n);if(!h||!feed(s,n,f)){
+    if(!n.workAt)n.workAt=s.time+20;
+    if(s.time<n.workAt)continue;
+    n.dest=nearSites(s.seed,n.x,n.y,3)[0]??dest;n.mode='leaving';
+    if(walk(s,n,n.dest,dt))delete s.people[n.id];continue;
+   }
+   n.home=h.id;n.settled=true;n.mode='resident';n.workAt=0;log(s,n.name+' moved into town.');continue;
+  }
+  if(n.town&&s.directed&&!n.party&&!n.unit&&!isNight(s)&&townLeisure(s,n,dt))continue;
+  const b=s.buildings[n.job],order=s.markets[n.job],urgent=order && (order.runner===n.id||order.abort&&own(order.errands,n.id));
+  if(n.unit){n.bed=false;soldier(s,n,dt);continue;}
+  if(isNight(s)&&!urgent){
+   const h=homeOf(s,n);if(n.leisure){n.leisure=null;n.socialAt=s.time+30;}if(n.inside!==h?.id)n.inside=null;if(h&&walk(s,n,h,dt,2.7)){n.bed=true;n.inside=h.id;}
+   continue;
+  }
+  if(n.bed){n.bed=false;n.inside=null;}
+  if(n.mealUntil<s.time&&!feed(s,n,f)){
+   const h=homeOf(s,n);if(h)walk(s,n,atBuilding(h),dt);continue;
+  }
+  if(n.task?.kind==='road'){
+   const r=s.roadJobs[n.task.id];if(r){roadWork(s,n,r,dt);continue;}
+  }
+  if(!n.job){
+   const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
+   if(r){r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;}
+   n.job=chooseWork(s,n)?.id??null;
+  }else if(b){
+   const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
+   if(r&&b.type!=='market'&&!count(n.pack)&&!n.task&&!n.inside){
+    r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;
+   }
+   if(b.type==='lumber')forester(s,n,b,dt);
+   else if(b.type==='mine')miner(s,n,b,dt);
+   else if(b.type==='gatherer')provisioner(s,n,b,dt);
+   else if(b.type==='store'||b.type==='bank')hauler(s,n,b,dt,b.type==='bank');
+   else if(b.type==='market')marketWorker(s,n,b,dt);
+   else if(b.type==='smith')smithWork(s,n,b,dt);
+  }
+ }
+}
+function foesTick(s,dt){
+ for(const e of Object.values(s.foes)){
+  if(e.dead)continue;
+  if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve')continue;
+  const target=nearest([...Object.values(s.players),...Object.values(s.people).filter(n=>n.unit||n.party)].filter(p=>p.hp>0&&!p.bed&&(!p.role||!p.inside)&&distance(p,e)<5.8),e);
+  if(!target){if(distance(e,{x:e.x0,y:e.y0})>.6)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);continue;}
+  const tower=s.buildings[target.inside],d=tower?.type==='tower'&&tower.hp>0?tower:target;
+  const style=e.tier===1?'melee':e.tier===2?'ranged':'magic';
+  const w={damage:5+e.tier*2,line:style,stat:'strength',range:e.tier===1?.85:e.tier===2?4.8:5.5};
+  if(distance(e,d)>(d.radius??0)+w.range){walk(s,e,d,dt,2.65);continue;}
+  if(e.nextHit>s.time)continue;
+  e.nextHit=s.time+(e.tier===1?1.3:1.6);
+  if(style==='melee'&&d!==target)towerHit(s,d,w.damage+2);else launch(s,e,target,w,'enemy');
+
+ }
+}
+function refreshEntities(s,p){
+ const [cx,cy]=chunkAt(p.x,p.y);
+ for(let y=cy-1;y<=cy+1;y++)for(let x=cx-1;x<=cx+1;x++){
+  const q=sitesFor(s.seed,x,y);if(q&&distance(p,q)<14)touchSite(s,q);
+  const roll=hash(s.seed,x,y,75),id='w'+cellKey(x,y),ex=x*SIDE+8.5,ey=y*SIDE+8.5,t=terrain(s.seed,Math.floor(ex),Math.floor(ey));
+  if(Math.abs(x)+Math.abs(y)>1&&!q&&roll>.52&&t!=='ocean'&&!sector(s,ex,ey)&&distance(p,{x:ex,y:ey})<23)enemy(s,id,ex,ey,roll>.93?3:roll>.72?2:1);
+ }
+ for(const q of Object.values(p.quests))if(q.state==='active'&&q.kind==='scout'&&!q.visited&&distance(p,q.target)<1.6){q.visited=true;log(s,'Survey recorded. Return to the quest giver.');}
+}
+export function advanceRealm(s,seconds,active=[1,2],frameDriven=false){
+ for(let left=Math.max(0,seconds);left>1e-6;){
+  const dt=Math.min(.2,left);left-=dt;s.time+=dt;
+  for(const [k,n] of Object.entries(s.nodes))if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',ready:0};bumpMap(s);}
+  for(const i of active){
+   const p=s.players[i];
+   if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
+    p.goal=null;
+    if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
+   }
+   if(p.hp>0){
+    p.stamina=Math.min(100,p.stamina+12*dt);p.mana=Math.min(100,p.mana+4*dt);
+    const need=p.stats.endurance>=4 ? .8 : 1;
+    p.food=Math.max(0,p.food-dt*.053*need);p.water=Math.max(0,p.water-dt*.077*need);
+    if(!p.food||!p.water)p.hp=Math.max(1,p.hp-dt*.35);
+   }
+   reveal(s,p);
+   if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
+  }
+
+  peopleTick(s,dt);foesTick(s,dt);projectiles(s,dt);
+  if(s.directed)directedTick(s,dt);
+  if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
+ }
+ return s;
+}
+const msg=(ok,message)=>({ok,message});
+export function applyRealm(s,role,a){
+ if(!a||typeof a!=='object'||![1,2].includes(role))return msg(false,'Invalid action.');
+ const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
+ if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
+ const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:distance(p,b)<b.radius+r);
+ const item=COMMODITIES.includes(a.item)?a.item:null;
+ const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
+ switch(type){
+ case 'enter':{
+  if(!s.directed||!b||b.hp<=0||b.type==='flag'||p.inside||distance(p,atBuilding(b))>1.05){err='Walk to the marked entrance.';break;}
+  p.inside=b.id;p.goal=null;break;
+ }
+ case 'exit':
+  if(!p.inside){err='You are already outside.';break;}
+  p.inside=null;break;
+ case 'speak':{
+  if(!s.directed){err='NPC conversations are not active.';break;}
+  const n=record(s.people,a.id);
+  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!p.inside&&distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
+  npcDialogue(s,p,n,a);break;
+ }
+ case 'npcQuest':err=advanceNpcQuest(s,p,a);break;
+ case 'earth':err=alterGround(s,p,a);break;
+ case 'move':{
+  if(p.inside){err='Leave the building before walking outside.';break;}
+  const x=Number(a.x),y=Number(a.y);
+  if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>1000)return msg(false,'Choose a point within 1,000 tiles.');
+  p.goal={x,y};p.task=null;break;
+ }
+ case 'stop':p.goal=null;p.task=null;break;
+ case 'build':err=plot(s,p,a.type,Number(a.x),Number(a.y));break;
+ case 'upgrade':{
+  if(!near()||b.generated||!HOUSING.includes(b.type)||b.type==='home'){err='Choose nearby upgradeable housing.';break;}
+  const t=HOUSING[HOUSING.indexOf(b.type)+1];
+  if(buildingAt(s,b.x,b.y,BUILD[t][2]+.25,b.id)){err='Not enough space to expand.';break;}
+  if(!pay(p.pack,BUILD[t][1])){err='Bring the upgrade materials in your pack.';break;}
+  b.type=t;b.radius=BUILD[t][2];claim(s,b,1);grant(p,10);break;
+ }
+ case 'gather':err=harvest(s,p,String(a.target),a.mode);if(!err)grant(p,2);break;
+ case 'plant':if(!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
+ case 'deposit':case 'withdraw':{
+  if(!item||!near()||b.generated||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+  const from=type==='withdraw'?b.stock:p.pack,to=type==='withdraw'?p.pack:b.stock;
+  if(!shift(from,to,item,type==='withdraw'?Math.min(qty,freeAt(s,b,item)):qty)){err='None available here, or it is reserved for an order.';break;}
+  if(type==='withdraw'&&b.qualities[item])p.quality[item]=b.qualities[item];
+  if(type==='deposit'&&p.quality[item])b.qualities[item]=p.quality[item];
+  if(!p.pack[item]&&p.weapon===item)p.weapon=null;if(!p.pack[item]&&p.armor===item)p.armor=null;
+  break;
+ }
+ case 'pickup':{
+  const d=record(s.drops,a.id);if(!d||d.reserved||distance(p,d)>1.7){err='Walk to an unreserved pile.';break;}
+  for(const [k,n] of things(d.pack)){shift(d.pack,p.pack,k,n);if(d.qualities?.[k])p.quality[k]=d.qualities[k];}
+  delete s.drops[d.id];break;
+ }
+ case 'drop':{
+  const bag={};
+  if(!item||!shift(p.pack,bag,item,qty)){err='Nothing to drop.';break;}
+  const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);if(p.quality[item])d.qualities={[item]:p.quality[item]};
+  if(!p.pack[item]&&p.weapon===item)p.weapon=null;if(!p.pack[item]&&p.armor===item)p.armor=null;
+  break;
+ }
+ case 'eat':
+  if(!['water','food'].includes(item)||!p.pack[item]){err='No food or water in your pack.';break;}
+  add(p.pack,item,-1);p[item]=Math.min(100,p[item]+36);break;
+ case 'stat':
+  if(!own(STATS,a.stat)||p.points<1||p.stats[a.stat]>=7){err='No point available or stat already at 7.';break;}
+  p.points--;p.stats[a.stat]++;break;
+ case 'ability':err=ability(s,p,a);break;
+ case 'forge':if(!near()||b.type!=='smith')err='Walk to the blacksmith.';else err=smithOrder(s,p,b,a);break;
+ case 'ammo':
+  if(!['arrows','bolts'].includes(item)||!pay(p.pack,item==='bolts'?{ore:1,wood:1}:{wood:1,fiber:1})){err='Arrows need wood and fiber; bolts need wood and ore.';break;}
+  add(p.pack,item,8);break;
+ case 'equip':
+  if(!item||!GEAR[item]||!p.pack[item]||GEAR[item].slot==='tool'){err='Choose gear in your pack.';break;}
+  p[GEAR[item].slot]=item;break;
+ case 'deploy':{
+  if(!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s.seed,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
+  add(p.pack,'ballista',-1);if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
+  const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0};break;
+ }
+ case 'ballista':{
+  const g=record(s.ballistae,a.id);if(!g||g.role!==role||distance(g,p)>1.5){err='Stand beside your deployed ballista.';break;}
+  if(a.mode==='pack'){add(p.pack,'ballista',1);delete s.ballistae[g.id];}else g.aim=!g.aim;
+  break;
+ }
+ case 'attack':err=playerAttack(s,p,a.target);break;
+ case 'revive':
+  if(p.hp>0){err='You are already standing.';break;}
+  if(!pay(p.pack,{food:1,water:1})){err='Ask your partner to bring food and water for aid.';break;}
+  p.hp=36;break;
+ case 'aid':{
+  const q=s.players[3-role];if(q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
+  q.hp=36;break;
+ }
+ case 'road':err=planRoad(s,p,a);break;
+ case 'market':if(!near()||b.type!=='market'||b.generated)err='Visit the settlement market.';else err=openOrder(s,p,b,a);break;
+ case 'cancel':{
+  const o=record(s.markets,a.id);if(!near()||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
+  o.abort=true;if(o.phase==='loading')o.phase='cancelling';break;
+ }
+ case 'visit':case 'quest':{
+  if(s.directed){err='Speak to a resident for local quests.';break;}
+  const id=String(a.id);if(!/^-?\d+,-?\d+$/.test(id)){err='Choose a nearby settlement.';break;}
+  const q=sitesFor(s.seed,...id.split(',').map(Number));
+  if(!q||distance(p,q)>4){err='Walk into the settlement.';break;}
+  err=quest(s,p,touchSite(s,q),a);break;
+ }
+ case 'barter':{
+  const q=record(s.known,a.id);
+  if(!q||(s.directed?!(p.inside&&s.buildings[p.inside]?.type==='market'&&s.buildings[p.inside]?.flag===stewardData(s).towns[q.id]?.flag):distance(p,q)>4)||!item||item==='gold'){err='Visit the trading post.';break;}
+  const buy=a.mode==='buy', from=buy?q.stock:p.pack,to=buy?p.pack:q.stock;
+  const rate=buy?itemPrice(item):Math.max(1,Math.floor(itemPrice(item)*.8));
+  if(!has(from,{[item]:qty})||!has(to,{gold:rate*qty})){err='Not enough stock or gold.';break;}
+  shift(from,to,item,qty);shift(to,from,'gold',rate*qty);break;
+ }
+ case 'party':{
+  const n=record(s.people,a.id);
+  if(!n||n.unit||!n.settled||n.hp<=0||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
+  if(n.party){n.party=null;n.job=null;break;}
+  if(Object.values(s.people).filter(x=>x.party===role).length>=4||s.markets[n.job]?.runner===n.id||Object.values(s.markets).some(o=>own(o.errands,n.id))){err='Party full or the resident is working on a caravan.';break;}
+  if(count(n.pack))dropBag(s,n);
+  releaseDuty(s,n);n.party=role;n.job=null;break;
+ }
+ case 'give':{
+  const n=record(s.people,a.id);
+  if(!n||n.party!==role||distance(p,n)>2||!item||!p.pack[item]){err='Stand beside your companion with the item in your pack.';break;}
+  shift(p.pack,n.pack,item,qty);
+  if(GEAR[item]?.slot==='weapon'&&item!=='ballista')n.weapon=item;
+  if(GEAR[item]?.slot==='armor')n.armor=item;
+  if(p.quality[item])n.quality[item]=p.quality[item];
+  if(!p.pack[item]&&p.weapon===item)p.weapon=null;
+  if(!p.pack[item]&&p.armor===item)p.armor=null;
+  break;
+ }
+ case 'recruit':if(!near()||b.generated)err='Walk to the military building.';else err=recruit(s,p,b,a.person);break;
+ case 'muster':if(!near())err='Walk to the flag.';else err=muster(s,p,b);break;
+ case 'order':
+  if(!['melee','ranged','magic'].includes(a.kind)||!['charge','hold','follow'].includes(a.order)){err='Choose a formation and order.';break;}
+  for(const f of Object.values(s.formations))if(f.kind===a.kind){
+   if(a.order==='hold'){
+    const n=f.members.map(id=>s.people[id]).filter(Boolean);
+    f.anchored=Object.fromEntries(n.map(x=>[x.id,{x:x.x,y:x.y}]));
+   }
+   f.role=role;f.order=a.order;
+  }
+  break;
+ case 'chat':{
+  const text=typeof a.text==='string'?a.text.trim().slice(0,160):'';
+  if(!text){err='Write a short message first.';break;}
+  if(s.directed){pushReport(s,'Player 2',text,'question');break;}
+  log(s,(role===1?'Daedalus: ':'Player 2: ')+text);break;
+ }
+ default:err='Unknown action.';
+ }
+ return msg(!err,err??'');
+}
+
+function provisioner(s,n,b,dt){
+ const bag=(n.pack.food??0)+(n.pack.water??0);
+ if(bag>=9||n.task?.kind==='supply-return'){
+  n.task={kind:'supply-return'};
+  if(walk(s,n,atBuilding(b),dt)){
+   const old={};for(const k of ['food','water','fiber'])shift(n.pack,old,k,n.pack[k]??0);
+   depositDrop(s,n,old,n.flag);n.task=null;
+  }
+  return;
+ }
+ const kind=(n.pack.water??0)<4?'water':'bush';
+ const goal=n.task?.kind===kind?n.task.goal:nearNode(s,b,kind,13,n.flag);
+ if(!goal){
+  if(bag)n.task={kind:'supply-return'};else walk(s,n,atBuilding(b),dt);
+  return;
+ }
+ n.task={kind,goal};
+ if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
+ if((n.workAt??0)>s.time)return;
+ const fail=harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)));
+ n.task=fail&&bag?{kind:'supply-return'}:null;n.workAt=s.time+2.8;
+}
+export function enableDirector(s){
+ s.directed=true;s.earth??={};s.waters??={};
+ const d=stewardData(s);
+ s.players[1].autonomous=true;
+ if(s.players[1].x<-100&&s.players[1].hp<=0){
+  // Old solo saves hid the unneeded slot; place the new steward at their original camp once on migration.
+  Object.assign(s.players[1],{x:1.4,y:0,hp:100});
+ }
+ return d;
+}
+function townHouse(s,t,kind,x,y,stock={}){
+ const id='g'+t.id+':'+(++t.count),r=kind==='flag'?1:kind==='tent'?1.28:kind==='tower'?1.42:2.05;
+ const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
+ s.buildings[id]=b;t.structures.push(id);if(kind==='flag'){t.flag=id;b.flag=id;b.nextVisitor=Infinity;}
+ claim(s,b,1);return b;
+}
+function materializeTown(s,q){
+ const d=stewardData(s);if(d.towns[q.id])return d.towns[q.id];
+ const t=d.towns[q.id]={...q,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,nextGrowth:s.time+150};
+ // The central flag, indoor shops and homes occupy actual footprints and have actual residents.
+ const flag=townHouse(s,t,'flag',q.x,q.y);
+ if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);
+ const types=q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
+  :q.kind==='town'?['market','store','bank','smith','gatherer','home','house','barracks','tower']
+  :q.kind==='village'?['market','store','gatherer','home','house','smith','tower']
+  :['market','store','gatherer','house','tent'];
+ const starts=[[-5,-4],[5,3],[-6,5],[6,-4],[0,7],[-6,-9],[7,8],[0,-8],[11,0],[11,-6],[-11,0],[-11,-6]];
+ const houses=[];
+ for(let i=0;i<types.length;i++){
+  const k=types[i], [dx,dy]=starts[i],x=q.x+dx,y=q.y+dy;
+  if(buildingAt(s,x,y,2.2)||waterTile(surfaceAt(s,Math.floor(x),Math.floor(y))))continue;
+  const st=k==='store'?{food:85,water:85,wood:26,stone:16,gold:4}:k==='bank'?{gold:95}:k==='market'?{food:12,water:12,wood:10}:{};
+  const b=townHouse(s,t,k,x,y,st);
+  if(HOUSING.includes(k))houses.push(b);
+ }
+ if(!houses.length)houses.push(townHouse(s,t,'tent',q.x-4,q.y-3));
+ const max={farm:4,village:8,town:10,city:16}[q.kind];
+ const jobs=t.structures.map(x=>s.buildings[x]).filter(b=>own(JOBS,b.type));
+ const roleNames=['Keeper','Warden','Merchant','Wayfinder','Craftsperson','Porter'];
+ for(let i=0;i<max;i++){
+  const h=houses[i%houses.length],id='resident:'+q.id+':'+i;
+  const name=noms[Math.floor(hash(s.seed,i,Math.floor(q.x)*61+Math.floor(q.y),118)*noms.length)]+' '+roleNames[i%roleNames.length];
+  const n=actor(id,h.x,h.y,null);
+  Object.assign(n,{name,flag:t.flag,home:h.id,job:i&&jobs.length?jobs[(i-1)%jobs.length].id:null,party:null,unit:null,mode:'resident',settled:true,mealUntil:s.time+DAY,
+   bed:false,inside:null,workAt:0,town:q.id,leader:i===0,socialAt:s.time+12+i*2});
+  if(i===0)t.leader=id;
+  n.pack={gold:2+(i%3),food:1};
+  persona(s,n);
+  s.people[id]=n;t.roster.push(id);
+ }
+ noteWorld(s,'town.discovered',{town:t.id,name:t.name,kind:t.kind,leader:t.leader,structures:[...t.structures]});
+ return t;
+}
+function participantTown(s,b){
+ const d=stewardData(s);
+ if(b.generated)return Object.values(d.towns).find(t=>t.flag===b.id);
+ if(d.towns[b.id])return d.towns[b.id];
+ const t=d.towns[b.id]={id:b.id,flag:b.id,x:b.x,y:b.y,roster:[],structures:[],name:s.founding,kind:'settlement',leader:'p2',generated:false};
+ noteWorld(s,'town.founded',{town:t.id,name:t.name,x:b.x,y:b.y,leader:t.leader});return t;
+}
+function neighborsForEvent(s,t){
+ return Object.values(stewardData(s).towns).filter(a=>a.id!==t.id&&distance(a,t)<52);
+}
+function chooseCampaignEvent(s,d){
+ const running=Object.values(d.events).filter(e=>!e.finished);
+ if(running.length>=3)return;
+ const candidates=Object.values(d.towns).filter(t=>t.generated&&t.kind!=='warcamp'&&!running.some(e=>e.plan.origin===t.id)&&
+   buildingsOf(s,'store',t.flag).some(b=>b.stock.food>=3));
+ if(!candidates.length)return;
+ const roll=hash(s.seed,Math.floor(s.time),d.serial,31);
+ const t=candidates[Math.floor(roll*candidates.length)],store=buildingsOf(s,'store',t.flag)[0];
+ const pool=Object.values(s.people).filter(n=>n.flag===t.flag&&!n.party&&!n.unit&&!n.event&&!n.inside&&n.id!==t.leader&&n.hp>0);
+ const peers=neighborsForEvent(s,t);
+ if(roll>.90&&t.faction!=='Broken Tusk'&&startRaid(s,t,roll))return;
+ let type=roll<.35?'fair':roll<.67?'survey':'build';
+ if(type==='build'&&!has(store.stock,{wood:5,stone:3}))type='fair';
+ const sorted=pool.slice().sort((a,b)=>a.id.localeCompare(b.id));
+ const workers=sorted.slice(0,Math.min(pool.length,EVENT_PLANS[type].minimum+Math.floor(roll*3)));
+ if(workers.length<EVENT_PLANS[type].minimum)return;
+ const angle=hash(s.seed,t.count,Math.floor(s.time),23)*Math.PI*2;
+ const march={x:t.x+Math.cos(angle)*(type==='fair'?3:type==='build'?12:20),y:t.y+Math.sin(angle)*(type==='fair'?3:type==='build'?12:20)};
+ let target=type==='survey'&&peers.length&&roll>.47?peers[0]:march;
+ if(waterTile(surfaceAt(s,Math.floor(target.x),Math.floor(target.y))))target={x:t.x,y:t.y+3};
+ planEvent(s,t,type,workers,{x:target.x,y:target.y,town:target.id});
+}
+function runCampaignEvent(s,d,e,dt){
+ const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
+ const phase=EVENT_PLANS[plan.kind],depot=t&&buildingsOf(s,'store',t.flag)[0];
+ if(!t||!depot||!roster.length){if(depot)for(const [k,count] of things(e.cargo))depositDrop(s,plan.destination,{[k]:count},d.towns[plan.destination.town]?.flag??null);e.cargo={};finishEvent(s,e,plan.kind==='raid'?'the raiders were defeated':'abandoned');for(const n of roster)n.event=null;return;}
+ function group(point,rate=3.2){
+  let count=0;
+  for(let i=0;i<roster.length;i++){
+   const n=roster[i],dest={x:point.x+(i%3-1)*.38,y:point.y+Math.floor(i/3)*.37};
+   if(distance(n,dest)<.50||walk(s,n,dest,dt,rate))count++;
+  }
+  return count;
+ }
+ const stepTo=x=>eventStage(e,x,s.time);
+ const deadline=s.time-e.at;
+ if(e.stage==='assemble'){
+  const n=group(atBuilding(depot));if(n===roster.length)stepTo('load');
+  else if(deadline>phase.staging+35){e.outcome='rendezvous failed';stepTo('return');}
+ }else if(e.stage==='load'){
+  if(!has(depot.stock,plan.cargo)){e.outcome='unable to assemble supplies';stepTo('return');}
+  else{for(const [k,n] of Object.entries(plan.cargo))shift(depot.stock,e.cargo,k,n);stepTo('outbound');}
+ }else if(e.stage==='outbound'){
+  if(group(plan.destination)===roster.length)stepTo('resolve');
+  else if(deadline>60){e.outcome='route blocked';stepTo('return');}
+ }else if(e.stage==='resolve'){
+  if(plan.kind==='raid'){
+   fightRaid(s,d,e,roster,dt);
+   if(e.outcome||deadline>phase.work+14){e.outcome??='the attackers withdrew';stepTo(e.occupied?'occupy':'return');}
+   return;
+  }
+  if(deadline<phase.work)return;
+  if(plan.kind==='build'){
+   const pt=plan.destination;
+   if(!buildingAt(s,pt.x,pt.y,2.3)&&!waterTile(surfaceAt(s,Math.floor(pt.x),Math.floor(pt.y)))){
+    const b=townHouse(s,t,'lumber',pt.x,pt.y);noteWorld(s,'town.expanded',{town:t.id,building:b.id,actorCount:roster.length});
+    e.outcome='workshop constructed';e.cargo={};
+   }else e.outcome='foundation unsuitable';
+  }else if(plan.kind==='fair'){
+   e.outcome='the gathering took place';e.cargo={};
+   log(s,t.name+' held a gathering in the square.');
+  }else if(plan.kind==='survey'){
+   e.outcome='returned with a surveyed frontier';delete e.cargo.food;delete e.cargo.water;
+   const k=cellKey(...chunkAt(plan.destination.x,plan.destination.y));d.regional[k]={surveyedBy:t.id,t:s.time};
+  }else if(plan.kind==='raid'){
+   e.outcome=e.outcome??'the band withdrew';
+  }
+  stepTo('return');
+ }else if(e.stage==='occupy'){
+  const dst=d.towns[plan.destination.town];
+  const store=dst&&buildingsOf(s,'store',dst.flag)[0];
+  if(group(store?atBuilding(store):plan.destination)===roster.length){
+   if(store)for(const [k,n] of things(e.cargo))shift(e.cargo,store.stock,k,n);
+   else depositDrop(s,plan.destination,e.cargo,dst?.flag);
+   e.cargo={};for(const n of roster){n.event=null;n.x0=n.x;n.y0=n.y;}
+   finishEvent(s,e,e.outcome);
+  }
+ }else if(e.stage==='return'){
+  if(group(atBuilding(depot))===roster.length)stepTo('unload');
+ }else if(e.stage==='unload'){
+  for(const [k,n] of things(e.cargo))shift(e.cargo,depot.stock,k,n);
+  for(const n of roster){n.event=null;if(plan.kind==='raid'){n.x0=n.x;n.y0=n.y;}}
+  finishEvent(s,e,e.outcome??'returned');
+ }
+}
+function waterAndPlates(s,d){
+ const previous=d.hydroTick??0;if(s.time-previous<4)return;d.hydroTick=s.time;
+ // Rain and surface runoff move a finite unit at a time downhill among recently used wet cells.
+ const rain=Math.floor(s.time/50)%5===3;
+ for(const [id,w] of Object.entries(s.waters).slice(-100)){
+  if(w.used<=0)continue;
+  const [x,y]=id.split(',').map(Number),cap=waterCapacity(s,x,y);
+  if(rain){if(w.used>=cap&&w.used-1<cap)bumpMap(s);w.used--;continue;}
+  const adjacent=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>[x+dx,y+dy]);
+  const source=adjacent.filter(([a,b])=>groundHeight(s,a,b)>groundHeight(s,x,y)&&waterAt(s,a,b)>2).sort(([a,b],[c,e])=>groundHeight(s,c,e)-groundHeight(s,a,b))[0];
+  if(source&&cap){
+   const key=cellKey(...source),from=s.waters[key]??={used:0};
+   from.used++;w.used--;
+  }
+ }
+ if((d.geoAt??0)>s.time)return;
+ d.geoAt=s.time+150;
+ const p=s.players[2],[cx,cy]=chunkAt(p.x,p.y);
+ const scope=[];
+ for(let j=cy-2;j<=cy+2;j++)for(let i=cx-2;i<=cx+2;i++)scope.push({x:i,y:j});
+ const selected=scope[Math.floor(hash(s.seed,Math.floor(s.time),d.serial,167)*scope.length)];
+ const q=plateField(s.seed,selected.x,selected.y);
+ if(q.border>1.5||Math.abs(q.stress)<.72)return;
+ const k=cellKey(selected.x,selected.y),step=q.stress>0?1:-1;
+ s.earth[k]=clamp((s.earth[k]??0)+step,-32,32);bumpMap(s);
+ const record={chunk:k,delta:step/10,plate:q.plate,stress:q.stress};
+ noteWorld(s,'geology.shift',{...record});
+ if(Math.abs(q.stress)>1.18&&hash(s.seed,selected.x,selected.y,Math.floor(s.time))>.62){
+  const kind=step>0?'earthquake':'subsidence';
+  for(const b of buildingsOf(s))if(cellKey(...chunkAt(b.x,b.y))===k)b.hp=Math.max(0,b.hp-18);
+  noteWorld(s,'geology.hazard',{kind,...record});
+  if(distance(p,{x:selected.x*SIDE+8,y:selected.y*SIDE+8})<34)pushReport(s,'Daedalus','The terrain shifted nearby. Check the foundations before building.','hazard');
+  if(step<0&&waterTile(surfaceAt(s,selected.x*SIDE+8,selected.y*SIDE+8)))d.wave={x:selected.x*SIDE+8,y:selected.y*SIDE+8,start:s.time,front:0};
+ }
+}
+function advanceWave(s,d,dt){
+ const w=d.wave;if(!w)return;
+ const prior=w.front;w.front+=dt*2;const p=s.players[2];
+ if(w.front>28){noteWorld(s,'geology.hazard',{kind:'tidal surge',x:w.x,y:w.y});d.wave=null;return;}
+ for(const b of Object.values(s.buildings)){
+  const f=distance(b,w);if(f>prior&&f<=w.front&&groundHeight(s,b.x,b.y)<.37)b.hp=Math.max(0,b.hp-35);
+ }
+ for(const a of Object.values(s.drops)){
+  const f=distance(a,w);if(f>prior&&f<=w.front&&groundHeight(s,a.x,a.y)<.37){a.x+=(a.x-w.x)/Math.max(f,1)*1.4;a.y+=(a.y-w.y)/Math.max(f,1)*1.4;}
+ }
+ if(distance(p,w)<=w.front&&distance(p,w)>prior&&groundHeight(s,p.x,p.y)<.37)p.hp=Math.max(1,p.hp-18);
+}
+function directedTick(s,dt){
+ const d=stewardData(s),hero=s.players[2];
+ const api={walk:(p,q,dt,v)=>walk(s,p,q,dt,v),nearNode:(p,k,r)=>nearNode(s,p,k,r),harvest:(p,k)=>harvest(s,p,k),shift,door:atBuilding};
+ stewardTick(s,dt,api);
+ if(s.time-d.lastSurvey>=2){
+  d.lastSurvey=s.time;
+  for(const q of visibleTownSeeds(s,hero))materializeTown(s,q);
+  for(const b of buildingsOf(s,'flag').filter(b=>!b.generated))participantTown(s,b);
+ }
+ if(s.time>=d.nextEvent){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
+ for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
+ waterAndPlates(s,d);advanceWave(s,d,dt);
+}
+export function applyDirector(s,a){
+ const d=enableDirector(s);
+ if(a.action==='status')return {ok:true};
+ if(a.action==='dmExport'){
+  const after=typeof a.after==='string'?d.journal.findIndex(j=>j.id===a.after):-1;
+  const entries=d.journal.slice(after+1,after+101);
+  return {ok:true,entries,seed:s.seed,through:entries.at(-1)?.id??a.after??null,more:d.journal.length>after+1+entries.length};
+ }
+ if(a.action==='dmPlan'){
+  const t=record(d.towns,a.town),npc=s.players[1],kind=a.kind;
+  if(!t||distance(t,npc)>16||!['fair','survey','build','raid'].includes(kind))return {ok:false,message:'Choose a visible town and a supported local event.'};
+  if(kind==='raid')return startRaid(s,t,.95)?{ok:true}:{ok:false,message:'No active raiding band could be supplied here.'};
+  const dest={x:Number(a.x),y:Number(a.y)};
+  if(!Number.isFinite(dest.x+dest.y)||distance(dest,t)>36||waterTile(surfaceAt(s,Math.floor(dest.x),Math.floor(dest.y))))return {ok:false,message:'Choose a land destination within 36 tiles of the town.'};
+  const ready=Object.values(s.people).filter(n=>n.flag===t.flag&&n.settled&&!n.event&&!n.party&&!n.unit&&n.hp>0&&!n.inside);
+  const count=EVENT_PLANS[kind].minimum;
+  if(ready.length<count)return {ok:false,message:'Not enough available residents.'};
+  const e=planEvent(s,t,kind,ready.slice(0,count),dest);
+  return e?{ok:true,event:e.plan.id}:{ok:false,message:'This event could not be assembled.'};
+ }
+ const body=typeof a.text==='string'?a.text.trim().slice(0,400):'';
+ if(a.action==='radioReply'){
+  const report=d.reports.find(r=>r.id===a.report&&r.kind==='question');
+  if(!report||report.reply)return {ok:false,message:'That question is missing or already answered.'};
+  if(!body)return {ok:false,message:'Write a reply.'};
+  report.reply=pushReport(s,report.speaker,body,'reply',{for:report.id}).id;
+  return {ok:true};
+ }
+ if(a.action==='dmQuest'){
+  const n=record(s.people,a.person);
+  if(!n||distance(n,s.players[1])>REPORT_RANGE||!body)return {ok:false,message:'Choose a quest giver in the steward’s vicinity and write a premise.'};
+  if(!['supplies','scout','hunt'].includes(a.kind))return {ok:false,message:'Choose supplies, scout, or hunt.'};
+  const id='dm'+(++d.serial);
+  const title=String(a.title??'A request from '+n.name).trim().slice(0,80);
+  const target={x:n.x+5,y:n.y-3};
+  s.players[2].quests[id]={id,person:n.id,state:'offered',name:title,description:body,kind:a.kind,item:'wood',qty:5,target,foe:id};
+  noteWorld(s,'quest.authored',{id,title,person:n.id,kind:a.kind});
+  pushReport(s,n.name,title+': '+body,'quest',{quest:id});
+  return {ok:true};
+ }
+ return {ok:false,message:'Daedalus is an autonomous NPC. The DM reads reports and authors dialogue or quests, not movement.'};
+}
+export function stewardView(s){
+ return reportNearSteward(s);
+}
+
+function townLeisure(s,n,dt){
+ const t=stewardData(s).towns[n.town];if(!t)return false;
+ const place=buildingsOf(s,'market',t.flag)[0];
+ if(!place)return false;
+ const threshold=n.socialAt??(s.time+35);
+ if(!n.leisure&&s.time<threshold||n.task||n.inside&&!n.bed&&!n.leisure)return false;
+ if(n.bed){n.bed=false;n.inside=null;}
+ n.leisure??={at:s.time,trade:false};
+ const l=n.leisure;
+ if(!l.arrived){
+  if(!walk(s,n,place,dt,2.8))return true;
+  n.inside=place.id;l.arrived=s.time;
+ }
+ if(!l.trade){
+  l.trade=true;
+  const visitors=Object.values(s.people).filter(a=>a!==n&&a.inside===place.id&&a.hp>0);
+  const barter=visitors.find(a=>a.pack.food>1&&n.pack.gold);
+  if(barter){shift(n.pack,barter.pack,'gold',1);shift(barter.pack,n.pack,'food',1);}
+  else if(n.pack.gold&&place.stock.food>0){shift(n.pack,place.stock,'gold',1);shift(place.stock,n.pack,'food',1);}
+ }
+ if(s.time-l.arrived<6)return true;
+ n.leisure=null;n.inside=null;n.socialAt=s.time+46+Math.floor(hash(s.seed,Math.floor(n.x),n.id.length,82)*48);
+ return false;
+}
+function npcDialogue(s,p,n,a){
+ const profile=persona(s,n),d=stewardData(s);
+ const id='npc:'+n.id, town=d.towns[n.town];
+ if(!p.quests[id]&&!a.text){
+  const range=7+Math.floor(hash(s.seed,n.id.length,Math.floor(n.x),77)*6);
+  const target={x:n.x+range,y:n.y+3};
+  p.quests[id]={id,person:n.id,state:'offered',name:profile.quest==='hunt'?'Trouble beyond '+(town?.name??'camp'):profile.quest==='scout'?'A place worth finding':'Supplies for '+n.name,kind:profile.quest,item:profile.trade,qty:4,target,foe:id};
+ }
+ const q=p.quests[id];
+ const text=typeof a.text==='string'?a.text.trim().slice(0,160):'';
+ if(!text){
+  const local=n.leader?'I keep the settlement’s records.':n.job?'You’ll usually find me at the '+display(s.buildings[n.job]?.type??'workshop').toLowerCase()+'.':'I watch what happens in the square.';
+  pushReport(s,n.name,profile.voice+' '+local+(q?.state==='offered'?' I have a request, if you’re willing.':''),'dialogue',{person:n.id,privateTo:2});
+ }else pushReport(s,n.name,text,'question',{person:n.id,privateTo:2});
+}
+function advanceNpcQuest(s,p,a){
+ const q=record(p.quests,a.id),n=q&&record(s.people,q.person);
+ if(!q||!n||(p.inside??null)!==(n.inside??null)||!p.inside&&distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(a.choice==='accept'&&q.state==='offered'){
+  q.state='active';
+  if(q.kind==='hunt')enemy(s,q.foe,q.target.x,q.target.y,1);
+  noteWorld(s,'quest.accepted',{quest:q.id,person:n.id});return null;
+ }
+ if(a.choice==='finish'&&q.state==='active'){
+  if(q.kind==='supplies'&&!has(p.pack,{[q.item]:q.qty}))return 'Bring '+q.qty+' '+display(q.item).toLowerCase()+'.';
+  if(q.kind==='hunt'&&!s.foes[q.foe]?.dead)return 'The foe is still out there.';
+  if(q.kind==='scout'&&!q.visited)return 'Walk to the marked survey location.';
+  if(q.kind==='supplies')shift(p.pack,n.pack,q.item,q.qty);
+  const reward=Math.min(6,n.pack.gold??0);if(reward)shift(n.pack,p.pack,'gold',reward);
+  grant(p,42);q.state='complete';noteWorld(s,'quest.completed',{quest:q.id,person:n.id});return null;
+ }
+ return 'That quest is not ready for this action.';
+}
+function alterGround(s,p,a){
+ if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
+ const x=Number(a.x),y=Number(a.y);
+ if(!Number.isFinite(x+y)||distance(p,{x,y})>3)return 'Choose ground within reach.';
+ const [cx,cy]=chunkAt(x,y),k=cellKey(cx,cy);
+ if(s.claims[k]&&s.buildings[s.claims[k]]?.generated)return 'The local leader protects this ground.';
+ const change=a.mode==='dig'?-1:a.mode==='fill'?1:0;
+ if(!change)return 'Choose dig or fill.';
+ const amount=s.earth[k]??0;
+ if(Math.abs(amount+change)>32)return 'This chunk cannot be shaped farther by hand.';
+ if(change===1&&!pay(p.pack,{dirt:1}))return 'You need one dirt in your pack.';
+ if(change===-1)add(p.pack,'dirt',1);
+ s.earth[k]=amount+change;bumpMap(s);
+ noteWorld(s,'terrain.shaped',{chunk:k,delta:change/10});
+ return null;
+}
+
+function startRaid(s,target,r){
+ const d=stewardData(s),campId='war:'+target.id;
+ if(d.towns[campId]?.raidAt>s.time)return false;
+ let c=d.towns[campId];
+ if(!c){
+  const sites=[[25,-3],[-21,9],[-6,23],[8,-24]];
+  const loc=sites.map(([x,y])=>({x:target.x+x,y:target.y+y}))
+   .find(a=>!buildingAt(s,a.x,a.y,3)&&!waterTile(surfaceAt(s,Math.floor(a.x),Math.floor(a.y))));
+  if(!loc)return false;
+  c=d.towns[campId]={id:campId,...loc,kind:'warcamp',name:'Broken Tusk camp',faction:'Broken Tusk',structures:[],roster:[],count:0,flag:null,generated:true};
+  townHouse(s,c,'flag',loc.x,loc.y);townHouse(s,c,'store',loc.x-1,loc.y-4,{food:8,water:8});
+ }
+ const party=[];
+ const depot=buildingsOf(s,'store',c.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
+ const total=3+Math.floor(r*2);
+ for(let i=0;i<total;i++){
+  const id=next(s,'orc');
+  enemy(s,id,c.x+(i%3)*.6,c.y+i*.48,i%3===0?2:1);
+  const e=s.foes[id];e.creature=i===0?'Orc captain':'Orc raider';e.nextHit=s.time+18;
+  party.push(e);
+ }
+ c.leader=party[0].id;c.roster.push(...party.map(n=>n.id));c.raidAt=s.time+DAY*2;
+ const e=planEvent(s,c,'raid',party,{x:target.x,y:target.y+2.5,town:target.id});
+ if(!e)return false;
+ return true;
+}
+function fightRaid(s,d,e,roster,dt){
+ const t=d.towns[e.plan.destination.town];if(!t||t.faction==='Broken Tusk'){e.outcome='the target is already occupied';return;}
+ const flag=s.buildings[t.flag];
+ const defenders=Object.values(s.people).filter(n=>n.hp>0&&(n.unit||n.party)&&n.flag===t.flag);
+ const hero=s.players[2];
+ for(const n of roster){
+  if(defenders.some(a=>distance(n,a)<5)||hero.hp>0&&!hero.inside&&distance(hero,n)<5)continue;
+  const goal=nearest(buildingsOf(s,null,t.flag).filter(b=>b.type!=='flag'),n)??flag;if(!goal)continue;
+  if(distance(n,goal)>goal.radius+.65){walk(s,n,atBuilding(goal),dt,2.9);continue;}
+  if((n.workAt??0)>s.time)continue;n.workAt=s.time+2;
+  if(goal.type==='tower')towerHit(s,goal,7);else goal.hp=Math.max(0,goal.hp-10);
+ }
+ const health=buildingsOf(s,null,t.flag).filter(b=>b.type!=='flag').reduce((n,b)=>n+b.hp,0);
+ if(health<t.structures.length*45&&!defenders.length){
+  t.faction='Broken Tusk';t.leader=roster[0].id;e.occupied=true;e.outcome='Broken Tusk captured '+t.name;
+  noteWorld(s,'town.captured',{town:t.id,faction:t.faction,leader:t.leader,event:e.plan.id});
+  log(s,e.outcome);
+ }else if(s.time-e.at>=29&&(defenders.length||hero.hp>0&&distance(hero,t)<8))e.outcome='the defenders held '+t.name;
+}
