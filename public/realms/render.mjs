@@ -1,5 +1,5 @@
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt} from './world.mjs';
-import {explored,isNight} from './sim.mjs';
+import {explored,isNight,roomBounds} from './sim.mjs';
 const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
 const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
 const br={gatherer:'❋',flag:'⚑',tent:'⌂',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
@@ -130,7 +130,7 @@ function mapArt(ctx,s,p,cam){
 }
 function drawCachedMap(canvas,ctx,s,p,cam){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*25):0].join('/');
+ const version=[s.seed,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -147,33 +147,38 @@ function drawCachedMap(canvas,ctx,s,p,cam){
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
-function interior(ctx,s,p,cam){
- const b=s.buildings[p.inside],{w,h}=cam;
- const style=b?.type==='market'?'Trading hall':b?.type==='smith'?'Forge':b?.type==='store'?'Storehouse':b?.type==='mine'?'Mine entry':'Interior';
- ctx.fillStyle='#14211f';ctx.fillRect(0,0,w,h);
- const l=w*.14,t=h*.15,r=w*.72,d=h*.70;
- ctx.fillStyle='#3b392d';ctx.fillRect(l,t,r,d);
- ctx.fillStyle='#73604b';ctx.fillRect(l+12,t+12,r-24,d-24);
- for(let i=0;i<9;i++)stroke(ctx,l+12,t+24+i*(d-43)/9,l+r-12,t+24+i*(d-43)/9,'#ab89664a',2);
- const z=Math.max(32,Math.min(w,h)/9);
- if(b?.type==='market'||b?.type==='smith'||b?.type==='store'){
-  ctx.fillStyle='#4b3527';ctx.fillRect(l+r*.14,t+d*.30,r*.52,d*.12);ctx.fillStyle='#ae7e50';ctx.fillRect(l+r*.14,t+d*.30,r*.52,d*.035);
- }else{
-  ctx.fillStyle='#323f44';ctx.fillRect(l+r*.09,t+d*.18,r*.17,d*.25);ctx.fillStyle='#bbb492';ctx.fillRect(l+r*.10,t+d*.18,r*.15,d*.065);
- }
- ctx.fillStyle='#182521';ctx.fillRect(w*.47,t+d-10,w*.06,14);
- person(ctx,p,w*.49,h*.65,z,'#f2c47d');
- const people=Object.values(s.people).filter(n=>n.inside===b?.id&&n.hp>0);
- for(let i=0;i<Math.min(people.length,10);i++){
-  const x=l+r*(.26+(i%4)*.16),y=t+d*(.27+Math.floor(i/4)*.13);
-  person(ctx,people[i],x,y,z,'#7ed3bd');
-  if(i<4)label(ctx,people[i].name,x,y-z*.30,11);
- }
- label(ctx,style,w/2,t-14,17);
- label(ctx,'DOOR · INTERACT TO SPEAK OR LEAVE',w/2,t+d+30,12);
+const hinges=new Map();
+function floorPlan(ctx,b,x,y,z,show,tm){
+ const {w,h,gap}=roomBounds(b),l=x-w*z,r=x+w*z,t=y-h*z,d=y+h*z,dy=y+gap*z;
+ const door=b.door??{};
+ ctx.fillStyle=show?'#715941':(roofs[b.type]??'#887459');
+ ctx.fillRect(l,t,r-l,d-t);
+ if(show){
+  for(let y=t+z*.2;y<d;y+=z*.19)stroke(ctx,l,y,r,y,'#d3ae7133',Math.max(1,z*.018));
+  const furniture=(u,v,w,h,color,trim)=>{const a=x+u*z,c=y+v*z;ctx.fillStyle=color;ctx.fillRect(a,c,w*z,h*z);if(trim){ctx.fillStyle=trim;ctx.fillRect(a+z*.035,c+z*.035,(w-.07)*z,h*z*.24);}};
+  if(['tent','hovel','house','home'].includes(b.type)){
+   for(let i=0;i<3;i++){const v=-h*.80+i*h*.60;furniture(-w*.77,v,w*.37,h*.34,'#556773','#e1d6af');}
+   furniture(w*.18,-h*.78,w*.45,h*.52,'#513b2d','#a3744f');furniture(w*.14,h*.46,w*.48,h*.33,'#63514b','#cf9855');
+  }else if(b.type==='smith'){
+   furniture(-w*.83,-h*.84,w*.72,h*.52,'#433f42','#f28b52');furniture(-w*.70,h*.32,w*.63,h*.42,'#434d54','#999fa2');
+  }else if(b.type==='market'){
+   furniture(-w*.88,-h*.80,w*1.32,h*.30,'#4a3427','#be8d55');furniture(-w*.83,h*.44,w*.48,h*.36,'#745641','#afa16d');furniture(w*.16,h*.54,w*.50,h*.25,'#694934','#cabe75');
+  }else{
+   furniture(-w*.83,-h*.78,w*.66,h*.37,'#4b382c','#ab8058');furniture(-w*.84,h*.35,w*.58,h*.41,'#4e422c','#938d60');
+  }
+ }else if(z>12)label(ctx,br[b.type]??'⌂',x,y+z*.15,Math.min(26,z*.60));
+ const wall=Math.max(2,z*.16),c=show?'#41362c':'#382f2a';
+ stroke(ctx,l,t,r,t,c,wall);stroke(ctx,l,d,r,d,c,wall);stroke(ctx,l,t,l,d,c,wall);
+ stroke(ctx,r,t,r,y-gap*z,c,wall);stroke(ctx,r,dy,r,d,c,wall);
+ if(door.hp!==0){
+  const prev=hinges.get(b.id)??{angle:door.open?1:0,t:tm};
+  prev.angle+=(Number(!!door.open)-prev.angle)*Math.min(1,Math.max(0,(tm-prev.t)*14));prev.t=tm;hinges.set(b.id,prev);
+  const q=prev.angle*Math.PI*.5,len=2*gap*z;
+  stroke(ctx,r,dy,r+Math.sin(q)*len,dy-Math.cos(q)*len,door.locked?'#d47b5d':'#edba75',Math.max(2,z*.12));
+ }else stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
 }
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
- if(p.inside){interior(ctx,s,p,cam);return;}
+ if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
 
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
@@ -203,14 +208,18 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
   }
  }
  for(const b of Object.values(s.buildings).filter(visible).sort((a,b)=>a.y-b.y)){
-  const x=X(b.x),y=Y(b.y);if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);else {building(ctx,b,x,y,z);if(s.directed&&b.type!=='flag'&&b.hp>0&&z>16)dot(ctx,X(b.x+b.radius+.5),y,z*.09,'#ffdb91');}
+  const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
+  const open=b.door?.open||b.door?.hp===0,{w,h}=roomBounds(b);
+  const show=z>13&&(open&&distance(a,b)<7||Math.abs(a.x-b.x)<w&&Math.abs(a.y-b.y)<h);
+  if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time);else building(ctx,b,x,y,z);
  }
  for(const d of Object.values(s.drops))if(visible(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
  for(const g of Object.values(s.ballistae))if(visible(g)){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
- const fogEvents=Object.values(s.people).filter(n=>!n.bed&&!n.inside);
- const ents=[...fogEvents,...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players).filter(p=>!p.inside)].map(o=>({...o,...units.get(o.id)}))
+ const eye=units.get(p.id)??p;
+ const fogEvents=Object.values(s.people).filter(n=>{const b=s.buildings[n.inside];return !b||z>13&&(Math.abs(eye.x-b.x)<roomBounds(b).w&&Math.abs(eye.y-b.y)<roomBounds(b).h||b.door?.open&&distance(eye,b)<7);});
+ const ents=[...fogEvents,...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
  .filter(visible).sort((a,b)=>a.y-b.y);
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit?'#8caccd':'#bc9c86';

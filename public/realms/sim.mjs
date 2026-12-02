@@ -1,5 +1,5 @@
 import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,waterTile,nearSites,sitesFor,costTile,roadAt,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
-import {stewardData,stewardTick,noteWorld,persona,pushReport,reportNearSteward,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
+import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -37,17 +37,23 @@ export function createRealm(seed){
  reveal(s,p,8);reveal(s,a,8);return s;
 }
 export function reveal(s,p,chart=0){
- const r=(p.stats?.perception??1)>=4?7:4;
+ const r=s.directed?((p.stats?.perception??1)>=4?28:22):((p.stats?.perception??1)>=4?7:4);
  const rad=Math.max(chart,p.buffs?.eye>s.time?r+5:r);
- const [cx,cy]=chunkAt(p.x,p.y);
- if(!p.vision[cellKey(cx,cy)])p.vision[cellKey(cx,cy)]=Array(SIDE).fill(0);
- for(let y=Math.floor(p.y-rad);y<=Math.floor(p.y+rad);y++)for(let x=Math.floor(p.x-rad);x<=Math.floor(p.x+rad);x++){
-  if((x+.5-p.x)**2+(y+.5-p.y)**2>rad**2)continue;
-  const [a,b]=chunkAt(x,y),k=cellKey(a,b);
-  if(!p.vision[k])p.vision[k]=Array(SIDE).fill(0);
-  const row=y-b*SIDE,mask=1<<(x-a*SIDE);
-  if(!(p.vision[k][row]&mask)){p.vision[k][row]|=mask;p.fogRevision=(p.fogRevision??0)+1;}
+ const px=Math.round(p.x*2)/2,py=Math.round(p.y*2)/2,key=px+','+py+':'+rad;
+ if(p.fogAt===key)return;p.fogAt=key;
+ let changed=false;
+ // A sight circle is a run of bits for each row; update at most a few chunks per row.
+ for(let y=Math.ceil(py-rad-.5);y<=Math.floor(py+rad-.5);y++){
+  const d=Math.sqrt(Math.max(0,rad*rad-(y+.5-py)**2));
+  const first=Math.ceil(px-d-.5),last=Math.floor(px+d-.5),cy=Math.floor(y/SIDE),row=y-cy*SIDE;
+  for(let a=Math.floor(first/SIDE);a<=Math.floor(last/SIDE);a++){
+   const start=Math.max(0,first-a*SIDE),end=Math.min(SIDE-1,last-a*SIDE);
+   if(end<start)continue;
+   const k=cellKey(a,cy),rows=p.vision[k]??=Array(SIDE).fill(0),mask=((1<<(end-start+1))-1)<<start;
+   const next=rows[row]|mask;if(next!==rows[row]){rows[row]=next;changed=true;}
+  }
  }
+ if(changed)p.fogRevision=(p.fogRevision??0)+1;
 }
 export function explored(p,x,y){
  const [cx,cy]=chunkAt(x,y);return !!(p.vision[cellKey(cx,cy)]?.[Math.floor(y)-cy*SIDE]&(1<<(Math.floor(x)-cx*SIDE)));
@@ -57,7 +63,16 @@ const nearest=(xs,p)=>xs.reduce((best,x)=>!best||distance(p,x)<distance(p,best)?
 const buildingAt=(s,x,y,r=.2,except=null)=>Object.values(s.buildings).find(b=>b.hp>0&&b.id!==except&&Math.hypot(b.x-x,b.y-y)<b.radius+r);
 export function blocked(s,x,y,except=null){
  const n=nodeAt(s,Math.floor(x),Math.floor(y));
- return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21||!!buildingAt(s,x,y,.11,except);
+ if(!s.directed)return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21||!!buildingAt(s,x,y,.11,except);
+ const b=buildingAt(s,x,y,.28,except);
+ if(b&&b.type!=='flag'){
+  const {w,h,gap}=roomBounds(b),u=x-b.x,v=y-b.y;
+  const edge=Math.abs(u+w)<.14&&Math.abs(v)<h+.14||Math.abs(Math.abs(v)-h)<.14&&Math.abs(u)<w+.14;
+  const door=Math.abs(u-w)<.14&&Math.abs(v)<h+.14&&(Math.abs(v)>=gap||!passableDoor(b));
+  if(edge||door)return true;
+  if(Math.abs(u)<w+.14&&Math.abs(v)<h+.14)return false;
+ }
+ return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21;
 }
 function sector(s,x,y){return s.claims[cellKey(...chunkAt(x,y))];}
 function bumpMap(s){s.mapRevision=(s.mapRevision??0)+1;}
@@ -68,7 +83,53 @@ function claim(s,b,range){
   const k=cellKey(i,j);if(!s.claims[k]&&!sitesFor(s.seed,i,j)){s.claims[k]=b.flag;bumpMap(s);}
  }
 }
+export function roomBounds(b){return {w:b.radius*.85,h:b.radius*.68,gap:.47};}
+const passableDoor=b=>b.door?.open||b.door?.hp===0;
+export function doorPoint(b){return {x:b.x+roomBounds(b).w,y:b.y};}
+export function roomAt(s,x,y){
+ return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(x-b.x)<roomBounds(b).w&&Math.abs(y-b.y)<roomBounds(b).h)??null;
+}
 function atBuilding(b){return {x:b.x+b.radius+.5,y:b.y};}
+function bedPoint(s,n,b){
+ const {w,h}=roomBounds(b);
+ const i=Object.values(s.people).filter(a=>a.home===b.id).findIndex(a=>a.id===n.id);
+ return {x:b.x-w*.55+Math.floor(Math.max(0,i)/3)*.45,y:b.y-h*.63+(Math.max(0,i)%3)*h*.60};
+}
+function indoorWalk(s,p,d,dt,speed){
+ const from=roomAt(s,p.x,p.y),to=roomAt(s,d.x,d.y);
+ if((!from&&!to)||p.role||from===to)return null;
+ const b=from??to,{w}=roomBounds(b),dx=b.x+w;
+ const outside={x:dx+.31,y:b.y},inside={x:dx-.28,y:b.y};
+ const step=aim=>{
+  const u=aim.x-p.x,v=aim.y-p.y,l=Math.hypot(u,v),m=Math.min(l,dt*speed);
+  if(l>.001){p.x+=u/l*m;p.y+=v/l*m;if(Math.abs(u)>.02)p.face=Math.sign(u);}
+  if(p.inside!==(roomAt(s,p.x,p.y)?.id??null)){delete p.nav;waypointCache.delete(p);}
+  p.inside=roomAt(s,p.x,p.y)?.id??null;
+ };
+ if(!from){
+  if(distance(p,outside)>.16&&!(p.x>=dx&&p.x<dx+.47&&Math.abs(p.y-b.y)<.24)){
+   // Route to the exterior jamb without allowing a straight path through the wall.
+   walk(s,p,outside,dt,speed,false,true);return false;
+  }
+ }else if(distance(p,inside)>.19&&!(p.x>dx-.45&&Math.abs(p.y-b.y)<.24)){step(inside);return false;}
+ b.door??={hp:45,open:false,locked:false};
+ if(!from&&b.door.locked&&p.home!==b.id)return false;
+ if(b.door.hp>0){b.door.open=true;b.door.locked=false;b.door.closeAt=s.time+1.4;}
+ step(from?outside:inside);return false;
+}
+function updateDoors(s){
+ const users=[...Object.values(s.players),...Object.values(s.people)];
+ for(const b of Object.values(s.buildings)){
+  const d=b.door;if(!d||d.hp<=0||b.hp<=0)continue;
+  if(!isNight(s))d.locked=false;
+  const p=doorPoint(b);
+  if(d.open&&d.closeAt<=s.time&&!users.some(n=>Math.abs(n.x-p.x)<.24&&Math.abs(n.y-p.y)<.64)){
+   d.open=false;delete d.closeAt;
+   if(isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
+  }else if(!d.open&&isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
+ }
+}
+
 function depositDrop(s,p,pack,flag,offset=0){
  if(!count(pack))return null;
  const d={id:next(s,'d'),x:p.x+offset,y:p.y,pack:bags(pack),flag:flag??null,reserved:null};
@@ -92,6 +153,11 @@ function legPath(s,start,target,wagon){
   if(cur.x===tx&&cur.y===ty){best=cur;break;}
   for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]){
    const x=cur.x+dx,y=cur.y+dy,k=cellKey(x,y), t=terrain(s.seed,x,y),rd=roadAt(s,x,y);
+   if(s.directed){
+    const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
+    const ex=x+.5,ey=y+.5;
+    if([.2,.4,.6,.8].some(t=>blocked(s,ox+(ex-ox)*t,oy+(ey-oy)*t)))continue;
+   }
    if(wagon&&waterTile(t)&&!rd||blocked(s,x+.5,y+.5)&&!(x===tx&&y===ty))continue;
    const g=cur.g+(dx&&dy?Math.SQRT2:1)*(rd? .66 : costTile(s.seed,x,y));
    if(g>=(seen.get(k)??Infinity))continue;
@@ -101,12 +167,14 @@ function legPath(s,start,target,wagon){
  const path=[];for(let p=best;p?.parent;p=p.parent)path.push({x:p.x+.5,y:p.y+.5});
  path.reverse();if(best.x===tx&&best.y===ty)path.push(target);return path;
 }
-function walk(s,p,d,dt,speed=3,wagon=false){
+function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(!d)return false;
- if(p.inside&&p.role&&p.role===2)return false;
+ if(s.directed&&!jamb){
+  const r=indoorWalk(s,p,d,dt,speed);if(r!==null)return r;
+ }
  const remaining=distance(p,d);if(remaining<.11)return true;
  // Residents leave from the same physical door they entered rather than attempting to path through a wall.
- const room=buildingAt(s,p.x,p.y,0);
+ const room=!s.directed&&buildingAt(s,p.x,p.y,0);
  if(room&&distance(room,d)>room.radius+.12){
   const door=atBuilding(room),dx=door.x-p.x,dy=door.y-p.y,gap=Math.hypot(dx,dy);
   const step=Math.min(gap,speed*dt);
@@ -115,7 +183,7 @@ function walk(s,p,d,dt,speed=3,wagon=false){
   waypointCache.delete(p);return distance(p,d)<.18;
  }
  const terminalObject=buildingAt(s,d.x,d.y,0);
- let plan=waypointCache.get(p),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
+ let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
  const step=(target,tm)=>{
   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
   if(dd<.045)return;
@@ -125,8 +193,10 @@ function walk(s,p,d,dt,speed=3,wagon=false){
   if(p.stats?.agility>=4)rate*=1.10;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
   if(!(wagon&&waterTile(terrain(s.seed,Math.floor(nx),Math.floor(ny)))&&!roadAt(s,Math.floor(nx),Math.floor(ny)))&&
-     (!blocked(s,nx,ny)||distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15)){
-   p.x=nx;p.y=ny;if(Math.abs(dx)>.02)p.face=Math.sign(dx);
+     (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
+       (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
+       !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
+   p.x=nx;p.y=ny;if(s.directed)p.inside=roomAt(s,nx,ny)?.id??null;if(Math.abs(dx)>.02)p.face=Math.sign(dx);
   }
  };
  if(plan?.key===key&&!plan.path.length&&s.time<plan.retry)return false;
@@ -140,7 +210,7 @@ function walk(s,p,d,dt,speed=3,wagon=false){
    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&waterTile(terrain(s.seed,Math.floor(x),Math.floor(y)))&&!roadAt(s,Math.floor(x),Math.floor(y))){straight=false;break;}
   }
   if(wagon&&remaining>3)straight=false;
-  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);
+  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
  }
  while(plan.path.length&&distance(p,plan.path[0])<.13)plan.path.shift();
  if(plan.path.length){
@@ -153,14 +223,14 @@ function walk(s,p,d,dt,speed=3,wagon=false){
     step(avoid,dt);
     if(x!==p.x||y!==p.y){plan.path.unshift(avoid);break;}
    }
-   if(x===p.x&&y===p.y)waypointCache.set(p,{key,path:[],retry:s.time+.36,expires:s.time+.36});
+   if(x===p.x&&y===p.y){const retry={key,path:[],retry:s.time+.65,expires:s.time+.65};waypointCache.set(p,retry);if(!p.role&&s.directed)p.nav=retry;}
   }
  }
  return distance(p,d)<.18;
 }
 export const REALM_MOTION_MS=4000;
 export function predictRealmStep(s,p,dx,dy,dt){
- const length=Math.hypot(dx,dy);if(!length||p.role===2&&p.inside)return;
+ const length=Math.hypot(dx,dy);if(!length)return;
  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
  const rate=5.2*(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s.seed,x,y))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
@@ -168,6 +238,7 @@ export function predictRealmStep(s,p,dx,dy,dt){
  if(!blocked(s,p.x+mx,p.y+my)){p.x+=mx;p.y+=my;}
  else if(!blocked(s,p.x+mx,p.y))p.x+=mx;
  else if(!blocked(s,p.x,p.y+my))p.y+=my;
+ if(s.directed)p.inside=roomAt(s,p.x,p.y)?.id??null;
  if(dx)p.face=Math.sign(dx);
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
@@ -180,7 +251,7 @@ export function replayRealmMotion(s,p,path,budget=Infinity){
  return used;
 }
 export function predictRealmGoal(s,p,dt){
- if(p.hp<=0||!p.goal||p.inside)return;
+ if(p.hp<=0||!p.goal)return;
  if(walk(s,p,p.goal,dt,5.2))p.goal=null;
 }
 function nearNode(s,pos,kind,r=12,flag=null){
@@ -287,7 +358,7 @@ function visitor(s,flag){
 }
 function releaseDuty(s,n){
  for(const d of Object.values(s.drops))if(d.reserved===n.id)d.reserved=null;
- n.task=null;n.dest=null;n.inside=null;n.workAt=0;
+ n.task=null;n.dest=null;n.workAt=0;n.customJob=null;delete n.nav;waypointCache.delete(n);
 }
 function chooseHousing(s,n){
  return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&Object.values(s.people).filter(p=>p.home===b.id).length<BUILD[b.type][3]),n);
@@ -447,7 +518,7 @@ function exchangeMarket(s,o,q){
 }
 function marketWorker(s,n,b,dt){
  const o=s.markets[b.id], door=atBuilding(b);
- if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,door,dt);return;}
+ if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,s.directed?{x:b.x-.4,y:b.y-.35}:door,dt);return;}
  if(o.runner===n.id){
   const q=touchSite(s,sitesFor(s.seed,...o.target.split(',').map(Number)));
   if(o.abort&&o.phase==='outbound')o.phase='returning';
@@ -522,7 +593,7 @@ function smithOrder(s,p,b,a){
 }
 const grades=['','Plain','Fine','Superior','Masterwork','Legendary'];
 function smithWork(s,n,b,dt){
- const o=b.queue[0], door=atBuilding(b);
+ const o=b.queue[0], door=s.directed?{x:b.x-.5,y:b.y-.3}:atBuilding(b);
  if(!o){walk(s,n,door,dt);return;}
  if(!has(o.loaded,o.req)){
   if(count(n.pack)){
@@ -776,7 +847,7 @@ function peopleTick(s,dt){
   b.nextVisitor=s.time+8;
  }
  for(const n of npcs){
-  if(n.hp<=0||n.event)continue;
+  if(n.hp<=0||n.event||n.messenger)continue;
   if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5);
   const f=s.buildings[n.flag];if(!f)continue;
   if(n.party){
@@ -802,20 +873,22 @@ function peopleTick(s,dt){
   const b=s.buildings[n.job],order=s.markets[n.job],urgent=order && (order.runner===n.id||order.abort&&own(order.errands,n.id));
   if(n.unit){n.bed=false;soldier(s,n,dt);continue;}
   if(isNight(s)&&!urgent){
-   const h=homeOf(s,n);if(n.leisure){n.leisure=null;n.socialAt=s.time+30;}if(n.inside!==h?.id)n.inside=null;if(h&&walk(s,n,h,dt,2.7)){n.bed=true;n.inside=h.id;}
+   const h=homeOf(s,n);if(n.leisure){n.leisure=null;n.socialAt=s.time+30;}if(h&&walk(s,n,s.directed?bedPoint(s,n,h):h,dt,2.7)){n.bed=true;n.inside=h.id;}
    continue;
   }
-  if(n.bed){n.bed=false;n.inside=null;}
+  if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
   if(n.mealUntil<s.time&&!feed(s,n,f)){
    const h=homeOf(s,n);if(h)walk(s,n,atBuilding(h),dt);continue;
   }
+  if(n.customJob){plantingWork(s,n,dt);continue;}
   if(n.task?.kind==='road'){
    const r=s.roadJobs[n.task.id];if(r){roadWork(s,n,r,dt);continue;}
   }
   if(!n.job){
    const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
    if(r){r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;}
-   n.job=chooseWork(s,n)?.id??null;
+   if(!s.directed||f.generated)n.job=chooseWork(s,n)?.id??null;
+   else if(!n.leader){walk(s,n,atBuilding(f),dt);if(!n.askedJob&&distance(n,f)<2){n.askedJob=true;pushReport(s,n.name,'I’m looking for work. What job should I take?', 'dialogue',{person:n.id,town:f.id});}}
   }else if(b){
    const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
    if(r&&b.type!=='market'&&!count(n.pack)&&!n.task&&!n.inside){
@@ -860,7 +933,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false){
   const dt=Math.min(.2,left);left-=dt;s.time+=dt;
   for(const [k,n] of Object.entries(s.nodes))if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',ready:0};bumpMap(s);}
   for(const i of active){
-   const p=s.players[i];
+   const p=s.players[i];if(!p)continue;
    if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
     p.goal=null;
     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
@@ -883,30 +956,44 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false){
 }
 const msg=(ok,message)=>({ok,message});
 export function applyRealm(s,role,a){
- if(!a||typeof a!=='object'||![1,2].includes(role))return msg(false,'Invalid action.');
+ if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
  if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
  const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:distance(p,b)<b.radius+r);
  const item=COMMODITIES.includes(a.item)?a.item:null;
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
- case 'enter':{
-  if(!s.directed||!b||b.hp<=0||b.type==='flag'||p.inside||distance(p,atBuilding(b))>1.05){err='Walk to the marked entrance.';break;}
-  p.inside=b.id;p.goal=null;break;
+ case 'door':{
+  if(!s.directed||!b||b.type==='flag'||b.hp<=0||distance(p,doorPoint(b))>1.2){err='Move next to the door.';break;}
+  const door=b.door??={hp:45,open:false,locked:false};
+  if(door.hp<=0){err='The door has already been broken.';break;}
+  if(a.mode==='strike'){
+   if(p.stamina<4||p.nextHit>s.time){err='Catch your breath before striking again.';break;}
+   p.stamina-=4;p.nextHit=s.time+.45;
+   door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7));
+   if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
+   return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
+  }
+  if(door.locked){err='Locked for the night. Press Space to strike the door.';break;}
+  if(door.open&&[p,...Object.values(s.people)].some(o=>Math.abs(o.x-doorPoint(b).x)<.18&&Math.abs(o.y-b.y)<.53)){err='Someone is in the doorway.';break;}
+  door.open=!door.open;delete door.closeAt;
+  return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
  }
- case 'exit':
-  if(!p.inside){err='You are already outside.';break;}
-  p.inside=null;break;
+ case 'parley':{
+  if(!s.directed||!b?.generated||b.type!=='flag'||b.hp<=0||distance(p,b)>2.4){err='Stand beside the foreign banner.';break;}
+  const d=stewardData(s),t=Object.values(d.towns).find(x=>x.flag===b.id),n=s.people[t?.leader];
+  if(!t||!n||n.hp<=0){err='No leader is available.';break;}
+  npcDialogue(s,p,n,a,t);break;
+ }
  case 'speak':{
   if(!s.directed){err='NPC conversations are not active.';break;}
   const n=record(s.people,a.id);
-  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!p.inside&&distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
+  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
   npcDialogue(s,p,n,a);break;
  }
  case 'npcQuest':err=advanceNpcQuest(s,p,a);break;
  case 'earth':err=alterGround(s,p,a);break;
  case 'move':{
-  if(p.inside){err='Leave the building before walking outside.';break;}
   const x=Number(a.x),y=Number(a.y);
   if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>1000)return msg(false,'Choose a point within 1,000 tiles.');
   p.goal={x,y};p.task=null;break;
@@ -970,10 +1057,10 @@ export function applyRealm(s,role,a){
  case 'attack':err=playerAttack(s,p,a.target);break;
  case 'revive':
   if(p.hp>0){err='You are already standing.';break;}
-  if(!pay(p.pack,{food:1,water:1})){err='Ask your partner to bring food and water for aid.';break;}
+  if(!pay(p.pack,{food:1,water:1})){err='Recover with one food and one water in your pack.';break;}
   p.hp=36;break;
  case 'aid':{
-  const q=s.players[3-role];if(q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
+  const q=s.players[3-role];if(!q||q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
   q.hp=36;break;
  }
  case 'road':err=planRoad(s,p,a);break;
@@ -999,7 +1086,7 @@ export function applyRealm(s,role,a){
  }
  case 'party':{
   const n=record(s.people,a.id);
-  if(!n||n.unit||!n.settled||n.hp<=0||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
+  if(!n||n.unit||n.messenger||n.event||!n.settled||n.hp<=0||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
   if(n.party){n.party=null;n.job=null;break;}
   if(Object.values(s.people).filter(x=>x.party===role).length>=4||s.markets[n.job]?.runner===n.id||Object.values(s.markets).some(o=>own(o.errands,n.id))){err='Party full or the resident is working on a caravan.';break;}
   if(count(n.pack))dropBag(s,n);
@@ -1017,7 +1104,7 @@ export function applyRealm(s,role,a){
   break;
  }
  case 'recruit':if(!near()||b.generated)err='Walk to the military building.';else err=recruit(s,p,b,a.person);break;
- case 'muster':if(!near())err='Walk to the flag.';else err=muster(s,p,b);break;
+ case 'muster':if(!near()||b.generated)err='Walk to the flag.';else err=muster(s,p,b);break;
  case 'order':
   if(!['melee','ranged','magic'].includes(a.kind)||!['charge','hold','follow'].includes(a.order)){err='Choose a formation and order.';break;}
   for(const f of Object.values(s.formations))if(f.kind===a.kind){
@@ -1031,7 +1118,7 @@ export function applyRealm(s,role,a){
  case 'chat':{
   const text=typeof a.text==='string'?a.text.trim().slice(0,160):'';
   if(!text){err='Write a short message first.';break;}
-  if(s.directed){pushReport(s,'Player 2',text,'question');break;}
+  if(s.directed){pushReport(s,'Dungeon Master',text,'question');break;}
   log(s,(role===1?'Daedalus: ':'Player 2: ')+text);break;
  }
  default:err='Unknown action.';
@@ -1064,11 +1151,8 @@ function provisioner(s,n,b,dt){
 export function enableDirector(s){
  s.directed=true;s.earth??={};s.waters??={};
  const d=stewardData(s);
- s.players[1].autonomous=true;
- if(s.players[1].x<-100&&s.players[1].hp<=0){
-  // Old solo saves hid the unneeded slot; place the new steward at their original camp once on migration.
-  Object.assign(s.players[1],{x:1.4,y:0,hp:100});
- }
+ if(s.players[1])delete s.players[1];
+ if(!d.disembodied){d.disembodied=true;reveal(s,s.players[2]);}
  return d;
 }
 function townHouse(s,t,kind,x,y,stock={}){
@@ -1258,16 +1342,15 @@ function advanceWave(s,d,dt){
 }
 function directedTick(s,dt){
  const d=stewardData(s),hero=s.players[2];
- const api={walk:(p,q,dt,v)=>walk(s,p,q,dt,v),nearNode:(p,k,r)=>nearNode(s,p,k,r),harvest:(p,k)=>harvest(s,p,k),shift,door:atBuilding};
- stewardTick(s,dt,api);
+ if((d.nextDoorCheck??0)<=s.time){updateDoors(s);d.nextDoorCheck=s.time+.3;}
  if(s.time-d.lastSurvey>=2){
   d.lastSurvey=s.time;
   for(const q of visibleTownSeeds(s,hero))materializeTown(s,q);
   for(const b of buildingsOf(s,'flag').filter(b=>!b.generated))participantTown(s,b);
  }
- if(s.time>=d.nextEvent){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
+ if(s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
  for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
- waterAndPlates(s,d);advanceWave(s,d,dt);
+ alliedLetters(s,d);messengerTick(s,d,dt);waterAndPlates(s,d);advanceWave(s,d,dt);
 }
 export function applyDirector(s,a){
  const d=enableDirector(s);
@@ -1278,8 +1361,8 @@ export function applyDirector(s,a){
   return {ok:true,entries,seed:s.seed,through:entries.at(-1)?.id??a.after??null,more:d.journal.length>after+1+entries.length};
  }
  if(a.action==='dmPlan'){
-  const t=record(d.towns,a.town),npc=s.players[1],kind=a.kind;
-  if(!t||distance(t,npc)>16||!['fair','survey','build','raid'].includes(kind))return {ok:false,message:'Choose a visible town and a supported local event.'};
+  const t=record(d.towns,a.town),kind=a.kind;
+  if(!t||!['fair','survey','build','raid'].includes(kind))return {ok:false,message:'Choose a known town and a supported event.'};
   if(kind==='raid')return startRaid(s,t,.95)?{ok:true}:{ok:false,message:'No active raiding band could be supplied here.'};
   const dest={x:Number(a.x),y:Number(a.y)};
   if(!Number.isFinite(dest.x+dest.y)||distance(dest,t)>36||waterTile(surfaceAt(s,Math.floor(dest.x),Math.floor(dest.y))))return {ok:false,message:'Choose a land destination within 36 tiles of the town.'};
@@ -1290,16 +1373,49 @@ export function applyDirector(s,a){
   return e?{ok:true,event:e.plan.id}:{ok:false,message:'This event could not be assembled.'};
  }
  const body=typeof a.text==='string'?a.text.trim().slice(0,400):'';
+ if(a.action==='dmMessenger')return dispatchMessenger(s,d,record(d.towns,a.town),body,a);
+ if(a.action==='dmJob'){
+  const report=d.reports.find(r=>r.id===a.report&&r.kind==='question'&&!r.reply),n=s.people[report?.person];
+  if(!report||!n||n.hp<=0||n.messenger||report.banner||s.buildings[n.flag]?.generated)return {ok:false,message:'Choose a job conversation with an available resident of the player’s town.'};
+  const def=a.definition==null?null:validateJob(a.definition);
+  if(a.definition!=null&&!def)return {ok:false,message:'Use the four supported planting steps, a valid title, and a batch of 1 to 10.'};
+  if(def&&findCustomJob(s,def.id))return {ok:false,message:'That job already exists. Reuse its ID.'};
+  if(def){(d.jobs??={})[def.id]=def;}
+  const id=def?.id??(typeof a.job==='string'&&(own(WORLD_JOBS,a.job)||findCustomJob(s,a.job))?a.job:null)??jobFromWords(d,report.text);
+  if(!id)return {ok:false,message:'The job is not recognized. Ask in character which steps the resident should perform.'};
+  const fail=assignJob(s,n,id);
+  if(fail){if(def)delete d.jobs[def.id];return {ok:false,message:fail};}
+  if(def)noteWorld(s,'job.defined',{job:def});
+  report.reply=pushReport(s,n.name,body||'I’ll take the '+(def?.label??WORLD_JOBS[id]?.label??findCustomJob(s,id).label)+' job.', 'reply',{for:report.id}).id;
+  return {ok:true,job:id};
+ }
  if(a.action==='radioReply'){
   const report=d.reports.find(r=>r.id===a.report&&r.kind==='question');
   if(!report||report.reply)return {ok:false,message:'That question is missing or already answered.'};
   if(!body)return {ok:false,message:'Write a reply.'};
+  const relation=a.relation==null?0:a.relation;
+  if(!Number.isInteger(relation)||Math.abs(relation)>20)return {ok:false,message:'A single conversation can change relations by at most 20.'};
+  const t=d.towns[report.town],mission=d.messengers?.[report.mission];
+  if(a.decision!=null&&(!mission||mission.phase!=='waiting'||!['accepted','declined','negotiated'].includes(a.decision)))return {ok:false,message:'Choose a valid decision for a waiting messenger.'};
+  if(relation&&!report.banner&&!a.decision)return {ok:false,message:'Relations change from a banner parley or a messenger decision.'};
+  if(mission&&a.decision){
+   mission.relation=relation;mission.decision=a.decision;mission.phase='returning';
+   if(a.decision==='accepted'&&mission.kind&&t&&s.people[t.leader]){
+    const id='quest:'+mission.id,target={x:t.x+11,y:t.y+5};
+    s.players[2].quests[id]={id,person:t.leader,mission:mission.id,description:mission.text,state:'active',
+     name:mission.title,kind:mission.kind,item:'wood',qty:5,target,foe:id};
+    if(mission.kind==='hunt')enemy(s,id,target.x,target.y,1);
+    noteWorld(s,'quest.accepted',{quest:id,mission:mission.id,person:t.leader,town:t.id});
+   }
+  }
+  else if(t&&report.banner&&relation){t.relation=Math.max(-100,Math.min(100,(t.relation??0)+relation));noteWorld(s,'relation.changed',{town:t.id,relation:t.relation,report:report.id});}
   report.reply=pushReport(s,report.speaker,body,'reply',{for:report.id}).id;
+  noteWorld(s,'conversation.answered',{report:report.id,person:report.person??null,town:report.town??null,decision:a.decision??null});
   return {ok:true};
  }
  if(a.action==='dmQuest'){
   const n=record(s.people,a.person);
-  if(!n||distance(n,s.players[1])>REPORT_RANGE||!body)return {ok:false,message:'Choose a quest giver in the steward’s vicinity and write a premise.'};
+  if(!n||n.hp<=0||!body)return {ok:false,message:'Choose a living quest giver and write a premise.'};
   if(!['supplies','scout','hunt'].includes(a.kind))return {ok:false,message:'Choose supplies, scout, or hunt.'};
   const id='dm'+(++d.serial);
   const title=String(a.title??'A request from '+n.name).trim().slice(0,80);
@@ -1309,10 +1425,10 @@ export function applyDirector(s,a){
   pushReport(s,n.name,title+': '+body,'quest',{quest:id});
   return {ok:true};
  }
- return {ok:false,message:'Daedalus is an autonomous NPC. The DM reads reports and authors dialogue or quests, not movement.'};
+ return {ok:false,message:'The Dungeon Master authors the campaign and has no avatar.'};
 }
 export function stewardView(s){
- return reportNearSteward(s);
+ return directorOverview(s);
 }
 
 function townLeisure(s,n,dt){
@@ -1321,7 +1437,7 @@ function townLeisure(s,n,dt){
  if(!place)return false;
  const threshold=n.socialAt??(s.time+35);
  if(!n.leisure&&s.time<threshold||n.task||n.inside&&!n.bed&&!n.leisure)return false;
- if(n.bed){n.bed=false;n.inside=null;}
+ if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
  n.leisure??={at:s.time,trade:false};
  const l=n.leisure;
  if(!l.arrived){
@@ -1339,24 +1455,113 @@ function townLeisure(s,n,dt){
  n.leisure=null;n.inside=null;n.socialAt=s.time+46+Math.floor(hash(s.seed,Math.floor(n.x),n.id.length,82)*48);
  return false;
 }
-function npcDialogue(s,p,n,a){
+function npcDialogue(s,p,n,a,banner=null){
  const profile=persona(s,n),d=stewardData(s);
  const id='npc:'+n.id, town=d.towns[n.town];
- if(!p.quests[id]&&!a.text){
+ if(!p.quests[id]&&!a.text&&!banner&&!n.messenger){
   const range=7+Math.floor(hash(s.seed,n.id.length,Math.floor(n.x),77)*6);
   const target={x:n.x+range,y:n.y+3};
   p.quests[id]={id,person:n.id,state:'offered',name:profile.quest==='hunt'?'Trouble beyond '+(town?.name??'camp'):profile.quest==='scout'?'A place worth finding':'Supplies for '+n.name,kind:profile.quest,item:profile.trade,qty:4,target,foe:id};
  }
- const q=p.quests[id];
+ const q=p.quests[id],active=d.messengers?.[n.messenger];
  const text=typeof a.text==='string'?a.text.trim().slice(0,160):'';
+ const scope={person:n.id,town:banner?.id??n.town??n.flag??null,banner:banner?.id??null,privateTo:2,...(active?{mission:active.id}:{})};
  if(!text){
-  const local=n.leader?'I keep the settlement’s records.':n.job?'You’ll usually find me at the '+display(s.buildings[n.job]?.type??'workshop').toLowerCase()+'.':'I watch what happens in the square.';
-  pushReport(s,n.name,profile.voice+' '+local+(q?.state==='offered'?' I have a request, if you’re willing.':''),'dialogue',{person:n.id,privateTo:2});
- }else pushReport(s,n.name,text,'question',{person:n.id,privateTo:2});
+  const local=active?active.text:n.leader?'I keep the settlement’s records.':n.customJob?'I work as a '+n.customJob+'.':n.job?'You’ll usually find me at the '+display(s.buildings[n.job]?.type??'workshop').toLowerCase()+'.':'I’m available for work.';
+  pushReport(s,n.name,profile.voice+' '+local+(q?.state==='offered'?' I have a request, if you’re willing.':''),'dialogue',scope);return;
+ }
+ const r=pushReport(s,n.name,text,'question',scope);
+ noteWorld(s,'conversation.opened',{report:r.id,person:n.id,town:scope.town,...(scope.mission?{mission:scope.mission}:{})});
+}
+function findCustomJob(s,id){
+ const d=stewardData(s);return record(d.jobs??{},id)??d.catalog?.jobs?.find(j=>j.id===id)??null;
+}
+function assignJob(s,n,id){
+ const definition=findCustomJob(s,id),b=definition?buildingsOf(s,'store',n.flag)[0]:nearest(buildingsOf(s,id,n.flag),n);
+ if(!id||!b)return 'That job needs a suitable workplace in their own settlement.';
+ if(n.event||n.party||n.unit||n.messenger||Object.values(s.markets).some(o=>o.runner===n.id&&!['done','cancelled'].includes(o.phase)||own(o.errands,n.id)))return 'They are already committed to another duty.';
+ if(n.home==null||!n.settled||n.leader)return 'Choose a settled, available worker.';
+ if(count(n.pack))depositDrop(s,n,n.pack,n.flag);
+ n.pack={};releaseDuty(s,n);n.job=b.id;n.customJob=definition?.id??null;n.askedJob=false;
+ noteWorld(s,'job.assigned',{person:n.id,town:n.town??n.flag,job:id,workplace:b.id});return null;
+}
+function plantingWork(s,n,dt){
+ const b=s.buildings[n.job],def=findCustomJob(s,n.customJob);
+ if(!b||!b.hp||!def)return;
+ if(!n.pack.seed){
+  if(freeAt(s,b,'seed')<=0||(n.workAt??0)>s.time)return;
+  if(walk(s,n,{x:b.x-.36,y:b.y-.2},dt)){shift(b.stock,n.pack,'seed',Math.min(def.batch,freeAt(s,b,'seed')));n.task=null;}
+  return;
+ }
+ let dest=n.task?.kind==='planting'?n.task.dest:null;
+ if(!dest){
+  const tree=nearNode(s,b,'tree',14);if(!tree){n.workAt=s.time+3;return;}
+  find:for(let r=1;r<=5;r++)for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+   if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
+   const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
+   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||waterTile(surfaceAt(s,u,v)))continue;
+   if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
+   dest={x:u+.5,y:v+.5};break find;
+  }
+  if(!dest){n.workAt=s.time+3;return;}
+  n.task={kind:'planting',dest};
+ }
+ if(walk(s,n,dest,dt,2.9)){
+  const k=cellKey(Math.floor(dest.x),Math.floor(dest.y)),node=nodeAt(s,Math.floor(dest.x),Math.floor(dest.y));
+  if(!node||node==='clear'){add(n.pack,'seed',-1);s.nodes[k]={kind:'sapling',ready:s.time+65};bumpMap(s);}
+  n.task=null;n.workAt=s.time+.8;
+ }
+}
+function dispatchMessenger(s,d,t,body,a={}){
+ if(!t?.generated||!t.flag||!body)return {ok:false,message:'Choose a foreign town and write the messenger’s request.'};
+ const q=d.messengers??={};
+ if(Object.values(q).some(j=>j.town===t.id&&!['done','lost'].includes(j.phase)))return {ok:false,message:'This town already has a messenger abroad.'};
+ const n=Object.values(s.people).find(v=>v.flag===t.flag&&v.settled&&!v.leader&&!v.event&&!v.unit&&!v.party&&!v.task&&!v.messenger&&!v.customJob&&v.hp>0&&
+  !Object.values(s.markets).some(o=>o.runner===v.id&&!['done','cancelled'].includes(o.phase)||own(o.errands,v.id)));
+ if(!n)return {ok:false,message:'This town has no available messenger.'};
+ const id='m'+(++d.serial),title=(typeof a.title==='string'?a.title:'A letter from '+t.name).slice(0,80);
+ const kind=['scout','supplies','hunt'].includes(a.kind)?a.kind:null;
+ n.messenger=id;q[id]={id,town:t.id,person:n.id,title,text:body,phase:'outbound',kind};
+ noteWorld(s,'messenger.dispatched',{mission:id,town:t.id,person:n.id,title,kind});return {ok:true,id};
+}
+function alliedLetters(s,d){
+ if((d.nextLetter??0)>s.time||isNight(s))return;
+ d.nextLetter=s.time+180+hash(s.seed,d.serial,32,64)*180;
+ const allies=Object.values(d.towns).filter(t=>t.relation>=25&&t.generated&&distance(t,s.players[2])<120);
+ const t=allies[Math.floor(hash(s.seed,d.serial,63,64)*allies.length)];if(!t)return;
+ const briefs=[
+  {kind:'supplies',title:'Timber for '+t.name,text:'Our stores are running low. Can you bring five bundles of wood to our leader?'},
+  {kind:'scout',title:'The old ridge path',text:'Our scouts found a promising route. Can you mark the survey point and report to our leader?'},
+  {kind:'hunt',title:'The edge of the road',text:'Travellers vanished outside town. Can you confront what’s out there and report to our leader?'}
+ ];
+ const letter=briefs[Math.floor(hash(s.seed,d.serial,13,84)*briefs.length)];
+ dispatchMessenger(s,d,t,letter.text,letter);
+}
+function messengerTick(s,d,dt){
+ const p=s.players[2];
+ for(const q of Object.values(d.messengers??{})){
+  if(q.phase==='done'||q.phase==='lost')continue;
+  const t=d.towns[q.town],n=s.people[q.person],flag=s.buildings[t?.flag];
+  if(!n||n.hp<=0||!flag?.hp){
+   if(n)n.messenger=null;q.phase='lost';noteWorld(s,'messenger.lost',{mission:q.id,town:q.town});continue;
+  }
+  if(q.phase==='outbound'){
+   if(p.inside||p.hp<=0)continue;
+   if(distance(n,p)>1.55)walk(s,n,p,dt,3.65);
+   else if(!n.inside){
+    q.phase='waiting';const r=pushReport(s,n.name,q.text,'message',{person:n.id,town:t.id,mission:q.id});
+    q.report=r.id;noteWorld(s,'messenger.delivered',{mission:q.id,town:t.id,person:n.id});
+   }
+  }else if(q.phase==='returning'&&walk(s,n,atBuilding(flag),dt,3.55)){
+   q.phase='done';n.messenger=null;
+   if(q.relation){t.relation=Math.max(-100,Math.min(100,(t.relation??0)+q.relation));}
+   noteWorld(s,'messenger.returned',{mission:q.id,town:t.id,person:n.id,decision:q.decision,relation:t.relation??0});
+  }
+ }
 }
 function advanceNpcQuest(s,p,a){
  const q=record(p.quests,a.id),n=q&&record(s.people,q.person);
- if(!q||!n||(p.inside??null)!==(n.inside??null)||!p.inside&&distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!q||!n||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
  if(a.choice==='accept'&&q.state==='offered'){
   q.state='active';
   if(q.kind==='hunt')enemy(s,q.foe,q.target.x,q.target.y,1);

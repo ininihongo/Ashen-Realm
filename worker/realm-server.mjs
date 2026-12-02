@@ -1,9 +1,44 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-function realmView(g,role,now,more={}){
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','waters']);
+const realmDirectorFields=['reports','towns','catalog','journal','events','jobs','messengers','disembodied'];
+const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+ const {nav,...publicActor}=n;return [k,publicActor];
+})):row;
+function worldView(s){
+ const {director:full,...view}=s;
+ if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
+ for(const k of ['people','foes'])view[k]=omitNpcState(k,s[k]);
+ return view;
+}
+const asText=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,JSON.stringify(v)]));
+function comparableWorld(w){
+ return Object.fromEntries(Object.entries(w).map(([k,v])=>[k,k==='players'?{hero:asText(v[2]),vision:asText(v[2].vision)}:
+  k==='director'||realmMapFields.has(k)?asText(v):JSON.stringify(v)]));
+}
+function diffRecord(before,now,omit=null){
+ const put={},del=Object.keys(before).filter(id=>!Object.hasOwn(now,id));
+ for(const [id,o] of Object.entries(now))if(id!==omit&&before[id]!==JSON.stringify(o))put[id]=o;
+ return {put,del};
+}
+function worldPatch(before,w){
+ const patch={set:{},maps:{}};
+ const players=w.players[2];patch.hero=diffRecord(before.players.hero,players,'vision');
+ patch.vision=diffRecord(before.players.vision,players.vision);
+ for(const [k,v] of Object.entries(w)){
+  if(k==='players')continue;
+  if(k!=='director'&&!realmMapFields.has(k)){if(before[k]!==JSON.stringify(v))patch.set[k]=v;continue;}
+  const changes=diffRecord(before[k]??{},v);
+  if(changes.del.length||Object.keys(changes.put).length)patch.maps[k]=changes;
+ }
+ return patch;
+}
+function realmView(g,role,now,more={},revision=0,baseline=null){
  const active=[2].filter(i=>now-g.seen[i]<realmSeen);
- return {ok:true,world:g.world,role,active,ack:g.motion?.[role]?.id??null,...more};
+ const view=role===1?g.world:worldView(g.world);
+ const state=baseline?{patch:worldPatch(baseline.view,view),from:baseline.rev}:{world:view};
+ return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...more};
 }
 async function saveRealmState(value){
  const raw=JSON.stringify(value);if(raw.length<100_000)return raw;
@@ -67,13 +102,14 @@ async function routeRealm(db,a,requiredRole=false){
    const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g),row.id,row.revision).run();
    if(update.meta.changes)return realmView(g,role,now,{result});else continue;
   }
+  const baseline=a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world))}:null;
   const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};
   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
-  if(hit)return realmView(g,role,now,hit.result);
-  if(!motion&&a.action==='status'&&now-g.at<130&&now-g.seen[role]<2200)return realmView(g,role,now);
+  if(hit)return realmView(g,role,now,hit.result,row.revision,baseline);
+  if(!motion&&a.action==='status'&&now-g.at<300&&now-g.seen[role]<2200)return realmView(g,role,now,{},row.revision,baseline);
   const active=[2].filter(i=>now-g.seen[i]<realmSeen);
-  const elapsed=Math.min(1,Math.max(0,(now-g.at)/1000));
+  const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
   if(active.length&&now-g.at<6000)Realms.advanceRealm(g.world,elapsed,active);
   applyRealmMotion(g,role,motion,now);
   if(a.action==='leave'){g.seen[role]=0;g.world.players[role].goal=null;}
@@ -88,21 +124,22 @@ async function routeRealm(db,a,requiredRole=false){
   const save=await saveRealmState(g);
   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
-  if(res.meta.changes)return realmView(g,role,now,result);
+  if(res.meta.changes)return realmView(g,role,now,result,row.revision+1,baseline);
  }
  return {ok:false,error:'Realm busy. Retry the action.'};
 }
 const realmsSchema={
  name:'play_ember_realms',
- description:'Read the Ashen Realms dungeon-master radio or author a reply, quest, or local event, or export the journal. Daedalus is autonomous and this tool never joins as a physical player. Status reports only the steward’s local area and received radio packets.',
+ description:'Read the Ashen Realms dungeon-master radio or author a reply, quest, or local event, or export the journal. The Dungeon Master has no avatar. Status shows known towns and received radio packets.',
  inputSchema:{type:'object',required:['key','action'],properties:{
-  key:{type:'string',pattern:'^[0-9a-f]{32}$'},action:{type:'string',enum:['status','radioReply','dmQuest','dmPlan','dmExport']},
+  key:{type:'string',pattern:'^[0-9a-f]{32}$'},action:{type:'string',enum:['status','radioReply','dmQuest','dmPlan','dmExport','dmMessenger','dmJob']},
   report:{type:'string',description:'Pending question ID when replying'},person:{type:'string',description:'Local NPC ID for a quest giver'},
-  town:{type:'string'},after:{type:'string'},x:{type:'number'},y:{type:'number'},kind:{type:'string',enum:['supplies','scout','hunt','fair','survey','build','raid']},title:{type:'string',maxLength:80},text:{type:'string',maxLength:400}
+  town:{type:'string'},job:{type:'string'},definition:{type:'object',properties:{id:{type:'string'},label:{type:'string'},batch:{type:'integer'},steps:{type:'array',items:{type:'string'}}},required:['id','label','batch','steps']},
+  relation:{type:'integer',minimum:-20,maximum:20},decision:{type:'string',enum:['accepted','declined','negotiated']},after:{type:'string'},x:{type:'number'},y:{type:'number'},kind:{type:'string',enum:['supplies','scout','hunt','fair','survey','build','raid']},title:{type:'string',maxLength:80},text:{type:'string',maxLength:400}
  }}
 };
 function realmAgent(v){
  if(!v.ok)return v;
  if(v.result?.entries)return {ok:true,result:v.result};
- return {ok:true,result:v.result,time:v.world.time,autonomous:true,...Realms.stewardView(v.world)};
+ return {ok:true,result:v.result,time:v.world.time,mode:'dungeon-master',...Realms.stewardView(v.world)};
 }

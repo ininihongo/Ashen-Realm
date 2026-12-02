@@ -9,4 +9,4 @@ const realm=['world','rules','campaign','sim'].map(s=>assets['/realms/'+s+'.mjs'
 const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8');
 rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
 writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,createRealm,advanceRealm,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,applyDirector,stewardView};})();\n'+server);
+writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,createRealm,advanceRealm,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,applyDirector,stewardView,validateJob};})();\n'+server);

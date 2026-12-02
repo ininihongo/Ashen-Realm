@@ -27,64 +27,14 @@ export function pushReport(s,speaker,text,kind='report',extra={}){
  const d=stewardData(s),r={id:'r'+(++d.serial),t:Math.floor(s.time),speaker,text,kind,...extra};
  d.reports.push(r);if(d.reports.length>80)d.reports.shift();return r;
 }
-export function reportNearSteward(s){
- const d=stewardData(s),npc=s.players[1],hero=s.players[2];
- const local=o=>distance(o,npc)<=REPORT_RANGE&&(o.inside??null)===(npc.inside??null);
- const people=Object.values(s.people).filter(o=>o.hp>0&&local(o)).slice(0,18)
-  .map(n=>({id:n.id,name:n.name,job:n.job,home:n.home,persona:persona(s,n),indoors:n.inside??null}));
- const buildings=Object.values(s.buildings).filter(b=>distance(b,npc)<=REPORT_RANGE)
-  .map(b=>({id:b.id,type:b.type,x:b.x,y:b.y,hp:b.hp,town:b.flag})).slice(0,24);
- const hazards=Object.values(s.foes).filter(e=>!e.dead&&local(e)).map(e=>e.creature);
- return {at:{x:npc.x,y:npc.y},task:npc.duty??'watch',hero:local(hero)?{nearby:true,hp:hero.hp}:null,people,buildings,hazards,
-  reports:d.reports.filter(r=>!r.privateTo||r.privateTo===2).slice(-24).map(({privateTo,...r})=>r)};
-}
-export function stewardTick(s,dt,api){
- const npc=s.players[1],hero=s.players[2],d=stewardData(s);
- npc.hp=Math.max(1,npc.hp);npc.task=null;npc.goal=null;npc.autonomous=true;
- const places=Object.values(s.buildings).filter(b=>b.hp>0&&!b.generated);
- const home=npc.base&&s.buildings[npc.base]||places.find(b=>b.type==='flag');
- if(home)npc.base=home.id;
- const origin=home??{x:0,y:0};
- const depot=places.find(b=>b.type==='store'&&(!home||b.flag===home.id));
- const load=(npc.pack.water??0)+(npc.pack.food??0);
- if(!npc.duty||npc.nextDuty<=s.time||npc.duty==='deliver'&&!depot){
-  npc.duty=load>=6&&depot?'deliver':(npc.pack.water??0)<3?'water':(npc.pack.food??0)<5?'food':'patrol';
-  npc.taskPoint=null;npc.nextDuty=s.time+15;
- }
- if(npc.duty==='deliver'&&depot){
-  if(api.walk(npc,api.door(depot),dt,3.3)){
-   for(const k of ['food','water'])api.shift(npc.pack,depot.stock,k,npc.pack[k]??0);
-   pushReport(s,'Daedalus','I stocked the storehouse with food and water.');
-   npc.nextDuty=0;
-  }
- }else if(npc.duty==='water'||npc.duty==='food'){
-  const kind=npc.duty==='water'?'spring':'bush';
-  npc.taskPoint??=api.nearNode(origin,kind,8);
-  if(!npc.taskPoint)npc.nextDuty=0;
-  else{
-   const dest=npc.taskPoint;
-   if(distance(npc,dest)>1.18)api.walk(npc,dest,dt,3.3);
-   else if((npc.workAt??0)<=s.time){
-    const result=api.harvest(npc,cellKey(Math.floor(dest.x),Math.floor(dest.y)));
-    npc.workAt=s.time+3;
-    if(!result)npc.nextDuty=0;else npc.taskPoint=null;
-   }
-  }
- }else{
-  const a=Math.floor(s.time/14)%4,coords=[[-3,-1],[1,-3],[3,2],[-1,3]][a];
-  api.walk(npc,{x:origin.x+coords[0],y:origin.y+coords[1]},dt,3.3);
- }
- const close=distance(npc,hero)<=REPORT_RANGE&&(hero.inside??null)===(npc.inside??null);
- if(d.heroNearby!==close){
-  d.heroNearby=close;
-  if(close)pushReport(s,'Daedalus','I can see you nearby. I’m '+(npc.duty==='water'?'collecting water':npc.duty==='food'?'foraging for food':npc.duty==='deliver'?'stocking supplies':'on patrol')+'.');
-  else pushReport(s,'Daedalus','You’re out of sight. I’ll carry on with my own work.');
- }
- else if(close&&s.time-d.lastReport>=45){
-  d.lastReport=s.time;
-  const people=Object.values(s.people).filter(r=>distance(r,npc)<REPORT_RANGE);
-  pushReport(s,'Daedalus',people.length?'I can see '+people.length+' townspeople near me. I’m still on '+npc.duty+' duty.':'The area around me is quiet. I’m on '+npc.duty+' duty.');
- }
+export function directorOverview(s){
+ const d=stewardData(s),hero=s.players[2];
+ const reports=d.reports.slice(-30).map(({privateTo,...r})=>r);
+ const contacts=new Set(reports.map(r=>r.person));
+ const people=Object.values(s.people).filter(n=>n.hp>0&&contacts.has(n.id))
+  .map(n=>({id:n.id,name:n.name,job:n.job,home:n.home,persona:persona(s,n),town:n.town,flag:n.flag}));
+ const towns=Object.values(d.towns).slice(-50).map(t=>({id:t.id,name:t.name,x:t.x,y:t.y,kind:t.kind,leader:t.leader,faction:t.faction,relation:t.relation??0}));
+ return {hero:{x:hero.x,y:hero.y,hp:hero.hp,inside:hero.inside??null},towns,people,reports};
 }
 export const EVENT_PLANS={
  fair:{minimum:3,staging:12,work:30,goods:{food:3},title:'A gathering in the square'},
@@ -117,4 +67,31 @@ export function visibleTownSeeds(s,p,r=1){
  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){
   const q=sitesFor(s.seed,x,y);if(q&&distance(p,q)<20)out.push(q);
  }return out;
+}
+
+export const WORLD_JOBS={
+ lumber:{label:'Lumberjack',aliases:['lumberjack','lumberyard','woodcutter','gather wood','chop wood']},
+ mine:{label:'Miner',aliases:['miner','mineshaft','mine stone','mine ore']},
+ gatherer:{label:'Gatherer',aliases:['gatherer','gather food','gather water','forage']},
+ store:{label:'Porter',aliases:['porter','storehouse','haul supplies']},
+ bank:{label:'Banker',aliases:['banker','bank','collect gold']},
+ market:{label:'Merchant',aliases:['merchant','trader','market']},
+ smith:{label:'Blacksmith',aliases:['blacksmith','smith','forge']},
+};
+export const PLANT_LOOP=['take-seeds','find-woodland','plant-seed','repeat'];
+export function validateJob(o){
+ if(!o||typeof o.id!=='string'||!(/^[a-z][a-z0-9-]{1,35}$/).test(o.id)||Object.hasOwn(WORLD_JOBS,o.id)||
+   typeof o.label!=='string'||!(/^[a-zA-Z][a-zA-Z -]{1,43}$/).test(o.label)||!Array.isArray(o.steps)||
+   o.steps.length!==PLANT_LOOP.length||!o.steps.every((v,i)=>v===PLANT_LOOP[i])||
+   !Number.isInteger(o.batch)||o.batch<1||o.batch>10)return null;
+ return {id:o.id,label:o.label,steps:[...o.steps],batch:o.batch};
+}
+export function jobFromWords(d,text){
+ const phrase=text.toLowerCase().trim().replace(/[^a-z0-9 -]+/g,' ');
+ const jobs={...WORLD_JOBS,...Object.fromEntries((d.catalog?.jobs??[]).map(j=>[j.id,j])),...d.jobs};
+ for(const [id,job] of Object.entries(jobs)){
+  const alias=(job.aliases??[job.label.toLowerCase(),id]).find(k=>(' '+phrase+' ').includes(' '+k+' '));
+  if(alias)return id;
+ }
+ return null;
 }

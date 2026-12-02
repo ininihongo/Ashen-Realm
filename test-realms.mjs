@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {terrain,nodeAt,sitesFor,existingRoads,chunkAt,groundHeight,waterAt} from './public/realms/world.mjs';
+import {terrain,nodeAt,sitesFor,existingRoads,chunkAt,groundHeight,waterAt,cellKey} from './public/realms/world.mjs';
 import {BUILD,WEAPONS} from './public/realms/rules.mjs';
-import {createRealm,applyRealm,advanceRealm,explored,formationLayout,enableDirector,applyDirector,stewardView} from './public/realms/sim.mjs';
+import {createRealm,applyRealm,advanceRealm,explored,formationLayout,enableDirector,applyDirector,stewardView,doorPoint,replayRealmMotion,roomAt} from './public/realms/sim.mjs';
 const at=(a,x,y)=>Object.assign(a,{x,y});
 const s=createRealm(123),p=s.players[2];
 const cmd=(s,a,role=2)=>{const r=applyRealm(s,role,a);assert(r.ok,r.message);return r;};
@@ -232,11 +232,11 @@ const start=await req('/api/realms',{action:'create'});
 assert(start.invite&&start.key&&start.role===2);
 const rpc=async args=>JSON.parse((await req('/mcp',{id:7,jsonrpc:'2.0',method:'tools/call',params:{name:'play_ember_realms',arguments:args}})).result.content[0].text);
 const agent=await rpc({action:'status',key:start.invite});
-assert(agent.ok&&agent.result.ok&&agent.autonomous);
+assert(agent.ok&&agent.result.ok&&agent.mode==='dungeon-master');
 assert(!(await rpc({action:'status',key:start.key})).ok);
 assert(!(await rpc({action:'move',x:3,y:0,key:start.invite})).result.ok);
 assert(!(await req('/api/realms',{action:'status',key:start.invite})).ok);
-const inquiry=await req('/api/realms',{action:'chat',text:'What does the steward see?',key:start.key,nonce:'ask'});
+const inquiry=await req('/api/realms',{action:'chat',text:'What news of the frontier?',key:start.key,nonce:'ask'});
 const question=inquiry.world.director.reports.find(r=>r.kind==='question');
 assert(question);
 const response=await rpc({action:'radioReply',key:start.invite,report:question.id,text:'The clearing is quiet.'});
@@ -246,7 +246,7 @@ const before=await req('/api/realms',{action:'stat',stat:'strength',key:start.ke
 const repeat=await req('/api/realms',{action:'stat',stat:'strength',key:start.key,nonce:'unique'});
 assert.equal(before.world.players[2].stats.strength,2);
 assert.equal(repeat.world.players[2].stats.strength,2);
-assert.equal(repeat.world.players[1].stats.strength,1);
+assert(!repeat.world.players[1]);
 assert(repeat.world.director.reports.some(v=>v.text.includes('The clearing is quiet.')));
 assert.deepEqual(repeat.active,[2]);
 assert(!(await req('/api/expedition',{action:'status',key:start.key})).ok);
@@ -307,7 +307,7 @@ console.log('PASS: new private Worker realm, read-only DM status and disabled di
   assert.equal(move.has(),false);
   assert(Math.abs(confirmed.players[2].x-expected.x)<1e-9,'confirmed stop has no drift or second replay');
   const c=await rpc({key:newRoom.invite,action:'status'});
-  assert(c.hero?.nearby);
+  assert(Number.isFinite(c.hero?.x));
   assert(lost&&sends===3);
   now+=310;
   const p1=await req('/api/realms',{key:newRoom.key,action:'status'});
@@ -356,11 +356,14 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  const town=d.towns[q.id];assert(town?.leader&&town.structures.length>=5&&town.roster.length>=5);
  const market=town.structures.map(id=>s.buildings[id]).find(b=>b.type==='market');
  assert(market.radius>=2);
- no(s,{action:'enter',id:market.id});
- at(p,market.x+market.radius+.5,market.y);
- cmd(s,{action:'enter',id:market.id});assert.equal(p.inside,market.id);
- no(s,{action:'move',x:p.x+2,y:p.y});
- const keeper=s.people[town.leader];keeper.inside=market.id;
+ const door=doorPoint(market);
+ no(s,{action:'door',id:market.id});
+ at(p,door.x+.65,door.y);
+ replayRealmMotion(s,p,[[-1,0,450]]);assert(!p.inside,'a shut door blocks movement');
+ cmd(s,{action:'door',id:market.id});assert(market.door.open&&!p.inside,'opening never teleports');
+ replayRealmMotion(s,p,[[-1,0,540]]);assert.equal(p.inside,market.id);
+ const x=p.x;replayRealmMotion(s,p,[[0,1,110]]);assert.ok(p.y>door.y+.2);assert.equal(p.x,x);
+ const keeper=s.people[town.leader];at(keeper,p.x-.25,p.y);keeper.inside=market.id;
  cmd(s,{action:'speak',id:keeper.id});
  assert(p.quests['npc:'+keeper.id]?.state==='offered');
  cmd(s,{action:'npcQuest',id:'npc:'+keeper.id,choice:'accept'});
@@ -368,8 +371,8 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  const queued=d.reports.find(r=>r.person===keeper.id&&r.kind==='question');
  assert(queued);
  assert(applyDirector(s,{action:'radioReply',report:queued.id,text:'Visit the market first.'}).ok);
- cmd(s,{action:'exit'});assert(!p.inside);
- const local=stewardView(s);assert(local.hero===null,'distant player coordinates are not forwarded to the DM');
+ at(p,door.x-.28,door.y);replayRealmMotion(s,p,[[1,0,500]]);assert(!p.inside);
+ assert(!s.players[1]);assert(stewardView(s).towns.some(t=>t.id===town.id));
  assert.equal(d.reports.filter(r=>r.kind==='reply').length,1);
  const depot=town.structures.map(id=>s.buildings[id]).find(b=>b.type==='store');
  const participants=town.roster.slice(1,4).map(id=>s.people[id]);
@@ -377,7 +380,7 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  assert(plan&&!plan.finished);
  assert(d.journal.some(j=>j.type==='event.planned'&&j.plan.id===plan.plan.id));
  until(s,()=>plan.finished,120);
- assert(plan.phaseHistory.includes('outbound')&&plan.phaseHistory.includes('resolve'));
+ assert(plan.phaseHistory.includes('outbound')&&plan.phaseHistory.includes('resolve'), JSON.stringify({plan,participants:participants.map(n=>({x:n.x,y:n.y,inside:n.inside,nav:n.nav})),depot}));
  assert(d.journal.some(j=>j.type==='event.resolved'&&j.event===plan.plan.id));
  assert(!participants.some(n=>n.event));
  const archive=applyDirector(s,{action:'dmExport'}).entries;
@@ -395,9 +398,78 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  for(let i=0;i<Math.ceil(available/3);i++)cmd(s,{action:'gather',target:'2,4'});
  assert.equal(p.pack.water,available);assert.equal(waterAt(s,2,4),0);
  no(s,{action:'gather',target:'2,4'});
- const before=s.players[1].x;
+ assert(explored(p,18,4)&&!explored(p,29,4),'fog survey is wider but remains limited');
  at(p,38,3);advanceRealm(s,4,[2]);
- assert(stewardView(s).hero===null);assert.notEqual(s.players[1].x,before);
+ assert.equal(stewardView(s).hero.x,38);assert(!s.players[1]);
  assert(d.journal.some(x=>x.type==='terrain.shaped'));
 }
-console.log('PASS: populated village, mandatory building entry, unique quest giver and radio reply, local DM visibility, ordered event lifecycle, autonomous steward and finite water with conserved dirt.');
+console.log('PASS: populated village, physical door entry, unique quest giver and radio reply, disembodied DM, ordered event lifecycle and finite water with conserved dirt.');
+
+{
+ const s=createRealm(123),d=enableDirector(s),p=s.players[2],q=sitesFor(s.seed,1,0);
+ at(p,q.x,q.y);advanceRealm(s,1,[2]);const town=d.towns[q.id];
+ cmd(s,{action:'parley',id:town.flag,text:'Shall we open a trade route?'});
+ const r=d.reports.at(-1);assert.equal(r.banner,town.id);
+ assert(applyDirector(s,{action:'radioReply',report:r.id,text:'Aye. We will trade.',relation:18}).ok);
+ assert.equal(town.relation,18);
+ const placed=applyDirector(s,{action:'dmMessenger',town:town.id,kind:'scout',title:'A letter from Willowcross',text:'Could you help us survey the ridge?'});
+ assert.ok(placed.ok,placed.message);
+ const dispatch=d.messengers[placed.id],envoy=s.people[dispatch.person],x=envoy.x,y=envoy.y;
+ until(s,()=>dispatch.phase==='waiting',45);
+ assert(Math.hypot(x-envoy.x,y-envoy.y)>.7);
+ cmd(s,{action:'speak',id:envoy.id,text:'I will help you.'});
+ assert.equal(d.reports.at(-1).mission,dispatch.id);
+ assert(applyDirector(s,{action:'radioReply',report:d.reports.at(-1).id,text:'I will tell the council.',decision:'accepted',relation:9}).ok);
+ const outside={x:q.x+9,y:q.y+8};at(p,outside.x,outside.y);advanceRealm(s,2,[2]);
+ until(s,()=>dispatch.phase==='done',35);assert.equal(town.relation,27);assert.equal(p.quests['quest:'+dispatch.id]?.state,'active');
+ const worker=s.people[town.roster.find(id=>!s.people[id].leader&&s.people[id].home)];
+ const cabin=s.buildings[worker.home],door=doorPoint(cabin);
+ s.time=143;d.nextEvent=10000;at(p,door.x+.75,door.y);
+ until(s,()=>worker.bed,45);assert.equal(roomAt(s,worker.x,worker.y)?.id,cabin.id);
+ until(s,()=>cabin.door?.locked,12);
+ no(s,{action:'door',id:cabin.id});
+ for(let k=0;k<7&&cabin.door.hp;k++){cmd(s,{action:'door',id:cabin.id,mode:'strike'});advanceRealm(s,.5,[]);}
+ assert.equal(cabin.door.hp,0);
+ replayRealmMotion(s,p,[[-1,0,500]]);assert.equal(p.inside,cabin.id);
+ console.log('PASS: banner diplomacy, dispatched resident walks and delivers, decision travels back before changing relations, residents physically return to beds, night lock and breakable door.');
+}
+{
+ const s=createRealm(123),d=enableDirector(s),p=s.players[2],site={x:.5,y:-.5};
+ cmd(s,{action:'build',type:'flag',...site});
+ const flag=Object.values(s.buildings)[0],stock={id:'stock',type:'store',x:flag.x+3,y:flag.y-3,radius:1.7,hp:100,flag:flag.id,stock:{seed:5},queue:[]},wood={id:'wood',type:'lumber',x:flag.x+3,y:flag.y+3,radius:1.35,hp:100,flag:flag.id,stock:{},queue:[]};
+ s.buildings[stock.id]=stock;s.buildings[wood.id]=wood;
+ const h={id:'bed',type:'home',x:flag.x-3,y:flag.y-4,radius:1.5,hp:100,flag:flag.id,stock:{},queue:[]};s.buildings[h.id]=h;
+ const n={id:'worker',name:'Hollis',home:h.id,flag:flag.id,settled:true,hp:100,x:p.x-.4,y:p.y,pack:{},quality:{},mealUntil:190,buffs:{}};s.people[n.id]=n;
+ at(n,p.x+.6,p.y);
+ cmd(s,{action:'speak',id:n.id,text:'Gather wood for the settlement.'});
+ assert(applyDirector(s,{action:'dmJob',report:d.reports.at(-1).id}).ok);assert.equal(n.job,wood.id);
+ cmd(s,{action:'speak',id:n.id,text:'Work as a lumberjack.'});
+ assert(applyDirector(s,{action:'dmJob',report:d.reports.at(-1).id}).ok);assert.equal(n.job,wood.id);
+ cmd(s,{action:'speak',id:n.id,text:'Work as a planter.'});
+ const ask=d.reports.at(-1);
+ assert(!applyDirector(s,{action:'dmJob',report:ask.id}).ok);
+ assert(applyDirector(s,{action:'radioReply',report:ask.id,text:'What should I do as a planter?'}).ok);
+ cmd(s,{action:'speak',id:n.id,text:'Take seeds from our storehouse and plant them in nearby woods.'});
+ const definition={id:'planter',label:'Planter',steps:['take-seeds','find-woodland','plant-seed','repeat'],batch:2};
+ assert(!applyDirector(s,{action:'dmJob',report:d.reports.at(-1).id,definition:{...definition,steps:['arbitrary']}}).ok);
+ const result=applyDirector(s,{action:'dmJob',report:d.reports.at(-1).id,definition});
+ assert.ok(result.ok,result.message);assert.equal(n.customJob,'planter');
+ const tx=Math.floor(flag.x)-4,ty=Math.floor(flag.y);s.nodes[cellKey(tx,ty)]={kind:'tree',ready:0};
+ until(s,()=>Object.values(s.nodes).some(n=>n.kind==='sapling'),38);
+ assert.equal(Object.values(s.nodes).filter(n=>n.kind==='sapling').length,1);
+ assert.equal((stock.stock.seed??0)+(n.pack.seed??0),4);
+ console.log('PASS: synonymous job orders share a workplace, unsupported steps rejected, clarification and a custom planter who physically moves and consumes a seed from storehouse.');
+}
+{
+ const r=await req('/api/realms',{action:'create'});
+ const v=await req('/api/realms',{key:r.key,action:'stat',stat:'strength',revision:r.revision,nonce:'delta'});
+ assert(v.patch&&!v.world&&v.from===r.revision);assert.equal(v.patch.hero.put.stats.strength,2);
+ const diff=await req('/api/realms',{key:r.key,action:'status',revision:v.revision});
+ const full=await req('/api/realms',{key:r.key,action:'status'});
+ assert(JSON.stringify(diff).length<JSON.stringify(full).length*.20);
+ console.log('Idle sync:',JSON.stringify(diff).length,'bytes vs',JSON.stringify(full).length,'bytes full.');
+ await rpc({action:'status',key:r.invite});
+ const stale=await req('/api/realms',{key:r.key,action:'status',revision:-1});
+ assert(stale.world&&!stale.patch);assert.equal(stale.world.players[2].stats.strength,2);
+ console.log('PASS: cloud sync supplies sparse revision patches and full resync after divergence.');
+}

@@ -1,10 +1,39 @@
 {
   "schema": 1,
-  "revision": "director-1",
+  "revision": "director-2",
   "hooks": [
-    {"kind":"fair","title":"Lanterns in the square","premise":"The market has set aside food for an evening gathering."},
-    {"kind":"survey","title":"The boundary stones","premise":"A small party is checking old boundary stones and drawing a fresh chart."},
-    {"kind":"build","title":"A roof for the foresters","premise":"The town wants a workshop close enough to the timber road for a porter to reach it."},
-    {"kind":"raid","title":"The Broken Tusk raid","premise":"A nearby orc band wants to seize the storehouses before winter."}
+    {
+      "kind": "fair",
+      "title": "Lanterns in the square",
+      "premise": "The market has set aside food for an evening gathering."
+    },
+    {
+      "kind": "survey",
+      "title": "The boundary stones",
+      "premise": "A small party is checking old boundary stones and drawing a fresh chart."
+    },
+    {
+      "kind": "build",
+      "title": "A roof for the foresters",
+      "premise": "The town wants a workshop close enough to the timber road for a porter to reach it."
+    },
+    {
+      "kind": "raid",
+      "title": "The Broken Tusk raid",
+      "premise": "A nearby orc band wants to seize the storehouses before winter."
+    }
+  ],
+  "jobs": [
+    {
+      "id": "planter",
+      "label": "Planter",
+      "batch": 3,
+      "steps": [
+        "take-seeds",
+        "find-woodland",
+        "plant-seed",
+        "repeat"
+      ]
+    }
   ]
 }

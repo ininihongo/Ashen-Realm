@@ -67,7 +67,7 @@ export function createRealmTransport({request,apply,motion,canPoll=()=>true}){
  }
  async function poll(){
   const now=performance.now();
-  if(!running||queued||!canPoll()||now-at<(motion.has()?50:185))return;
+  if(!running||queued||!canPoll()||now-at<(motion.has()?340:675))return;
   at=now;
   try{await send({action:'status'});}catch{}
  }

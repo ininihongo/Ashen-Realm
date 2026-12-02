@@ -7,7 +7,10 @@ function validateCatalog(v){
   if(!c||!['fair','survey','build','raid'].includes(c.kind)||typeof c.title!=='string'||!c.title.trim()||c.title.length>80||typeof c.premise!=='string'||c.premise.length>210)return null;
   hooks.push({kind:c.kind,title:c.title,premise:c.premise});
  }
- return {revision:v.revision,hooks};
+ if(v.jobs!=null&&(!Array.isArray(v.jobs)||v.jobs.length>24))return null;
+ const jobs=(v.jobs??[]).map(Realms.validateJob);
+ if(jobs.some(x=>!x)||new Set(jobs.map(j=>j.id)).size!==jobs.length)return null;
+ return {revision:v.revision,hooks,jobs};
 }
 async function campaignSource(db,args){
  if(!args||!SECRET.test(args.key??''))return {ok:false,error:'A valid realm is required.'};
