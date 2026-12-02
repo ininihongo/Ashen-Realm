@@ -37,5 +37,7 @@ For patch details and save compatibility, see [Living Frontier and Tile Foundati
 
 See [Slow Time and Public Ashen Hub](slow-time-and-ashen-hub.md) for opt-in quest updates and the slower local day.
 
+See [Game options](game-options.md) to customize the rules before starting a new realm or while you play.
+
 ## Source builds
 The download includes the official standalone Windows x64 binary. Contributors can reproduce the download with `python scripts/package-windows.py`. For development from source, `npm run start:local` remains available.

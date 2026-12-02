@@ -1,9 +1,113 @@
 export const SIDE=16, DAY=180;
-// The world calendar uses a separate scale. s.time stays in simulation seconds
-// for walking, the fixed-step engine, combat and other control-sensitive work.
-export const realmClockPace=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?5:1;
-export const realmCalendarTime=s=>realmClockPace(s)===5?s.calendar.anchor+(s.time-s.calendar.anchor)/5:s.time;
+// Local definitions are also rendered by the controller. All updates are
+// validated atomically by the simulation, never trusted from a guest.
+const sandboxRule=(label,group,min,max,step,initial,description)=>Object.freeze({label,group,min,max,step,default:initial,description});
+const scale=(label,group,description,min=0,max=4)=>sandboxRule(label,group,min,max,.1,1,description);
+export const REALM_OPTIONS=Object.freeze({
+ dayLengthMinutes:sandboxRule('Day length (minutes)','Time and environment',3,60,1,15,'Real minutes per in-game day. Changing this does not jump the time of day.'),
+ hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
+ tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
+ rainfall:scale('Rain refill','Time and environment','Water recovered during rainy periods.',0,3),
+ fogRadius:sandboxRule('Base sight distance (tiles)','Travel and exploration',4,64,1,22,'Number of tiles a normal hero reveals while walking. Already surveyed map stays visible.'),
+ playerSpeed:scale('Hero movement','Travel and exploration','Walking rate for keyboard controls and routes.',.3,3),
+ npcSpeed:scale('NPC movement','Travel and exploration','Walking rate for residents, foes, workers and caravans.',.3,3),
+ heroHealth:sandboxRule('Maximum hero health','Survival',25,400,5,100,'Upper bound on hero healing. Increasing this does not grant free healing.'),
+ heroNeeds:sandboxRule('Food and water capacity','Survival',25,400,5,100,'Maximum food and water meters for heroes.'),
+ hunger:scale('Hunger drain','Survival','How quickly heroes become hungry. 0 turns off hunger drain.'),
+ thirst:scale('Thirst drain','Survival','How quickly heroes become thirsty. 0 turns off thirst drain.'),
+ starvationDamage:scale('Deprivation damage','Survival','Health lost when a required food or water supply runs out.'),
+ foodRestore:scale('Food restoration','Survival','How much of the food meter one ration fills.'),
+ waterRestore:scale('Water restoration','Survival','How much of the thirst meter one drink fills.'),
+ staminaRegen:scale('Stamina recovery','Survival','Stamina regenerated each second when not guarding.'),
+ manaRegen:scale('Mana recovery','Survival','Mana regenerated each second.'),
+ harvestYield:scale('Gathered and mined resources','Resources and building','Multiplies gathering and mining output. Each productive action still yields at least one.',.1),
+ resourceRegrow:scale('Resource regrowth rate','Resources and building','Faster values shorten the wait for nodes and planted trees.',.1),
+ constructionCost:scale('Building material costs','Resources and building','Multiplies materials for foundations and upgrades. 0 makes those material costs free.'),
+ foundationTilt:sandboxRule('Allowed foundation height difference','Resources and building',0,.6,.01,.15,'Highest minus lowest tile across building foundations, including newly sited town plots.'),
+ workSpeed:scale('Worker task speed','Resources and building','Rate at which workers gather, mine, place roads and build campaign plots. Does not change walking.',.1),
+ commissionSpeed:scale('Blacksmith commission speed','Resources and building','Rate at which supported blacksmith commissions are completed.',.1),
+ gearCost:scale('Forge and ammo material costs','Resources and building','Multiplies materials for new forge commissions, self-forging and ammunition recipes.'),
+ buyPrice:scale('Market buy price','Trade and rewards','Price you and your caravans pay. Paid goods cost at least one gold.',.1),
+ sellPrice:scale('Market sell price','Trade and rewards','Price you and your caravans receive. Paid goods cost at least one gold.',.1),
+ marketRestock:scale('Market replenishment','Trade and rewards','Stock replenished after each day when the trading post is used.'),
+ lootYield:scale('Hostile loot','Trade and rewards','Loot from defeated hostiles. 0 turns off those drops.'),
+ experience:scale('Experience gain','Trade and rewards','XP from combat, quests and other accomplishments.'),
+ startingSupplies:scale('Starting supplies','Trade and rewards','Starter material counts for new heroes. Imported heroes and existing packs are unchanged.'),
+ meleeDamage:scale('Melee damage','Combat','Damage caused by melee strikes.'),
+ rangedDamage:scale('Ranged damage','Combat','Damage caused by physical projectiles.'),
+ magicDamage:scale('Magic damage','Combat','Damage from hostile or friendly combat magic.'),
+ attackRecovery:scale('Attack recovery length','Combat','Longer values extend the wait between attacks without slowing hit animations.',.5,3),
+ healingPower:scale('Healing and ward power','Combat','Strength of healing spells, healing skills, and magic wards.'),
+ ammoUse:sandboxRule('Ammo per shot','Combat',0,5,1,1,'Ammo spent by ammunition-using heroes and supply-dependent NPCs.'),
+ ammoYield:sandboxRule('Ammo per craft','Combat',1,32,1,8,'Arrows or bolts produced by each crafting action.'),
+ spellCost:scale('Mana cost','Combat','Mana spent when casting or attacking with magic.'),
+ population:scale('New settlement population','Settlements and factions','Initial crowd size of newly populated NPC towns. Existing residents stay. At least one leader always spawns.',.1,2),
+ visitorRate:scale('Visitor frequency','Settlements and factions','How often a player-founded town can attract new residents. 0 stops new arrivals.'),
+ townGrowth:scale('Town growth rate','Settlements and factions','How often NPC towns look for an expansion project. 0 prevents new projects.'),
+ worldEvents:scale('Campaign event frequency','Settlements and factions','Frequency of generic NPC fairs, surveys, and regional incidents.'),
+ expeditions:scale('Scout expedition frequency','Settlements and factions','How often towns can schedule new scouting trips.'),
+ diplomacy:scale('Treaty mission frequency','Settlements and factions','How often an eligible town may send a new treaty mission.'),
+ warTension:scale('War tension growth','Settlements and factions','Rate that rival factions build tension toward war. 0 stops new autonomous declarations.'),
+ raidFrequency:scale('Goblin and raid activity','Settlements and factions','Rate of natural raider activity, camp growth, and raid attempts. 0 prevents new autonomous raids.'),
+});
+export function realmOption(s,key){
+ const v=s?.options?.[key];if(Number.isFinite(v))return v;
+ if(key==='dayLengthMinutes'&&s?.calendar?.version!==1)return 3;
+ return REALM_OPTIONS[key]?.default;
+}
+export function realmCost(s,cost,key){
+ const scale=realmOption(s,key);if(!Number.isFinite(scale)||scale===1)return cost;
+ return Object.fromEntries(Object.entries(cost).map(([k,n])=>[k,Math.round(n*scale)]).filter(([,n])=>n>0));
+}
+// The calendar advances independently from control-sensitive simulation seconds.
+export const realmClockPace=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?(s.calendar.pace??5):1;
+export const realmCalendarTime=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?
+ (s.calendar.calendarAt??s.calendar.anchor)+(s.time-s.calendar.anchor)/realmClockPace(s):s.time;
 export const realmDayLength=s=>DAY*realmClockPace(s);
+export function retimeRealmCalendar(s,pace){
+ const old=realmClockPace(s),at=s.time,d=s.director,legacy=s.calendar?.version!==1,ratio=pace/old;
+ if(!Number.isFinite(at)||!Number.isFinite(pace)||pace<1)return false;
+ if(!legacy&&old===pace)return false;
+ s.calendar={version:1,anchor:at,calendarAt:realmCalendarTime(s),pace};
+ const future=(obj,key,scale=ratio)=>{
+  if(Number.isFinite(obj?.[key])&&obj[key]>at)obj[key]=at+(obj[key]-at)*scale;
+ };
+ for(const n of Object.values(s.people??{}))future(n,'mealUntil');
+ for(const q of Object.values(s.known??{}))if(Number.isFinite(q.last))q.last=at+(q.last-at)*ratio;
+ if(d){
+  future(d,'geoAt');
+  if(legacy){
+   for(const key of ['nextEvent','nextLetter','nextStrategy','nextCampSeed'])future(d,key,2);
+  }
+  for(const w of Object.values(d.wars??{}))future(w,'after');
+  for(const a of Object.values(d.alliances??{}))future(a,'until');
+  for(const t of Object.values(d.towns??{})){
+   for(const key of ['giftAgain','nextTreaty','nextExpedition'])future(t,key);
+   if(legacy)for(const key of ['nextGrowth','raidAt','nextRecruit','nextOutpost'])future(t,key,2);
+  }
+ }
+ return true;
+}
+export function setRealmOptions(s,input){
+ const fail=message=>({ok:false,message});
+ if(!s||!Number.isFinite(s.time)||input!==null&&(typeof input!=='object'||!input||Array.isArray(input)))return fail('Choose a valid options form.');
+ const options=input===null?{}:{...s.options};
+ for(const [key,value] of Object.entries(input??{})){
+  const def=Object.hasOwn(REALM_OPTIONS,key)?REALM_OPTIONS[key]:null;
+  if(!def||!Number.isFinite(value)||value<def.min-1e-9||value>def.max+1e-9)return fail('Out-of-range or unknown setting: '+key+'.');
+  const steps=(value-def.min)/def.step;
+  if(Math.abs(steps-Math.round(steps))>1e-7)return fail('Choose a valid step for '+def.label+'.');
+  const normalized=Number((def.min+Math.round(steps)*def.step).toFixed(6));
+  if(normalized===def.default)delete options[key];else options[key]=normalized;
+ }
+ if(input===null||Object.hasOwn(input,'dayLengthMinutes'))retimeRealmCalendar(s,(options.dayLengthMinutes??15)/3);
+ s.options=options;
+ for(const p of Object.values(s.players??{})){
+  p.hp=Math.min(p.hp,realmOption(s,'heroHealth'));
+  const max=realmOption(s,'heroNeeds');p.food=Math.min(p.food,max);p.water=Math.min(p.water,max);
+ }
+ return {ok:true,message:input===null?'Game options reset.':'Game options saved.'};
+}
 
 export const cellKey=(x,y)=>x+','+y, chunkAt=(x,y)=>[Math.floor(x/SIDE),Math.floor(y/SIDE)];
 export const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -459,7 +563,7 @@ export function elevation(seed,x,y){
  const h=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
  return ((h*(1-anchor)+(.52+.09*noise(seed,x,y,18,22))*anchor)-.38)*6;
 }
-export const tideLevel=time=>.10*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
+export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
  // Legacy sitework and natural tectonics remain in the chunk layer. Hand-tool
@@ -476,7 +580,8 @@ export function foundationFootprint(s,x,y,r){
   tiles.push({x:i,y:j,height});low=Math.min(low,height);high=Math.max(high,height);
  }
  const range=tiles.length?high-low:Infinity;
- return {tiles,range,flat:range<=FOUNDATION_GRADE+1e-9};
+ const tolerance=realmOption(s,'foundationTilt');
+ return {tiles,range,tolerance,flat:range<=tolerance+1e-9};
 }
 export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),n=baseNode(s,x,y);

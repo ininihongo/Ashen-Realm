@@ -90,6 +90,12 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,3),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);}
+  if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+   if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+   const adjusted=Realms.setRealmOptions(g.world,a.options);
+   if(!adjusted.ok)return {ok:false,error:adjusted.message};
+   Realms.applyRealmCreationOptions(g.world);
+  }
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g)).run();
   return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:radioAvailable(env)},0,null,identity);
@@ -158,7 +164,10 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   g.at=now;
   const dir=Realms.enableDirector(g.world),before=dir.serial;
   const result={};
-  if(a.action==='hubPreference'){
+  if(a.action==='realmOptions'){
+   const authorized=env?.ASHEN_SELF_HOSTED&&role===2&&identity&&identity===g.party?.owner;
+   result.result=authorized?Realms.setRealmOptions(g.world,a.settings):{ok:false,message:'Only the host can change game options.'};
+  }else if(a.action==='hubPreference'){
    const authorized=env?.ASHEN_SELF_HOSTED&&role===2&&identity&&identity===g.party?.owner&&typeof a.enabled==='boolean';
    if(authorized){const hub=dir.hub??={};hub.enabled=a.enabled;if(a.enabled)delete hub.checkedAt;else delete hub.error;}
    result.result=authorized?{ok:true,message:a.enabled?'Ashen Hub enabled for this realm.':'Ashen Hub turned off. Existing quests stay in your journal.'}:{ok:false,message:'Only the host can change Ashen Hub settings.'};

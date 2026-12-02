@@ -33,3 +33,11 @@ html:not([data-display=windowed]) footer{display:none}
 .replyChoices{display:flex;gap:8px;flex-wrap:wrap}
 .dialog-result{padding:9px 12px;margin-bottom:0;background:#233533;border:1px solid #59736c;border-radius:6px;color:#eee3c9}
 .dialog-result.error{border-color:#ae7963;background:#3a2c29}
+.realm-options{display:grid;gap:.65rem}
+.realm-options details{border:1px solid var(--line);border-radius:7px;background:#19252b}
+.realm-options summary{cursor:pointer;padding:.75rem;font-weight:650;color:var(--gold)}
+.rule-field{display:grid;grid-template-columns:minmax(0,1fr) minmax(5rem,7rem);gap:.6rem;align-items:center;border-top:1px solid var(--line);padding:.65rem .8rem}
+.rule-field small{margin-top:.2rem;font-size:.86rem}
+.rule-field input{width:100%;min-width:0}
+.realm-options-actions{position:sticky;bottom:-20px;background:#151e23;padding:.7rem 0 .8rem;border-top:1px solid var(--line)}
+.rule-filter{display:block;margin:.5rem 0 .75rem}.rule-filter input{margin-left:.35rem;width:min(100%,19rem)}

@@ -1,9 +1,9 @@
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
-import {SIDE,DAY,realmCalendarTime,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,waterAt,surfaceAt} from './world.mjs';
-import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
+import {SIDE,DAY,realmCalendarTime,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,surfaceAt} from './world.mjs';
+import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
@@ -11,7 +11,7 @@ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2
 const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
 const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
 const scripted=()=>OFFLINE||SELF||mode==='solo';
-const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive';
+const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
@@ -120,6 +120,7 @@ function action(a,quiet=false){
    if(mode==='solo'){
     enableDirector(s);
     if(a.action==='partyStock')res=realmEditStock(s,role,a);
+    else if(a.action==='realmOptions')res=setRealmOptions(s,a.settings);
     else if(a.action==='partyGhost'){me().ghost=!me().ghost;res={ok:true,message:me().ghost?'Ghost mode enabled.':'Ghost mode disabled.'};}
     else if(a.action==='partyEvent'&&a.mode==='direct')res=realmCustomEvent(s,me(),a.kind,a.town,a.rival);
     else if(['chat','speak','parley','dmMode'].includes(a.action))res={ok:false,message:'Use the conversation choices in a local realm.'};
@@ -230,7 +231,7 @@ function begin(){
 async function live(code,create=false,join=null){
  if(OFFLINE||busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
  try{
-  const v=await request(join??(create?{action:'create'}:{key:code,action:'status'}));
+  const v=await request(join??(create?{action:'create',...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
   receive(v);mode='live';guestRoom=role>=3?join?.room:null;key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
   if(guestRoom){
@@ -257,6 +258,7 @@ $('live').onclick=()=>live(null,true);
 $('solo').onclick=()=>{
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
  mode='solo';role=2;s=createRealm(seed(),3);enableDirector(s).radioMode='local';
+ const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
 $('resume').onclick=()=>{
@@ -384,7 +386,7 @@ async function talkTo(id,banner=false){
 }
 function statsBar(p){
  const fills={hp:'#d76f63',mana:'#8d9de6',stamina:'#e1b971',food:'#a8be75',water:'#76b7ce'},name={hp:'Health',mana:'Mana',stamina:'Stamina',food:'Food',water:'Water'};
- return Object.entries(fills).map(([k,v])=>'<div class="meter"><span>'+name[k]+'</span><i style="--fill:'+v+'"><b style="width:'+Math.max(0,Math.min(100,p[k]))+'%"></b></i><span>'+Math.round(p[k])+'</span></div>').join('');
+ return Object.entries(fills).map(([k,v])=>'<div class="meter"><span>'+name[k]+'</span><i style="--fill:'+v+'"><b style="width:'+Math.max(0,Math.min(100,100*p[k]/(k==='hp'?realmOption(s,'heroHealth'):k==='food'||k==='water'?realmOption(s,'heroNeeds'):100)))+'%"></b></i><span>'+Math.round(p[k])+'</span></div>').join('');
 }
 function hud(force=false){
  const p=me();
@@ -433,11 +435,11 @@ function localForge(b){
  const groups={weapon:'Weapons',armor:'Armor',tool:'Tools'};
  const smith=Object.values(s.people).find(n=>n.job===b.id&&n.settled&&n.hp>0);
  const top='<p>'+(smith?esc(smith.name)+' can take an order. Commissions take in-game time; finished personal gear is collected at the forge.':'No smith is assigned. You can still use the forge yourself.')+'</p>'+
-  (b.queue.length?'<p>In the queue: '+b.queue.length+' · Now working on '+esc(display(b.queue[0].item))+' ('+Math.min(100,Math.floor(b.queue[0].progress/(DAY*1.35)*100))+'%).</p>':'')+
+  (b.queue.length?'<p>In the queue: '+b.queue.length+' · Now working on '+esc(display(b.queue[0].item))+' ('+Math.min(100,Math.floor(b.queue[0].progress/realmCommissionSeconds(s)*100))+'%).</p>':'')+
   (Object.keys(b.stock).some(k=>GEAR[k])?'<h3>Collect finished work</h3>'+storage(b):'');
  if(!category)return top+Object.entries(groups).map(([kind,label])=>button(label,{act:'forgeCategory',kind})).join(' ');
  return top+button('Back to categories',{act:'forgeCategory',kind:''})+'<h3>'+groups[category]+'</h3>'+
-  Object.entries(GEAR).filter(([,g])=>g.slot===category).map(([item,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(g.cost))+'</small></span>'+
+  Object.entries(GEAR).filter(([,g])=>g.slot===category).map(([item,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(realmCost(s,g.cost,'gearCost')))+'</small></span>'+
    button('Forge myself',{act:'forge',id:b.id,item,self:1})+
    (smith?button('Commission with pack materials',{act:'forge',id:b.id,item,source:'pack'})+
    (!b.generated?button('Commission from town stock',{act:'forge',id:b.id,item,source:'town'}):''):'')+'</div>').join('');
@@ -448,7 +450,7 @@ function localCounter(t){
  return '<p>Trading with '+esc(t.name)+' · Your gold: '+(p.pack.gold??0)+' · Merchant gold: '+(stock.gold??0)+'</p>'+
   [button('Browse goods to buy',{act:'counterTab',kind:'buy'}),button('Offer goods to sell',{act:'counterTab',kind:'sell'})].join(' ')+
   '<h3>'+(buy?'Buy from the merchant':'Sell from your pack')+'</h3>'+
-  (items.map(k=>{const price=buy?itemPrice(k):Math.max(1,Math.floor(itemPrice(k)*.8));return '<div class="row"><span>'+esc(display(k))+'<small>'+(buy?stock[k]:p.pack[k])+' available · '+price+' gold each</small></span>'+
+  (items.map(k=>{const price=realmTradePrice(s,k,buy?'buy':'sell');return '<div class="row"><span>'+esc(display(k))+'<small>'+(buy?stock[k]:p.pack[k])+' available · '+price+' gold each</small></span>'+
    button(buy?'Buy 1':'Sell 1',{act:'barter',mode:tab,id:t.id,item:k,qty:1})+
    ((buy?stock[k]:p.pack[k])>=5?button(buy?'Buy 5':'Sell 5',{act:'barter',mode:tab,id:t.id,item:k,qty:5}):'')+'</div>';}).join('')||'<p>Nothing available on this side of the counter.</p>');
 }
@@ -458,7 +460,7 @@ function localOrder(b,stock,gold){
  return '<p>Bank gold: '+gold+'. Assign a merchant and a cart will physically carry the order to another settlement.</p>'+
   ['sell','buy'].map(k=>button(k==='sell'?'Set goods to sell':'Set goods to buy',{act:'orderTab',kind:k})).join(' ')+
   '<h3>'+(tab==='sell'?'Sell from your stores':'Buy with bank gold')+'</h3>'+
-  COMMODITIES.filter(k=>k!=='gold'&&(tab==='buy'||stock[k]||side[k])).map(k=>'<div class="row"><span>'+esc(display(k))+'<small>'+((stock[k]??0)+' stored · '+(tab==='buy'?itemPrice(k):Math.max(1,Math.floor(itemPrice(k)*.8)))+'g each')+'</small></span><b>'+ (side[k]??0)+'</b><span>'+
+  COMMODITIES.filter(k=>k!=='gold'&&(tab==='buy'||stock[k]||side[k])).map(k=>'<div class="row"><span>'+esc(display(k))+'<small>'+((stock[k]??0)+' stored · '+(realmTradePrice(s,k,tab))+'g each')+'</small></span><b>'+ (side[k]??0)+'</b><span>'+
    qtys.map(n=>'<button aria-label="'+(n<0?'Remove ':'Add ')+Math.abs(n)+' '+esc(display(k))+'" data-act="orderAmount" data-item="'+esc(k)+'" data-qty="'+n+'">'+(n>0?'+':'−')+Math.abs(n)+'</button>').join(' ')+'</span></div>').join('')+
   '<h3>Order summary</h3><p>Sell: '+esc(showQty(orders.sell))+'<br>Buy: '+esc(showQty(orders.buy))+'</p>'+button('Finalize caravan order',{act:'localOrder',id:b.id});
 }
@@ -474,7 +476,7 @@ function market(b){
  return (o?'<p>Last order: '+esc(display(o.phase))+(o.exchange?' · Sold '+esc(showQty(o.exchange.sold))+' · Bought '+esc(showQty(o.exchange.bought)):'')+'</p>':'')+
  '<p>Bank gold: '+gold+' · Workers collect the listed goods and gold, then take a cart to the nearest settlement.</p>'+
  '<form id="tradeform" data-id="'+b.id+'"><div class="marketgrid"><b>Good</b><b>In store</b><b>Sell</b><b>Buy</b></div>'+
- COMMODITIES.filter(k=>k!=='gold').map(k=>'<div class="marketgrid"><span>'+esc(display(k))+' <small>Buy '+itemPrice(k)+'g · Sell '+Math.max(1,Math.floor(itemPrice(k)*.8))+'g</small></span><span>'+(st[k]??0)+'</span>'+
+ COMMODITIES.filter(k=>k!=='gold').map(k=>'<div class="marketgrid"><span>'+esc(display(k))+' <small>Buy '+realmTradePrice(s,k,'buy')+'g · Sell '+realmTradePrice(s,k,'sell')+'g</small></span><span>'+(st[k]??0)+'</span>'+
  '<input name="s-'+k+'" type="number" min="0" max="500" value="0" aria-label="Sell '+esc(display(k))+'"><input name="b-'+k+'" type="number" min="0" max="500" value="0" aria-label="Buy '+esc(display(k))+'"></div>').join('')+
  '<div class="submitline"><button class="prim">Finalize order</button></div></form>';
 }
@@ -496,7 +498,7 @@ function buildingPane(b){
  if(HOUSING.includes(b.type)){
   const t=HOUSING[HOUSING.indexOf(b.type)+1];
   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
-   (t?button('Upgrade to '+display(t)+' · '+showQty(BUILD[t][1]),{act:'upgrade',id:b.id}):'');
+   (t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost')),{act:'upgrade',id:b.id}):'');
  }
  if(scripted()&&b.type==='smith')return top+(me().inside===b.id?localForge(b):'<p>Enter the forge to use the workbench or talk to the smith.</p>');
  if(b.generated){
@@ -513,8 +515,8 @@ function buildingPane(b){
  if(b.type==='store'||b.type==='bank')return top+storage(b);
  if(b.type==='smith'){
   return top+'<p>Self-forge from your pack, or commission legendary work. A smith gathers storehouse materials on foot and works over several days.</p>'+
-   (b.queue.length?'<p>'+b.queue.length+' queued · '+esc(display(b.queue[0].item))+' · '+Math.floor(b.queue[0].progress/(DAY*1.35)*100)+'%</p>':'')+
-   storage(b)+Object.entries(GEAR).map(([k,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(g.cost))+'</small></span>'+
+   (b.queue.length?'<p>'+b.queue.length+' queued · '+esc(display(b.queue[0].item))+' · '+Math.floor(b.queue[0].progress/realmCommissionSeconds(s)*100)+'%</p>':'')+
+   storage(b)+Object.entries(GEAR).map(([k,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(realmCost(s,g.cost,'gearCost')))+'</small></span>'+
     button('Forge yourself',{act:'forge',id:b.id,item:k,self:1})+button('Commission (pack)',{act:'forge',id:b.id,item:k,source:'pack'})+button('Commission (town)',{act:'forge',id:b.id,item:k,source:'town'})+'</div>').join('');
  }
  if(MILITARY[b.type]){
@@ -530,7 +532,7 @@ function sitePane(q){
  return '<p>'+display(q.kind)+' · Your gold: '+gold+'</p>'+
  (quest?'<h3>'+esc(quest.name)+'</h3><p>'+esc(quest.kind==='supplies'?'Bring '+quest.qty+' '+display(quest.item):quest.kind==='scout'?'Survey '+nice(quest.target.x)+', '+nice(quest.target.y):'Hunt near '+nice(quest.target.x)+', '+nice(quest.target.y))+'</p>'+
   (quest.state==='offered'?button('Accept quest',{act:'quest',id:q.id,choice:'accept'}):quest.state==='active'?button('Turn in quest',{act:'quest',id:q.id,choice:'finish'}):'<p>Complete.</p>'):'')+
- '<h3>Trading post</h3>'+COMMODITIES.filter(k=>k!=='gold'&&(market?.stock[k]||p.pack[k])).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+(market.stock[k]??0)+' here · '+itemPrice(k)+'g</span>'+
+ '<h3>Trading post</h3>'+COMMODITIES.filter(k=>k!=='gold'&&(market?.stock[k]||p.pack[k])).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+(market.stock[k]??0)+' here · '+realmTradePrice(s,k,'buy')+'g</span>'+
   (market?.stock[k]?button('Buy one',{act:'barter',mode:'buy',id:q.id,item:k}):'')+
   (p.pack[k]?button('Sell one',{act:'barter',mode:'sell',id:q.id,item:k}):'')+'</div>').join('');
 }
@@ -618,10 +620,55 @@ function localResident(n,qs,p){
   (n.settled&&!n.leader&&!n.unit&&!n.event&&(!n.party||n.party===p.role)?button(n.party?'Release from party':'Invite to party',{act:'party',id:n.id})+' ':'')+
   (n.party===p.role?button('Give supplies or gear',{act:'talkPage',kind:'give'})+' ':'')+back+'</div>';
 }
+function mayEditGameRules(){
+ return !mode?SELF||OFFLINE:mode==='solo'||SELF&&role===2&&party.host;
+}
+function gameOptionsPanel(){
+ const source=mode?s:{calendar:{version:1,anchor:30,pace:5},options:get(OPTIONS_KEY)??{}},edit=mayEditGameRules(),groups={};
+ for(const [key,f] of Object.entries(REALM_OPTIONS))(groups[f.group]??=[]).push([key,f]);
+ const readouts=Object.entries(groups).map(([name,fields],i)=>{
+  const opened=dialogContext.optionGroups?dialogContext.optionGroups.has(name):i===0;
+  return '<details data-option-group="'+esc(name)+'"'+(opened?' open':'')+'><summary>'+esc(name)+' · '+fields.length+'</summary>'+
+   fields.map(([key,f])=>{
+    const value=realmOption(source,key);
+    return '<label class="rule-field" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
+     (edit?'<input aria-label="'+esc(f.label)+'" name="'+esc(key)+'" type="number" required min="'+f.min+'" max="'+f.max+'" step="'+f.step+'" value="'+value+'">':'<output>'+esc(value)+'</output>')+'</label>';
+   }).join('')+'</details>';
+ }).join('');
+ const title=mode?edit?'Changes take effect in this realm after you save. All multiplayer guests use the host’s rules.':'These rules are set by your host.':
+  'Set defaults for the next realm you create in this browser. Your current saves won’t change.';
+ const bound='<p class="dim">These are supported game rules, not a save-file editor. Placement, display, privacy, and invite permissions still have their own controls.</p>';
+ return '<p>'+title+'</p>'+bound+'<label class="rule-filter">Find a setting <input id="ruleFilter" type="search" placeholder="e.g. movement, price, tides" value="'+esc(dialogContext.ruleFilter??'')+'"></label><p id="ruleFilterEmpty" hidden>No matching settings.</p>'+(edit?'<form id="realmOptionsForm" class="realm-options">'+readouts+
+  '<div class="realm-options-actions"><button class="prim" type="submit">Save game options</button> '+button('Restore defaults',{act:'realmOptionsReset'})+'</div></form>':
+  '<div class="realm-options">'+readouts+'</div>');
+}
+function filterGameOptions(){
+ const q=dialogContext?.ruleFilter?.trim().toLowerCase()??'';
+ if(dialogContext?.which!=='gameOptions')return;
+ let matches=0;
+ for(const group of $('body').querySelectorAll('[data-option-group]')){
+  let visible=0;
+  for(const row of group.querySelectorAll('[data-rule-search]')){row.hidden=!!q&&!row.dataset.ruleSearch.includes(q);if(!row.hidden)visible++;}
+  group.hidden=visible===0;matches+=visible;
+  if(q&&visible)group.open=true;
+ }
+ if($('ruleFilterEmpty'))$('ruleFilterEmpty').hidden=matches>0;
+}
+async function saveGameOptions(settings){
+ if(!mayEditGameRules())return;
+ if(!mode){
+  const sample={time:30,options:get(OPTIONS_KEY)??{}};const result=setRealmOptions(sample,settings);
+  if(result.ok)put(OPTIONS_KEY,sample.options??{});
+  if(dialogContext?.which==='gameOptions'){dialogContext.line=result.ok?'Default rules saved for your next new realm.':result.message;dialogContext.error=!result.ok;body();}
+  return;
+ }
+ const ok=await action({action:'realmOptions',settings});
+ if(ok&&dialogContext?.which==='gameOptions'){dialogContext.line=settings?'Game options saved.':'Default game options restored.';dialogContext.error=false;body();}
+}
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',room:scripted()?'Local realm':'Realm and DM radio',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:scripted()?'Field guide':'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',room:scripted()?'Local realm':'Realm and DM radio',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:scripted()?'Field guide':'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  let out='';
  if(which==='display'){
@@ -644,9 +691,11 @@ function body(){
   (invite?'<p>Share this private radio code in your Daedalus chat. It lets the DM read correspondence and author campaign decisions without joining as a character.</p><input id="invite" readonly value="'+esc(invite)+'" aria-label="DM radio code"> '+button('Copy radio code',{act:'copy'}):'')+
   (party.host?dmControls():'')+button(party.host?'Players & developer options':party.permissions?.length?'Developer options':'Party information',{act:'partyOpen'})+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
- if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite,SELF)+(SELF&&mode&&role===2?hubSettings():'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
- if(which==='build')out='<p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt one tile at a time; the highest and lowest tiles must be within 0.15 height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
-  Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
+ if(which==='gameOptions')out=gameOptionsPanel();
+ if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite,SELF)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
+ if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
+ if(which==='build')out='<p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt one tile at a time; the highest and lowest tiles must be within '+realmOption(s,'foundationTilt')+' height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
+  Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(realmCost(s,v[1],'constructionCost')))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
@@ -707,6 +756,7 @@ function body(){
   '<ol>'+s.log.filter(v=>/^(Daedalus|Player 2):/.test(v.text)).slice(-12).map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol><form id="radioForm"><input maxlength="160" required name="text" aria-label="Radio message" placeholder="Message the party"><button>Send</button></form>';
  html(h,out+(dialogContext.line?'<p class="dialog-result'+(dialogContext.error?' error':'')+'" role="status">'+esc(dialogContext.line)+'</p>':''));
  if(which==='help')updatePerformanceReadout();
+ if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
 }
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
@@ -722,6 +772,8 @@ $('body').addEventListener('click',async e=>{
   return;
  }
  if(act==='guideQuests'||act==='guideLedger')return open(act==='guideQuests'?'quests':'ledger');
+ if(act==='gameOptions')return open('gameOptions');
+ if(act==='realmOptionsReset'){if(confirm('Restore the default game rules? This will not reset your world or progress.'))await saveGameOptions(null);return;}
  if(act==='hubSetting'){await hubPreference(a.enabled==='yes');return;}
  if(act==='hubSync'){await fetchHub(true);return;}
  if(act==='hubPage'){dialogContext.hubPage=Number(a.page);body();return;}
@@ -803,6 +855,16 @@ $('body').addEventListener('click',async e=>{
   body();
  }
 });
+$('body').addEventListener('input',e=>{
+ if(e.target.id==='ruleFilter'&&dialogContext?.which==='gameOptions'){dialogContext.ruleFilter=e.target.value;filterGameOptions();}
+});
+$('body').addEventListener('invalid',e=>{
+ if(e.target.form?.id==='realmOptionsForm')e.target.closest('details').open=true;
+},true);
+$('body').addEventListener('toggle',e=>{
+ if(dialogContext?.which!=='gameOptions'||!e.target.dataset.optionGroup||!e.target.isConnected)return;
+ dialogContext.optionGroups=new Set([...$('body').querySelectorAll('[data-option-group][open]')].map(d=>d.dataset.optionGroup));
+},true);
 $('body').addEventListener('change',e=>{
  if(e.target.form?.id==='displayForm'&&e.target.name==='resolution'){
   const show=e.target.value==='custom';
@@ -813,6 +875,13 @@ $('body').addEventListener('change',e=>{
 });
 $('body').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(e.target.id==='realmOptionsForm'){
+  if(!e.target.reportValidity())return;
+  const source=mode?s:{calendar:{version:1,anchor:30,pace:5},options:get(OPTIONS_KEY)??{}};
+  const changes={};for(const [k,v] of new FormData(e.target))if(Object.hasOwn(REALM_OPTIONS,k)&&Number(v)!==realmOption(source,k))changes[k]=Number(v);
+  if(!Object.keys(changes).length){dialogContext.line='No changes to save.';dialogContext.error=false;body();return;}
+  await saveGameOptions(changes);return;
+ }
  if(e.target.id==='displayForm'){
   const f=new FormData(e.target),prev=screenSettings.current();
   const submit=e.target.querySelector('button[type=submit]');submit.disabled=true;
