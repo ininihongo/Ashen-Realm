@@ -1,5 +1,5 @@
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt} from './world.mjs';
-import {explored,isNight,roomBounds} from './sim.mjs';
+import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt} from './world.mjs';
+import {explored,isNight,roomBounds,doorPoint,inRoom} from './sim.mjs';
 const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
 const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
 const br={gatherer:'❋',flag:'⚑',tent:'⌂',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
@@ -100,20 +100,31 @@ function mapArt(ctx,s,p,cam){
      ctx.fillStyle='#e6b35028';ctx.fillRect(tx,ty,z,z);
      if(z>6&&(!xx||!yy||xx===15||yy===15))stroke(ctx,tx,ty,tx+z,ty,'#e3bb6a4a',.7);
     }
-    const r=roadAt(s,x,y);
-    if(r){
-     const px=tx+z*.5,py=ty+z*.5;
+    const r=roadAt(s,x,y),tier=roadTier(s,x,y);
+    if(tier){
+     const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roads[r]??'#a58f6a';
+     const neighbors=[];
      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]){
-      if(explored(p,x+dx,y+dy)&&roadAt(s,x+dx,y+dy))stroke(ctx,px,py,px+z*dx*.52,py+z*dy*.52,roads[r],Math.max(1,z*.33));
+      if(!explored(p,x+dx,y+dy))continue;
+      const nt=roadTier(s,x+dx,y+dy);
+      if(!nt||!roadLinked(s,x,y,x+dx,y+dy))continue;
+      const width=Math.min(w,STREET_WIDTH[nt]);
+      neighbors.push([px+z*dx*.53,py+z*dy*.53,width]);
      }
-     if(z>5)dot(ctx,px,py,Math.max(.7,z*.165),roads[r]);
+     const draw=(c,f)=>{
+      dot(ctx,px,py,Math.max(.45,(w+f)*z*.5),c);
+      for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));
+     };
+     if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
+     draw(hue,0);
+     if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
     }
     if(z>=8){const n=nodeAt(s,x,y);nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z,t);}
    }
   }
-  const q=sitesFor(s.seed,cx,cy);
+  const q=sitesFor(s.seed,cx,cy,s.settlementGen);
   if(q&&explored(p,q.x,q.y)){
-   const x=X(q.x),y=Y(q.y), n={farm:2,village:4,town:6,city:9}[q.kind];
+   const x=X(q.x),y=Y(q.y), n={camp:1,farm:2,village:4,town:6,city:9}[q.kind];
    if(roadNames&&!s.director?.towns[q.id]){
     if(q.kind==='farm')for(let j=0;j<5;j++){
      const u=x-1.18*z+j*.47*z,v=y+.63*z;
@@ -130,7 +141,7 @@ function mapArt(ctx,s,p,cam){
 }
 function drawCachedMap(canvas,ctx,s,p,cam){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*6):0].join('/');
+ const version=[s.seed,s.settlementGen,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -149,6 +160,7 @@ function drawCachedMap(canvas,ctx,s,p,cam){
 }
 const hinges=new Map();
 function floorPlan(ctx,b,x,y,z,show,tm){
+ const gx=x,gy=y;ctx.save();ctx.translate(x,y);ctx.rotate((b.facing??0)*Math.PI/2);x=y=0;
  const {w,h,gap}=roomBounds(b),l=x-w*z,r=x+w*z,t=y-h*z,d=y+h*z,dy=y+gap*z;
  const door=b.door??{};
  ctx.fillStyle=show?'#715941':(roofs[b.type]??'#887459');
@@ -166,7 +178,7 @@ function floorPlan(ctx,b,x,y,z,show,tm){
   }else{
    furniture(-w*.83,-h*.78,w*.66,h*.37,'#4b382c','#ab8058');furniture(-w*.84,h*.35,w*.58,h*.41,'#4e422c','#938d60');
   }
- }else if(z>12)label(ctx,br[b.type]??'⌂',x,y+z*.15,Math.min(26,z*.60));
+ }
  const wall=Math.max(2,z*.16),c=show?'#41362c':'#382f2a';
  stroke(ctx,l,t,r,t,c,wall);stroke(ctx,l,d,r,d,c,wall);stroke(ctx,l,t,l,d,c,wall);
  stroke(ctx,r,t,r,y-gap*z,c,wall);stroke(ctx,r,dy,r,d,c,wall);
@@ -176,6 +188,8 @@ function floorPlan(ctx,b,x,y,z,show,tm){
   const q=prev.angle*Math.PI*.5,len=2*gap*z;
   stroke(ctx,r,dy,r+Math.sin(q)*len,dy-Math.cos(q)*len,door.locked?'#d47b5d':'#edba75',Math.max(2,z*.12));
  }else stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
+ ctx.restore();
+ if(!show&&z>12)label(ctx,br[b.type]??'⌂',gx,gy+z*.15,Math.min(26,z*.60));
 }
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
@@ -189,8 +203,10 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
  if(z>7){
   ctx.fillStyle='#ddab6a87';
   for(const job of Object.values(s.roadJobs))if(job.phase!=='complete'){
-   for(const tile of job.tiles.slice(job.i))if(explored(p,tile.x,tile.y))
-    ctx.fillRect(X(tile.x+.42),Y(tile.y+.42),z*.16,z*.16);
+   for(const tile of job.tiles.slice(job.i))if(explored(p,tile.x,tile.y)){
+    if(job.project==='wall'){ctx.setLineDash([z*.18,z*.12]);stroke(ctx,X(tile.a.x),Y(tile.a.y),X(tile.b.x),Y(tile.b.y),'#f0c48ba6',Math.max(1,z*.10));ctx.setLineDash([]);}
+    else ctx.fillRect(X(tile.x+.42),Y(tile.y+.42),z*.16,z*.16);
+   }
   }
  }
  const visible=o=>o.x>x0&&o.x<x1&&o.y>y0&&o.y<y1&&explored(p,o.x,o.y);
@@ -207,10 +223,22 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
    }
   }
  }
+ for(const m of Object.values(s.walls??{}))if(visible(m)){
+  const x=X(m.a.x),y=Y(m.a.y),u=X(m.b.x),v=Y(m.b.y),width=Math.max(2,z*(m.kind==='stone'?.35:.26));
+  stroke(ctx,x+z*.08,y+z*.10,u+z*.08,v+z*.10,'#151b188c',width+z*.14);
+  stroke(ctx,x,y,u,v,m.kind==='stone'?'#555756':'#553a27',width+z*.10);
+  stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
+  if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
+ }
  for(const b of Object.values(s.buildings).filter(visible).sort((a,b)=>a.y-b.y)){
   const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
-  const open=b.door?.open||b.door?.hp===0,{w,h}=roomBounds(b);
-  const show=z>13&&(open&&distance(a,b)<7||Math.abs(a.x-b.x)<w&&Math.abs(a.y-b.y)<h);
+  const open=b.door?.open||b.door?.hp===0;
+  const show=z>13&&(open&&distance(a,b)<7||inRoom(b,a.x,a.y));
+  if(z>=7&&b.access?.length){
+   const [i,j]=b.access[0].split(',').map(Number),d=doorPoint(b),material=b.type==='market'?'#d7c7a6':'#c2a473';
+   stroke(ctx,X(d.x),Y(d.y),X(i+.5),Y(j+.5),'#756044',Math.max(1,z*.36));
+   stroke(ctx,X(d.x),Y(d.y),X(i+.5),Y(j+.5),material,Math.max(1,z*.26));
+  }
   if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time);else building(ctx,b,x,y,z);
  }
  for(const d of Object.values(s.drops))if(visible(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
@@ -218,7 +246,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
  const eye=units.get(p.id)??p;
- const fogEvents=Object.values(s.people).filter(n=>{const b=s.buildings[n.inside];return !b||z>13&&(Math.abs(eye.x-b.x)<roomBounds(b).w&&Math.abs(eye.y-b.y)<roomBounds(b).h||b.door?.open&&distance(eye,b)<7);});
+ const fogEvents=Object.values(s.people).filter(n=>{const b=s.buildings[n.inside];return !b||z>13&&(inRoom(b,eye.x,eye.y)||b.door?.open&&distance(eye,b)<7);});
  const ents=[...fogEvents,...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
  .filter(visible).sort((a,b)=>a.y-b.y);
  for(const o of ents){

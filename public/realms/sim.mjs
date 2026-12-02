@@ -1,4 +1,4 @@
-import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,waterTile,nearSites,sitesFor,costTile,roadAt,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
+import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField} from './world.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -24,14 +24,14 @@ function actor(id,x,y,role){
  return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
   weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
 }
-export function createRealm(seed){
+export function createRealm(seed,settlementGen=1){
  const p=actor('p2',-.2,0,2),a=actor('p1',1.4,0,1);
  for(const x of [p,a]){
   x.pack={wood:13,stone:7,fiber:3,food:5,water:5,gold:10,quarterstaff:1};
   x.weapon='quarterstaff';x.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
   x.points=8;x.xp=0;x.vision={};x.quests={};x.lastAbility=0;
  }
- const s={v:1,seed:seed>>>0,time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+ const s={v:1,seed:seed>>>0,settlementGen,time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
  // Both adventurers arrive with a locally surveyed starting clearing.
  reveal(s,p,8);reveal(s,a,8);return s;
@@ -62,11 +62,12 @@ export const buildingsOf=(s,type,flag)=>Object.values(s.buildings).filter(b=>(!t
 const nearest=(xs,p)=>xs.reduce((best,x)=>!best||distance(p,x)<distance(p,best)?x:best,null);
 const buildingAt=(s,x,y,r=.2,except=null)=>Object.values(s.buildings).find(b=>b.hp>0&&b.id!==except&&Math.hypot(b.x-x,b.y-y)<b.radius+r);
 export function blocked(s,x,y,except=null){
+ if(s.directed&&wallBlocks(s,x,y))return true;
  const n=nodeAt(s,Math.floor(x),Math.floor(y));
  if(!s.directed)return n==='tree'&&Math.hypot(x-Math.floor(x)-.5,y-Math.floor(y)-.5)<.21||!!buildingAt(s,x,y,.11,except);
  const b=buildingAt(s,x,y,.28,except);
  if(b&&b.type!=='flag'){
-  const {w,h,gap}=roomBounds(b),u=x-b.x,v=y-b.y;
+  const {w,h,gap}=roomBounds(b),{u,v}=roomLocal(b,x,y);
   const edge=Math.abs(u+w)<.14&&Math.abs(v)<h+.14||Math.abs(Math.abs(v)-h)<.14&&Math.abs(u)<w+.14;
   const door=Math.abs(u-w)<.14&&Math.abs(v)<h+.14&&(Math.abs(v)>=gap||!passableDoor(b));
   if(edge||door)return true;
@@ -80,50 +81,62 @@ function claim(s,b,range){
  const [x,y]=chunkAt(b.x,b.y);
  for(let j=y-range;j<=y+range;j++)for(let i=x-range;i<=x+range;i++){
   if((x-i)**2+(y-j)**2>range**2)continue;
-  const k=cellKey(i,j);if(!s.claims[k]&&!sitesFor(s.seed,i,j)){s.claims[k]=b.flag;bumpMap(s);}
+  const k=cellKey(i,j);if(!s.claims[k]&&!sitesFor(s.seed,i,j,s.settlementGen)){s.claims[k]=b.flag;bumpMap(s);}
  }
 }
 export function roomBounds(b){return {w:b.radius*.85,h:b.radius*.68,gap:.47};}
 const passableDoor=b=>b.door?.open||b.door?.hp===0;
-export function doorPoint(b){return {x:b.x+roomBounds(b).w,y:b.y};}
-export function roomAt(s,x,y){
- return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(x-b.x)<roomBounds(b).w&&Math.abs(y-b.y)<roomBounds(b).h)??null;
+const mainDirs=[[1,0],[0,1],[-1,0],[0,-1]];
+const dirOf=b=>mainDirs[b.facing??0]??mainDirs[0];
+export function roomLocal(b,x,y){
+ const [dx,dy]=dirOf(b),a=x-b.x,c=y-b.y;return {u:a*dx+c*dy,v:c*dx-a*dy};
 }
-function atBuilding(b){return {x:b.x+b.radius+.5,y:b.y};}
+function roomWorld(b,u,v){
+ const [dx,dy]=dirOf(b);return {x:b.x+u*dx-v*dy,y:b.y+u*dy+v*dx};
+}
+export function doorPoint(b,offset=0){return roomWorld(b,roomBounds(b).w+offset,0);}
+export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y),{w,h}=roomBounds(b);return Math.abs(u)<w&&Math.abs(v)<h;}
+export function roomAt(s,x,y){
+ return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&inRoom(b,x,y))??null;
+}
+function atBuilding(b){return roomWorld(b,b.radius+.50,0);}
 function bedPoint(s,n,b){
  const {w,h}=roomBounds(b);
  const i=Object.values(s.people).filter(a=>a.home===b.id).findIndex(a=>a.id===n.id);
- return {x:b.x-w*.55+Math.floor(Math.max(0,i)/3)*.45,y:b.y-h*.63+(Math.max(0,i)%3)*h*.60};
+ return roomWorld(b,-w*.55+Math.floor(Math.max(0,i)/3)*.45,-h*.63+(Math.max(0,i)%3)*h*.60);
 }
 function indoorWalk(s,p,d,dt,speed){
  const from=roomAt(s,p.x,p.y),to=roomAt(s,d.x,d.y);
- if((!from&&!to)||p.role||from===to)return null;
- const b=from??to,{w}=roomBounds(b),dx=b.x+w;
- const outside={x:dx+.31,y:b.y},inside={x:dx-.28,y:b.y};
+ if((!from&&!to)||from===to)return null;
+ const b=from??to,{w}=roomBounds(b),{u,v}=roomLocal(b,p.x,p.y);
+ const outside=doorPoint(b,.31),inside=doorPoint(b,-.28);
  const step=aim=>{
   const u=aim.x-p.x,v=aim.y-p.y,l=Math.hypot(u,v),m=Math.min(l,dt*speed);
   if(l>.001){p.x+=u/l*m;p.y+=v/l*m;if(Math.abs(u)>.02)p.face=Math.sign(u);}
-  if(p.inside!==(roomAt(s,p.x,p.y)?.id??null)){delete p.nav;waypointCache.delete(p);}
-  p.inside=roomAt(s,p.x,p.y)?.id??null;
+  const here=roomAt(s,p.x,p.y)?.id??null;
+  if(p.inside!==here){delete p.nav;waypointCache.delete(p);}
+  p.inside=here;
  };
  if(!from){
-  if(distance(p,outside)>.16&&!(p.x>=dx&&p.x<dx+.47&&Math.abs(p.y-b.y)<.24)){
-   // Route to the exterior jamb without allowing a straight path through the wall.
+  if(distance(p,outside)>.16&&!(u>=w&&u<w+.47&&Math.abs(v)<.24)){
    walk(s,p,outside,dt,speed,false,true);return false;
   }
- }else if(distance(p,inside)>.19&&!(p.x>dx-.45&&Math.abs(p.y-b.y)<.24)){step(inside);return false;}
+ }else if(distance(p,inside)>.19&&!(u>w-.45&&Math.abs(v)<.24)){step(inside);return false;}
+ if(p.role){if(passableDoor(b))step(from?outside:inside);return false;}
  b.door??={hp:45,open:false,locked:false};
  if(!from&&b.door.locked&&p.home!==b.id)return false;
  if(b.door.hp>0){b.door.open=true;b.door.locked=false;b.door.closeAt=s.time+1.4;}
  step(from?outside:inside);return false;
+}
+function inJamb(b,n){
+ const {u,v}=roomLocal(b,n.x,n.y);return Math.abs(u-roomBounds(b).w)<.24&&Math.abs(v)<.58;
 }
 function updateDoors(s){
  const users=[...Object.values(s.players),...Object.values(s.people)];
  for(const b of Object.values(s.buildings)){
   const d=b.door;if(!d||d.hp<=0||b.hp<=0)continue;
   if(!isNight(s))d.locked=false;
-  const p=doorPoint(b);
-  if(d.open&&d.closeAt<=s.time&&!users.some(n=>Math.abs(n.x-p.x)<.24&&Math.abs(n.y-p.y)<.64)){
+  if(d.open&&d.closeAt<=s.time&&!users.some(n=>inJamb(b,n))){
    d.open=false;delete d.closeAt;
    if(isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
   }else if(!d.open&&isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
@@ -159,7 +172,9 @@ function legPath(s,start,target,wagon){
     if([.2,.4,.6,.8].some(t=>blocked(s,ox+(ex-ox)*t,oy+(ey-oy)*t)))continue;
    }
    if(wagon&&waterTile(t)&&!rd||blocked(s,x+.5,y+.5)&&!(x===tx&&y===ty))continue;
-   const g=cur.g+(dx&&dy?Math.SQRT2:1)*(rd? .66 : costTile(s.seed,x,y));
+   const tier=s.directed?roadTier(s,x,y):null;
+   const pace=tier?({major:.63,town:.78,home:.92,foot:1.03}[tier]):rd?.76:costTile(s.seed,x,y)*(wagon?2.1:1);
+   const g=cur.g+(dx&&dy?Math.SQRT2:1)*pace;
    if(g>=(seen.get(k)??Infinity))continue;
    seen.set(k,g);open.add({x,y,g,score:g+h(x,y),parent:cur});
   }
@@ -188,7 +203,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
   if(dd<.045)return;
   const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
-  let rate=speed*(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s.seed,x,y));
+  let rate=speed*((s.directed?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s.seed,x,y)));
   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
   if(p.stats?.agility>=4)rate*=1.10;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
@@ -196,7 +211,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
-   p.x=nx;p.y=ny;if(s.directed)p.inside=roomAt(s,nx,ny)?.id??null;if(Math.abs(dx)>.02)p.face=Math.sign(dx);
+   p.x=nx;p.y=ny;if(s.directed){p.inside=roomAt(s,nx,ny)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}if(Math.abs(dx)>.02)p.face=Math.sign(dx);
   }
  };
  if(plan?.key===key&&!plan.path.length&&s.time<plan.retry)return false;
@@ -233,7 +248,7 @@ export function predictRealmStep(s,p,dx,dy,dt){
  const length=Math.hypot(dx,dy);if(!length)return;
  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
- const rate=5.2*(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s.seed,x,y))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
+ const rate=5.2*((s.directed?roadPace(s,x,y):0)||(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s.seed,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
  const step=Math.min(.22,dt*rate),mx=dx/length*step,my=dy/length*step;
  if(!blocked(s,p.x+mx,p.y+my)){p.x+=mx;p.y+=my;}
  else if(!blocked(s,p.x+mx,p.y))p.x+=mx;
@@ -304,19 +319,23 @@ function plot(s,p,type,x,y){
   const rim=[groundHeight(s,x-def[2],y),groundHeight(s,x+def[2],y),groundHeight(s,x,y-def[2]),groundHeight(s,x,y+def[2])];
   if(Math.max(...rim)-Math.min(...rim)>.26)return 'Level the terrain before laying this foundation.';
  }
- if(type==='flag'?flag||sitesFor(s.seed,...chunkAt(x,y)):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
+ if(type==='flag'?flag||sitesFor(s.seed,...chunkAt(x,y),s.settlementGen):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
+ if(s.directed&&wallNearLot(s,x,y,def[2]))return 'Keep building foundations clear of wall sections.';
  if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
  for(let j=Math.floor(y-def[2]);j<=Math.floor(y+def[2]);j++)for(let i=Math.floor(x-def[2]);i<=Math.floor(x+def[2]);i++){
   if(distance({x:i+.5,y:j+.5},{x,y})>def[2]+.3)continue;
   if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s.seed,i,j))||terrain(s.seed,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
  }
- if(!pay(p.pack,def[1]))return 'Not enough materials in your pack.';
+ if(!has(p.pack,def[1]))return 'Not enough materials in your pack.';
  const id=next(s,'b'),b={id,x,y,type,flag:flag??id,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
- s.buildings[id]=b;claim(s,b,1);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(p,10);log(s,display(type)+' built.');return null;
+ s.buildings[id]=b;
+ if(s.directed&&!attachStreet(s,b)){delete s.buildings[id];return 'No open route from this door to a town road. Leave clear ground for an entrance or lay a street first.';}
+ pay(p.pack,def[1]);claim(s,b,1);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(p,10);log(s,display(type)+' built.');return null;
 }
 
 const profiles={
+ camp:{food:18,water:14,wood:7,fiber:4,stone:3,gold:8},
  farm:{food:90,water:45,wood:12,fiber:20,stone:7,ore:8,crystal:5,gold:60},
  village:{food:65,water:40,wood:45,fiber:30,stone:24,ore:18,crystal:8,gold:135},
  town:{food:90,water:60,wood:70,fiber:35,stone:55,ore:28,crystal:13,gold:225},
@@ -324,7 +343,7 @@ const profiles={
 };
 function touchSite(s,q){
  if(!s.known[q.id]){
-  const qty=profiles[q.kind];s.known[q.id]={...q,stock:bags(qty),last:s.time};
+  const qty=profiles[q.kind]??profiles.farm;s.known[q.id]={...q,stock:bags(qty),last:s.time};
  }
  const out=s.known[q.id], days=Math.floor((s.time-out.last)/DAY);
  if(days>0){
@@ -350,7 +369,7 @@ function feed(s,p,b){
 }
 const noms=['Sable','Bryn','Aster','Fen','Torren','Rowan','Nia','Iona','Kit','Orrin','Mira','Vale','Edda','Hal'];
 function visitor(s,flag){
- const q=nearSites(s.seed,flag.x,flag.y,3)[0];
+ const q=nearSites(s.seed,flag.x,flag.y,s.settlementGen===2?18:3,s.settlementGen)[0];
  if(!q)return;
  const id=next(s,'n'),name=noms[s.serial%noms.length],n=actor(id,q.x,q.y,null);
  Object.assign(n,{name,flag:flag.id,home:null,job:null,party:null,unit:null,mode:'visiting',welcome:0,settled:false,inside:null,bed:false,mealUntil:0,dest:null,workAt:0});
@@ -436,19 +455,230 @@ function hauler(s,n,b,dt,isBank){
  if(!count(d.pack))delete s.drops[d.id];else d.reserved=null;
  n.task=null;
 }
+function eraseTracks(s,cx,cy){
+ if(!s.footpaths&&!s.treads)return;
+ for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+  const k=cellKey(x,y);if(s.footpaths)delete s.footpaths[k];if(s.treads)delete s.treads[k];
+ }
+}
+function recordTraffic(s,n){
+ const x=Math.floor(n.x),y=Math.floor(n.y),k=cellKey(x,y);
+ if(n.tread?.tile===k)return;
+ n.tread={tile:k};
+ if(roadAt(s,x,y)||waterTile(surfaceAt(s,x,y))||buildingAt(s,x+.5,y+.5,.16))return;
+ const counts=s.treads??={};
+ const old=counts[k];
+ if(old&&old.at+1.4>s.time)return;
+ // Different visits count once; standing, adjacent-cell shuffling and a single herd tick do not dig a trench.
+ if(!old&&Object.keys(counts).length>=1800)delete counts[Object.keys(counts)[0]];
+ const count=Math.min(100,(old?.count??(s.footpaths[k]??0)*10)+1);
+ counts[k]={count,at:s.time};
+ const depth=Math.floor(count/10),prev=s.footpaths[k]??0;
+ if(depth>prev){s.footpaths[k]=depth;bumpMap(s);}
+}
+const tiers=['foot','home','town','major'];
+const streetRank=k=>tiers.indexOf(k);
+function setStreet(s,x,y,kind,tier,force=false){
+ const k=cellKey(x,y),old=roadTier(s,x,y);
+ if(!force&&streetRank(old)>streetRank(tier))return;
+ if(s.roads[k]===kind&&s.roadTypes[k]===tier)return;
+ s.roads[k]=kind;s.roadTypes[k]=tier;
+ if(s.footpaths)delete s.footpaths[k];if(s.treads)delete s.treads[k];
+ bumpMap(s);
+}
+function roadClear(s,x,y,except=null){
+ return !buildingAt(s,x+.5,y+.5,.08,except)&&!wallBlocks(s,x+.5,y+.5,.68)&&!waterTile(surfaceAt(s,x,y));
+}
+function localStreet(s,path,kind='dirt',tier='town'){
+ if(!path.length||path.some(t=>!roadClear(s,t.x,t.y)))return false;
+ for(let i=0;i<path.length;i++){const t=path[i];setStreet(s,t.x,t.y,kind,tier);addRoadLink(s,path[i-1],t);}
+ return true;
+}
+function connectToRoad(s,start,target,limit=1400,lot=null){
+ const tx=Math.floor(target.x),ty=Math.floor(target.y),x=Math.floor(start.x),y=Math.floor(start.y);
+ const stack=[{x,y,p:null,depth:0}],seen=new Set([cellKey(x,y)]);
+ let winner=null;
+ for(let i=0;i<stack.length&&i<limit;i++){
+  const n=stack[i],t=roadTier(s,n.x,n.y);
+  if(t==='town'||t==='major'||n.x===tx&&n.y===ty){winner=n;break;}
+  if(n.depth>26)continue;
+  const dirs=mainDirs.slice().sort(([a,b],[c,d])=>Math.hypot(tx-n.x-a,ty-n.y-b)-Math.hypot(tx-n.x-c,ty-n.y-d));
+  for(const [dx,dy] of dirs){
+   const u=n.x+dx,v=n.y+dy,k=cellKey(u,v);
+   if(!seen.has(k)&&(!lot||distance(lot,{x:u+.5,y:v+.5})>lot.radius-.03)&&roadClear(s,u,v)){seen.add(k);stack.push({x:u,y:v,p:n,depth:n.depth+1});}
+  }
+ }
+ if(!winner)return null;
+ const result=[];for(let n=winner;n;n=n.p)result.push({x:n.x,y:n.y});return result.reverse();
+}
+function straightApron(s,b,facing){
+ const lot={...b,facing},front=doorPoint(lot,.55),[dx,dy]=mainDirs[facing];
+ const x=Math.floor(front.x),y=Math.floor(front.y),path=[];
+ if(![0,1,2,3,4].some(i=>['major','town'].includes(roadTier(s,x+dx*i,y+dy*i))))return null;
+ for(let i=0;i<=4;i++){
+  const u=x+dx*i,v=y+dy*i;
+  if(!roadClear(s,u,v,b.id))break;
+  path.push({x:u,y:v});
+  if(['major','town'].includes(roadTier(s,u,v)))return {facing,path,score:path.length};
+ }
+ return null;
+}
+function streetApron(s,b,facing,t){
+ const straight=straightApron(s,b,facing);if(straight)return straight;
+ const lot={...b,facing},entrance=doorPoint(lot,.55),q={x:Math.floor(entrance.x),y:Math.floor(entrance.y)};
+ if(!roadClear(s,q.x,q.y,b.id))return null;
+ const flag=s.buildings[b.flag]??t;
+ const road=nearestRoad(s,b,14);
+ const target=road??(flag?nearestRoad(s,flag,6)??atBuilding(flag):null);
+ if(!target)return null;
+ const path=connectToRoad(s,entrance,target,550,lot);
+ if(!path)return null;
+ const [dx,dy]=mainDirs[facing],alignment=(target.x-b.x)*dx+(target.y-b.y)*dy;
+ return {facing,path,score:path.length-alignment*.035};
+}
+function nearestRoad(s,b,r){
+ let out=null,best=Infinity;
+ for(let y=Math.floor(b.y-r);y<=Math.floor(b.y+r);y++)for(let x=Math.floor(b.x-r);x<=Math.floor(b.x+r);x++){
+  const d=(b.x-x-.5)**2+(b.y-y-.5)**2;
+  if(d>=best||d>r*r)continue;
+  if(!['major','town'].includes(roadTier(s,x,y)))continue;
+  if(!roadClear(s,x,y))continue;
+  out={x:x+.5,y:y+.5};best=d;
+ }
+ return out;
+}
+function ensureHub(s,b){
+ const original=nearestRoad(s,b,6);
+ if(original)return original;
+ const p=atBuilding(b);
+ for(const [dx,dy] of mainDirs){
+  const first={x:Math.floor(b.x+dx*(b.radius+.6)),y:Math.floor(b.y+dy*(b.radius+.6))};
+  const last={x:first.x+dx*3,y:first.y+dy*3};
+  if(localStreet(s,trail(first,last)))return {x:first.x+.5,y:first.y+.5};
+ }
+ return {x:p.x,y:p.y};
+}
+function attachStreet(s,b,{keep=false}={}){
+ if(b.type==='flag')return !!ensureHub(s,b);
+ const flag=s.buildings[b.flag];if(!flag)return false;
+ ensureHub(s,flag);
+ const f=keep?[b.facing??0]:[0,1,2,3];
+ const candidates=f.map(i=>streetApron(s,b,i,flag)).filter(Boolean).sort((a,b)=>a.score-b.score);
+ const choice=candidates[0];if(!choice)return false;
+ b.facing=choice.facing;
+ const last=choice.path.at(-1),hub=roadTier(s,last.x,last.y);
+ if(hub!=='major'&&hub!=='town')setStreet(s,last.x,last.y,'dirt','town');
+ const material=b.type==='tent'?'dirt':b.type==='market'?'stone':'dirt';
+ b.access=choice.path.map(t=>cellKey(t.x,t.y));
+ for(let i=0;i<choice.path.length;i++){const t=choice.path[i],tier=roadTier(s,t.x,t.y);if(tier!=='major'&&tier!=='town')setStreet(s,t.x,t.y,material,'home');addRoadLink(s,choice.path[i-1],t);}
+ return true;
+}
+function townLanes(s,flag,kind){
+ const center=ensureHub(s,flag),grid={x:Math.floor(center.x),y:Math.floor(center.y)};
+ if(!localStreet(s,[grid]))return;
+ const width={camp:4,farm:5,village:8,town:11,city:13}[kind]??7;
+ const corners=[];
+ // Four winding arms fan out from market square. Each suitable arm gets cross-streets.
+ for(let i=0;i<4;i++){
+  const [dx,dy]=mainDirs[i],[sx,sy]=mainDirs[(i+1)%4];
+  const bend=hash(s.seed,Math.floor(flag.x),Math.floor(flag.y)+i,341)>.5?2:-2;
+  const a={x:grid.x+dx*4,y:grid.y+dy*4};
+  const b={x:grid.x+dx*(width-2)+sx*bend,y:grid.y+dy*(width-2)+sy*bend};
+  const c={x:grid.x+dx*width+sx*bend,y:grid.y+dy*width+sy*bend};
+  if(!localStreet(s,[...trail(grid,a),...trail(a,b).slice(1),...trail(b,c).slice(1)]))continue;
+  corners.push(c);
+  for(const side of [-1,1]){
+   const j={x:b.x+sx*side*4,y:b.y+sy*side*4};
+   localStreet(s,trail(b,j));
+  }
+ }
+ if(kind==='city'||kind==='town')for(let i=0;i<corners.length;i++){
+  const a=corners[i],b=corners[(i+1)%corners.length];if(distance(a,b)>width*1.7)continue;
+  const bend={x:a.x+Math.round((b.x-a.x)*.63),y:a.y+Math.round((b.y-a.y)*.19)};
+  localStreet(s,[...trail(a,bend),...trail(bend,b).slice(1)]);
+ }
+}
+function wallNearLot(s,x,y,r){
+ return Object.values(s.walls??{}).some(w=>{
+  const ax=Math.min(w.a.x,w.b.x),ay=Math.min(w.a.y,w.b.y),bx=Math.max(w.a.x,w.b.x),by=Math.max(w.a.y,w.b.y);
+  return Math.hypot(x-clamp(x,ax,bx),y-clamp(y,ay,by))<r+.20;
+ });
+}
+function legalLot(s,x,y,r){
+ if(buildingAt(s,x,y,r+.35)||wallNearLot(s,x,y,r))return false;
+ for(let v=Math.floor(y-r);v<=Math.floor(y+r);v++)for(let u=Math.floor(x-r);u<=Math.floor(x+r);u++){
+  if(distance({x,y},{x:u+.5,y:v+.5})>r+.17)continue;
+  if(waterTile(surfaceAt(s,u,v))||terrain(s.seed,u,v)==='peak'||['major','town','home'].includes(roadTier(s,u,v)))return false;
+ }
+ return true;
+}
+function findLot(s,t,kind,anchor=t){
+ const r=kind==='tent'?1.28:kind==='tower'?1.42:2.05;
+ const candidates=[];
+ lots:for(let radius=3;radius<22;radius++)for(let v=-radius;v<=radius;v++)for(let u=-radius;u<=radius;u++){
+  if(Math.max(Math.abs(u),Math.abs(v))!==radius)continue;
+  const x=Math.floor(anchor.x)+.5+u,y=Math.floor(anchor.y)+.5+v;
+  if(distance(t,{x,y})>33)continue;
+  const b={x,y,radius:r,flag:t.flag};
+  const [fit]=[0,1,2,3].map(f=>straightApron(s,b,f)).filter(Boolean).sort((a,b)=>a.score-b.score);
+  if(!fit||!legalLot(s,x,y,r))continue;
+  candidates.push({x,y,facing:fit.facing,score:radius+fit.score*.64+hash(s.seed,Math.floor(x),Math.floor(y),346)*1.7});
+  if(candidates.length>=8)break lots;
+ }
+ return candidates.sort((a,b)=>a.score-b.score)[0]??null;
+}
+function ringWalls(s,t){
+ if(!['city','town'].includes(t.kind))return;
+ const lots=t.structures.map(id=>s.buildings[id]),xs=lots.map(n=>n.x),ys=lots.map(n=>n.y);
+ const lo=(v)=>Math.floor((Math.min(...v)-4)/2)*2,hi=(v)=>Math.ceil((Math.max(...v)+4)/2)*2;
+ const [l,r,u,d]=[lo(xs),hi(xs),lo(ys),hi(ys)];
+ const k=2, corners=[{x:l+k,y:u},{x:r-k,y:u},{x:r-k,y:u+k},{x:r,y:u+k},
+  {x:r,y:d-k},{x:r-k,y:d-k},{x:r-k,y:d},{x:l+k,y:d},{x:l+k,y:d-k},{x:l,y:d-k},{x:l,y:u+k},{x:l+k,y:u+k}];
+ for(let i=0;i<corners.length;i++)for(const w of wallRun(corners[i],corners[(i+1)%corners.length])){
+  if(!clearWall(s,w))continue;
+  // Leave plazas at the junctions, rather than walling off any generated trade route.
+  const nearRoad=[-1.45,-.45,.45,1.45].some(n=>{const hor=w.a.y===w.b.y;
+   return [-.75,0,.75].some(v=>['major','town'].includes(roadTier(s,Math.floor(w.x+(hor?n:v)),Math.floor(w.y+(hor?v:n)))));
+  });
+  if(!nearRoad){s.walls[w.id]={...w,kind:'stone',flag:t.flag,generated:true};bumpMap(s);}
+ }
+}
+function clearWall(s,w){
+ return [0,.25,.5,.75,1].every(k=>{
+  const x=w.a.x+(w.b.x-w.a.x)*k,y=w.a.y+(w.b.y-w.a.y)*k;
+  return !buildingAt(s,x,y,.20)&&!waterTile(surfaceAt(s,Math.floor(x),Math.floor(y)));
+ });
+}
+function planWall(s,p,a){
+ const b=record(s.buildings,a.flag);
+ if(!s.directed||b?.type!=='flag'||b.generated||distance(p,b)>8||!['wood','stone'].includes(a.kind))return 'Choose timber or stone at your own flag.';
+ const start={x:a.sx,y:a.sy},end={x:a.x,y:a.y};
+ if(!Number.isFinite(start.x+start.y+end.x+end.y)||distance(start,b)>95||distance(end,b)>95)return 'Choose a wall run within 95 tiles.';
+ const tiles=wallRun(start,end).filter(t=>!s.walls[t.id]&&!Object.values(s.roadJobs).some(j=>j.project==='wall'&&j.phase!=='complete'&&j.tiles.slice(j.i).some(w=>w.id===t.id)));
+ if(!tiles.length||tiles.length>48||tiles.some(t=>sector(s,t.x,t.y)!==b.id||!clearWall(s,t)))return 'Choose up to 48 snap sections on dry, claimed ground clear of buildings.';
+ if(tiles.some(t=>[-.71,0,.71].some(k=>{
+  const hor=t.a.y===t.b.y;
+  return [-.51,.51].every(v=>['major','town','home'].includes(roadTier(s,Math.floor(t.x+(hor?k:v)),Math.floor(t.y+(hor?v:k)))));
+ })))return 'Leave an opening where the wall crosses a street or doorway approach.';
+ const id=next(s,'wall');s.roadJobs[id]={id,flag:b.id,tiles,kind:a.kind,project:'wall',i:0,worker:null,phase:'waiting',material:{},due:null};return null;
+}
 function planRoad(s,p,a){
  const b=record(s.buildings,a.flag),end={x:a.x,y:a.y};
- if(b?.type!=='flag'||distance(p,b)>8||!['dirt','wood','stone'].includes(a.kind)||!Number.isFinite(end.x+end.y)||distance(b,end)>100)return 'Start a road order at your flag and choose an endpoint within 100 tiles.';
+ if(b?.type!=='flag'||b.generated||distance(p,b)>8||!['dirt','wood','stone'].includes(a.kind)||!Number.isFinite(end.x+end.y)||distance(b,end)>100)return 'Start a road order at your flag and choose an endpoint within 100 tiles.';
  const start=Number.isFinite(a.sx+a.sy)?{x:a.sx,y:a.sy}:atBuilding(b);
  if(distance(start,b)>100)return 'Start point is outside work range.';
- const tiles=trail(start,end).filter(t=>!buildingAt(s,t.x+.5,t.y+.5)&&roadAt(s,t.x,t.y)!==a.kind);
+ const tier=s.directed&&['major','town','home'].includes(a.tier)?a.tier:'town';
+ const route=trail(start,end);
+ if(s.directed&&route.some(t=>buildingAt(s,t.x+.5,t.y+.5)||wallBlocks(s,t.x+.5,t.y+.5,.63)))return 'Route around buildings and walls; use a gap at the gate.';
+ const tiles=route.filter(t=>!buildingAt(s,t.x+.5,t.y+.5)&&(!s.directed||streetRank(roadTier(s,t.x,t.y))<=streetRank(tier))&&(roadAt(s,t.x,t.y)!==a.kind||s.directed&&roadTier(s,t.x,t.y)!==tier));
  if(!tiles.length||tiles.some(t=>terrain(s.seed,t.x,t.y)==='ocean'||terrain(s.seed,t.x,t.y)==='river'&&a.kind!=='wood'))return 'Choose an open route. Use timber across rivers; roads cannot cross the ocean.';
- const id=next(s,'r');s.roadJobs[id]={id,flag:b.id,tiles,kind:a.kind,i:0,worker:null,phase:'waiting',material:{},due:null};return null;
+ const id=next(s,'r');s.roadJobs[id]={id,flag:b.id,tiles,route:s.directed?route:null,kind:a.kind,tier,i:0,worker:null,phase:'waiting',material:{},due:null};return null;
 }
 function roadWork(s,n,r,dt){
  const tile=r.tiles[r.i];if(!tile){n.task=null;r.worker=null;return;}
- const k=cellKey(tile.x,tile.y),point={x:tile.x+.5,y:tile.y+.5},req=r.kind==='dirt'?null:r.kind;
- if(buildingAt(s,point.x,point.y)){r.phase='blocked';return;}
+ const isWall=r.project==='wall',tx=Math.floor(tile.x),ty=Math.floor(tile.y);
+ const k=cellKey(tx,ty),point=isWall?{x:tile.x,y:tile.y}:{x:tx+.5,y:ty+.5},req=r.kind==='dirt'?null:r.kind;
+ if(isWall?!clearWall(s,tile):buildingAt(s,point.x,point.y)||s.directed&&wallBlocks(s,point.x,point.y,.63)){r.phase='blocked';return;}
  if(req&&!r.material[req]){
   const b=s.buildings[r.flag],source=findStock(s,b,req);
   if(!source){r.phase='awaiting '+req;return;}
@@ -456,19 +686,36 @@ function roadWork(s,n,r,dt){
   if(walk(s,n,atBuilding(source),dt))shift(source.stock,r.material,req,1);
   return;
  }
- if(nodeAt(s,tile.x,tile.y)==='tree'||nodeAt(s,tile.x,tile.y)==='stump'){
+ if(nodeAt(s,tx,ty)==='tree'||nodeAt(s,tx,ty)==='stump'){
   if(distance(n,point)>1.35){walk(s,n,point,dt);return;}
   if(!r.due){r.due=s.time+3;r.phase='clearing';return;}
-  if(s.time>=r.due){harvest(s,n,k,nodeAt(s,tile.x,tile.y)==='tree'?'cut':'uproot');r.due=null;}
+  if(s.time>=r.due){harvest(s,n,k,nodeAt(s,tx,ty)==='tree'?'cut':'uproot');r.due=null;}
   return;
  }
- if(!walk(s,n,point,dt)){r.phase='walking';return;}
+ let workPoint=point;
+ if(isWall){
+  const h=tile.a.y===tile.b.y,normal=h?n.y-point.y:n.x-point.x;
+  const sign=Math.sign(normal)||1;
+  workPoint={x:point.x+(h?0:.63*sign),y:point.y+(h?.63*sign:0)};
+ }
+ if(!walk(s,n,workPoint,dt)){r.phase='walking';return;}
  if(!r.due){r.due=s.time+(r.kind==='stone'?4:2.5);r.phase='laying '+r.kind;return;}
  if(s.time<r.due)return;
+ if(isWall&&[...Object.values(s.players),...Object.values(s.people).filter(v=>v!==n)].some(o=>{
+  const horizontal=tile.a.y===tile.b.y;
+  return horizontal?Math.abs(o.y-tile.y)<.24&&Math.abs(o.x-tile.x)<1.15:Math.abs(o.x-tile.x)<.24&&Math.abs(o.y-tile.y)<1.15;
+ })){r.phase='waiting for a clear work area';return;}
  if(req)add(r.material,req,-1);
- s.roads[k]=r.kind;bumpMap(s);r.i++;r.due=null;
+ if(isWall){s.walls[tile.id]={...tile,kind:r.kind,flag:r.flag};bumpMap(s);}
+ else if(s.directed){
+  setStreet(s,tx,ty,r.kind,r.tier??'town');
+  const route=r.route??r.tiles,i=route.findIndex(t=>t.x===tx&&t.y===ty);
+  for(const adj of [route[i-1],route[i+1]])if(adj&&roadAt(s,adj.x,adj.y))addRoadLink(s,tile,adj);
+ }
+ else{s.roads[k]=r.kind;bumpMap(s);}
+ r.i++;r.due=null;
  if(r.i>=r.tiles.length){
-  r.phase='complete';r.worker=null;n.task=null;dropBag(s,n);log(s,display(r.kind)+' road completed.');
+  r.phase='complete';r.worker=null;n.task=null;dropBag(s,n);log(s,display(r.kind)+(isWall?' wall completed.':' road completed.'));
  }
 }
 
@@ -484,7 +731,7 @@ function openOrder(s,p,b,a){
  if(!has(totals(s,b),sell))return 'The storehouse cannot cover the sale.';
  const budget=things(buy).reduce((v,[k,n])=>v+itemPrice(k)*n,0);
  if(!has(totals(s,b,'bank'),{gold:budget}))return 'The bank cannot cover the purchases.';
- const target=nearSites(s.seed,b.x,b.y,7)[0];if(!target)return 'No settlement is in trade range.';
+ const target=nearSites(s.seed,b.x,b.y,s.settlementGen===2?36:7,s.settlementGen).find(q=>q.kind!=='camp');if(!target)return 'No settlement is in trade range.';
  const reserves={};
  for(const [k,c] of things({...sell,gold:budget})){
   let left=c;
@@ -520,7 +767,7 @@ function marketWorker(s,n,b,dt){
  const o=s.markets[b.id], door=atBuilding(b);
  if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,s.directed?{x:b.x-.4,y:b.y-.35}:door,dt);return;}
  if(o.runner===n.id){
-  const q=touchSite(s,sitesFor(s.seed,...o.target.split(',').map(Number)));
+  const q=touchSite(s,sitesFor(s.seed,...o.target.split(',').map(Number),s.settlementGen));
   if(o.abort&&o.phase==='outbound')o.phase='returning';
   if(o.phase==='outbound'){
    if(walk(s,n,q,dt,2.4,true)){exchangeMarket(s,o,q);o.phase='returning';log(s,'Caravan reached '+q.name+' and made its exchange.');}
@@ -864,7 +1111,7 @@ function peopleTick(s,dt){
    const h=chooseHousing(s,n);if(!h||!feed(s,n,f)){
     if(!n.workAt)n.workAt=s.time+20;
     if(s.time<n.workAt)continue;
-    n.dest=nearSites(s.seed,n.x,n.y,3)[0]??dest;n.mode='leaving';
+    n.dest=nearSites(s.seed,n.x,n.y,s.settlementGen===2?18:3,s.settlementGen)[0]??dest;n.mode='leaving';
     if(walk(s,n,n.dest,dt))delete s.people[n.id];continue;
    }
    n.home=h.id;n.settled=true;n.mode='resident';n.workAt=0;log(s,n.name+' moved into town.');continue;
@@ -922,7 +1169,7 @@ function foesTick(s,dt){
 function refreshEntities(s,p){
  const [cx,cy]=chunkAt(p.x,p.y);
  for(let y=cy-1;y<=cy+1;y++)for(let x=cx-1;x<=cx+1;x++){
-  const q=sitesFor(s.seed,x,y);if(q&&distance(p,q)<14)touchSite(s,q);
+  const q=sitesFor(s.seed,x,y,s.settlementGen);if(q&&distance(p,q)<14)touchSite(s,q);
   const roll=hash(s.seed,x,y,75),id='w'+cellKey(x,y),ex=x*SIDE+8.5,ey=y*SIDE+8.5,t=terrain(s.seed,Math.floor(ex),Math.floor(ey));
   if(Math.abs(x)+Math.abs(y)>1&&!q&&roll>.52&&t!=='ocean'&&!sector(s,ex,ey)&&distance(p,{x:ex,y:ey})<23)enemy(s,id,ex,ey,roll>.93?3:roll>.72?2:1);
  }
@@ -975,7 +1222,7 @@ export function applyRealm(s,role,a){
    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
   }
   if(door.locked){err='Locked for the night. Press Space to strike the door.';break;}
-  if(door.open&&[p,...Object.values(s.people)].some(o=>Math.abs(o.x-doorPoint(b).x)<.18&&Math.abs(o.y-b.y)<.53)){err='Someone is in the doorway.';break;}
+  if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
   door.open=!door.open;delete door.closeAt;
   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
  }
@@ -1005,7 +1252,7 @@ export function applyRealm(s,role,a){
   const t=HOUSING[HOUSING.indexOf(b.type)+1];
   if(buildingAt(s,b.x,b.y,BUILD[t][2]+.25,b.id)){err='Not enough space to expand.';break;}
   if(!pay(p.pack,BUILD[t][1])){err='Bring the upgrade materials in your pack.';break;}
-  b.type=t;b.radius=BUILD[t][2];claim(s,b,1);grant(p,10);break;
+  b.type=t;b.radius=BUILD[t][2];if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(p,10);break;
  }
  case 'gather':err=harvest(s,p,String(a.target),a.mode);if(!err)grant(p,2);break;
  case 'plant':if(!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
@@ -1064,6 +1311,7 @@ export function applyRealm(s,role,a){
   q.hp=36;break;
  }
  case 'road':err=planRoad(s,p,a);break;
+ case 'wall':err=planWall(s,p,a);break;
  case 'market':if(!near()||b.type!=='market'||b.generated)err='Visit the settlement market.';else err=openOrder(s,p,b,a);break;
  case 'cancel':{
   const o=record(s.markets,a.id);if(!near()||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
@@ -1072,7 +1320,7 @@ export function applyRealm(s,role,a){
  case 'visit':case 'quest':{
   if(s.directed){err='Speak to a resident for local quests.';break;}
   const id=String(a.id);if(!/^-?\d+,-?\d+$/.test(id)){err='Choose a nearby settlement.';break;}
-  const q=sitesFor(s.seed,...id.split(',').map(Number));
+  const q=sitesFor(s.seed,...id.split(',').map(Number),s.settlementGen);
   if(!q||distance(p,q)>4){err='Walk into the settlement.';break;}
   err=quest(s,p,touchSite(s,q),a);break;
  }
@@ -1149,16 +1397,20 @@ function provisioner(s,n,b,dt){
  n.task=fail&&bag?{kind:'supply-return'}:null;n.workAt=s.time+2.8;
 }
 export function enableDirector(s){
- s.directed=true;s.earth??={};s.waters??={};
+ s.directed=true;s.earth??={};s.waters??={};s.roadTypes??={};s.roadLinks??={};s.walls??={};s.footpaths??={};
  const d=stewardData(s);
  if(s.players[1])delete s.players[1];
  if(!d.disembodied){d.disembodied=true;reveal(s,s.players[2]);}
  return d;
 }
-function townHouse(s,t,kind,x,y,stock={}){
+function townHouse(s,t,kind,x,y,stock={},facing=null){
  const id='g'+t.id+':'+(++t.count),r=kind==='flag'?1:kind==='tent'?1.28:kind==='tower'?1.42:2.05;
  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
  s.buildings[id]=b;t.structures.push(id);if(kind==='flag'){t.flag=id;b.flag=id;b.nextVisitor=Infinity;}
+ if(s.directed&&kind!=='flag'){
+  if(facing!=null)b.facing=facing;
+  if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];t.structures.pop();return null;}
+ }
  claim(s,b,1);return b;
 }
 function materializeTown(s,q){
@@ -1166,43 +1418,79 @@ function materializeTown(s,q){
  const t=d.towns[q.id]={...q,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,nextGrowth:s.time+150};
  // The central flag, indoor shops and homes occupy actual footprints and have actual residents.
  const flag=townHouse(s,t,'flag',q.x,q.y);
- if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);
- const types=q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
+ if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);townLanes(s,flag,t.kind);t.streetPlan=2;
+ const types=q.kind==='camp'?['tent','gatherer','tent','store']:
+  q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
   :q.kind==='town'?['market','store','bank','smith','gatherer','home','house','barracks','tower']
   :q.kind==='village'?['market','store','gatherer','home','house','smith','tower']
   :['market','store','gatherer','house','tent'];
- const starts=[[-5,-4],[5,3],[-6,5],[6,-4],[0,7],[-6,-9],[7,8],[0,-8],[11,0],[11,-6],[-11,0],[-11,-6]];
+ if(q.stage==='growing'&&q.kind==='town')types.splice(6);
+ if(q.stage==='flourishing'&&q.kind==='village')types.push('store','home','bank');
+ if(q.stage==='flourishing'&&q.kind==='city')types.push('home','market','store','house','smith');
  const houses=[];
  for(let i=0;i<types.length;i++){
-  const k=types[i], [dx,dy]=starts[i],x=q.x+dx,y=q.y+dy;
-  if(buildingAt(s,x,y,2.2)||waterTile(surfaceAt(s,Math.floor(x),Math.floor(y))))continue;
-  const st=k==='store'?{food:85,water:85,wood:26,stone:16,gold:4}:k==='bank'?{gold:95}:k==='market'?{food:12,water:12,wood:10}:{};
-  const b=townHouse(s,t,k,x,y,st);
-  if(HOUSING.includes(k))houses.push(b);
+  const k=types[i],plot=findLot(s,t,k);
+  if(!plot)continue;
+  const {x,y,facing}=plot;
+  const st=k==='store'?(q.kind==='camp'?{food:12,water:10,wood:6,stone:3}:{food:85,water:85,wood:26,stone:16,gold:4}):k==='bank'?{gold:95}:k==='market'?{food:12,water:12,wood:10}:{};
+  const b=townHouse(s,t,k,x,y,st,facing);
+  if(b&&HOUSING.includes(k))houses.push(b);
  }
- if(!houses.length)houses.push(townHouse(s,t,'tent',q.x-4,q.y-3));
- const max={farm:4,village:8,town:10,city:16}[q.kind];
+ if(!houses.length){const lot=findLot(s,t,'tent');if(lot){const h=townHouse(s,t,'tent',lot.x,lot.y,{},lot.facing);if(h)houses.push(h);}}
+ ringWalls(s,t);
+ const max=(q.stage==='growing'&&q.kind==='town'?7:q.stage==='flourishing'&&q.kind==='village'?11:q.stage==='flourishing'&&q.kind==='city'?22:({camp:3,farm:4,village:8,town:10,city:16}[q.kind]??4));
  const jobs=t.structures.map(x=>s.buildings[x]).filter(b=>own(JOBS,b.type));
  const roleNames=['Keeper','Warden','Merchant','Wayfinder','Craftsperson','Porter'];
  for(let i=0;i<max;i++){
-  const h=houses[i%houses.length],id='resident:'+q.id+':'+i;
+  const h=houses[i%houses.length]??flag,id='resident:'+q.id+':'+i;
   const name=noms[Math.floor(hash(s.seed,i,Math.floor(q.x)*61+Math.floor(q.y),118)*noms.length)]+' '+roleNames[i%roleNames.length];
   const n=actor(id,h.x,h.y,null);
-  Object.assign(n,{name,flag:t.flag,home:h.id,job:i&&jobs.length?jobs[(i-1)%jobs.length].id:null,party:null,unit:null,mode:'resident',settled:true,mealUntil:s.time+DAY,
+  Object.assign(n,{name,flag:t.flag,home:h===flag?null:h.id,job:i&&jobs.length?jobs[(i-1)%jobs.length].id:null,party:null,unit:null,mode:'resident',settled:true,mealUntil:s.time+DAY,
    bed:false,inside:null,workAt:0,town:q.id,leader:i===0,socialAt:s.time+12+i*2});
   if(i===0)t.leader=id;
   n.pack={gold:2+(i%3),food:1};
   persona(s,n);
   s.people[id]=n;t.roster.push(id);
  }
- noteWorld(s,'town.discovered',{town:t.id,name:t.name,kind:t.kind,leader:t.leader,structures:[...t.structures]});
+ t.initialCount=t.structures.length;noteWorld(s,'town.discovered',{town:t.id,name:t.name,kind:t.kind,stage:t.stage??null,leader:t.leader,structures:[...t.structures]});
  return t;
+}
+function planTradeSpur(s,b){
+ const hub=ensureHub(s,b),[cx,cy]=chunkAt(hub.x,hub.y),candidates=[];
+ for(let r=0;r<=6;r++){
+  for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){
+   if(Math.max(Math.abs(i),Math.abs(j))!==r)continue;
+   for(const [id] of existingRoads(s.seed,cx+i,cy+j,s.settlementGen)){
+    const [x,y]=id.split(',').map(Number),p={x:x+.5,y:y+.5},d=distance(hub,p);
+    if(d<96)candidates.push({...p,d});
+   }
+  }
+  if(candidates.length>=12)break;
+ }
+ if(!candidates.length)return;
+ const targets=candidates.sort((a,b)=>a.d-b.d);
+ if(targets[0].d<.9)return;
+ for(const end of targets.slice(0,12)){
+  const dx=end.x-hub.x,dy=end.y-hub.y,n=Math.hypot(dx,dy);
+  for(const bend of [0,6,-6,13,-13]){
+   const mid={x:(hub.x+end.x)/2-dy/n*bend,y:(hub.y+end.y)/2+dx/n*bend};
+   const path=[...trail(hub,mid),...trail(mid,end).slice(1)];
+   if(path.some(t=>!roadClear(s,t.x,t.y)))continue;
+   const tiles=path.filter(p=>!roadAt(s,p.x,p.y));
+   if(tiles.length){
+    const id=next(s,'r');
+    s.roadJobs[id]={id,flag:b.id,tiles,route:path,kind:'dirt',tier:'town',auto:true,i:0,worker:null,phase:'waiting',material:{},due:null};
+   }
+   return;
+  }
+ }
 }
 function participantTown(s,b){
  const d=stewardData(s);
  if(b.generated)return Object.values(d.towns).find(t=>t.flag===b.id);
  if(d.towns[b.id])return d.towns[b.id];
  const t=d.towns[b.id]={id:b.id,flag:b.id,x:b.x,y:b.y,roster:[],structures:[],name:s.founding,kind:'settlement',leader:'p2',generated:false};
+ if(s.settlementGen===2)planTradeSpur(s,b);
  noteWorld(s,'town.founded',{town:t.id,name:t.name,x:b.x,y:b.y,leader:t.leader});return t;
 }
 function neighborsForEvent(s,t){
@@ -1219,16 +1507,27 @@ function chooseCampaignEvent(s,d){
  const pool=Object.values(s.people).filter(n=>n.flag===t.flag&&!n.party&&!n.unit&&!n.event&&!n.inside&&n.id!==t.leader&&n.hp>0);
  const peers=neighborsForEvent(s,t);
  if(roll>.90&&t.faction!=='Broken Tusk'&&startRaid(s,t,roll))return;
- let type=roll<.35?'fair':roll<.67?'survey':'build';
+ let type=t.kind==='camp'?'build':roll<.35?'fair':roll<.67?'survey':'build';
  if(type==='build'&&!has(store.stock,{wood:5,stone:3}))type='fair';
  const sorted=pool.slice().sort((a,b)=>a.id.localeCompare(b.id));
  const workers=sorted.slice(0,Math.min(pool.length,EVENT_PLANS[type].minimum+Math.floor(roll*3)));
  if(workers.length<EVENT_PLANS[type].minimum)return;
  const angle=hash(s.seed,t.count,Math.floor(s.time),23)*Math.PI*2;
  const march={x:t.x+Math.cos(angle)*(type==='fair'?3:type==='build'?12:20),y:t.y+Math.sin(angle)*(type==='fair'?3:type==='build'?12:20)};
- let target=type==='survey'&&peers.length&&roll>.47?peers[0]:march;
+ let target=type==='survey'&&peers.length&&roll>.47?peers[0]:type==='build'?findLot(s,t,'lumber',march)??march:type==='fair'?{x:t.x,y:t.y}:march;
  if(waterTile(surfaceAt(s,Math.floor(target.x),Math.floor(target.y))))target={x:t.x,y:t.y+3};
  planEvent(s,t,type,workers,{x:target.x,y:target.y,town:target.id});
+}
+function growTownStage(s,t){
+ if(!t.stage)return;
+ const active=t.structures.filter(id=>s.buildings[id]?.hp>0).length;
+ const next=t.stage==='founding'&&active>=(t.initialCount??4)+1?'growing':
+            t.stage==='growing'&&active>=10?'established':
+            t.stage==='established'&&active>=16?'flourishing':null;
+ if(!next)return;
+ const previous=t.stage;t.stage=next;
+ if(t.kind==='camp')t.kind='village';
+ noteWorld(s,'town.developed',{town:t.id,previous,stage:next,kind:t.kind});
 }
 function runCampaignEvent(s,d,e,dt){
  const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
@@ -1262,9 +1561,10 @@ function runCampaignEvent(s,d,e,dt){
   if(deadline<phase.work)return;
   if(plan.kind==='build'){
    const pt=plan.destination;
-   if(!buildingAt(s,pt.x,pt.y,2.3)&&!waterTile(surfaceAt(s,Math.floor(pt.x),Math.floor(pt.y)))){
-    const b=townHouse(s,t,'lumber',pt.x,pt.y);noteWorld(s,'town.expanded',{town:t.id,building:b.id,actorCount:roster.length});
-    e.outcome='workshop constructed';e.cargo={};
+   if(legalLot(s,pt.x,pt.y,2.05)){
+    const type=t.stage==='founding'&&!buildingsOf(s,'market',t.flag).length?'market':'lumber';
+    const b=townHouse(s,t,type,pt.x,pt.y);if(b){growTownStage(s,t);noteWorld(s,'town.expanded',{town:t.id,building:b.id,actorCount:roster.length});
+    e.outcome='workshop constructed';e.cargo={};}else e.outcome='no road access to the foundation';
    }else e.outcome='foundation unsuitable';
   }else if(plan.kind==='fair'){
    e.outcome='the gathering took place';e.cargo={};
@@ -1317,7 +1617,7 @@ function waterAndPlates(s,d){
  const q=plateField(s.seed,selected.x,selected.y);
  if(q.border>1.5||Math.abs(q.stress)<.72)return;
  const k=cellKey(selected.x,selected.y),step=q.stress>0?1:-1;
- s.earth[k]=clamp((s.earth[k]??0)+step,-32,32);bumpMap(s);
+ s.earth[k]=clamp((s.earth[k]??0)+step,-32,32);eraseTracks(s,selected.x,selected.y);bumpMap(s);
  const record={chunk:k,delta:step/10,plate:q.plate,stress:q.stress};
  noteWorld(s,'geology.shift',{...record});
  if(Math.abs(q.stress)>1.18&&hash(s.seed,selected.x,selected.y,Math.floor(s.time))>.62){
@@ -1347,6 +1647,12 @@ function directedTick(s,dt){
   d.lastSurvey=s.time;
   for(const q of visibleTownSeeds(s,hero))materializeTown(s,q);
   for(const b of buildingsOf(s,'flag').filter(b=>!b.generated))participantTown(s,b);
+  const old=Object.values(d.towns).find(t=>!t.streetPlan&&t.kind!=='warcamp');
+  if(old){
+   const flag=s.buildings[old.flag];
+   if(flag){const town=buildingsOf(s,null,flag.id);townLanes(s,flag,old.kind);for(const b of town)if(b.type!=='flag'&&!b.access)attachStreet(s,b,{keep:true});}
+   old.streetPlan=2;
+  }
  }
  if(s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
  for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
@@ -1589,7 +1895,7 @@ function alterGround(s,p,a){
  if(Math.abs(amount+change)>32)return 'This chunk cannot be shaped farther by hand.';
  if(change===1&&!pay(p.pack,{dirt:1}))return 'You need one dirt in your pack.';
  if(change===-1)add(p.pack,'dirt',1);
- s.earth[k]=amount+change;bumpMap(s);
+ s.earth[k]=amount+change;eraseTracks(s,cx,cy);bumpMap(s);
  noteWorld(s,'terrain.shaped',{chunk:k,delta:change/10});
  return null;
 }
@@ -1604,7 +1910,7 @@ function startRaid(s,target,r){
    .find(a=>!buildingAt(s,a.x,a.y,3)&&!waterTile(surfaceAt(s,Math.floor(a.x),Math.floor(a.y))));
   if(!loc)return false;
   c=d.towns[campId]={id:campId,...loc,kind:'warcamp',name:'Broken Tusk camp',faction:'Broken Tusk',structures:[],roster:[],count:0,flag:null,generated:true};
-  townHouse(s,c,'flag',loc.x,loc.y);townHouse(s,c,'store',loc.x-1,loc.y-4,{food:8,water:8});
+  townHouse(s,c,'flag',loc.x,loc.y);const lot=findLot(s,c,'store');if(lot)townHouse(s,c,'store',lot.x,lot.y,{food:8,water:8},lot.facing);
  }
  const party=[];
  const depot=buildingsOf(s,'store',c.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;

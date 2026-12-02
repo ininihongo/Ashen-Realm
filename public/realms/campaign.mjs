@@ -33,7 +33,7 @@ export function directorOverview(s){
  const contacts=new Set(reports.map(r=>r.person));
  const people=Object.values(s.people).filter(n=>n.hp>0&&contacts.has(n.id))
   .map(n=>({id:n.id,name:n.name,job:n.job,home:n.home,persona:persona(s,n),town:n.town,flag:n.flag}));
- const towns=Object.values(d.towns).slice(-50).map(t=>({id:t.id,name:t.name,x:t.x,y:t.y,kind:t.kind,leader:t.leader,faction:t.faction,relation:t.relation??0}));
+ const towns=Object.values(d.towns).slice(-50).map(t=>({id:t.id,name:t.name,x:t.x,y:t.y,kind:t.kind,stage:t.stage,leader:t.leader,faction:t.faction,relation:t.relation??0}));
  return {hero:{x:hero.x,y:hero.y,hp:hero.hp,inside:hero.inside??null},towns,people,reports};
 }
 export const EVENT_PLANS={
@@ -65,7 +65,7 @@ export function eventStage(e,stage,time){e.stage=stage;e.at=time;e.phaseHistory.
 export function visibleTownSeeds(s,p,r=1){
  const [cx,cy]=chunkAt(p.x,p.y),out=[];
  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){
-  const q=sitesFor(s.seed,x,y);if(q&&distance(p,q)<20)out.push(q);
+  const q=sitesFor(s.seed,x,y,s.settlementGen);if(q&&distance(p,q)<20)out.push(q);
  }return out;
 }
 

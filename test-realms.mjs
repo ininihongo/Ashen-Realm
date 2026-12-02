@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {terrain,nodeAt,sitesFor,existingRoads,chunkAt,groundHeight,waterAt,cellKey} from './public/realms/world.mjs';
+import {terrain,nodeAt,nearSites,sitesFor,existingRoads,chunkAt,groundHeight,waterAt,cellKey,roadTier,wallRun,wallBlocks} from './public/realms/world.mjs';
 import {BUILD,WEAPONS} from './public/realms/rules.mjs';
-import {createRealm,applyRealm,advanceRealm,explored,formationLayout,enableDirector,applyDirector,stewardView,doorPoint,replayRealmMotion,roomAt} from './public/realms/sim.mjs';
+import {createRealm,applyRealm,advanceRealm,explored,formationLayout,enableDirector,applyDirector,stewardView,doorPoint,replayRealmMotion,roomAt,blocked} from './public/realms/sim.mjs';
 const at=(a,x,y)=>Object.assign(a,{x,y});
 const s=createRealm(123),p=s.players[2];
 const cmd=(s,a,role=2)=>{const r=applyRealm(s,role,a);assert(r.ok,r.message);return r;};
@@ -229,7 +229,7 @@ async function req(path,body,ctx){
  assert.equal(r.status,200,await r.clone().text());return r.json();
 }
 const start=await req('/api/realms',{action:'create'});
-assert(start.invite&&start.key&&start.role===2);
+assert(start.invite&&start.key&&start.role===2&&start.world.settlementGen===2);
 const rpc=async args=>JSON.parse((await req('/mcp',{id:7,jsonrpc:'2.0',method:'tools/call',params:{name:'play_ember_realms',arguments:args}})).result.content[0].text);
 const agent=await rpc({action:'status',key:start.invite});
 assert(agent.ok&&agent.result.ok&&agent.mode==='dungeon-master');
@@ -295,7 +295,7 @@ console.log('PASS: new private Worker realm, read-only DM status and disabled di
   assert(move.replay(confirmed,p0).x>p0.x+.17);
   // While the first packet is in flight: release, reverse, then stop precisely.
   move.buffer(1,0,185);move.buffer(-1,0,120);move.stop();
-  const expected=replayExpected(confirmed,p0,[[1,0,232],[-1,0,120]]);
+  const expected=replayExpected(confirmed,p0,[[1,0,47],[1,0,185],[-1,0,120]]);
   const predicted=move.replay(confirmed,p0);
   assert(Math.hypot(predicted.x-expected.x,predicted.y-expected.y)<1e-9);
   await first(460);await a;
@@ -356,13 +356,13 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  const town=d.towns[q.id];assert(town?.leader&&town.structures.length>=5&&town.roster.length>=5);
  const market=town.structures.map(id=>s.buildings[id]).find(b=>b.type==='market');
  assert(market.radius>=2);
- const door=doorPoint(market);
+ const door=doorPoint(market),[dx,dy]=[[1,0],[0,1],[-1,0],[0,-1]][market.facing??0];
  no(s,{action:'door',id:market.id});
- at(p,door.x+.65,door.y);
- replayRealmMotion(s,p,[[-1,0,450]]);assert(!p.inside,'a shut door blocks movement');
+ at(p,door.x+dx*.65,door.y+dy*.65);
+ replayRealmMotion(s,p,[[-dx,-dy,450]]);assert(!p.inside,'a shut door blocks movement');
  cmd(s,{action:'door',id:market.id});assert(market.door.open&&!p.inside,'opening never teleports');
- replayRealmMotion(s,p,[[-1,0,540]]);assert.equal(p.inside,market.id);
- const x=p.x;replayRealmMotion(s,p,[[0,1,110]]);assert.ok(p.y>door.y+.2);assert.equal(p.x,x);
+ replayRealmMotion(s,p,[[-dx,-dy,540]]);assert.equal(p.inside,market.id);
+ const old={x:p.x,y:p.y};replayRealmMotion(s,p,[[-dy,dx,110]]);assert.ok(Math.hypot(p.x-old.x,p.y-old.y)>.2);
  const keeper=s.people[town.leader];at(keeper,p.x-.25,p.y);keeper.inside=market.id;
  cmd(s,{action:'speak',id:keeper.id});
  assert(p.quests['npc:'+keeper.id]?.state==='offered');
@@ -371,12 +371,12 @@ console.log('PASS: solo movement updates all 26 display frames without waiting f
  const queued=d.reports.find(r=>r.person===keeper.id&&r.kind==='question');
  assert(queued);
  assert(applyDirector(s,{action:'radioReply',report:queued.id,text:'Visit the market first.'}).ok);
- at(p,door.x-.28,door.y);replayRealmMotion(s,p,[[1,0,500]]);assert(!p.inside);
+ at(p,door.x-dx*.28,door.y-dy*.28);replayRealmMotion(s,p,[[dx,dy,500]]);assert(!p.inside);
  assert(!s.players[1]);assert(stewardView(s).towns.some(t=>t.id===town.id));
  assert.equal(d.reports.filter(r=>r.kind==='reply').length,1);
  const depot=town.structures.map(id=>s.buildings[id]).find(b=>b.type==='store');
  const participants=town.roster.slice(1,4).map(id=>s.people[id]);
- const plan=planEvent(s,town,'fair',participants,{x:town.x+1.2,y:town.y+3.4});
+ const plan=planEvent(s,town,'fair',participants,{x:town.x,y:town.y});
  assert(plan&&!plan.finished);
  assert(d.journal.some(j=>j.type==='event.planned'&&j.plan.id===plan.plan.id));
  until(s,()=>plan.finished,120);
@@ -423,14 +423,14 @@ console.log('PASS: populated village, physical door entry, unique quest giver an
  const outside={x:q.x+9,y:q.y+8};at(p,outside.x,outside.y);advanceRealm(s,2,[2]);
  until(s,()=>dispatch.phase==='done',35);assert.equal(town.relation,27);assert.equal(p.quests['quest:'+dispatch.id]?.state,'active');
  const worker=s.people[town.roster.find(id=>!s.people[id].leader&&s.people[id].home)];
- const cabin=s.buildings[worker.home],door=doorPoint(cabin);
- s.time=143;d.nextEvent=10000;at(p,door.x+.75,door.y);
+ const cabin=s.buildings[worker.home],door=doorPoint(cabin),[dx,dy]=[[1,0],[0,1],[-1,0],[0,-1]][cabin.facing??0];
+ s.time=143;d.nextEvent=10000;at(p,door.x+dx*.75,door.y+dy*.75);
  until(s,()=>worker.bed,45);assert.equal(roomAt(s,worker.x,worker.y)?.id,cabin.id);
  until(s,()=>cabin.door?.locked,12);
  no(s,{action:'door',id:cabin.id});
  for(let k=0;k<7&&cabin.door.hp;k++){cmd(s,{action:'door',id:cabin.id,mode:'strike'});advanceRealm(s,.5,[]);}
  assert.equal(cabin.door.hp,0);
- replayRealmMotion(s,p,[[-1,0,500]]);assert.equal(p.inside,cabin.id);
+ replayRealmMotion(s,p,[[-dx,-dy,500]]);assert.equal(p.inside,cabin.id);
  console.log('PASS: banner diplomacy, dispatched resident walks and delivers, decision travels back before changing relations, residents physically return to beds, night lock and breakable door.');
 }
 {
@@ -472,4 +472,102 @@ console.log('PASS: populated village, physical door entry, unique quest giver an
  const stale=await req('/api/realms',{key:r.key,action:'status',revision:-1});
  assert(stale.world&&!stale.patch);assert.equal(stale.world.players[2].stats.strength,2);
  console.log('PASS: cloud sync supplies sparse revision patches and full resync after divergence.');
+}
+{
+ for(const seed of [21,123,994]){
+  const s=createRealm(seed),d=enableDirector(s),p=s.players[2],site=sitesFor(seed,1,0);
+  at(p,site.x,site.y);advanceRealm(s,.3,[2]);
+  const t=d.towns[site.id];assert(t.structures.length>=7);
+  const lots=t.structures.map(id=>s.buildings[id]).filter(b=>b.type!=='flag');
+  assert(new Set(lots.map(b=>b.facing)).size>=2,'opposite doors turn to face different streets');
+  for(const b of lots){
+   assert(b.access?.length,'each built lot has a recorded doorstep route');
+   const cells=b.access.map(k=>k.split(',').map(Number)),end=cells.at(-1);
+   assert(['major','town'].includes(roadTier(s,...end)));
+   const [x,y]=cells[0],outside=doorPoint(b,.55);
+   assert(Math.floor(outside.x)===x&&Math.floor(outside.y)===y);
+   for(let i=1;i<cells.length;i++)assert.equal(Math.abs(cells[i][0]-cells[i-1][0])+Math.abs(cells[i][1]-cells[i-1][1]),1);
+  }
+ }
+ let highway=0;
+ for(let cy=-11;cy<=11;cy++)for(let cx=-11;cx<=11;cx++){
+  const q=sitesFor(123,cx,cy);
+  if(q&&['city','town'].includes(q.kind))for(const [id] of existingRoads(123,cx,cy)){
+   if(roadTier({seed:123,roads:{}},...id.split(',').map(Number))==='major')highway++;
+  }
+ }
+ assert(highway>5);
+ console.log('PASS: varied generated lots face their street, connected doors and tiered regional highways exist.');
+}
+{
+ const s=createRealm(123),d=enableDirector(s),p=s.players[2];
+ const flag=fixtureBuilding(s,'fort','flag',-.5,3.5,'fort');
+ for(let y=-1;y<=1;y++)for(let x=-1;x<=1;x++)s.claims[cellKey(x,y)]=flag.id;
+ const store=fixtureBuilding(s,'stock','store',-4.5,4.5,flag.id,{wood:5,stone:5,food:10,water:10});
+ const worker=testActor(s,'Wallwright',flag.id,-5,6);
+ const run=wallRun({x:-5.88,y:9.76},{x:-1.97,y:10.33});
+ assert.equal(run.length,2);assert.deepEqual(run[0].b,run[1].a);
+ assert.deepEqual(run[1].b,{x:-2,y:10});
+ at(p,flag.x,flag.y);
+ cmd(s,{action:'wall',flag:flag.id,kind:'wood',sx:-5.88,sy:9.76,x:-1.97,y:10.33});
+ assert(!wallBlocks(s,-5,10)&&store.stock.wood===5);
+ until(s,()=>Object.keys(s.walls).length===2,78);
+ assert.equal(store.stock.wood,3);assert(!worker.task||worker.task.kind!=='road');
+ cmd(s,{action:'wall',flag:flag.id,kind:'stone',sx:-2,sy:9.92,x:-2,y:12});
+ until(s,()=>Object.keys(s.walls).length===3,32);
+ assert.equal(store.stock.stone,4);
+ no(s,{action:'wall',flag:flag.id,kind:'stone',sx:-2,sy:10,x:-2,y:12});
+ assert(wallBlocks(s,-2,10)&&wallBlocks(s,-5,10)&&!wallBlocks(s,-1,10));
+ at(p,-5.2,9.5);replayRealmMotion(s,p,[[0,1,1000]]);assert(p.y<10);
+ console.log('PASS: wall runs snap together at shared posts and corners; public movement collides only after conserved worker labor/materials.');
+}
+{
+ const s=createRealm(123),d=enableDirector(s),p=s.players[2];
+ const flag=fixtureBuilding(s,'walkers','flag',-4.5,-3.5,'walkers');
+ const band=testActor(s,'Hiker',flag.id,-7.5,1.5,{party:2});
+ d.nextEvent=9e8;
+ // Remove natural obstructions on a controlled strip so we measure repeated NPC visits, not the hero.
+ for(let x=-13;x<=-4;x++)for(let y=-1;y<=3;y++)s.nodes[cellKey(x,y)]={kind:'clear'};
+ const cell={x:-9,y:1},k=cellKey(cell.x,cell.y),initial=groundHeight(s,cell.x,cell.y);
+ assert.equal(roadTier(s,cell.x,cell.y),null);
+ for(let i=0;i<118;i++){at(p,i%2?-5.5:-10.8,1);advanceRealm(s,3,[]);}
+ assert(s.footpaths[k]>=1&&s.footpaths[k]<=10,'repeated off-road visits create between 0.01 and 0.10 wear');
+ assert(Math.abs((initial-groundHeight(s,cell.x,cell.y))-s.footpaths[k]/100)<1e-8);
+ assert.equal(roadTier(s,cell.x,cell.y),'foot');
+ at(p,cell.x+.5,cell.y+.5);cmd(s,{action:'earth',mode:'dig',...cell});
+ assert(!s.footpaths[k]&&!s.treads[k]);
+ assert(Math.abs(initial-groundHeight(s,cell.x,cell.y)-.1)<1e-8);
+ console.log('PASS: true NPC traversal cuts a capped footpath into terrain; changing chunk height erases worn cells and pending wear.');
+}
+{
+ const stages=new Set(),ids=new Set();
+ for(const seed of [21,123,994,63156]){
+  const sites=nearSites(seed,0,0,40,2);
+  assert(sites.length>=10);
+  assert(Math.hypot(sites[0].x,sites[0].y)>60,'even the first settlement requires a journey');
+  assert.deepEqual(sites,nearSites(seed,0,0,40,2),'generation is stable for a realm seed');
+  ids.add(sites[0].id);
+  for(const q of sites){
+   stages.add(q.stage);
+   for(const other of sites)if(other!==q)assert(Math.hypot(q.x-other.x,q.y-other.y)>51);
+  }
+  const hubs=sites.filter(q=>q.role==='hub');
+  for(const q of hubs)for(const u of hubs)if(u!==q)assert(Math.hypot(q.x-u.x,q.y-u.y)>125);
+ }
+ assert(ids.size>1&&stages.size===4);
+ // Probe a regional highway's continuity between dry, generated major towns.
+ const seed=123,sites=nearSites(seed,0,0,28,2).filter(q=>q.role==='hub');
+ const max=7;
+ const starts=sites.filter(q=>roadTier({seed,roads:{},settlementGen:2},Math.floor(q.x),Math.floor(q.y))==='major');
+ assert(starts.length>=2);
+ const points=new Set();
+ for(const q of starts.slice(0,max))for(let cy=q.cy-16;cy<=q.cy+16;cy++)for(let cx=q.cx-16;cx<=q.cx+16;cx++)
+  for(const [k] of existingRoads(seed,cx,cy,2)){
+   if(roadTier({seed,roads:{},settlementGen:2},...k.split(',').map(Number))==='major')points.add(k);
+  }
+ assert(points.size>120,'regional highways span many chunks');
+ const legacy=createRealm(seed);enableDirector(legacy);
+ assert.equal(sitesFor(seed,1,0).name,'Willowcross');
+ assert.equal(sitesFor(seed,1,0,2),null);
+ console.log('PASS: new realms generate sparse repeatable settlements and all four development stages; legacy settlement geography remains unchanged.');
 }

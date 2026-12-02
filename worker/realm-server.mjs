@@ -1,13 +1,13 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','waters']);
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','waters']);
 const realmDirectorFields=['reports','towns','catalog','journal','events','jobs','messengers','disembodied'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
- const {nav,...publicActor}=n;return [k,publicActor];
+ const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
 function worldView(s){
- const {director:full,...view}=s;
+ const {director:full,treads:internalTracks,...view}=s;
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  for(const k of ['people','foes'])view[k]=omitNpcState(k,s[k]);
  return view;
@@ -81,7 +81,7 @@ async function routeRealm(db,a,requiredRole=false){
  if(a.action==='create'&&!requiredRole){
   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
-  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed),receipts:{1:[],2:[]}};Realms.enableDirector(g.world);
+  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,2),receipts:{1:[],2:[]}};Realms.enableDirector(g.world);
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,JSON.stringify(g)).run();
   return realmView(g,2,now,{key:p2,invite:p1});
  }

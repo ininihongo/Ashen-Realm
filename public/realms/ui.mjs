@@ -1,10 +1,10 @@
-import {SIDE,DAY,terrain,chunkAt,sitesFor,waterTile,nodeAt,cellKey,distance,trail,groundHeight,waterAt,surfaceAt} from './world.mjs';
+import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,waterAt,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
 import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,roomAt,doorPoint} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {motionBuffer,createRealmTransport} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
-const KEY='ember-realms-v1',LIVE='ember-realms-live-v1';
+const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive';
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
@@ -14,7 +14,7 @@ const showQty=(obj={})=>list(obj).map(([k,v])=>v+' '+display(k)).join(' · ')||'
 const grade=n=>['','Plain','Fine','Superior','Masterwork','Legendary'][n??1]??'Plain';
 const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-'+k+'="'+esc(v)+'"').join(' ')+'>'+esc(text)+'</button>';
 const nice=n=>Number(n.toFixed(1));
-let s=createRealm(seed()),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+let s=createRealm(seed(),2),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
 let fps=60,frameMs=0,maxFrameMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
 const travel=motionBuffer();
 let catalogBusy=false,catalogLine='Rules bundled with the game';
@@ -24,6 +24,8 @@ let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogCont
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
 $('resume').hidden=!(get(KEY)||get(LIVE));
+$('otherSaves').hidden=!(get(ARCHIVE)?.length);
+$('otherSaves').onclick=()=>open('saves');
 function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
 function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
 async function request(a,gameplay=false){
@@ -122,7 +124,10 @@ async function live(code,create=false){
   const v=await request(create?{action:'create'}:{key:code,action:'status'});
   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
   receive(v);mode='live';key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
-  put(LIVE,{key,invite});put(KEY+'-last','live');$('resume').hidden=false;begin();
+  const previous=get(LIVE),archive=(get(ARCHIVE)??[]).filter(r=>r.key!==key&&r.key!==previous?.key);
+  if(previous?.key&&previous.key!==key)archive.unshift(previous);
+  put(ARCHIVE,archive.slice(0,20));$('otherSaves').hidden=!archive.length;
+  put(LIVE,{key,invite,seed:s.seed,gen:s.settlementGen??1});put(KEY+'-last','live');$('resume').hidden=false;begin();
   net?.close();
   net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden});
   net.start(key);setTimeout(fetchCatalog,1800);
@@ -133,7 +138,7 @@ async function live(code,create=false){
 $('live').onclick=()=>live(null,true);
 $('solo').onclick=()=>{
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
- mode='solo';role=2;s=createRealm(seed());enableDirector(s);
+ mode='solo';role=2;s=createRealm(seed(),2);enableDirector(s);
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
 $('resume').onclick=()=>{
@@ -177,7 +182,7 @@ function targetAt(pt){
   ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag').map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
  ];
  for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
- const q=sitesFor(s.seed,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
+ const q=sitesFor(s.seed,...chunkAt(pt.x,pt.y),s.settlementGen);if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
  const n=nodeAt(s,x,y),t=surfaceAt(s,x,y);
  if(n&&n!=='clear'||waterTile(t))candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(n==='clear'||!n?'water':n),kind:n==='clear'||!n?'water':n,r:.62});
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
@@ -198,16 +203,16 @@ canvas.addEventListener('pointerup',e=>{
  const pt=screen(e);canvas.focus({preventScroll:true});
  if(placing){
   const plan=placing;
-  if(plan.type==='road'&&!plan.start){plan.start=pt;hint('Choose the road endpoint.');hud();return;}
+  if(['road','wall'].includes(plan.type)&&!plan.start){plan.start=pt;hint('Choose the '+plan.type+' endpoint.');hud();return;}
   placing=null;
-  if(plan.type==='road')action({action:'road',flag:plan.id,kind:plan.kind,sx:plan.start.x,sy:plan.start.y,x:pt.x,y:pt.y}).then(ok=>{if(ok)hint('Road order placed. A resident will carry out the work.');});
+  if(['road','wall'].includes(plan.type))action({action:plan.type,flag:plan.id,kind:plan.kind,tier:plan.tier,sx:plan.start.x,sy:plan.start.y,x:pt.x,y:pt.y}).then(ok=>{if(ok)hint(display(plan.type)+' order placed. A resident will carry out the work.');});
   else action({action:'build',type:plan.type,x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5}).then(ok=>{if(ok)hint(display(plan.type)+' built.');});
   return;
  }
  const target=targetAt(pt);
  selected=target;
  if(target){
-  const dest=target.sel==='door'?{x:target.x+(me().inside===target.id?-.58:.58),y:target.y}:target;
+  const dest=target.sel==='door'?doorPoint(s.buildings[target.id],me().inside===target.id?-.58:.58):target;
   const reach=target.sel==='building'?.9:target.sel==='site'?3.5:target.sel==='enemy'?(WEAPONS[me().weapon]?.range??1):1.35;
   if(distance(me(),target.sel==='building'?dest:target)>reach){pan=false;action({action:'move',x:dest.x,y:dest.y},true);}
  }else{selected={sel:'ground',label:'Terrain',x:pt.x,y:pt.y};pan=false;action({action:'move',x:pt.x,y:pt.y});}
@@ -258,8 +263,8 @@ function statsBar(p){
 function hud(force=false){
  const p=me();
  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(s.time/DAY)+1)+' · '+String(Math.floor((s.time%DAY)/DAY*24)).padStart(2,'0')+':'+String(Math.floor((s.time%DAY)/DAY*1440)%60).padStart(2,'0');
- const [cx,cy]=chunkAt(p.x,p.y),q=sitesFor(s.seed,cx,cy);
- $('region').textContent=q?.name.toUpperCase()??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
+ const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s.seed,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+ $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
  $('heroTitle').textContent=role===1?'Daedalus':'Wayfarer';
  const flag=buildingsOf(s,'flag').find(x=>!x.generated),t=flag&&buildingsOf(s,null,flag.id),store=t?.find(x=>x.type==='store');
  $('nextStep').textContent=!mode?'':!flag?'First step: place a claim flag on clear, neutral ground.':!t.some(x=>HOUSING.includes(x.type))?'Build a tent. Gather fiber from berry bushes.':!store?'Build a storehouse for the town.':!Object.values(s.people).some(n=>n.settled)?'Put food and water into your storehouse, then give travellers time to explore.':!t.some(x=>x.type==='lumber'||x.type==='mine'||x.type==='gatherer')?'Add a gatherer, lumberyard, or mineshaft. Build more housing to attract workers.':'';
@@ -269,7 +274,7 @@ function hud(force=false){
  html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=cam.f<.14?'CLOUDMAP':cam.f>.69?'TACTICAL':'TRAVEL';
- $('focus').textContent=placing?(placing.type==='road'?(placing.start?'Choose the road endpoint':'Choose the road start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'Click to walk. Select an object, then Interact. E opens or closes a nearby door.';
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'Click to walk. Select an object, then Interact. E opens or closes a nearby door.';
  $('attack').disabled=!['enemy','door'].includes(selected?.sel)&&!nearbyDoor();
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
  commands();
@@ -319,8 +324,12 @@ function buildingPane(b){
   const f=Object.values(s.formations).filter(f=>f.flag===b.id);
   return top+'<p>'+Object.values(s.claims).filter(x=>x===b.id).length+' chunks claimed.</p>'+button('Muster army',{act:'muster',id:b.id})+
    '<p class="dim">'+f.length+' formations. 1 / 2 / 3 select companies; C / G / F give orders.</p><h3>Road orders</h3>'+
-   ['dirt','wood','stone'].map(k=>button('Plan '+display(k),{act:'roadmode',id:b.id,kind:k})).join(' ')+
-   Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' · '+r.i+'/'+r.tiles.length+' tiles · '+esc(r.phase)+'</p>').join('');
+   '<p class="dim">Major roads carry trade. Town streets branch through neighborhoods. Home lanes reach doorways. Thin dirt tracks appear where residents walk repeatedly.</p>'+
+   ['major','town','home'].map(t=>'<div class="row"><span>'+display(t)+' road</span><span>'+
+    ['dirt','wood','stone'].map(k=>button(display(k),{act:'roadmode',id:b.id,kind:k,tier:t})).join(' ')+'</span></div>').join('')+
+   '<h3>Wall orders</h3><p class="dim">Pick two points along one axis. Sections snap every 2 tiles; keep streets open. Each section costs 1 wood or stone plus labor.</p>'+
+   ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+   Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+'</p>').join('');
  }
  if(HOUSING.includes(b.type)){
   const t=HOUSING[HOUSING.indexOf(b.type)+1];
@@ -366,7 +375,7 @@ function summary(){
  const names=camps.map(b=>'<h3>'+esc(s.founding)+' · Banner '+b.id+'</h3><p>'+
    Object.values(s.people).filter(n=>n.home&&n.flag===b.id&&n.hp>0).length+' residents · '+
    buildingsOf(s,null,b.id).length+' structures</p>'+
-   buildingsOf(s,null,b.id).map(a=>'<div class="row"><span>'+display(a.type)+' · '+nice(a.x)+', '+nice(a.y)+'</span>'+button('Walk there',{act:'goto',x:a.x+a.radius+.5,y:a.y})+
+   buildingsOf(s,null,b.id).map(a=>'<div class="row"><span>'+display(a.type)+' · '+nice(a.x)+', '+nice(a.y)+'</span>'+button('Walk there',{act:'goto',x:doorPoint(a,.65).x,y:doorPoint(a,.65).y})+
    button('View',{act:'view',id:a.id})+'</div>').join('')+
    Object.values(s.people).filter(n=>n.flag===b.id).map(n=>'<p>'+esc(n.name)+' · '+esc(n.bed?'Resting':n.party?'Party companion':n.unit?n.unit.kind:n.inside?'Underground':n.task?.kind??(n.job?display(s.buildings[n.job].type):n.mode))+'</p>').join(''));
  return names.join('')||'<p>Build a claim flag to found a settlement.</p>';
@@ -374,7 +383,7 @@ function summary(){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({room:'Realm and DM radio',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',room:'Realm and DM radio',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  let out='';
  if(which==='help')out='<p><b>WASD</b> or click ground to move. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Click an object to focus and walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. Press <b>Space</b> to strike a selected hostile or door, and <b>B</b> to build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
@@ -385,10 +394,16 @@ function body(){
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode?button('Return to lobby',{act:'lobby'}):'');
  if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Clear trees and stumps before building.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
+ if(which==='saves')out=(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join('')||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state))+'</small></span>'+
   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
+ if(which==='quests'&&s.settlementGen===2){
+  const leads=nearSites(s.seed,p.x,p.y,28,2).slice(0,4);
+  if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Approximate routes to the nearest settlements. Roads and terrain remain under fog until you get there.</p>'+
+   leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
+ }
  if(which==='ledger')out=summary()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
  if(which==='building'){
   const inside=p.inside&&p.inside===b?.id;
@@ -397,8 +412,9 @@ function body(){
    people.map(n=>button('Talk to '+n.name,{act:'converse',id:n.id})).join(' ')+'<hr>':'')+buildingPane(b);
  }
  if(which==='terrain'){
-  const x=Math.floor(context.x),y=Math.floor(context.y);
+  const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y);
   out='<p>Height '+groundHeight(s,x,y).toFixed(2)+' · available water '+waterAt(s,x,y)+'</p>'+
+    (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
     button('Dig (−0.1 height)',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y});
  }
  if(which==='site')out=sitePane(context);
@@ -437,6 +453,7 @@ $('body').addEventListener('click',async e=>{
   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
   net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||get(LIVE));return;
  }
+ if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
  if(act==='view')return open('building',a.id);
  if(act==='converse'){if(await action({action:'speak',id:a.id}))open('resident',a.id);return;}
@@ -445,7 +462,10 @@ $('body').addEventListener('click',async e=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
   const download=document.createElement('a');download.href=url;download.download='ashen-realm-campaign.json';download.click();setTimeout(()=>URL.revokeObjectURL(url),5000);return;
  }
- if(act==='placement'||act==='roadmode'){placing=act==='placement'?a:{...a,type:'road'};$('dialog').close();hint(act==='roadmode'?'Click the road start, then the endpoint.':'Click a location on the map.');return;}
+ if(['placement','roadmode','wallmode'].includes(act)){
+  placing=act==='placement'?a:{...a,type:act==='wallmode'?'wall':'road'};
+  $('dialog').close();hint(act==='placement'?'Click a location on the map.':'Click the '+placing.type+' start, then the endpoint.');return;
+ }
  if(act==='goto'){action({action:'move',x:Number(a.x),y:Number(a.y)});$('dialog').close();pan=false;return;}
  if(a.qty)a.qty=Number(a.qty);if(a.self)a.self=true;
  if(act==='ability')a.target=selected?.sel==='enemy'?selected.id:null;
@@ -578,7 +598,15 @@ function frame(t){
   if(placing&&cursor){
    const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
    ctx.strokeStyle='#ffd28b';ctx.fillStyle='#ffd28b60';ctx.lineWidth=2;ctx.setLineDash([6,5]);
-   if(placing.type==='road'){
+   if(placing.type==='wall'){
+    const a=placing.start??cursor;
+    if(placing.start&&distance(a,cursor)<160){
+     for(const w of wallRun(a,cursor)){
+      ctx.lineWidth=Math.max(3,z*.22);ctx.beginPath();ctx.moveTo(X(w.a.x),Y(w.a.y));ctx.lineTo(X(w.b.x),Y(w.b.y));ctx.stroke();
+      ctx.fillRect(X(w.a.x)-3,Y(w.a.y)-3,6,6);ctx.fillRect(X(w.b.x)-3,Y(w.b.y)-3,6,6);
+     }
+    }else ctx.strokeRect(X(Math.round(a.x/2)*2)-5,Y(Math.round(a.y/2)*2)-5,10,10);
+   }else if(placing.type==='road'){
     if(placing.start&&distance(placing.start,cursor)<=160){
      for(const tile of trail(placing.start,cursor))ctx.fillRect(X(tile.x)+1,Y(tile.y)+1,z-1,z-1);
     }else ctx.strokeRect(X(Math.floor(cursor.x)),Y(Math.floor(cursor.y)),z,z);
