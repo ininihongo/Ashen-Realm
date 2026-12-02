@@ -16,12 +16,9 @@ export function partyPanel(p,world,role,solo,hasCode=false,selfHosted=false){
   (p.canInvite?'<div class="join">'+action('Copy player invite','partyLinkPlayer')+action('Copy player + world invite','partyLinkWorld')+action('Revoke invite links','partyRevoke')+(!p.room?action('Link this cloud realm to my account','partyClaim'):'')+'</div><p class="dim">'+(selfHosted?'Use the host’s reachable private-network address for links.':'This Site is private. Each guest must also have access to the Site.')+' <button data-act="resumeCopy">Copy my cloud resume code</button> (keep private).</p><div id="partyLink"></div>':'<p>Sign in to link and invite players.</p>');
  for(const a of world.atlas??[])out+='<p class="dim">Annex '+esc(a.id.replace('annex-',''))+' · eastern atlas at '+Math.round((a.l+a.r)/2)+', '+Math.round((a.t+a.b)/2)+'.</p>';
  if(!solo&&p.host&&!p.identified)return out+'<p>Sign in on the hosted Site to use cloud developer controls.</p>';
- if(p.host&&!solo&&!selfHosted&&p.room)out+='<h3>Wake your Dot</h3><p>Private manual radio. Enable access here, then subscribe to Ashen Realms radio requests in your Dot. Requests do not leave the realm until a verified subscription is active.</p>'+
-  '<button data-act="partyWake" data-enable="'+(p.eventWake?'no':'yes')+'">'+(p.eventWake?'Disable Dot wake access':'Enable Dot wake access')+'</button><p class="dim">Realm identifier: <code>'+esc(p.room)+'</code> (not your private DM code)</p>';
  if(can('ghost'))out+='<p>'+action(world.players[role]?.ghost?'Turn off ghost mode':'Enable ghost mode','partyGhost')+'</p>';
  if(can('event')&&(solo||p.aiAllowed))out+='<h3>World events</h3><form id="partyEvent"><label>Action <select name="kind">'+eventKinds.map(k=>'<option value="'+k+'">'+label(k)+'</option>').join('')+'</select></label> <label>Settlement <select name="town"><option value="">Here (earthquake only)</option>'+opts+'</select></label> <label>Rival (war) <select name="rival"><option value="">Choose…</option>'+opts+'</select></label><p><button name="send" value="direct">Start direct event</button></p>'+
-  (!solo&&!selfHosted?'<label>Radio a custom request <input name="text" maxlength="320" placeholder="Describe a fictional event"></label> <button name="send" value="prompt">Send to DM</button><p class="dim">Manual radio queues for the DM. Project AI only runs if configured.</p>' :'')+'</form>';
- for(const q of p.prompts??[])out+='<p class="dim">DM request · '+esc(q.state)+' · '+esc(q.text)+'</p>';
+  '</form>';
  if(can('resources'))out+='<h3>Resources</h3><form id="partyStock"><label>Player <select name="targetRole"><option value="">None</option><option value="'+role+'">My hero</option><option value="2">Host</option>'+
   players.filter(x=>!x.banned&&!x.kicked).map(x=>'<option value="'+x.role+'">'+esc(x.name)+'</option>').join('')+
   '</select></label> <label>Or town <select name="town"><option value="">None</option>'+opts+'</select></label> <label>Item <input name="item" required maxlength="28" placeholder="wood"></label> <label>Change <input name="amount" type="number" min="-999" max="999" required placeholder="+5 / −5"></label> <button>Apply</button></form>';
@@ -37,11 +34,10 @@ export function partyPanel(p,world,role,solo,hasCode=false,selfHosted=false){
    out+='</div>';
    if(p.host&&!v.banned&&!v.kicked){
     out+='<form class="party-perms" data-role="'+v.role+'">'+Object.entries(partyPowers).map(([per,name])=>'<label><input type="checkbox" name="permissions" value="'+per+'" '+(v.permissions?.includes(per)?'checked':'')+'>'+name+'</label>').join('')+
-     '<label><input type="checkbox" name="ai" '+(v.aiAllowed?'checked':'')+'>'+(selfHosted?'Allow starting preset events':'Allow event requests to the DM')+'</label> <button>Save powers</button></form>';
+     '<label><input type="checkbox" name="ai" '+(v.aiAllowed?'checked':'')+'>'+'Allow starting preset events'+'</label> <button>Save powers</button></form>';
     if(v.annex==='pending')out+='<p>World annex awaiting approval. '+action('Approve atlas annex','partyApprove',v.role)+' '+action('Decline','partyDecline',v.role)+'</p>';
    }
   }
  }
- if(p.host&&!solo&&!selfHosted&&!hasCode)out+='<p class="dim">Your existing DM code is only available in the browser where you created or saved this realm.</p>';
  return out||'<p>You are a guest in this world. The host controls access and developer powers.</p>';
 }

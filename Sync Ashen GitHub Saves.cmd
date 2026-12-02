@@ -7,7 +7,7 @@ if not exist "host.env" goto configure
 pause
 exit /b
 :configure
-echo GitHub backups are not set up. Follow the GitHub section in START HERE.
+echo GitHub backups are not set up. Open GitHub Backup - Start Here.txt to get started.
 pause
 exit /b 1
 :missing

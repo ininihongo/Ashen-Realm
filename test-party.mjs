@@ -67,21 +67,14 @@ assert((await request('ordinary',{action:'status'})).ok);
 assert((await request('guest',{action:'partyStock',targetRole:2,item:'water',amount:7})).result.ok);
 assert.equal((await host({action:'status'})).world.players[2].pack.water,12);
 assert.equal((await request('guest',{action:'status'})).world.players[2].pack,undefined);
-assert((await host({action:'dmMode',mode:'manual'})).result.ok);
-const queued=await request('guest',{action:'partyEvent',text:'Shake the frontier with a small earthquake.'});
-assert(queued.result.ok&&queued.result.request);
-async function dm(args){
- const r=await handler.fetch(new Request('https://realm.example/mcp',{method:'POST',headers:{'Content-Type':'application/json'},
- body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'play_ember_realms',arguments:{key:h.invite,...args}}})}),env);
- return JSON.parse((await r.json()).result.content[0].text);
-}
-assert((await dm({action:'status'})).developerRequests.some(q=>q.id===queued.result.request));
-assert((await dm({action:'dmResolvePrompt',request:queued.result.request,kind:'earthquake'})).result.ok);
+assert(!(await host({action:'dmMode',mode:'manual'})).result.ok);
+assert(!(await host({action:'partyWake',enabled:true})).result.ok);
+assert(!(await request('guest',{action:'partyEvent',text:'A mild quake near the settlement.'})).result.ok);
+const direct=await request('guest',{action:'partyEvent',mode:'direct',kind:'earthquake'});
+assert(direct.result.ok,direct.result.message);
 assert((await host({action:'status'})).world.director.journal.some(v=>v.type==='event.resolved'&&v.kind==='earthquake'));
-const revoked=await request('guest',{action:'partyEvent',text:'The frontier should shake again.'});assert(revoked.result.ok);
 assert((await host({action:'partyPerms',targetRole:3,permissions:[],aiAllowed:false})).result.ok);
-assert(!(await dm({action:'status'})).developerRequests);
-assert(!(await dm({action:'dmResolvePrompt',request:revoked.result.request,kind:'earthquake'})).result.ok);
+assert(!(await request('guest',{action:'partyEvent',mode:'direct',kind:'earthquake'})).result.ok);
 assert((await request('ordinary',{action:'status'})).world.players[3]);
 assert((await host({action:'partyBan',targetRole:4})).result.ok);
 assert.equal((await request('world',{action:'status'})).accessRevoked,true);
@@ -89,27 +82,16 @@ assert(!((await join('world',await invite('player'),{})).ok));
 const doomed=await invite('player');
 assert((await host({action:'partyRevoke'})).result.ok);
 assert(!((await join('stranger',doomed,{})).ok));
-console.log('PASS: bundled Worker authenticated co-op, private profile import and story, single-use invitations, ocean annex approval and source preserved, per-player administration, ghost filtering, moderated access, manual DM queue and grant revocation.');
-
-const configured={DB,ASHEN_MODEL_ENABLED:'yes',ASHEN_OPENAI_API_KEY:'mock-for-local-regression-only-secret'};
-assert((await host({action:'dmMode',mode:'model'},configured)).result.ok);
-assert((await host({action:'partyPerms',targetRole:3,permissions:['event'],aiAllowed:true})).result.ok);
-const oldFetch=globalThis.fetch;let calls=0;const pending=[];
-let finish;const wait=new Promise(r=>finish=r);
+console.log('PASS: bundled Worker authenticated co-op, profile import, single-use invitations, approved ocean annex, per-player administration, ghost filtering, direct preset events, and grant revocation.');
+// An old installation's model settings must not reopen prompt dispatch.
+const configured={DB,ASHEN_SELF_HOSTED:true,ASHEN_MODEL_ENABLED:'yes',ASHEN_OPENAI_API_KEY:'mock-for-local-regression-only-secret'};
+const oldFetch=globalThis.fetch;let calls=0;
 try{
- globalThis.fetch=async(url,op)=>{
-  calls++;assert.equal(url,'https://api.openai.com/v1/responses');
-  const b=JSON.parse(op.body);assert.equal(b.store,false);assert.equal(b.text.format.name,'ashen_event');
-  assert(!b.input.includes(h.key));assert(!b.input.includes(h.invite));
-  await wait;
-  return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:'{"kind":"earthquake"}'}]}]});
- };
- const prompt=await request('guest',{action:'partyEvent',text:'A mild quake near the settlement.'},configured,{waitUntil:p=>pending.push(p)});
- assert(prompt.result.ok&&pending.length===1);
- const before=((await host({action:'status'})).world.director.journal.filter(v=>v.type==='event.resolved').length);
- assert((await host({action:'partyPerms',targetRole:3,permissions:['event'],aiAllowed:false})).result.ok);
- finish();await Promise.all(pending);
- assert.equal(calls,1);
- assert.equal((await host({action:'status'})).world.director.journal.filter(v=>v.type==='event.resolved').length,before);
-}finally{finish();globalThis.fetch=oldFetch;}
-console.log('PASS: background project AI dispatch uses bounded structured output and cannot execute after host revokes permission.');
+ globalThis.fetch=async()=>{calls++;throw Error('Unexpected external request');};
+ assert(!(await host({action:'dmMode',mode:'model'},configured)).result.ok);
+ assert(!(await host({action:'partyWake',enabled:true},configured)).result.ok);
+ assert(!(await host({action:'speak',id:'resident',text:'Hello.'},configured)).result.ok);
+ assert(!(await host({action:'partyEvent',mode:'prompt',text:'A mild quake near the settlement.'},configured)).result.ok);
+ assert.equal(calls,0);
+}finally{globalThis.fetch=oldFetch;}
+console.log('PASS: stale model configuration cannot enable free-text requests or wakeups.');

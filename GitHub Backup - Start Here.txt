@@ -1,0 +1,43 @@
+ASHEN REALMS: PRIVATE GITHUB BACKUPS
+Only the host sets this up. No GitHub Desktop, Git, or Node installation required.
+This backs up your local game; guests and Ashen Hub do not need a token.
+
+1. Create your private backup repository.
+   Sign in to GitHub. Paste this link into your browser:
+   https://github.com/new
+   Name the repository ashen-realms-saves. Select Private, turn on Add README,
+   and click Create repository. Use your own account as Owner.
+   Copy the last two parts of the resulting address. Example:
+   https://github.com/riverfox/ashen-realms-saves -> riverfox/ashen-realms-saves
+
+2. Make a key that can write to just that repository.
+   https://github.com/settings/personal-access-tokens/new
+   Set Token name to Ashen Realms Backups and choose an expiration.
+   Under Resource owner select your own account. Under Repository access choose
+   Only select repositories, then pick ashen-realms-saves.
+   Under Permissions, add Contents and change it to Read and write.
+   Generate the token and copy it. Keep it private: never paste it into chat,
+   a public repository, or a screenshot.
+
+3. Connect the game.
+   In the extracted game folder, double-click Set Up Ashen GitHub Saves.cmd.
+   Notepad opens host.env. Fill in the two values after the equals signs. For example:
+   ASHEN_SAVE_REPOSITORY=riverfox/ashen-realms-saves
+   ASHEN_GITHUB_TOKEN=PASTE_YOUR_TOKEN_HERE
+   Use your actual owner/repository and your own token, without quotes or spaces.
+   Save and close Notepad. The setup launcher never overwrites an existing file.
+
+4. Test it.
+   If you have no realm yet, launch the game and choose Host a local realm first.
+   Close and restart the host after saving the settings. You can also double-click
+   Sync Ashen GitHub Saves.cmd right away. Look for "ok":true and "written":1,
+   or an "unchanged" count if a backup already exists. Open your private repo
+   and look for campaign-saves/. The folder appears after the first upload.
+
+If the check fails, confirm the repo says Private, the token is not expired,
+the token was granted access to this exact repo, and Contents is Read and write.
+To change the repo or renew the token, open the same setup launcher again.
+
+Keep host.env private. The public Ashen Realm repo is for content only.
+The game saves locally even without GitHub. GitHub is a one-way backup, not
+automatic restore. To preserve a working install, copy local-data with the host closed.

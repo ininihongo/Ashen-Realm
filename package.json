@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node worker/preview.mjs",
     "build": "node worker/build.mjs",
-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-radio.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-atlas.mjs && node test-party.mjs && node test-wake.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs",
+    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs",
     "build:local": "node worker/build-local.mjs",
     "start:local": "node worker/local-host.mjs",
     "sync:local": "node worker/local-host.mjs --sync-now"

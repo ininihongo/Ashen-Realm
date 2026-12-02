@@ -17,7 +17,7 @@ FILES = {
 }
 LAUNCHERS = [
     "Start Ashen Realms.cmd", "Host Ashen Realms Multiplayer.cmd",
-    "Stage Ashen Transfer.cmd", "Sync Ashen GitHub Saves.cmd",
+    "Stage Ashen Transfer.cmd", "Sync Ashen GitHub Saves.cmd", "Set Up Ashen GitHub Saves.cmd",
 ]
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,7 +47,7 @@ def obtain(cache):
 
 def package(dest, runtime):
     dest.parent.mkdir(parents=True, exist_ok=True)
-    files = [ROOT / name for name in ("package.json", "host.env.example", "drizzle/0000_live.sql")]
+    files = [ROOT / name for name in ("package.json", "host.env.example", "GitHub Backup - Start Here.txt", "drizzle/0000_live.sql")]
     for name in ("public", "campaign", "worker"):
         files += [p for p in (ROOT / name).rglob("*") if p.is_file() and p.suffix in {".html",".css",".mjs",".md",".json"}]
     files += list(ROOT.glob("test*.mjs"))

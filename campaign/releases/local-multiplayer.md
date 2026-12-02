@@ -17,11 +17,18 @@ Run the game and save it on your PC. Friends’ browsers connect to your host, n
 ## Connect GitHub
 Two independent paths: public campaign content is read as data; save checkpoints are written to a separate **private** repository.
 
-1. Create a **private** GitHub repo initialized with a README. Don’t use the public Ashen-Realm repo for saves.
-2. Create a [fine-grained GitHub token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) for **only that repo**, with **Contents: Read and write**.
-3. Copy `host.env.example` to `host.env` in the extracted folder. Fill in the private repo’s `owner/name` and paste the token in that local file. Don’t share, post, or commit this file or token.
-4. Restart the launcher. The host checks about every 10 minutes and writes changed checkpoints to `campaign-saves/` via the [GitHub Contents API](https://docs.github.com/en/rest/repos/contents). **Realm** shows the last result. For an immediate check, double-click **Sync Ashen GitHub Saves.cmd**.
-5. Edit [campaign/conversations.json](https://github.com/ininihongo/Ashen-Realm/blob/main/campaign/conversations.json) to revise the preset NPC replies. Use existing keys and bump the revision. The host checks for valid updates while the host is playing; when offline it uses the last valid pack or built-in defaults. Remote content can’t execute code or change button costs or permissions.
+1. Open [Create a GitHub repository](https://github.com/new). Name it `ashen-realms-saves`, select **Private**, turn on **Add README**, then create it. Copy the owner and repository name from its address, for example `riverfox/ashen-realms-saves`.
+2. Open [Create a fine-grained token](https://github.com/settings/personal-access-tokens/new). Select your account as resource owner, choose **Only select repositories**, select your save repository, and set **Contents** to **Read and write**. Generate the token and copy it. Never share it or paste it into the public Hub.
+3. Double-click **Set Up Ashen GitHub Saves.cmd** in the game folder. Notepad opens `host.env` without replacing existing settings. Fill in the two values and save:
+
+   ```text
+   ASHEN_SAVE_REPOSITORY=riverfox/ashen-realms-saves
+   ASHEN_GITHUB_TOKEN=PASTE_YOUR_TOKEN_HERE
+   ```
+
+4. Restart the host. Once you have a local realm, double-click **Sync Ashen GitHub Saves.cmd** to test immediately. Look for a written or unchanged checkpoint, then verify the `campaign-saves/` folder in your private repo. If it fails, check that the repo is private, the token is not expired, and the token has Contents write access to that exact repo. The host also checks about every 10 minutes.
+
+For a printable checklist with copyable links, see [GitHub Backup - Start Here.txt](../../GitHub%20Backup%20-%20Start%20Here.txt).
 
 Checkpoints include player stats, world state, campaign events, and recorded preset choices. They omit resume codes, browser identities, invites, and free-text radio logs. They are one-way archives, not active multiplayer storage or automatic cloud restore. Copy the full `local-data` folder when the game is closed to back up a working installation, including existing seats. GitHub failures don’t stop play. A realm that exceeds the 8 MB checkpoint limit is skipped without replacing its previous archive. Other realms still back up, and the sync summary shows how many were uploaded, unchanged, or skipped.
 

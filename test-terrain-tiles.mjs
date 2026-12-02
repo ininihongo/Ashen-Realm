@@ -38,6 +38,63 @@ const clear=(s)=>{for(let y=-12;y<=12;y++)for(let x=-12;x<=12;x++)s.nodes[cellKe
 }
 
 {
+ const s=setup(123),p=s.players[2],tile='4,4',neighbors=['3,3','4,3','5,3','3,4','5,4','3,5','4,5','5,5'];
+ const heights=keys=>keys.map(k=>groundHeight(s,...k.split(',').map(v=>Number(v)+.5)));
+ const initial=heights([tile,...neighbors]),firstRevision=s.mapRevision??0;
+ at(s,4.5,4.5);p.pack.dirt=0;
+ for(let i=1;i<=4;i++){
+  assert(shape(s,'dig',4,4).ok);eq(groundHeight(s,4.5,4.5),initial[0]-.1*i);
+  assert.deepEqual(heights(neighbors),initial.slice(1));
+ }
+ const order=['5,5','5,4','5,3','4,5'];
+ for(const key of order){
+  const before=heights([tile,...neighbors]);
+  assert(shape(s,'dig',4,4).ok);
+  const after=heights([tile,...neighbors]);
+  for(const [i,code] of [tile,...neighbors].entries())eq(after[i]-before[i],code===key?-.1:0);
+  const entry=s.director.journal.at(-1);assert.equal(entry.delta,0);assert.equal(entry.caveInFrom,key);assert.equal(entry.caveInDelta,-.1);
+ }
+ assert(shape(s,'dig',4,4).ok);
+ eq(groundHeight(s,4.5,4.5),initial[0]-.5); // The rim is now low enough for one more deepening dig.
+ eq(heights([tile,...neighbors]).reduce((a,b)=>a+b,0),initial.reduce((a,b)=>a+b,0)-.9);
+ assert.equal(p.pack.dirt,9);assert.equal(s.mapRevision,firstRevision+9);
+ assert.match(s.log.find(m=>m.text.includes('caved in')).text,/widening the hole/);
+ const beforeFill=heights(neighbors);
+ assert(shape(s,'fill',4,4).ok);assert.deepEqual(heights(neighbors),beforeFill);
+ assert.equal(p.pack.dirt,8);assert.equal(s.tileEarth[tile],-4);
+ assert.deepEqual(JSON.parse(JSON.stringify(s)).tileEarth,s.tileEarth);
+}
+
+{
+ const s=setup(123),p=s.players[2],tile='15,8',donor='15,9';
+ at(s,15.5,8.5);
+ s.claims['0,0']='own';
+ s.claims['1,0']='neighbor';
+ s.buildings.neighbor={generated:true};
+ s.earth['1,0']=10;
+ s.tileEarth={[tile]:-6,[donor]:1};
+ s.footpaths[donor]=1;s.footpaths['14,7']=3;
+ s.treads={[donor]:{count:25},'14,7':{count:25}};
+ assert(groundHeight(s,16.5,9.5)>groundHeight(s,15.5,9.5));
+ assert(shape(s,'dig',15,8).ok);
+ const entry=s.director.journal.at(-1);assert.equal(entry.caveInFrom,donor);
+ assert.equal(s.tileEarth[tile],-6);assert.equal(s.tileEarth[donor],undefined);
+ assert.equal(s.footpaths[donor],undefined);assert.equal(s.treads[donor],undefined);
+ assert.equal(s.footpaths['14,7'],3);assert(s.treads['14,7']);
+ assert(!Object.keys(s.tileEarth).some(k=>k.startsWith('16,')));
+ assert(!shape(s,'dig',16,8).ok,'town protection applies to direct dig');
+ s.buildings.neighbor.generated=false;
+ s.tileEarth[tile]=-32;
+ assert(shape(s,'dig',15,8).ok,'a capped center can still move sideways');
+ assert.equal(s.tileEarth[tile],-32);
+ assert(!Object.keys(s.tileEarth).some(k=>k.startsWith('16,')),'cave-ins do not spread into another player claim');
+ for(let y=7;y<=9;y++)for(let x=14;x<=16;x++)s.tileEarth[cellKey(x,y)]=-32;
+ const oldDirt=p.pack.dirt;
+ assert(!shape(s,'dig',15,8).ok,'no tile may move past its hand-digging limit');
+ assert.equal(p.pack.dirt,oldDirt);
+}
+
+{
  const s=setup(123);clear(s);const p=s.players[2];p.pack={wood:200,stone:200,fiber:10};
  at(s,.5,.5);ok(s,{action:'build',type:'flag',x:.5,y:.5});
  const x=4.5,y=.5,store={action:'build',type:'store',x,y};
@@ -81,7 +138,7 @@ const clear=(s)=>{for(let y=-12;y<=12;y++)for(let x=-12;x<=12;x++)s.nodes[cellKe
  assert.equal(host.tileEarth[cellKey(-1+a.dx,a.dy)],-1);
  eq(groundHeight(host,-.5+a.dx,.5+a.dy),groundHeight(source,-.5,.5));
 }
-console.log('PASS: exact tile earthwork, legacy chunk geology, dirt and footprint checks, placement, upgrades, movement and charted atlas transfers.');
+console.log('PASS: exact tile earthwork, progressive cave-ins, protected banks, dirt conservation, legacy chunk geology, footprint checks, placement, upgrades, movement and charted atlas transfers.');
 
 {
  process.env.EMBER_SELFTEST='1';
@@ -100,6 +157,22 @@ console.log('PASS: exact tile earthwork, legacy chunk geology, dirt and footprin
  const fill=await command({action:'earth',mode:'fill',x:-1,y:0,key:create.key,revision:dig.revision});
  assert(fill.result?.ok,fill.result?.message??fill.error);
  assert.deepEqual(fill.patch.maps.tileEarth,{put:{},del:['-1,0']});
- console.log('PASS: local-host multiplayer transport sends only the changed terrain tile, including removal when leveled.');
+ let revision=fill.revision,banks;
+ for(let i=0;i<20&&!banks;i++){
+  const dug=await command({action:'earth',mode:'dig',x:-1,y:0,key:create.key,revision});
+  assert(dug.result?.ok,dug.result?.message??dug.error);
+  revision=dug.revision;
+  const edits=dug.patch.maps.tileEarth?.put??{};
+  if(!Object.hasOwn(edits,'-1,0'))banks=edits;
+ }
+ assert(banks,'deep digging should collapse a bank through the portable API');
+ const pair=Object.entries(banks);
+ assert.equal(pair.length,1);assert.equal(pair[0][1],-1);
+ const [nx,ny]=pair[0][0].split(',').map(Number);
+ assert(Math.abs(nx+1)<=1&&Math.abs(ny)<=1);
+ const read=await command({action:'status',key:create.key});assert(read.ok,read.error);
+ assert.equal(read.world.tileEarth[pair[0][0]],-1);
+ assert(read.world.players[2].pack.dirt>1);
+ console.log('PASS: local-host multiplayer transport sends a single dig or bank update, including removal when leveled.');
  }finally{Date.now=now;}
 }

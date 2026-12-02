@@ -1,6 +1,17 @@
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt} from './world.mjs';
-import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle} from './sim.mjs';
+import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt,realmClimate} from './world.mjs';
+import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
+const seasonGround=[
+ {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+ {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
+ {sand:'#ad9171',grass:'#998456',forest:'#785a43',hill:'#8b735c',peak:'#8c8b83'},
+ {sand:'#989e96',grass:'#89968c',forest:'#647b75',hill:'#859299',peak:'#afb9bf'}
+];
+const leafColors=[['#335941','#57905c','#577d4b','#eea29f'],['#33523b','#618551','#627a40','#e4a75f'],['#6f492d','#ab7546','#835831','#e5a358'],['#425b51','#648074','#647567','#a8ac92']];
+function seasonColor(a,b,t){
+ const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+ return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+}
 const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
 const br={gatherer:'❋',flag:'⚑',tent:'⌂',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
 const shades=['#0000','#ffffff08','#001a200d','#ebd99009','#ffffff12'];
@@ -71,15 +82,16 @@ function person(ctx,o,x,y,z,color,combatTime){
   }
  }
 }
-function nodeDraw(ctx,n,x,y,z,t){
+function nodeDraw(ctx,n,x,y,z,t,plants,snow){
  if(n==='tree'){
   ellipse(ctx,x,y+z*.14,z*.29,z*.15,'#16251f88');
   stroke(ctx,x,y+z*.2,x,y-z*.18,'#71513a',z*.095);
-  shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],'#294b39');
-  shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],'#4f7950');
+  shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
+  shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
+  if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
  }else if(n==='bush'){
-  for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,'#486f42');
-  for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,'#db9c61');
+  for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+  for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plants[3]);
  }else if(n==='stone')shape(ctx,[[x-z*.27,y+z*.14],[x-z*.17,y-z*.12],[x+z*.10,y-z*.18],[x+z*.25,y+z*.10]],'#a1a39c');
  else if(n==='spring'){ellipse(ctx,x,y,z*.35,z*.23,'#224a58');ellipse(ctx,x,y-z*.015,z*.28,z*.18,'#73b1bf');}
  else if(n==='stump')ellipse(ctx,x,y,z*.19,z*.135,'#c99764');
@@ -104,10 +116,16 @@ function building(ctx,b,x,y,z){
  if(z>16)label(ctx,br[b.type],x,y+r*.19,Math.max(10,Math.min(r*.52,24)),'#ebddbc');
 }
 let atlas=null;
-function mapArt(ctx,s,p,cam){
+function mapArt(ctx,s,p,cam,c){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
- const roadNames=z>9;
+ const roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
+ const winterLight='#e4eff0',pal={...ground},plants=leafColors[c.index].map((v,i)=>seasonColor(v,leafColors[c.blendTo][i],b));
+ for(const k of Object.keys(seasonGround[0])){
+  const base=seasonColor(seasonGround[c.index][k],seasonGround[c.blendTo][k],b);
+  pal[k]=seasonColor(base,winterLight,snow*(k==='forest'?.68:k==='sand'?.58:.87));
+ }
+ const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
@@ -121,7 +139,7 @@ function mapArt(ctx,s,p,cam){
     const x=sx+xx,y=sy+yy;
     if(x<x0||x>x1||y<y0||y>y1)continue;
     const tx=X(x),ty=Y(y),t=s.directed?surfaceAt(s,x,y):terrain(s,x,y);
-    ctx.fillStyle=ground[t];ctx.fillRect(tx,ty,z+.50,z+.50);
+    ctx.fillStyle=pal[t];ctx.fillRect(tx,ty,z+.50,z+.50);
     if(z>5){
      ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
      if(s.directed&&!waterTile(t)){const e=groundHeight(s,x,y);ctx.fillStyle=e<.2?'#443d3155':e>1.9?'#d5c6a62c':e>.9?'#d1c5a415':'#142c2530';ctx.fillRect(tx,ty,z,z);}
@@ -141,7 +159,7 @@ function mapArt(ctx,s,p,cam){
     }
     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
     if(tier){
-     const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roads[r]??'#a58f6a';
+     const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
      const neighbors=[];
      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]){
       if(!explored(p,x+dx,y+dy))continue;
@@ -165,7 +183,7 @@ function mapArt(ctx,s,p,cam){
      draw(hue,0);
      if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
     }
-    if(z>=8){const n=nodeAt(s,x,y);nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z,t);}
+    if(z>=8){const n=nodeAt(s,x,y);nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z,t,plants,snow);}
    }
   }
   const q=sitesFor(s,cx,cy,s.settlementGen);
@@ -185,9 +203,9 @@ function mapArt(ctx,s,p,cam){
   }
  }
 }
-function drawCachedMap(canvas,ctx,s,p,cam){
+function drawCachedMap(canvas,ctx,s,p,cam,c){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -199,24 +217,77 @@ function drawCachedMap(canvas,ctx,s,p,cam){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  mapArt(layer,s,p,{...cam,w:pw,h:ph});
+  mapArt(layer,s,p,{...cam,w:pw,h:ph},c);
   atlas={surface,version,w,h,pw,ph,pad,x:cam.x,y:cam.y,scale:z};
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
 const hinges=new Map();
-function floorPlan(ctx,b,x,y,z,show,tm){
+// Above the atlas zoom, roofing and interior cutaways use the same footprint.
+export function houseView(b,eye,zoom){
+ const near=zoom>=12&&(inRoom(b,eye.x,eye.y)||distance(eye,b)<=b.radius+1.15);
+ return near?eye.inside===b.id?houseLevel(eye):0:null;
+}
+function houseRoof(ctx,b,x,y,z,snow,spec){
+ ctx.save();ctx.translate(x,y);ctx.rotate(buildingAngle(b));
+ const box=roomBounds(b),w=(box.w+.21)*z,h=(box.h+.16)*z,main=roofs[b.type]??'#a57655';
+ const upper=seasonColor(main,'#f1dbb4',.19+snow*.46),lower=seasonColor(main,'#2e251f',.25-snow*.12);
+ ellipse(ctx,0,h*.56,w*1.10,h*.80,'#171e23ba');
+ const ridge=spec.variant&2?h*.11:0;
+ shape(ctx,[[-w,-h],[w,-h],[w*.86,ridge],[-w*.86,ridge]],upper);
+ shape(ctx,[[-w*.86,ridge],[w*.86,ridge],[w,h],[-w,h]],seasonColor(lower,'#dce9ec',snow*.53));
+ stroke(ctx,-w*.86,ridge,w*.86,ridge,seasonColor(main,'#f5dca7',.33+snow*.30),Math.max(.65,z*.06));
+ if(z>=11&&b.type!=='tent'){
+  const chimney=(spec.variant&1?.47:-.47)*w;
+  ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48,z*.30,z*.39);
+  ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.03,-h*.51,z*.36,z*.11);
+  if(z>16)for(let j=1;j<=3;j++){
+   stroke(ctx,-w,h*j*.25,w,h*j*.25,'#1b171620',Math.max(1,z*.022));
+  }
+ }
+ ctx.restore();
+}
+function floorPlan(ctx,b,x,y,z,show,tm,snowCover,spec=null,story=0){
  const gx=x,gy=y;ctx.save();ctx.translate(x,y);ctx.rotate(buildingAngle(b));x=y=0;
  const {w,h,gap}=roomBounds(b),l=x-w*z,r=x+w*z,t=y-h*z,d=y+h*z,dy=y+gap*z;
- const door=b.door??{};
- ctx.fillStyle=show?'#715941':(roofs[b.type]??'#887459');
+ const door=b.door??{},groundFloor=story===0;
+ ctx.fillStyle=show?(story===2?'#5d5544':story===1?'#7e624b':'#715941'):seasonColor(roofs[b.type]??'#887459','#e4eff0',snowCover*.68);
  ctx.fillRect(l,t,r-l,d-t);
  if(show){
   for(let y=t+z*.2;y<d;y+=z*.19)stroke(ctx,l,y,r,y,'#d3ae7133',Math.max(1,z*.018));
   const furniture=(u,v,w,h,color,trim)=>{const a=x+u*z,c=y+v*z;ctx.fillStyle=color;ctx.fillRect(a,c,w*z,h*z);if(trim){ctx.fillStyle=trim;ctx.fillRect(a+z*.035,c+z*.035,(w-.07)*z,h*z*.24);}};
-  if(['tent','hovel','house','home'].includes(b.type)){
-   for(let i=0;i<3;i++){const v=-h*.80+i*h*.60;furniture(-w*.77,v,w*.37,h*.34,'#556773','#e1d6af');}
-   furniture(w*.18,-h*.78,w*.45,h*.52,'#513b2d','#a3744f');furniture(w*.14,h*.46,w*.48,h*.33,'#63514b','#cf9855');
+  if(spec){
+   // Four footprints vary their hearth, storage, bench and dividers; the upper
+   // landings leave both stair paths readable in the cutaway.
+   const flip=spec.variant&1?-1:1,flop=spec.variant&2?-1:1;
+   const fit=(u,v,a,c,color,trim)=>furniture(flip===1?u:-u-a,flop===1?v:-v-c,a,c,color,trim);
+   if(story===0){
+    fit(-w*.86,-h*.30,w*.28,h*.47,'#474247','#e88959');
+    fit(-w*.48,-h*.16,w*.30,h*.34,'#8a593a','#d3a473');
+    fit(w*.45,h*.13,w*.28,h*.22,'#695142','#9e775d');
+    if(spec.stories===1)fit(w*.12,-h*.79,w*.39,h*.33,'#596c77','#e6dab1');
+   }else if(story===1){
+    fit(-w*.84,-h*.31,w*.33,h*.48,'#54677b','#dfd2b5');
+    fit(w*.39,-h*.06,w*.36,h*.32,'#667258','#a7b08b');
+   }else{
+    fit(-w*.82,-h*.25,w*.31,h*.45,'#534636','#ad8764');
+    fit(w*.26,-h*.27,w*.45,h*.44,'#6d523c','#b58156');
+   }
+   if(spec.screen){
+    const v=spec.screen;stroke(ctx,v.u*z,v.v0*z,v.u*z,v.v1*z,'#382d28',Math.max(1.2,z*.13));
+    stroke(ctx,v.u*z,v.v0*z,v.u*z,v.v1*z,'#a37e5d',Math.max(1,z*.045));
+   }
+   for(const stair of spec.ramps.filter(q=>q.lower===story||q.lower+1===story)){
+    const {from,to,v,half}=stair,x0=Math.min(from,to)*z,x1=Math.max(from,to)*z,up=stair.lower===story;
+    ctx.fillStyle=up?'#392a23':'#292831';ctx.fillRect(x0-.05*z,(v-half)*z,x1-x0+.10*z,2*half*z);
+    for(let i=0;i<=9;i++){
+     const u=(from+(to-from)*i/9)*z;
+     stroke(ctx,u,(v-half)*z,u,(v+half)*z,up?'#c59d77':'#a2a5b6',Math.max(.8,z*.038));
+    }
+    const dir=Math.sign(to-from)*(up?1:-1),center=(from+to)*.5*z,mid=v*z;
+    shape(ctx,[[center+.21*z*dir,mid],[center-.13*z*dir,mid-z*.13],[center-.13*z*dir,mid+z*.13]],up?'#f6d29a':'#cbd5ed');
+    if(z>19)label(ctx,up?'UP':'DOWN',center,mid+2*half*z,Math.min(14,z*.45),up?'#f5dbad':'#d3e5ff');
+   }
   }else if(b.type==='smith'){
    furniture(-w*.83,-h*.84,w*.72,h*.52,'#433f42','#f28b52');furniture(-w*.70,h*.32,w*.63,h*.42,'#434d54','#999fa2');
   }else if(b.type==='market'){
@@ -227,15 +298,73 @@ function floorPlan(ctx,b,x,y,z,show,tm){
  }
  const wall=Math.max(2,z*.16),c=show?'#41362c':'#382f2a';
  stroke(ctx,l,t,r,t,c,wall);stroke(ctx,l,d,r,d,c,wall);stroke(ctx,l,t,l,d,c,wall);
- stroke(ctx,r,t,r,y-gap*z,c,wall);stroke(ctx,r,dy,r,d,c,wall);
- if(door.hp!==0){
+ if(!groundFloor)stroke(ctx,r,t,r,d,c,wall);else{stroke(ctx,r,t,r,y-gap*z,c,wall);stroke(ctx,r,dy,r,d,c,wall);}
+ if(groundFloor&&door.hp!==0){
   const prev=hinges.get(b.id)??{angle:door.open?1:0,t:tm};
   prev.angle+=(Number(!!door.open)-prev.angle)*Math.min(1,Math.max(0,(tm-prev.t)*14));prev.t=tm;hinges.set(b.id,prev);
   const q=prev.angle*Math.PI*.5,len=2*gap*z;
   stroke(ctx,r,dy,r+Math.sin(q)*len,dy-Math.cos(q)*len,door.locked?'#d47b5d':'#edba75',Math.max(2,z*.12));
- }else stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
+ }else if(groundFloor)stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
  ctx.restore();
  if(!show&&z>12)label(ctx,br[b.type]??'⌂',gx,gy+z*.15,Math.min(26,z*.60));
+}
+function drawSky(ctx,s,c,cam,time,sheltered){
+ const w=cam.w,h=cam.h,z=cam.scale;
+ if(sheltered&&z>9)return;
+ const alpha=Math.min(.20,c.cloud*.115),fog=Math.min(.32,c.fog*.36),q=Math.floor(time*.69);
+ if(alpha>0){ctx.fillStyle='rgba(35,48,73,'+alpha+')';ctx.fillRect(0,0,w,h);}
+ if(fog>0){
+  const g=ctx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,'rgba(194,217,219,'+fog*.92+')');g.addColorStop(.62,'rgba(152,179,186,'+fog*.50+')');g.addColorStop(1,'rgba(194,217,219,'+fog+')');
+  ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+ }
+ if(z<8)return; // Leave the continental chart legible.
+ if(c.lightning>.08&&hash(s.seed,c.slot,q,537)>.83){
+  const age=time*.69-q;
+  if(age<.075){ctx.fillStyle='rgba(220,231,255,'+Math.min(.10,c.lightning*.07)*(1-age/.075)+')';ctx.fillRect(0,0,w,h);}
+ }
+ const density=Math.min(1.4,Math.sqrt(w*h/(1050*680))),wrap=(n,r)=>((n%r)+r)%r;
+ if(c.rain>.025){
+  const n=Math.min(125,Math.ceil(c.rain*78*density)),slant=.23+c.wind*.66;
+  ctx.beginPath();ctx.lineWidth=1;
+  ctx.strokeStyle='rgba(166,206,224,'+Math.min(.65,.22+c.rain*.19)+')';
+  for(let i=0;i<n;i++){
+   const speed=460+hash(s.seed,i,6,241)*390,y=wrap(hash(s.seed,i,5,241)*h+time*speed,h+50)-30;
+   const x=wrap(hash(s.seed,i,4,241)*w+time*speed*slant,w+80)-35,length=8+speed*.019;
+   ctx.moveTo(x,y);ctx.lineTo(x-length*slant,y-length);
+  }
+  ctx.stroke();
+ }
+ if(c.kind==='heatwave'){
+  ctx.fillStyle='rgba(211,157,77,.045)';ctx.fillRect(0,0,w,h);
+ }
+ if(c.snow>.025&&c.kind!=='hail'){
+  const n=Math.min(140,Math.ceil(c.snow*72*density));ctx.beginPath();
+  ctx.fillStyle='rgba(236,245,251,'+Math.min(.88,.48+c.snow*.25)+')';
+  for(let i=0;i<n;i++){
+   const v=hash(s.seed,i,7,171),speed=24+v*55+c.wind*95;
+   const x=wrap(hash(s.seed,i,8,171)*w+Math.sin(time*.71+i)*12+time*c.wind*123,w+40)-20;
+   const y=wrap(hash(s.seed,i,9,171)*h+time*speed,h+30)-15,r=.6+v*1.55;
+   ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,Math.PI*2);
+  }
+  ctx.fill();
+ }
+ if(c.kind==='hail'){
+  ctx.fillStyle='rgba(224,239,240,.75)';
+  for(let i=0;i<44;i++){
+   const v=hash(s.seed,i,91,513),x=wrap(hash(s.seed,i,92,513)*w+time*184,w+22),y=wrap(v*h+time*(410+v*230),h+18)-12;
+   ctx.fillRect(x,y,1.2+v*1.8,1.2+v*1.8);
+  }
+ }
+ if(c.wind>.40&&c.rain<.06&&c.snow<.06){
+  ctx.beginPath();ctx.strokeStyle='rgba(230,233,210,.20)';ctx.lineWidth=1;
+  const n=Math.min(36,Math.ceil(32*c.wind*density));
+  for(let i=0;i<n;i++){
+   const a=hash(s.seed,i,2,763),x=wrap(a*w+time*(127+a*86),w+60)-30,y=hash(s.seed,i,3,763)*h+Math.sin(time+i)*7;
+   ctx.moveTo(x,y);ctx.quadraticCurveTo(x+13,y-3,x+24,y-1);
+  }
+  ctx.stroke();
+ }
 }
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
@@ -243,7 +372,8 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
- drawCachedMap(canvas,ctx,s,p,cam);
+ const c=realmClimate(s);
+ drawCachedMap(canvas,ctx,s,p,cam,c);
  if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
  if(z>7){
@@ -256,6 +386,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   }
  }
  const visible=o=>o.x>x0&&o.x<x1&&o.y>y0&&o.y<y1&&explored(p,o.x,o.y);
+ const eye={...p,...units.get(p.id)},stories=new Map();
+ const visibleActor=o=>{
+  if(o.houseHeight==null&&!o.inside)return true;
+  const b=s.buildings[o.inside];
+  if(!b)return !houseLevel(o);
+  if(s.directed&&houseSpec(s,b))return stories.get(b.id)===houseLevel(o)&&matchingHouseFloor(eye,o);
+  return z>13&&(inRoom(b,eye.x,eye.y)||b.door?.open&&distance(eye,b)<7);
+ };
  if(z<9){
   // Cloud layer above the atlas. It never reveals unexplored terrain.
   for(let i=0;i<8;i++){
@@ -285,16 +423,20 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    stroke(ctx,X(d.x),Y(d.y),X(i+.5),Y(j+.5),'#756044',Math.max(1,z*.36));
    stroke(ctx,X(d.x),Y(d.y),X(i+.5),Y(j+.5),material,Math.max(1,z*.26));
   }
-  if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time);else building(ctx,b,x,y,z);
+  const spec=s.directed&&b.hp>0?houseSpec(s,b):null;
+  if(spec){
+   const story=houseView(b,eye,z);stories.set(b.id,story);
+   if(story===null)houseRoof(ctx,b,x,y,z,c.snowCover,spec);
+   else floorPlan(ctx,b,x,y,z,true,time,c.snowCover,spec,story);
+  }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);
+  else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time,c.snowCover);else building(ctx,b,x,y,z);
  }
- for(const d of Object.values(s.drops))if(visible(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
+ for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
  for(const g of Object.values(s.ballistae))if(visible(g)){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
- const eye=units.get(p.id)??p;
- const fogEvents=Object.values(s.people).filter(n=>{const b=s.buildings[n.inside];return !b||z>13&&(inRoom(b,eye.x,eye.y)||b.door?.open&&distance(eye,b)<7);});
- const ents=[...fogEvents,...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
- .filter(visible).sort((a,b)=>a.y-b.y);
+ const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
+ .filter(o=>visible(o)&&(o.id===p.id||visibleActor(o))).sort((a,b)=>a.y-b.y);
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
   if(o.ghost)ctx.globalAlpha=.42;
@@ -305,6 +447,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
   }
  }
+ drawSky(ctx,s,c,cam,time,!!eye.inside);
  if(selection?.x!=null){
   const x=X(selection.x),y=Y(selection.y);
   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
@@ -316,6 +459,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   if(magic){dot(ctx,px,py,Math.max(2,z*.14),'#f17845ab');dot(ctx,px,py,Math.max(1.5,z*.08),'#ffdc9b');}
  };
  for(const shot of s.shots??[]){
+  if(!visibleActor(shot))continue;
   if(shot.free){
    if(combatTime<shot.born)continue;
    const age=combatTime-shot.born,travel=age*shot.speed;

@@ -10,6 +10,12 @@ function worldView(s,g,role){
  const {director:full,treads:internalTracks,...view}=s;
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  view.players=partyPublicPlayers(g,role);
+ // Enrich only heroes who already passed the party visibility filter.
+ for(const [key,visible] of Object.entries(view.players)){
+  if(Number(key)===role)continue;
+  const peer=s.players[key];
+  if(peer?.inside)Object.assign(visible,{inside:peer.inside,houseHeight:peer.houseHeight??0});
+ }
  for(const k of ['people','foes'])view[k]=omitNpcState(k,s[k]);
  return view;
 }
@@ -98,7 +104,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   }
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g)).run();
-  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:radioAvailable(env)},0,null,identity);
+  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity);
  }
  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
  if(typeof a.action!=='string'||!guest&&(typeof a.key!=='string'||!SECRET.test(a.key)))return {ok:false,error:'Use a valid realm invite.'};
@@ -124,7 +130,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
     const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
     if(!updated.meta.changes)continue;
-    return realmView(g,result.role,now,{result,modelReady:radioAvailable(env)},row.revision+1,null,identity);
+    return realmView(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity);
    }
    role=Number(partyRole(g,identity));
    if(role<3||!g.party?.members[role])return {ok:false,error:'This account has not joined this realm.'};
@@ -145,9 +151,9 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};g.receipts[role]??=[];
   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
-  if(hit)return realmView(g,role,now,{...hit.result,modelReady:radioAvailable(env)},row.revision,baseline,identity);
+  if(hit)return realmView(g,role,now,{...hit.result,modelReady:false},row.revision,baseline,identity);
   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
-  if(!patched&&!motion&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:radioAvailable(env)},row.revision,baseline,identity);
+  if(!patched&&!motion&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity);
   const active=partyMembers(g,now);
   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
   for(const [id,actor] of Object.entries(g.world.players))if(Number(id)>2){actor.offline=!active.includes(Number(id));if(actor.offline)actor.guardHeld=false;}
@@ -162,7 +168,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   else g.seen[role]=now;
   if(a.action==='leave'&&role>2)g.world.players[role].offline=true;
   g.at=now;
-  const dir=Realms.enableDirector(g.world),before=dir.serial;
+  const dir=Realms.enableDirector(g.world);
   const result={};
   if(a.action==='realmOptions'){
    const authorized=env?.ASHEN_SELF_HOSTED&&role===2&&identity&&identity===g.party?.owner;
@@ -171,32 +177,15 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    const authorized=env?.ASHEN_SELF_HOSTED&&role===2&&identity&&identity===g.party?.owner&&typeof a.enabled==='boolean';
    if(authorized){const hub=dir.hub??={};hub.enabled=a.enabled;if(a.enabled)delete hub.checkedAt;else delete hub.error;}
    result.result=authorized?{ok:true,message:a.enabled?'Ashen Hub enabled for this realm.':'Ashen Hub turned off. Existing quests stay in your journal.'}:{ok:false,message:'Only the host can change Ashen Hub settings.'};
+  }else if(a.action==='partyWake'||(a.action==='partyEvent'&&a.mode!=='direct')){
+   result.result={ok:false,message:'Choose a preset world event.'};
   }else if(a.action.startsWith('party')&&a.action!=='party'){
    result.result=await partyAction(db,g,row,a,role,identity,now,env);
   }else if(env?.ASHEN_SELF_HOSTED&&['chat','speak','parley','dmMode'].includes(a.action)){
    result.result={ok:false,message:'Use the authored conversation choices.'};
   }else if(a.action==='dmMode'){
-   const next=a.mode;
-   const allowed=role===2&&(['local','manual'].includes(next)||next==='model'&&radioAvailable(env));
-   result.result=allowed?{ok:true,message:next==='model'?'Project model enabled for this realm.':'Radio mode updated.'}:{ok:false,message:'The project model is not configured.'};
-   if(allowed)dir.radioMode=next;
+   result.result={ok:false,message:'This build uses preset dialogue.'};
   }else if(!['status','leave'].includes(a.action))result.result=Realms.applyRealm(g.world,role,a);
-  let claimed=null;
-  if(dir.radioMode!=='manual'){
-   for(const report of dir.reports){
-    if(report.kind!=='question'||report.reply)continue;
-    if(report.radioPending&&report.radioPending<=now){Realms.applyAutomaticRadio(g.world,report.id);continue;}
-    if(!['chat','speak','parley'].includes(a.action)||result.result?.ok!==true||Number(report.id.slice(1))<=before)continue;
-    if(dir.radioMode==='local'||dir.radioMode==='model'&&!radioAvailable(env)){Realms.applyAutomaticRadio(g.world,report.id);continue;}
-    if(dir.radioMode==='model'&&radioAvailable(env)){
-     const day=Math.floor(now/86_400_000);
-     if(g.radioQuota?.day!==day)g.radioQuota={day,used:0,last:0};
-     const quota=g.radioQuota;
-     if(quota.used>=RADIO_LIMIT||now-quota.last<3000){Realms.applyAutomaticRadio(g.world,report.id);continue;}
-     quota.used++;quota.last=now;report.radioPending=now+13_000;claimed=report.id;
-    }
-   }
-  }
   if(nonce&&a.action!=='partyInvite'){
    g.receipts[role].push({nonce,result});
    if(g.receipts[role].length>16)g.receipts[role].shift();
@@ -206,17 +195,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
   if(res.meta.changes){
-   if(g.party?.eventWake&&dir.radioMode==='manual'&&result.result?.ok){
-    const wants=['chat','speak','parley'].includes(a.action)?dir.reports.filter(v=>v.kind==='question'&&!v.reply&&Number(v.id.slice(1))>before).map(v=>[v.id]):[];
-    if(a.action==='partyEvent'&&result.result.request)wants.push([result.result.request]);
-    if(wants.length){const task=dispatchWake(db,row.id,wants,env).catch(()=>{});if(ctx?.waitUntil)ctx.waitUntil(task);else void task;}
-   }
-   if(claimed){
-    const pending=finishRadio(db,env,row.id,claimed,'model').catch(()=>{});
-    if(ctx?.waitUntil)ctx.waitUntil(pending);else void pending;
-   }
-   if(result.result?.modelEvent){const pending=finishPartyEvent(db,env,row.id,result.result.modelEvent).catch(()=>{});if(ctx?.waitUntil)ctx.waitUntil(pending);else void pending;}
-   return realmView(g,role,now,{...result,modelReady:radioAvailable(env)},row.revision+1,baseline,identity);
+   return realmView(g,role,now,{...result,modelReady:false},row.revision+1,baseline,identity);
   }
  }
  return {ok:false,error:'Realm busy. Retry the action.'};

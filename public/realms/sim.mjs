@@ -1,5 +1,5 @@
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -114,6 +114,72 @@ export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y),{w,h}=roomBounds(b);r
 export function roomAt(s,x,y){
  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&inRoom(b,x,y))??null;
 }
+// Derive from the footprint rather than a random roll or building ID. Existing saves
+// acquire stable floorplans without rewriting the estate or moving anybody.
+const housePlans=new WeakMap();
+export function houseSpec(s,b){
+ if(!b||!HOUSING.includes(b.type))return null;
+ const origin=realmLocalCoordinates(s,b.x,b.y),key=b.type+':'+b.radius+':'+origin.x+':'+origin.y+':'+origin.seed,hit=housePlans.get(b);
+ if(hit?.key===key)return hit.spec;
+ const {w,h}=roomBounds(b),raw=hash(origin.seed,Math.round(origin.x*8),Math.round(origin.y*8),783);
+ const variant=Math.floor(raw*4),stories=b.type==='home'?3:b.type==='house'?2:1;
+ const ramps=Array.from({length:stories-1},(_,i)=>{
+  const from=(variant&1?1:-1)*w*.63,to=-from;
+  return {from,to,v:(i%2?-1:1)*(variant&2?-1:1)*h*.63,half:Math.min(h*.25,Math.max(.16,h*.145)),lower:i};
+ });
+ const screen=b.type==='tent'?null:{u:(variant&1?.15:-.15)*w,v0:variant&2?-h*.30:-h*.04,v1:variant&2?h*.04:h*.30};
+ const spec={variant,stories,ramps,screen};housePlans.set(b,{key,spec});return spec;
+}
+export const houseLevel=o=>o?.inside?Math.max(0,Math.round(o.houseHeight??0)):0;
+export function matchingHouseFloor(a,b){
+ if(!houseLevel(a)&&!houseLevel(b))return true;
+ return a.inside===b.inside&&houseLevel(a)===houseLevel(b);
+}
+function moveHouseActor(s,p,x,y){
+ const pos={x,y},before=s.buildings[p.inside],b=before?.hp>0&&inRoom(before,p.x,p.y)?before:null;
+ const spec=b&&houseSpec(s,b);
+ if(!spec)return pos;
+ const level=Math.min(spec.stories-1,houseLevel(p)),flight=spec.ramps[p.houseRamp];
+ const {u,v}=roomLocal(b,x,y),prev=roomLocal(b,p.x,p.y),within=inRoom(b,x,y);
+ const screen=spec.screen;
+ if(screen&&Math.abs(u-prev.u)>.00001){
+  const ab=(screen.u-prev.u)/(u-prev.u),at=prev.v+(v-prev.v)*ab;
+  if(ab>=0&&ab<=1&&at>screen.v0-.035&&at<screen.v1+.035)return null;
+ }
+ if(screen&&Math.abs(u-screen.u)<.065&&v>screen.v0&&v<screen.v1)return null;
+ if(flight){
+  const {from,to,half}=flight,q=(u-from)/(to-from);
+  // A rail turns the part of keyboard input that would run off the flight
+  // into movement along it. This also makes diagonally rotated houses
+  // climbable with the game's eight keyboard directions.
+  if(q>0&&q<1){
+   p.houseHeight=flight.lower+q;
+   return roomWorld(b,u,Math.max(flight.v-half,Math.min(flight.v+half,v)));
+  }
+  if(!within)return null;
+  p.houseHeight=flight.lower+Number(q>=1);delete p.houseRamp;
+  return pos;
+ }
+ if(!within)return level===0?pos:null;
+ for(const r of spec.ramps){
+  const q=(u-r.from)/(r.to-r.from),old=(prev.u-r.from)/(r.to-r.from);
+  if(q<=0||q>=1)continue;
+  const atLow=level===r.lower,atHigh=level===r.lower+1;
+  if(!atLow&&!atHigh)continue;
+  const edge=atLow?old<=.015:old>=.985;
+  if(edge&&Math.abs(prev.v-r.v)<=r.half+.050){
+   p.houseRamp=r.lower;p.houseHeight=r.lower+q;
+   return roomWorld(b,u,Math.max(r.v-r.half,Math.min(r.v+r.half,v)));
+  }
+  if(Math.abs(v-r.v)<r.half)return null;
+ }
+ return pos;
+}
+function syncHouseRoom(s,p){
+ const here=roomAt(s,p.x,p.y)?.id??null;
+ if(here!==(p.inside??null)||!here){delete p.houseHeight;delete p.houseRamp;}
+ p.inside=here;
+}
 function atBuilding(b){return roomWorld(b,b.radius+.50,0);}
 function bedPoint(s,n,b){
  const {w,h}=roomBounds(b);
@@ -123,6 +189,7 @@ function bedPoint(s,n,b){
 function indoorWalk(s,p,d,dt,speed){
  const from=roomAt(s,p.x,p.y),to=roomAt(s,d.x,d.y);
  if((!from&&!to)||from===to)return null;
+ if(p.role&&(houseLevel(p)>0||p.houseRamp!=null))return false; // Reach the ground floor before using the exterior door.
  const b=from??to,{w}=roomBounds(b),{u,v}=roomLocal(b,p.x,p.y);
  const outside=doorPoint(b,.31),inside=doorPoint(b,-.28);
  const step=aim=>{
@@ -130,7 +197,7 @@ function indoorWalk(s,p,d,dt,speed){
   if(l>.001){p.x+=u/l*m;p.y+=v/l*m;if(Math.abs(u)>.02)p.face=Math.sign(u);}
   const here=roomAt(s,p.x,p.y)?.id??null;
   if(p.inside!==here){delete p.nav;waypointCache.delete(p);}
-  p.inside=here;
+  if(p.role)syncHouseRoom(s,p);else p.inside=here;
  };
  if(!from){
   if(distance(p,outside)>.16&&!(u>=w&&u<w+.47&&Math.abs(v)<.24)){
@@ -144,6 +211,7 @@ function indoorWalk(s,p,d,dt,speed){
  step(from?outside:inside);return false;
 }
 function inJamb(b,n){
+ if(houseLevel(n))return false;
  const {u,v}=roomLocal(b,n.x,n.y);return Math.abs(u-roomBounds(b).w)<.24&&Math.abs(v)<.58;
 }
 function updateDoors(s){
@@ -160,7 +228,8 @@ function updateDoors(s){
 
 function depositDrop(s,p,pack,flag,offset=0){
  if(!count(pack))return null;
- const d={id:next(s,'d'),x:p.x+offset,y:p.y,pack:bags(pack),flag:flag??null,reserved:null};
+ const d={id:next(s,'d'),x:p.x+(houseLevel(p)?0:offset),y:p.y,pack:bags(pack),flag:flag??null,reserved:null,
+  ...(houseLevel(p)?{inside:p.inside,houseHeight:houseLevel(p)}:{})};
  s.drops[d.id]=d;return d;
 }
 function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d)d.qualities={...p.quality};p.pack={};p.quality={};return d;}
@@ -227,7 +296,8 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
-   p.x=nx;p.y=ny;if(s.directed){p.inside=roomAt(s,nx,ny)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}if(Math.abs(dx)>.02)p.face=Math.sign(dx);
+   const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
+   p.x=housePos.x;p.y=housePos.y;if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,nx,ny)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}if(Math.abs(dx)>.02)p.face=Math.sign(dx);
   }
  };
  if(plan?.key===key&&!plan.path.length&&s.time<plan.retry)return false;
@@ -269,11 +339,22 @@ export function predictRealmStep(s,p,dx,dy,dt){
  let remaining=pace===1?Math.min(.22,dt*rate*(usesDuels(s)&&p.guardHeld?.62:1)):dt*rate*(usesDuels(s)&&p.guardHeld?.62:1);
  while(remaining>1e-6){
   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
-  if(!blocked(s,p.x+mx,p.y+my)){p.x+=mx;p.y+=my;}
-  else if(!blocked(s,p.x+mx,p.y))p.x+=mx;
-  else if(!blocked(s,p.x,p.y+my))p.y+=my;
+  const stepTo=(x,y)=>{
+   const height=p.houseHeight,ramp=p.houseRamp;
+   const pos=s.directed?moveHouseActor(s,p,x,y):{x,y};if(!pos)return false;
+   // Test the actual rail-guided step. Testing the raw diagonal first stops
+   // narrow stair flights as soon as the intended foot would touch the side wall.
+   if(blocked(s,pos.x,pos.y)){
+    if(height===undefined)delete p.houseHeight;else p.houseHeight=height;
+    if(ramp===undefined)delete p.houseRamp;else p.houseRamp=ramp;
+    return false;
+   }
+   p.x=pos.x;p.y=pos.y;
+   if(s.directed)syncHouseRoom(s,p);
+   return true;
+  };
+  if(!stepTo(p.x+mx,p.y+my)&&!(mx&&stepTo(p.x+mx,p.y))&&my)stepTo(p.x,p.y+my);
  }
- if(s.directed)p.inside=roomAt(s,p.x,p.y)?.id??null;
  if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
@@ -315,12 +396,13 @@ function harvest(s,p,k,mode,works=false){
   if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
   s.nodes[k]={kind:'clear',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,1));return null;
  }
+ const growth=kind==='bush'?realmPlantWeather(s):null;
  if((kind==='bush'&&mode==='cut')||(kind==='stone'&&mode==='haul')||(kind==='spring'&&mode==='cap')){
-  if(kind==='bush'){if(!(n?.ready>s.time))add(p.pack,'food',yieldCount(s,2));add(p.pack,'fiber',yieldCount(s,2));}
+  if(kind==='bush'){if(!(n?.ready>s.time))add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));}
   if(kind==='stone')add(p.pack,'stone',yieldCount(s,p.pack.pick?4:3));
   s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;
  }
- if(kind==='bush'){add(p.pack,'food',yieldCount(s,2));add(p.pack,'fiber',yieldCount(s,2));s.nodes[k]={kind,ready:s.time+rate(s,18,'resourceRegrow')};return null;}
+ if(kind==='bush'){add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));s.nodes[k]={kind,ready:s.time+rate(s,18,'resourceRegrow')/growth.regrow};return null;}
  if(kind==='spring'||waterTile(t)){
   if(!s.directed){add(p.pack,'water',yieldCount(s,3));return null;}
   const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
@@ -332,7 +414,7 @@ function harvest(s,p,k,mode,works=false){
 function plant(s,p,x,y){
  if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
  const n=nodeAt(s,x,y);if(n&&n!=='clear'&&n!=='stump')return false;
- add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+rate(s,40,'resourceRegrow')};bumpMap(s);return true;
+ add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow};bumpMap(s);return true;
 }
 const clearMode={tree:'cut',stump:'uproot',sapling:'uproot',bush:'cut',stone:'haul',spring:'cap'};
 const plotAdvice={tree:'Cut the trees, then uproot the stumps.',stump:'Uproot the stumps.',sapling:'Uproot the saplings.',bush:'Cut the bushes.',stone:'Haul away the stones.',spring:'Cap the springs.'};
@@ -1220,8 +1302,8 @@ export function combatIsHot(s,role=2){
  for(const n of Object.values(s.foes))if(n.hp>0&&!n.dead&&(n.x-p.x)**2+(n.y-p.y)**2<19**2)return true;
  return s.shots?.some(q=>(q.x-p.x)**2+(q.y-p.y)**2<18**2)??false;
 }
-const inSameSpace=(s,a,b)=>!a.inside&&!b.inside||a.inside===b.inside||
- s.buildings[a.inside]?.type==='tower'||s.buildings[b.inside]?.type==='tower';
+const inSameSpace=(s,a,b)=>matchingHouseFloor(a,b)&&(!a.inside&&!b.inside||a.inside===b.inside||
+ s.buildings[a.inside]?.type==='tower'||s.buildings[b.inside]?.type==='tower');
 function aimToward(n,x,y){
  const len=Math.hypot(x,y);if(len<1e-5)return;
  n.aimX=x/len;n.aimY=y/len;if(Math.abs(x)>.02)n.face=Math.sign(x);
@@ -1338,7 +1420,7 @@ function playerDuelAttack(s,n,a,strong=false){
   k='ballista';
  }else if(k==='ballista')return 'Deploy and aim the mini-ballista before firing.';
  const w=WEAPONS[k]??bareHand;
- if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65))return 'Stand within reach of a solid door.';
+ if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65||houseLevel(n)))return 'Stand within reach of a solid door.';
  return startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:(n.buffs?.eye??0)>s.time&&w.line==='ranged'?(w.range+4)/w.range:1});
 }
 function rayCircle(x,y,vx,vy,run,actor,r){
@@ -1348,12 +1430,13 @@ function rayCircle(x,y,vx,vy,run,actor,r){
  if(t+edge<0||t-edge>run)return Infinity;
  return Math.max(0,t-edge);
 }
-function firstCover(s,x,y,vx,vy,run,exclude=null){
+function firstCover(s,x,y,vx,vy,run,exclude=null,shot=null){
  // Sample a thin swept segment rather than teleporting across doors, trees and walls on a slow update.
  if(run<.02)return null;
  const n=Math.ceil(run/.10),walls=battleFields.get(s)?.walls;
  for(let i=1;i<=n;i++){
   const t=run*i/n,nx=x+vx*t,ny=y+vy*t;
+  if(shot&&houseLevel(shot)&&(!s.buildings[shot.inside]||!inRoom(s.buildings[shot.inside],nx,ny)))return {t};
   const candidates=walls?(walls.get(battleKey(nx,ny))??[]):null;
   if(blocked(s,nx,ny,exclude,candidates)){
    const b=candidates?candidates.find(q=>q.hp>0&&q.id!==exclude&&Math.hypot(q.x-nx,q.y-ny)<q.radius*1.10+.25):buildingAt(s,nx,ny,.25,exclude);
@@ -1417,7 +1500,7 @@ function finishDuelAttacks(s,actors){
   }
   const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
-   speed,skip:room?.type==='tower'?room.id:null,expires:s.time+Math.max(2,a.w.range/speed+1)});
+   speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
  }
 }
 function endShot(s,q,x,y){
@@ -1431,13 +1514,13 @@ function freeShot(s,shot,dt){
  const run=Math.min(shot.left,shot.speed*dt),{x,y,vx,vy}=shot;
  let target=null,range=run;
  for(const o of nearCombat(s,x+vx*run*.5,y+vy*run*.5,run*.5+1)){
-  if(o.hp<=0||o.dead||o.id===n.id||shot.skip&&o.inside===shot.skip)continue;
+  if(o.hp<=0||o.dead||o.id===n.id||!matchingHouseFloor(shot,o)||shot.skip&&o.inside===shot.skip)continue;
   const building=s.buildings[o.inside];
   if(building?.type==='tower'&&building.hp>0)continue;
   const d=rayCircle(x,y,vx,vy,run,o,(o.wardHP??0)>0?.61:.35);
   if(d<range){target=o;range=d;}
  }
- const cover=firstCover(s,x,y,vx,vy,range,shot.skip);
+ const cover=firstCover(s,x,y,vx,vy,range,shot.skip,shot);
  let center;
  if(cover){
   center={x:x+vx*cover.t,y:y+vy*cover.t};
@@ -1796,12 +1879,12 @@ export function applyRealm(s,role,a){
  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
  if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
  let dialogue=null;
- const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:distance(p,b)<b.radius+r);
+ const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:!houseLevel(p)&&distance(p,b)<b.radius+r);
  const item=COMMODITIES.includes(a.item)?a.item:null;
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
  case 'door':{
-  if(!s.directed||!b||b.type==='flag'||b.hp<=0||distance(p,doorPoint(b))>1.2){err='Move next to the door.';break;}
+  if(!s.directed||!b||b.type==='flag'||b.hp<=0||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door.';break;}
   const door=b.door??={hp:45,open:false,locked:false};
   if(door.hp<=0){err='The door has already been broken.';break;}
   if(a.mode==='strike'){
@@ -1818,7 +1901,7 @@ export function applyRealm(s,role,a){
   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
  }
  case 'parley':{
-  if(!s.directed||!b?.generated||b.type!=='flag'||b.hp<=0||distance(p,b)>2.4){err='Stand beside the foreign banner.';break;}
+  if(!s.directed||!b?.generated||b.type!=='flag'||b.hp<=0||houseLevel(p)||distance(p,b)>2.4){err='Stand beside the foreign banner.';break;}
   const d=stewardData(s),t=Object.values(d.towns).find(x=>x.flag===b.id),n=s.people[t?.leader];
   if(!t||!n||n.hp<=0){err='No leader is available.';break;}
   npcDialogue(s,p,n,a,t);break;
@@ -1826,7 +1909,7 @@ export function applyRealm(s,role,a){
  case 'speak':{
   if(!s.directed){err='NPC conversations are not active.';break;}
   const n=record(s.people,a.id);
-  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
+  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
   npcDialogue(s,p,n,a);break;
  }
  case 'dialogue':{
@@ -1858,8 +1941,8 @@ export function applyRealm(s,role,a){
   if(!pay(p.pack,realmCost(s,BUILD[t][1],'constructionCost'))){err='Bring the upgrade materials in your pack.';break;}
   b.type=t;b.radius=BUILD[t][2];if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(s,p,10);break;
  }
- case 'gather':err=harvest(s,p,String(a.target),a.mode);if(!err)grant(s,p,2);break;
- case 'plant':if(!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
+ case 'gather':err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,String(a.target),a.mode);if(!err)grant(s,p,2);break;
+ case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
  case 'deposit':case 'withdraw':{
   if(!item||!near()||b.generated&&!(s.localDialogue&&b.type==='smith'&&type==='withdraw'&&GEAR[item])||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
   const from=type==='withdraw'?b.stock:p.pack,to=type==='withdraw'?p.pack:b.stock;
@@ -1870,7 +1953,7 @@ export function applyRealm(s,role,a){
   break;
  }
  case 'pickup':{
-  const d=record(s.drops,a.id);if(!d||d.reserved||distance(p,d)>1.7){err='Walk to an unreserved pile.';break;}
+  const d=record(s.drops,a.id);if(!d||d.reserved||!matchingHouseFloor(p,d)||distance(p,d)>1.7){err='Walk to an unreserved pile.';break;}
   for(const [k,n] of things(d.pack)){shift(d.pack,p.pack,k,n);if(d.qualities?.[k])p.quality[k]=d.qualities[k];}
   delete s.drops[d.id];break;
  }
@@ -1901,7 +1984,7 @@ export function applyRealm(s,role,a){
   if(!item||!GEAR[item]||!p.pack[item]||GEAR[item].slot==='tool'){err='Choose gear in your pack.';break;}
   p[GEAR[item].slot]=item;break;
  case 'deploy':{
-  if(!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
+  if(houseLevel(p)||!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
   add(p.pack,'ballista',-1);if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
   const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0};break;
  }
@@ -1918,7 +2001,7 @@ export function applyRealm(s,role,a){
   if(!pay(p.pack,{food:1,water:1})){err='Recover with one food and one water in your pack.';break;}
   p.hp=Math.min(maxHealth(s,p),36);break;
  case 'aid':{
-  const q=Object.values(s.players).find(v=>v!==p&&!v.offline&&v.hp<=0&&distance(p,v)<=1.5);if(!q||q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
+  const q=Object.values(s.players).find(v=>v!==p&&!v.offline&&v.hp<=0&&matchingHouseFloor(p,v)&&distance(p,v)<=1.5);if(!q||q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
   q.hp=Math.min(maxHealth(s,q),36);break;
  }
  case 'road':err=planRoad(s,p,a);break;
@@ -1949,7 +2032,7 @@ export function applyRealm(s,role,a){
  }
  case 'party':{
   const n=record(s.people,a.id);
-  if(!n||n.unit||n.messenger||n.event||!n.settled||n.hp<=0||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
+  if(!n||n.unit||n.messenger||n.event||!n.settled||n.hp<=0||!matchingHouseFloor(p,n)||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
   if(n.party){n.party=null;n.job=null;break;}
   if(Object.values(s.people).filter(x=>x.party===role).length>=4||s.markets[n.job]?.runner===n.id||Object.values(s.markets).some(o=>own(o.errands,n.id))){err='Party full or the resident is working on a caravan.';break;}
   if(count(n.pack))dropBag(s,n);
@@ -1957,7 +2040,7 @@ export function applyRealm(s,role,a){
  }
  case 'give':{
   const n=record(s.people,a.id);
-  if(!n||n.party!==role||distance(p,n)>2||!item||!p.pack[item]){err='Stand beside your companion with the item in your pack.';break;}
+  if(!n||n.party!==role||!matchingHouseFloor(p,n)||distance(p,n)>2||!item||!p.pack[item]){err='Stand beside your companion with the item in your pack.';break;}
   shift(p.pack,n.pack,item,qty);
   if(GEAR[item]?.slot==='weapon'&&item!=='ballista')n.weapon=item;
   if(GEAR[item]?.slot==='armor')n.armor=item;
@@ -2333,7 +2416,7 @@ function runCampaignEvent(s,d,e,dt){
 function waterAndPlates(s,d,active=[2]){
  const previous=d.hydroTick??0;if(s.time-previous<4*realmClockPace(s))return;d.hydroTick=s.time;
  // Rain and surface runoff move a finite unit at a time downhill among recently used wet cells.
- const rain=Math.floor(realmCalendarTime(s)/50)%5===3,refill=option(s,'rainfall');
+ const rain=s.calendar?.version===1?realmClimate(s).rain:(Math.floor(realmCalendarTime(s)/50)%5===3?1:0),refill=option(s,'rainfall')*rain;
  for(const [id,w] of Object.entries(s.waters).slice(-100)){
   if(w.used<=0)continue;
   const [x,y]=id.split(',').map(Number),cap=waterCapacity(s,x,y);
@@ -2559,7 +2642,7 @@ function chooseDialogue(s,p,a){
  const n=record(s.people,a.banner?t?.leader:a.id);
  if(!n||n.hp<=0)return msg(false,'They are not available.');
  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
-  ((p.inside??null)!==(n.inside??null)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
+  ((p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
  const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
  const reply=(key,line)=>d.catalog?.conversations?.replies?.[key]??line;
@@ -2704,7 +2787,7 @@ function messengerTick(s,d,dt){
 }
 function offerHubQuest(s,p,a){
  const n=record(s.people,a.id);
- if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
  const q=hubQuestOffers(s,p,n).find(v=>v.id===a.quest);
  if(!q)return 'That Hub quest is not offered here.';
  const id='hub:'+q.id;
@@ -2777,7 +2860,7 @@ function advanceNpcQuest(s,p,a){
  if(q?.state==='failed'&&q.hubOutcome)return q.hubOutcome;
  if(q?.hubWaiting)return 'No one at the original settlement can take over yet.';
  const n=q&&record(s.people,q.person);
- if(!q||!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!q||!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
  if(a.choice==='accept'&&q.state==='offered'){
   q.state='active';
   if(q.kind==='hunt')enemy(s,q.foe,q.target.x,q.target.y,1);
@@ -2793,24 +2876,51 @@ function advanceNpcQuest(s,p,a){
  }
  return 'That quest is not ready for this action.';
 }
+const EARTH_EDIT_LIMIT=32,EARTH_EPSILON=1e-9;
+function caveInDonor(s,x,y,claim,depth,edits){
+ const center={x:x+.5,y:y+.5};
+ let best=null;
+ // Row-major order (north before south, west before east) breaks equal-height ties.
+ for(let ny=y-1;ny<=y+1;ny++)for(let nx=x-1;nx<=x+1;nx++){
+  if(nx===x&&ny===y)continue;
+  const tile=cellKey(nx,ny),chunk=cellKey(...chunkAt(nx,ny)),owner=s.claims[chunk];
+  if((owner&&(owner!==claim||s.buildings[owner]?.generated))||(edits[tile]??0)<=-EARTH_EDIT_LIMIT)continue;
+  const neighbor={x:nx+.5,y:ny+.5};
+  if(!sameRealmLand(s,center,neighbor))continue;
+  const height=groundHeight(s,neighbor.x,neighbor.y);
+  if(height<=depth+EARTH_EPSILON||depth>height/2+EARTH_EPSILON)continue;
+  if(!best||height>best.height+EARTH_EPSILON)best={tile,height};
+ }
+ return best;
+}
 function alterGround(s,p,a){
  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
  const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
  if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
- const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y);
- if(s.claims[chunk]&&s.buildings[s.claims[chunk]]?.generated)return 'The local leader protects this ground.';
+ const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y),claim=s.claims[chunk];
+ if(claim&&s.buildings[claim]?.generated)return 'The local leader protects this ground.';
  const change=a.mode==='dig'?-1:a.mode==='fill'?1:0;
  if(!change)return 'Choose dig or fill.';
- const edits=s.tileEarth??={},amount=(edits[tile]??0)+change;
- if(Math.abs(amount)>32)return 'This tile cannot be shaped farther by hand.';
+ const edits=s.tileEarth??={};
+ // Shaping removes existing path wear. Compare the freshly dug surface, not the worn path.
+ const depth=change<0?groundHeight(s,x+.5,y+.5)+(s.footpaths?.[tile]??0)/100-.1:null;
+ const donor=change<0?caveInDonor(s,x,y,claim,depth,edits):null;
+ const net=change+(donor?1:0),amount=(edits[tile]??0)+net;
+ if(Math.abs(amount)>EARTH_EDIT_LIMIT)return 'This tile cannot be shaped farther by hand.';
  if(change===1&&!pay(p.pack,{dirt:1}))return 'You need one dirt in your pack.';
  if(change===-1)add(p.pack,'dirt',1);
- if(amount)edits[tile]=amount;else delete edits[tile];
- // Reworking a tile removes only its own worn track, not neighboring footpaths.
- if(s.footpaths)delete s.footpaths[tile];
- if(s.treads)delete s.treads[tile];
+ const shapeTile=(key,edit)=>{
+  if(edit)edits[key]=edit;else delete edits[key];
+  if(s.footpaths)delete s.footpaths[key];
+  if(s.treads)delete s.treads[key];
+ };
+ shapeTile(tile,amount);
+ if(donor){
+  shapeTile(donor.tile,(edits[donor.tile]??0)-1);
+  log(s,'A bank of dirt caved in, widening the hole.');
+ }
  bumpMap(s);
- noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:change/10});
+ noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:net/10,...(donor?{caveInFrom:donor.tile,caveInDelta:-.1}:{})});
  return null;
 }
 

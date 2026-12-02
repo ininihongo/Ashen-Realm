@@ -5,7 +5,7 @@
 <main>
 <section class="play" aria-label="Realm map">
 <div class="viewport"><canvas id="map" tabindex="0" aria-label="Explorable map. Move with WASD. Click to select. Use arrow keys to zoom."></canvas>
-<div class="atlas"><div class="caps" id="region">FRONTIER</div><b id="phase">DAY 1</b></div>
+<div class="atlas"><div class="caps" id="region">FRONTIER</div><b id="phase">DAY 1</b><div class="caps" id="climate">Spring</div></div>
 <div class="scale"><button id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLabel">TRAVEL</output><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <div id="notice" role="status"></div>
 <div class="lobby" id="lobby"><section><div class="badge">✶</div><p class="caps">A FANTASY FRONTIER</p><h1>Ashen <em>Realms</em></h1><p>Raise a banner in the wilds. Settle a town, forge a company, and see how far the road goes.</p><div class="join"><button id="live" class="prim">Start cloud realm</button><button id="solo">Start solo realm</button><button id="resume" hidden>Continue saved realm</button><button id="otherSaves" hidden>Earlier cloud realms</button></div><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Your own cloud resume code <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><p class="dim">Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.</p><output id="lobbyStatus" role="status"></output></section></div></div>

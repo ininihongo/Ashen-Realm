@@ -5,6 +5,9 @@ const sandboxRule=(label,group,min,max,step,initial,description)=>Object.freeze(
 const scale=(label,group,description,min=0,max=4)=>sandboxRule(label,group,min,max,.1,1,description);
 export const REALM_OPTIONS=Object.freeze({
  dayLengthMinutes:sandboxRule('Day length (minutes)','Time and environment',3,60,1,15,'Real minutes per in-game day. Changing this does not jump the time of day.'),
+ seasonLengthDays:sandboxRule('Season length (days)','Time and environment',1,30,1,4,'In-game days per season. Changes keep your current season and its progress.'),
+ weatherIntensity:scale('Weather intensity','Time and environment','Strength of rain, wind and snowfall. 0 switches off storms and precipitation without removing seasons.',0,2),
+ seasonalGrowth:scale('Seasonal plant effects','Time and environment','How strongly seasons change berry harvests and plant regrowth. 0 keeps the same growth all year.',0,2),
  hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
  tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
  rainfall:scale('Rain refill','Time and environment','Water recovered during rainy periods.',0,3),
@@ -100,6 +103,11 @@ export function setRealmOptions(s,input){
   const normalized=Number((def.min+Math.round(steps)*def.step).toFixed(6));
   if(normalized===def.default)delete options[key];else options[key]=normalized;
  }
+ const previousSeasonDays=realmOption(s,'seasonLengthDays'),newSeasonDays=options.seasonLengthDays??REALM_OPTIONS.seasonLengthDays.default;
+ if(previousSeasonDays!==newSeasonDays){
+  const day=realmCalendarTime(s)/DAY;
+  s.seasonAnchor={day,phase:climatePhase(s,day)};
+ }
  if(input===null||Object.hasOwn(input,'dayLengthMinutes'))retimeRealmCalendar(s,(options.dayLengthMinutes??15)/3);
  s.options=options;
  for(const p of Object.values(s.players??{})){
@@ -115,6 +123,70 @@ export function hash(seed,x,y,k=0){
  let h=(seed^Math.imul(x,0x9e3779b1)^Math.imul(y,0x85ebca77)^Math.imul(k,0xc2b2ae3d))>>>0;
  h=Math.imul(h^(h>>>16),0x7feb352d);h=Math.imul(h^(h>>>15),0x846ca68b);
  return ((h^(h>>>16))>>>0)/4294967296;
+}
+export const ASHEN_SEASONS=Object.freeze(['Spring','Summer','Fall','Winter']);
+const skyTypes={
+ clear:['Clear',0,0,0,.07,0,0,1],overcast:['Overcast',.54,0,0,.10,0,0,0],breeze:['Windy',.22,0,0,.48,0,0,0],
+ fog:['Fog',.30,0,0,.08,.54,0,-2],drizzle:['Drizzle',.54,.22,0,.13,.12,0,-1],rain:['Rain',.67,.62,0,.28,.15,0,-3],
+ heavy:['Heavy rain',.83,.95,0,.44,.22,0,-4],thunder:['Thunderstorm',.95,1.18,0,.72,.20,.8,-4],
+ hail:['Hail',.80,.40,.23,.57,.17,.14,-3],heatwave:['Heat wave',.10,0,0,.08,.02,0,8],
+ sleet:['Sleet',.68,.34,.38,.42,.17,0,-1],snow:['Snow',.62,0,.63,.22,.17,0,-2],
+ blizzard:['Blizzard',.91,0,1.25,.89,.65,0,-6],frost:['Frost',.12,0,0,.06,.09,0,-5],
+ icefog:['Freezing fog',.47,0,0,.07,.68,0,-6],
+};
+const skyOdds=[
+ {clear:24,overcast:10,breeze:8,fog:8,drizzle:13,rain:15,heavy:6,thunder:6,hail:4,sleet:3,frost:3},
+ {clear:37,overcast:9,breeze:10,fog:4,drizzle:4,rain:10,heavy:5,thunder:12,hail:2,heatwave:7},
+ {clear:17,overcast:13,breeze:13,fog:14,drizzle:10,rain:12,heavy:5,thunder:4,hail:2,sleet:5,frost:5},
+ {clear:12,overcast:13,breeze:5,sleet:8,snow:24,blizzard:10,frost:17,icefog:11},
+];
+const cycleMod=(n,r)=>(n%r+r)%r;
+const climateClamp=x=>Math.max(0,Math.min(1,x));
+const climateMix=(a,b,x)=>a+(b-a)*x;
+const climateEase=x=>{const v=climateClamp(x);return v*v*(3-2*v);};
+function climatePhase(s,day){
+ const anchor=s.seasonAnchor;
+ return (anchor?.phase??0)+(day-(anchor?.day??0))/realmOption(s,'seasonLengthDays');
+}
+const climateSlot=day=>Math.max(0,Math.floor(day*4));
+function chooseSky(s,slot){
+ const day=(slot+.5)/4,phase=climatePhase(s,day),season=Math.floor(phase),i=cycleMod(season,4),f=phase-season;
+ const edge=climateEase((f-.83)/.34)-climateEase((.17-f)/.34);
+ const limit=hash(s.seed,slot,503,19)*100,neighbor=skyOdds[cycleMod(i+Math.sign(edge),4)];
+ let cursor=0;
+ for(const k of Object.keys(skyTypes)){
+  cursor+=climateMix(skyOdds[i][k]??0,neighbor[k]??0,Math.abs(edge));
+  if(limit<cursor)return k;
+ }
+ return 'clear';
+}
+const climateHistory=new WeakMap();
+export function realmClimate(s){
+ const day=Math.max(0,(realmCalendarTime(s)||0)/DAY),phase=climatePhase(s,day),season=Math.floor(phase),i=cycleMod(season,4),progress=phase-season;
+ const mix=climateEase((progress-.78)/.44)-climateEase((.22-progress)/.44),next=cycleMod(i+Math.sign(mix),4);
+ const slot=climateSlot(day),age=day*4-slot,transition=climateEase(age/.20),intensity=realmOption(s,'weatherIntensity');
+ const key=[s.seed,slot,realmOption(s,'seasonLengthDays'),s.seasonAnchor?.day,s.seasonAnchor?.phase].join('/');
+ let v=climateHistory.get(s);
+ if(v?.key!==key){
+  const recent=Array.from({length:10},(_,j)=>chooseSky(s,Math.max(0,slot-j)));
+  const snowHistory=start=>recent.slice(start,start+8).reduce((total,k,j)=>total+skyTypes[k][3]*(8-j)/36,0);
+  v={key,recent,snowNow:snowHistory(0),snowBefore:snowHistory(1)};climateHistory.set(s,v);
+ }
+ const current=v.recent[0],prior=v.recent[1],kind=intensity===0?'clear':transition<.5?prior:current;
+ const get=j=>climateMix(skyTypes[prior][j],skyTypes[current][j],transition)*intensity;
+ const seasonalSnow=climateMix([.00,0,0,.50][i],[.00,0,0,.50][next],Math.abs(mix));
+ const snowCover=climateClamp(seasonalSnow+climateMix(v.snowBefore,v.snowNow,transition)*.70*intensity);
+ const thermal=climateMix([11,23,12,-6][i],[11,23,12,-6][next],Math.abs(mix));
+ const temperature=Math.round(thermal+get(7)+Math.cos((day-.57)*Math.PI*2)*4);
+ return {season:ASHEN_SEASONS[i],index:i,blendTo:next,blend:Math.abs(mix),year:Math.floor(season/4)+1,day:Math.floor(progress*realmOption(s,'seasonLengthDays'))+1,
+  length:realmOption(s,'seasonLengthDays'),progress,slot,kind,weather:skyTypes[kind][0],temperature,
+  cloud:get(1),rain:get(2),snow:get(3),wind:get(4),fog:get(5),lightning:get(6),snowCover};
+}
+export function realmPlantWeather(s){
+ if(s.calendar?.version!==1)return {food:1,regrow:1};
+ const c=realmClimate(s),intensity=realmOption(s,'seasonalGrowth');
+ const mult=values=>1+(climateMix(values[c.index],values[c.blendTo],c.blend)-1)*intensity;
+ return {food:Math.max(.20,mult([1,1.32,1.24,.5])),regrow:Math.max(.25,mult([1.25,1.12,.88,.53]))};
 }
 const blend=(a,b,t)=>a+(b-a)*t;
 function noise(seed,x,y,span,k){
@@ -138,6 +210,10 @@ export function sameRealmLand(s,a,b){
 function atlasDepth(a,x,y){return Math.min(x-a.l,a.r-1-x,y-a.t,a.b-1-y);}
 function atlasCell(a,x,y){
  return {x:x-a.dx,y:y-a.dy,seed:a.seed};
+}
+export function realmLocalCoordinates(s,x,y){
+ const a=atlasHere(s,x,y);
+ return a?atlasCell(a,x,y):{seed:s.seed,x,y};
 }
 function atlasSite(a,q){
  if(!q)return null;
@@ -751,7 +827,7 @@ export function annexWorld(host,source){
      at(row);move(row,'a');move(row,'b');if(row.id)row.id=wallId(row.id);
     }
    }
-   if(field==='drops'){v.reserved=null;}
+   if(field==='drops'){v.reserved=null;idFields(v,['inside']);}
    if(field==='ballistae')v.role=2;
    if(field==='formations'){
     v.role=2;v.order='hold';v.members=idList(v.members);
