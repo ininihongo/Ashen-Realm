@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "first-frost-1",
+  "revision": "floodline-1",
   "quests": [
     {"id":"stones-for-the-crossing","title":"Stones for the Crossing","giver":"leader","kind":"supplies","item":"stone","quantity":5,"brief":"Wheel ruts are opening by the ford. Bring five stones so the road gang can shore up the crossing."},
     {"id":"lantern-mile","title":"The Lantern Mile","giver":"leader","kind":"scout","distance":23,"brief":"A lantern was set beyond the last milepost. Walk to the marked spot, then come back and tell us whether the route is clear."},
@@ -14,6 +14,7 @@
     {"id":"the-boundary-ledger","title":"The Boundary Ledger","giver":"leader","kind":"scout","distance":14,"brief":"Our ledger ends at the edge of the old survey. Walk to the marked ground and return with a report before we settle the boundary."},
     {"id":"watch-at-the-quiet-verge","title":"Watch at the Quiet Verge","giver":"resident","kind":"hunt","distance":16,"brief":"I spotted a hostile figure beyond the verge and came back before it saw me. Deal with the threat at the mark, then come back to tell me what happened."},
     {"id":"cord-for-the-warning-bell","title":"Cord for the Warning Bell","giver":"resident","kind":"supplies","item":"fiber","quantity":4,"brief":"The river is rising, and the cord on our warning bell has frayed. Bring four bundles of fiber so we can braid a new one before the next rain."},
-    {"id":"ore-for-the-first-frost","title":"Ore for the First Frost","giver":"resident","kind":"supplies","item":"ore","quantity":2,"brief":"The smith wants to mend the hinges on the communal wood shed before the freeze. Bring two pieces of ore, if you can spare them."}
+    {"id":"ore-for-the-first-frost","title":"Ore for the First Frost","giver":"resident","kind":"supplies","item":"ore","quantity":2,"brief":"The smith wants to mend the hinges on the communal wood shed before the freeze. Bring two pieces of ore, if you can spare them."},
+    {"id":"mark-the-floodline","title":"Mark the Floodline","giver":"leader","kind":"scout","distance":18,"brief":"The last high water took our old boundary stake. Reach the marked rise, then report back so we can put the next stake above the floodline."}
   ]
 }
