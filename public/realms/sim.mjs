@@ -1719,7 +1719,15 @@ function refreshEntities(s,p){
   const roll=hash(s.seed,x,y,75),id='w'+cellKey(x,y),ex=x*SIDE+8.5,ey=y*SIDE+8.5,t=terrain(s,Math.floor(ex),Math.floor(ey));
   if(Math.abs(x)+Math.abs(y)>1&&!q&&roll>.52&&t!=='ocean'&&!sector(s,ex,ey)&&distance(p,{x:ex,y:ey})<23)enemy(s,id,ex,ey,roll>.93?3:roll>.72?2:1);
  }
- for(const q of Object.values(p.quests))if(q.state==='active'&&q.kind==='scout'&&!q.visited&&distance(p,q.target)<1.6){q.visited=true;log(s,'Survey recorded. Return to the quest giver.');}
+ const quests=Object.values(p.quests);
+ let successors;
+ for(const q of quests){
+  const flag=hubHandoffFlag(s,q);
+  // Only scan residents once, and only when a pending quest actually needs someone.
+  if(flag&&!successors)successors=hubSuccessors(s);
+  refreshHubGiver(s,p,q,flag,successors);
+  if(q.state==='active'&&q.kind==='scout'&&!q.visited&&distance(p,q.target)<1.6){q.visited=true;log(s,'Survey recorded. Return to the quest giver.');}
+ }
 }
 // Consume each input segment exactly once, alongside substeps instead of after a full combat tick.
 function moveDuringBattle(s,p,path,budget){
@@ -2717,12 +2725,58 @@ function offerHubQuest(s,p,a){
  }
  const objective=q.kind==='supplies'?'Bring '+q.quantity+' '+display(q.item).toLowerCase()+'.':q.kind==='scout'?'Walk to the surveyed location and return.':'Defeat the foe at the marked location and report back.';
  p.quests[id]={id,person:n.id,state:'offered',name:q.title,description:q.brief+' '+objective,kind:q.kind,
-  ...(target?{target,foe:'hub:'+p.id+':'+q.id}:{item:q.item,qty:q.quantity}),hubRevision:s.director.hub.pack.revision};
+  ...(target?{target,foe:'hub:'+p.id+':'+q.id}:{item:q.item,qty:q.quantity}),hubRevision:s.director.hub.pack.revision,hubFlag:n.flag};
  noteWorld(s,'hub.quest_offered',{quest:id,person:n.id,hero:p.id,revision:s.director.hub.pack.revision});
  return null;
 }
+function pendingHubQuest(q){
+ return q?.id?.startsWith('hub:')&&typeof q.hubRevision==='string'&&(q.state==='offered'||q.state==='active');
+}
+function hubResident(n,flag){
+ return n?.hp>0&&n.settled&&n.flag===flag&&!n.party&&!n.messenger&&!n.unit&&n.mode!=='leaving';
+}
+function hubHandoffFlag(s,q){
+ if(!pendingHubQuest(q))return null;
+ const n=record(s.people,q.person),flag=q.hubFlag??n?.flag;
+ return flag&&record(s.buildings,flag)?.hp>0&&!hubResident(n,flag)?flag:null;
+}
+function hubSuccessors(s){
+ const byFlag=new Map();
+ for(const n of Object.values(s.people)){
+  if(!n.flag||!hubResident(n,n.flag))continue;
+  const prior=byFlag.get(n.flag);
+  if(!prior||Number(!!n.leader)>Number(!!prior.leader)||(!!n.leader===!!prior.leader&&n.id<prior.id))byFlag.set(n.flag,n);
+ }
+ return byFlag;
+}
+function refreshHubGiver(s,p,q,handoff,successors){
+ if(!pendingHubQuest(q))return;
+ const n=record(s.people,q.person),flag=q.hubFlag??n?.flag;
+ if(flag&&record(s.buildings,flag)?.hp>0){
+  q.hubFlag??=flag; // Backfill older offers before a resident can leave the simulation.
+  if(!handoff){delete q.hubWaiting;return;}
+  const heir=successors.get(handoff);
+  if(!heir){q.hubWaiting=true;return;}
+  delete q.hubWaiting;
+  const previous=q.person;
+  q.person=heir.id;q.hubOutcome=heir.name+' took over this request.';
+  noteWorld(s,'hub.quest_reassigned',{quest:q.id,hero:p.id,flag,previous,person:heir.id});
+  return;
+ }
+ // A surviving banner can appoint someone later; a lost banner cannot.
+ q.state='failed';delete q.hubWaiting;
+ q.hubOutcome=flag?'The original settlement was lost. No one can accept the turn-in.':'The original quest giver is gone and this old offer has no settlement record.';
+ noteWorld(s,'hub.quest_failed',{quest:q.id,hero:p.id,person:q.person,flag:flag??null});
+}
 function advanceNpcQuest(s,p,a){
- const q=record(p.quests,a.id),n=q&&record(s.people,q.person);
+ const q=record(p.quests,a.id);
+ if(pendingHubQuest(q)){
+  const flag=hubHandoffFlag(s,q);
+  refreshHubGiver(s,p,q,flag,flag?hubSuccessors(s):null);
+ }
+ if(q?.state==='failed'&&q.hubOutcome)return q.hubOutcome;
+ if(q?.hubWaiting)return 'No one at the original settlement can take over yet.';
+ const n=q&&record(s.people,q.person);
  if(!q||!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
  if(a.choice==='accept'&&q.state==='offered'){
   q.state='active';

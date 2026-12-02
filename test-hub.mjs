@@ -34,6 +34,59 @@ const q=p.quests['hub:'+scout.id];Object.assign(p,q.target);advanceRealm(s,.2,[2
 Object.assign(p,{x:0,y:0,inside:null});Object.assign(n,{x:0,y:0,inside:null});assert(qaction(scout.id,'finish').ok);
 assert(d.journal.some(r=>r.type==='hub.quest_offered'));
 
+// The same pinned quest should survive a death and a reload, even without the Hub.
+const rs=createRealm(123,3),rd=enableDirector(rs),rp=rs.players[2];
+rd.hub={enabled:true,pack:validateHubQuests(pack)};
+rs.buildings.home={id:'home',type:'flag',x:0,y:0,hp:100};
+rs.buildings.other={id:'other',type:'flag',x:4,y:0,hp:100};
+const resident=(id,extra={})=>({id,name:id,x:0,y:0,hp:100,settled:true,flag:'home',pack:{gold:6},...extra});
+rs.people.old=resident('old',{leader:true});
+rs.people.next=resident('next',{leader:true,inside:'hall'});
+rs.people.a=resident('a');
+rs.people.foreign=resident('foreign',{leader:true,flag:'other'});
+const perform=(s,id,choice)=>applyRealm(s,2,{action:'npcQuest',id:'hub:'+id,choice});
+assert(applyRealm(rs,2,{action:'hubOffer',id:'old',quest:supply.id}).ok);
+assert(perform(rs,supply.id,'accept').ok);
+delete rp.quests['hub:'+supply.id].hubFlag; // Upgrade an existing save from the first Hub release.
+rs.people.old.hp=0;rd.hub.enabled=false;
+const loaded=JSON.parse(JSON.stringify(rs)),lp=loaded.players[2];
+lp.pack.stone=9;
+assert(!perform(loaded,supply.id,'finish').ok,'must meet the successor in the same space');
+const pinned=lp.quests['hub:'+supply.id];
+assert.equal(pinned.person,'next','local leader preferred over resident or another town');
+assert.equal(pinned.hubFlag,'home');assert.equal(pinned.qty,supply.quantity);
+assert.equal(lp.pack.stone,9);
+Object.assign(lp,{inside:'hall',x:0,y:0});
+assert(perform(loaded,supply.id,'finish').ok);
+assert(!perform(loaded,supply.id,'finish').ok);
+assert.equal(lp.pack.stone,9-supply.quantity);
+assert.equal(loaded.director.journal.filter(r=>r.type==='hub.quest_reassigned').length,1);
+assert.equal(loaded.director.journal.filter(r=>r.type==='quest.completed').length,1);
+
+const ruined=structuredClone(rs),ruinedQuest=ruined.players[2].quests['hub:'+supply.id];
+ruinedQuest.state='offered';ruinedQuest.hubFlag='home';
+delete ruined.buildings.home;
+assert.match(perform(ruined,supply.id,'accept').message,/settlement was lost/);
+assert.equal(ruinedQuest.state,'failed');
+assert.equal(ruined.director.journal.filter(r=>r.type==='hub.quest_failed').length,1);
+assert(!perform(ruined,supply.id,'accept').ok);
+assert.equal(ruined.director.journal.filter(r=>r.type==='hub.quest_failed').length,1);
+
+const ticked=structuredClone(rs),inJournal=ticked.players[2].quests['hub:'+supply.id];
+ticked.players[2].nextRefresh=0;
+advanceRealm(ticked,.2,[2]);
+assert.equal(inJournal.person,'next','the journal updates in play without trying turn-in first');
+assert.equal(inJournal.state,'active');
+
+const pending=structuredClone(rs),waiting=pending.players[2].quests['hub:'+supply.id];
+waiting.state='offered';waiting.hubFlag='home';
+delete pending.people.old;delete pending.people.next;delete pending.people.a;
+assert.match(perform(pending,supply.id,'accept').message,/No one/);
+assert.equal(waiting.state,'offered');assert.equal(waiting.hubWaiting,true);
+pending.people.newcomer=resident('newcomer');
+assert(perform(pending,supply.id,'accept').ok);
+assert.equal(waiting.person,'newcomer');assert(!waiting.hubWaiting);
+
 process.env.EMBER_SELFTEST='1';
 const {handler,DB}=await import('./worker/preview.mjs');
 const env={DB,ASHEN_SELF_HOSTED:true};
@@ -75,4 +128,4 @@ try {
  assert.equal(stopped.enabled,false);assert.equal(stopped.pack.revision,'second-release');
  assert(!(await pull()).ok);
 } finally {globalThis.fetch=realFetch;Date.now=realDate;}
-console.log('PASS: data-only quest intake, physical progression, one-time rewards, opt-in, authorized host, throttled refresh, broken-payload rollback, updated catalog and safe disable during import.');
+console.log('PASS: data-only quest intake, physical progression, one-time rewards, opt-in, authorized host, throttled refresh, broken-payload rollback, updated catalog and safe disable during import, settlement succession and loss.');
