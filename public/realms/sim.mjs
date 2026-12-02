@@ -3,7 +3,7 @@ import {advanceWeatherEvents} from './weather.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
-import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
@@ -1910,7 +1910,9 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
   if(s.directed){
    if(s.waterCycle&&s.time+1e-7>=s.waterCycle.next)advanceOceanCycle(s,active,realmClimate(s));
-   noticeVoxelSources(s,active);tickVoxelTerrain(s);directedTick(s,dt,active);
+   noticeVoxelSources(s,active);tickVoxelTerrain(s);
+   if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
+   directedTick(s,dt,active);
   }
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
   if(duels)battleFields.delete(s);

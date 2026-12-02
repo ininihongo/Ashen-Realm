@@ -98,7 +98,7 @@ try{
  assert.match(page,/data-edition="local"/);assert.match(page,/connect-src 'none'/);
  assert.doesNotMatch(page,/<script[^>]+src=|<link[^>]+href=/);
  const map=JSON.parse(page.match(/<script type="importmap">([^<]+)<\/script>/)[1]).imports;
- assert.deepEqual(Object.keys(map).sort(),['assets3d','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world','gear','gear-ui','shop','shop-ui','weather','hydrology'].map(k=>'ashen-'+k).sort());
+ assert.deepEqual(Object.keys(map).sort(),['assets3d','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world','gear','gear-ui','shop','shop-ui','weather','hydrology','waves'].map(k=>'ashen-'+k).sort());
  for(const [name,inline] of Object.entries(map)){
   const code=Buffer.from(inline.split(',')[1],'base64').toString(),dependencies=[...code.matchAll(/^import .* from '([^']+)';$/gm)];
   for(const path of dependencies)assert(Object.hasOwn(map,path[1]),name+' depends on missing '+path[1]);

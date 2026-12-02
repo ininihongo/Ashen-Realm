@@ -1,14 +1,20 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater']);
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion']);
 const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
  const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
 function worldView(s,g,role){
- const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,waterCycle:internalWaterCycle,...view}=s;
+ const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,waterCycle:internalWaterCycle,waterWaves:internalWaveSolver,...view}=s;
  if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
+ if(view.waterMotion){
+  const eye=s.players[role],visible=(x,y)=>eye&&Math.abs(x-eye.x)<46&&Math.abs(y-eye.y)<46;
+  view.waterMotion=Object.fromEntries(Object.entries(view.waterMotion).filter(([id])=>{
+   const [x,y]=id.split(',').map(Number);return visible(x,y);
+  }));
+ }
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  view.players=partyPublicPlayers(g,role);
  // Enrich only heroes who already passed the party visibility filter.

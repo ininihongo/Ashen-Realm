@@ -1,3 +1,4 @@
+import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waveBackwashReady,waterKineticHead,waterReflectFlow} from './waves.mjs';
 import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
@@ -75,19 +76,20 @@ export function exchangeVoxel(s,x,y,u,v,n,material){
  wakeVoxel(s,x,y,true);wakeVoxel(s,u,v,true);
  return true;
 }
-export function placeLooseWater(s,x,y,count){
+export function placeLooseWater(s,x,y,count,splash=true){
  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
  if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
  if(n+count)water[k]=n+count;else delete water[k];
- wakeVoxel(s,x,y);markWaterChanged(s);return true;
+ wakeVoxel(s,x,y);markWaterChanged(s);if(splash&&count>0)splashWave(s,x,y,count);return true;
 }
-function transferVoxelWater(s,x,y,u,v,n,fromNative){
+function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  const source=cellKey(x,y),sink=!!s.waterCycle&&marineWaterAt(s,u,v);
  if(fromNative&&!s.waterFeeds&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
- if(!sink&&!placeLooseWater(s,u,v,n))return false;
+ if(!sink&&!placeLooseWater(s,u,v,n,false))return false;
  if(fromNative){if(!consumeNativeWater(s,x,y,n))return false;wakeVoxel(s,x,y);}
  else placeLooseWater(s,x,y,-n);
  if(sink)returnOceanWater(s,n);
+ carryWaterFlow(s,x,y,u,v,drop,sink);
  return true;
 }
 // Seed a bounded drip of finite springs and streams around active heroes.
@@ -110,7 +112,7 @@ export function noticeVoxelSources(s,active){
 }
 function advanceVoxelWater(s,x,y,changed){
  const id=cellKey(x,y),q=looseWaterAt(s,x,y),native=q?0:nativeWaterAt(s,x,y);
- if(!(q||native)||voxelObstruction(s,x,y,null,false))return false;
+ if(!(q||native)||!waveBackwashReady(s,x,y)||voxelObstruction(s,x,y,null,false))return false;
  const kind=terrain(s,x,y),bed=vsHeight(s,x,y);
  const sea=marineWaterAt(s,x,y,kind,bed);
  // Tide fills the generated coast but does not create finite inland runoff.
@@ -118,20 +120,25 @@ function advanceVoxelWater(s,x,y,changed){
  for(let step=0;step<2;step++){
   const from=waterSurfaceLevel(s,x,y,bed,kind);
   if(from===null)return step>0;
+  const crest=waveDisplacement(s,x,y);
   let best=null;
   for(const [dx,dy] of voxelOffsets.slice(0,4)){
    const u=x+dx,v=y+dy,key=cellKey(u,v),n=looseWaterAt(s,u,v);
    if(changed.has(key)||n>=MOBILE_WATER_LIMIT||!voxelBorder(s,x,y,u,v,false))continue;
-   const floor=vsHeight(s,u,v),head=waterSurfaceLevel(s,u,v,floor)??floor,delta=from-head;
+   const floor=vsHeight(s,u,v),head=waterSurfaceLevel(s,u,v,floor)??floor;
+   // Kinetic head covers a small rise until spent. Walls still stop a
+   // packet, and a dry depression never receives a unit without a donor.
+   const lift=waterKineticHead(s,x,y,dx,dy),drop=from-head;
+   const delta=drop+crest-waveDisplacement(s,u,v)+lift;
    if(delta<=VOXEL_HEIGHT+vsEps)continue;
    const a=x+(dx===1?1:0),b=y+(dy===1?1:0);
    const sill=Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)));
-   if(from<=sill+vsEps)continue;
-   if(!best||delta>best.delta+vsEps)best={u,v,delta,key};
+   if(from+crest+lift<=sill+vsEps)continue;
+   if(!best||delta>best.delta+vsEps)best={u,v,delta,key,drop};
   }
-  if(!best)return step>0;
+  if(!best){if(!step)waterReflectFlow(s,x,y);return step>0;}
   const remaining=q?looseWaterAt(s,x,y):nativeWaterAt(s,x,y);
-  if(!remaining||!transferVoxelWater(s,x,y,best.u,best.v,1,!q))return step>0;
+  if(!remaining||!transferVoxelWater(s,x,y,best.u,best.v,1,!q,best.drop))return step>0;
   changed.add(best.key);changed.add(id);
  }
  return true;
@@ -181,4 +188,9 @@ export function tickVoxelTerrain(s){
  f.cursor=(f.cursor+n)%Math.max(1,keys.length);
  if(solid)vsMarkMap(s);
  return {water,solid};
+}
+
+export function advanceVoxelWaves(s,active,climate){
+ return tickWaterWaves(s,active,climate,{writeWater:placeLooseWater,blocked:(x,y,from)=>
+  from?!voxelBorder(s,from.x,from.y,x,y,false):voxelObstruction(s,x,y,null,false)});
 }

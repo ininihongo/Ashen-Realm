@@ -1,4 +1,4 @@
-import {groundHeight,cellKey,terrain,tidalCell,hash,waterSurfaceLevel} from './world.mjs';
+import {groundHeight,cellKey,terrain,hash,waterSurfaceLevel} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
 const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
@@ -125,8 +125,26 @@ export function joinedWaterCorner(s,x,y,surface){
  const ripple=(hash(s.seed,x,y,518)-.5)*.024;
  return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*RELIEF_VERTICAL;
 }
+// Discrete shades keep draw colors cacheable while leaving the edges of a
+// shallow pool substantially lighter than its bed or the open ocean.
+const waterShades=Array.from({length:64},(_,i)=>{
+ const f=i/63,stops=[[117,184,179],[56,132,154],[23,60,99],[12,33,64]];
+ const blend=Math.min(2.999,f*3),k=Math.floor(blend);
+ return ['#',...stops[k].map((v,c)=>Math.round(mix(v,stops[k+1][c],blend-k)).toString(16).padStart(2,'0'))].join('');
+});
+export function waterColor(depth,light=0){
+ const index=Math.round(63*(Math.log1p(Math.max(0,depth)*3)/Math.log(22)+light));
+ return waterShades[Math.max(0,Math.min(63,index))];
+}
+export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
+ const base=waterSurfaceLevel(s,x,y,bed,kind);
+ // Motion is not a water source: only authoritative wet cells can render it.
+ if(base===null)return null;
+ const crest=s.waterMotion?.[cellKey(x,y)]?.crest;
+ return Number.isFinite(crest)?Math.max(bed+.003,base+crest):base;
+}
 export function waterDiamond(s,x,y,surface=null,corner=null){
- surface??=(u,v)=>waterSurfaceLevel(s,u,v,tileElevation(s,u,v));
+ surface??=(u,v)=>waterRenderHead(s,u,v);
  const head=surface(x,y);if(head===null)return null;
  corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
  // Same four corner vertices and raised center as the solid diamond.
@@ -134,22 +152,62 @@ export function waterDiamond(s,x,y,surface=null,corner=null){
  const mid=(head+.012+hash(s.seed,x,y,519)*.013)*RELIEF_VERTICAL;
  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
 }
-export function reliefWater(mesh,s,x,y,kind=terrain(s,x,y),surface=null,corner=null){
+export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
+ const strength=Math.min(1,Math.max(0,motion?.foam??0));
+ if(!(strength>=.07))return [];
+ let u=Number.isFinite(motion.x)?motion.x:0,v=Number.isFinite(motion.y)?motion.y:0;
+ const speed=Math.hypot(u,v),variant=hash(s.seed,x,y,522);
+ if(speed>.001){u/=speed;v/=speed;}else{u=Math.cos(variant*6.283);v=Math.sin(variant*6.283);}
+ // Thin, broken white ribbons lie across the advancing front. Ocean whitecaps
+ // use the same momentum-driven surface state as rapids and shore run-up.
+ const shift=.10+.17*variant,band=.027+.038*strength;
+ const lines=[{u,v,start:shift-band,end:shift,lo:-.33,hi:-.05+variant*.1,strength}];
+ if(strength>.28)lines.push({u,v,start:shift-.018,end:shift+band*.60,lo:.06+variant*.032,hi:.33,strength:strength*.82});
+ if(strength>.65)lines.push({u,v,start:shift-.115,end:shift-.093,lo:-.13,hi:.08,strength:strength*.42});
+ return lines;
+}
+function clipWaterPoly(points,distance){
+ const result=[];
+ for(let i=0;i<points.length;i++){
+  const a=points[i],b=points[(i+1)%points.length],da=distance(a),db=distance(b);
+  if(da>=0)result.push(a);
+  if((da>=0)!==(db>=0))result.push(a.map((v,n)=>mix(v,b[n],da/(da-db))));
+ }
+ return result;
+}
+const foamShades=['#98c8c5','#afd6d0','#c1e0d8','#d5ebe2','#e3f3eb','#eef8f1'];
+export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,foam=true){
+ if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
- const ground=reliefDiamond(s,x,y),sea=tidalCell(s,x,y,kind);
- const blues=sea?['#2c6380','#306b86','#2b617b','#37718d']:['#3d8d9c','#46a0ac','#387f93','#4aa5b1'];
+ const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
+ const centerDepth=(water[4][2]-ground[4][2])/RELIEF_VERTICAL,shade=[.015,0,.027,-.010];
  let count=0;
  // Both surfaces are linear on the very same triangles. Clip their
  // difference to zero so banks show through and no flat blue quad is drawn.
  for(let i=0;i<4;i++){
   const face=[i,(i+1)%4,4],wet=[];
-  const drape=(a,b,t)=>[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)+.012];
+  const drape=(a,b,t,depth)=>[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)+.012,depth];
   for(let j=0;j<3;j++){
    const a=face[j],b=face[(j+1)%3],da=water[a][2]-ground[a][2],db=water[b][2]-ground[b][2];
-   if(da>0)wet.push(drape(water[a],water[a],0));
-   if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db)));
+   if(da>0)wet.push(drape(water[a],water[a],0,da/RELIEF_VERTICAL));
+   if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
-  for(let j=1;j+1<wet.length;j++){mesh.tri(wet[0],wet[j],wet[j+1],blues[i]);count++;}
+  for(let j=1;j+1<wet.length;j++){
+   const depth=centerDepth*.32+(wet[0][3]+wet[j][3]+wet[j+1][3])*.68/3;
+   mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),waterColor(depth,shade[i]));count++;
+  }
+  if(wet.length<3)continue;
+  for(const {u,v,start,end,lo,hi,strength} of bands){
+   const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
+   const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
+   let foam=clipWaterPoly(wet,p=>across(p)-start);
+   foam=clipWaterPoly(foam,p=>end-across(p));
+   foam=clipWaterPoly(foam,p=>along(p)-lo);
+   foam=clipWaterPoly(foam,p=>hi-along(p));
+   const tint=foamShades[Math.min(5,Math.round(strength*5))];
+   const raise=p=>[p[0],p[1],p[2]+.016];
+   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint);count++;}
+  }
  }
  return count;
 }

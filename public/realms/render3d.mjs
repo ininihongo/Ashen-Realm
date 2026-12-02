@@ -1,8 +1,8 @@
-import {cellKey,nodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,waterSurfaceLevel,tideLevel,hash,distance} from './world.mjs';
+import {cellKey,nodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky} from './render.mjs';
 import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
-import {ROOM_HEIGHT,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefWater} from './terrain3d.mjs';
+import {ROOM_HEIGHT,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefWater,waterRenderHead} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -66,7 +66,7 @@ function makeGPU(canvas){
  gl.attachShader(program,compile(gl.VERTEX_SHADER,vertex));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);
  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
  const p=gl.getAttribLocation(program,'pos'),c=gl.getAttribLocation(program,'color'),eye=gl.getUniformLocation(program,'eye'),unit=gl.getUniformLocation(program,'unit'),ambient=gl.getUniformLocation(program,'ambient');
- const terrain=gl.createBuffer(),water=gl.createBuffer(),objects=gl.createBuffer();let count=0,wetCount=0;
+ const terrain=gl.createBuffer(),waters=new Map(),objects=gl.createBuffer();let count=0;
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(program);
  function upload(buffer,mesh,usage){
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
@@ -80,7 +80,13 @@ function makeGPU(canvas){
   gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);
   gl.drawArrays(gl.TRIANGLES,0,n);
  }
- return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},setWater:m=>{wetCount=upload(water,m,gl.DYNAMIC_DRAW);},
+ return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},
+  setWater(id,m){
+   const prior=waters.get(id);
+   if(!m?.values.length){if(prior){gl.deleteBuffer(prior.buffer);waters.delete(id);}return;}
+   const buffer=prior?.buffer??gl.createBuffer();
+   waters.set(id,{buffer,count:upload(buffer,m,gl.DYNAMIC_DRAW)});
+  },
   render(cam,scene,c,night){
    if(gl.isContextLost())return false;
    gl.viewport(0,0,canvas.width,canvas.height);
@@ -88,7 +94,7 @@ function makeGPU(canvas){
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);
    const lum=1-Math.min(.16,c.cloud*.12);
    gl.uniform3f(ambient,lum*(night?.63:1),lum*(night?.72:1),lum*(night?.87:1));
-   draw(terrain,count);draw(water,wetCount);draw(objects,upload(objects,scene,gl.STREAM_DRAW));return true;
+   draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);draw(objects,upload(objects,scene,gl.STREAM_DRAW));return true;
   }};
 }
 // Some embedded browsers restrict WebGL. Keep the same 3D geometry and
@@ -109,8 +115,12 @@ function projectPolygons(mesh){
 }
 const reliefDepthOrder=(a,b)=>a.depth-b.depth||a.layer-b.layer;
 function makeSoftware(){
- let still=[],wet=[];
- return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);},setWater:m=>{wet=projectPolygons(m);},render(cam,scene,c,night,ctx){
+ let still=[],wet=[],wetDirty=false;const waters=new Map();
+ return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);},setWater(id,m){
+  if(m?.values.length)waters.set(id,projectPolygons(m)); else waters.delete(id);
+  wetDirty=true;
+ },render(cam,scene,c,night,ctx){
+  if(wetDirty){wet=[...waters.values()].flat().sort(reliefDepthOrder);wetDirty=false;}
   ctx.fillStyle='#14232d';ctx.fillRect(0,0,cam.w,cam.h);
   const live=projectPolygons(scene),scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72);
   const dx=cam.w*.5-(cam.x-cam.y)*S*scale,dy=cam.h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
@@ -155,7 +165,8 @@ function paintLand(s,p,cam,climate,region){
   const h=reliefHeight(s,x+.5,y+.5),base=use??(t==='river'?'#786f53':t==='ocean'?'#586d68':null)??paletteShade[t]?.[Math.floor(v*3)]??'#778367';
   const tone=Math.round(Math.max(-4,Math.min(7,h*2)));
   terrainCells.push({x,y,color:colorMix(base,tone<0?'#24393b':'#e9d8a0',Math.abs(tone)*.018)});
-  if(t==='river'||tidalCell(s,x,y,t))native.push({x,y,t});
+  const tidal=tidalCell(s,x,y,t);
+  if(t==='river'||tidal)native.push({x,y,t,tidal});
   model.layer=1;
   const tier=roadTier(s,x,y);
   if(tier){
@@ -179,11 +190,18 @@ function paintLand(s,p,cam,climate,region){
  for(const f of faces)model.tri(vertices[f.a],vertices[f.b],vertices[f.c],f.color);
  return {model,native};
 }
-function paintWater(s,p,region,native){
- const mesh=new RealmMesh(),seen=new Set(),heads=new Map(),corners=new Map();mesh.layer=1;
+const WATER_BATCH=12;
+const waterBatch=(x,y)=>cellKey(Math.floor(x/WATER_BATCH),Math.floor(y/WATER_BATCH));
+function affectWaterBatches(dirty,x,y){
+ dirty.add(waterBatch(x,y));
+ // Shared corners read four neighboring tiles, even across batch boundaries.
+ for(const u of [x-1,x+1])for(const v of [y-1,y+1])dirty.add(waterBatch(u,v));
+}
+function paintWater(s,p,region,batch,native,heads,corners){
+ const mesh=new RealmMesh();mesh.layer=1;
  const head=(x,y)=>{
   const id=cellKey(x,y);
-  if(!heads.has(id))heads.set(id,waterSurfaceLevel(s,x,y,tileElevation(s,x,y)));
+  if(!heads.has(id))heads.set(id,waterRenderHead(s,x,y,tileElevation(s,x,y)));
   return heads.get(id);
  };
  const corner=(x,y)=>{
@@ -191,18 +209,15 @@ function paintWater(s,p,region,native){
   if(!corners.has(id))corners.set(id,joinedWaterCorner(s,x,y,head));
   return corners.get(id);
  };
- for(const {x,y,t} of native){seen.add(cellKey(x,y));reliefWater(mesh,s,x,y,t,head,corner);}
- for(const id of Object.keys(s.voxelWater??{})){
-  if(seen.has(id))continue;
-  const [x,y]=id.split(',').map(Number);
-  if(Math.abs(x-region.x)>region.r||Math.abs(y-region.y)>region.r||!explored(p,x,y))continue;
-  reliefWater(mesh,s,x,y,undefined,head,corner);
- }
- // Small drifts are individual stored snow units, not another water
- // surface. Their cosmetic height does not change terrain or runoff.
- for(const [id,n] of Object.entries(s.snowWater??{})){
-  const [x,y]=id.split(',').map(Number);
-  if(Math.abs(x-region.x)>region.r||Math.abs(y-region.y)>region.r||!explored(p,x,y)||head(x,y)!==null)continue;
+ const [bx,by]=batch.split(',').map(Number);
+ const x0=Math.max(region.x-region.r,bx*WATER_BATCH),y0=Math.max(region.y-region.r,by*WATER_BATCH);
+ const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
+ for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+  const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0;
+  if((t===undefined&&!s.voxelWater?.[id]&&!n)||!explored(p,x,y))continue;
+  if(t!==undefined||s.voxelWater?.[id])reliefWater(mesh,s,x,y,t,head,corner);
+  if(!n||head(x,y)!==null)continue;
+  // Small drifts are individual stored snow units, not another water surface.
   const extent=Math.min(.85,.36+Math.sqrt(n)*.11),cx=x+.5,cy=y+.5;
   const rim=[[0,-1],[1,0],[0,1],[-1,0]].map(([dx,dy])=>{
    const u=cx+dx*extent*.5,v=cy+dy*extent*.5;return [u,v,reliefHeight(s,u,v)+.017];
@@ -212,6 +227,52 @@ function paintWater(s,p,region,native){
  }
  return mesh;
 }
+function waterDrawCache(backend,native,region){
+ const fixed=new Map(),marine=new Set(),uploaded=new Set();
+ let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true;
+ for(const {x,y,t,tidal} of native){
+  const b=waterBatch(x,y);
+  if(!fixed.has(b))fixed.set(b,new Map());
+  fixed.get(b).set(cellKey(x,y),t);
+  if(tidal)affectWaterBatches(marine,x,y);
+ }
+ return {clear(){for(const b of uploaded)backend.setWater(b,null);},update(s,p){
+  const tide=Math.round(tideLevel(s)*48),rev=s.waterRevision??0,motion=s.waterMotionRevision??0;
+  const nextVersion=tide+'/'+rev+'/'+motion;
+  if(version===nextVersion)return;version=nextVersion;
+  const dirty=new Set();
+  if(first){for(const b of fixed.keys())dirty.add(b);first=false;}
+  if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
+  const signatures=new Map(),motions=new Map();
+  const sampled=(id)=>{const [x,y]=id.split(',').map(Number);
+   return Math.abs(x-region.x)<=region.r+1&&Math.abs(y-region.y)<=region.r+1;};
+  for(const bank of [s.voxelWater,s.waterFeeds,s.waters,s.snowWater]){
+   if(!bank)continue;
+   for(const [id,v] of Object.entries(bank))if(sampled(id)){
+    const key=signatures.get(id)??'';
+    signatures.set(id,key+'/'+(typeof v==='number'?v:v?.used??0));
+   }
+  }
+  for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
+   motions.set(id,[m.crest??0,m.foam??0,m.x??0,m.y??0].join('/'));
+  }
+  const touched=(id)=>{
+   const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
+  };
+  const compare=(old,next)=>{
+   for(const [id,v] of next)if(old.get(id)!==v)touched(id);
+   for(const id of old.keys())if(!next.has(id))touched(id);
+  };
+  compare(prevPhysical,signatures);compare(prevMotion,motions);
+  prevPhysical=signatures;prevMotion=motions;
+  const heads=new Map(),corners=new Map();
+  for(const b of dirty){
+   const m=paintWater(s,p,region,b,fixed.get(b),heads,corners);
+   backend.setWater(b,m);
+   if(m.values.length)uploaded.add(b);else uploaded.delete(b);
+  }
+ }};
+}
 export function realmVisualHeight(s,o,offset=0){
  const b=o.inside&&s.buildings[o.inside];
  return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):reliefHeight(s,o.x,o.y))+offset;
@@ -220,7 +281,7 @@ function ring(ctx,q,r,color){
  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
 }
 export function createRealm3d(canvas){
- let surface=null,backend=null,version=null,wetVersion=null,native=[];
+ let surface=null,backend=null,version=null,waterCache=null;
  const buildingModels=new Map();
  const ready=()=>{
   if(!backend){
@@ -245,9 +306,11 @@ export function createRealm3d(canvas){
   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
   const region={x:rx,y:ry,r:Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
   const key=[s.seed,rx,ry,region.r,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
-  if(version!==key){const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);native=land.native;version=key;wetVersion=null;}
-  const wetKey=(s.waterRevision??0)+'/'+Math.round(tideLevel(s)*48);
-  if(wetVersion!==wetKey){backend.setWater(paintWater(s,p,region,native));wetVersion=wetKey;}
+  if(version!==key){
+   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);
+   waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region);version=key;
+  }
+  waterCache.update(s,p);
   const scene=new RealmMesh(),floors=new Map(),labels=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;

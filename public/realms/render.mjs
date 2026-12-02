@@ -1,5 +1,6 @@
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt,looseWaterAt,voxelType,realmClimate} from './world.mjs';
+import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+import {tileElevation,waterColor,waterRenderHead,waterFoamBands} from './terrain3d.mjs';
 const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
@@ -139,10 +140,18 @@ function mapArt(ctx,s,p,cam,c){
     if(!(row&(1<<xx)))continue;
     const x=sx+xx,y=sy+yy;
     if(x<x0||x>x1||y<y0||y>y1)continue;
-    const tx=X(x),ty=Y(y),t=s.directed?surfaceAt(s,x,y):terrain(s,x,y);
-    const material=voxelType(s,x,y),loose=looseWaterAt(s,x,y);
-    ctx.fillStyle=material==='rubble'?'#91928a':material==='stone'&&!waterTile(t)?'#7f8684':pal[t];ctx.fillRect(tx,ty,z+.50,z+.50);
-    if(loose&&!waterTile(t)){ctx.fillStyle=loose>2?'#3d8296':'#54939b';ctx.fillRect(tx,ty,z+.50,z+.50);}
+    const tx=X(x),ty=Y(y),raw=terrain(s,x,y);
+    // Ocean datum is baked into the static atlas, but the finite mobile
+    // freshwater, momentum and foam each stay out of its cache key.
+    const t=raw==='river'?'sand':s.directed?surfaceAt(s,x,y):raw;
+    const material=voxelType(s,x,y);
+    const marineDepth=t==='ocean'?Math.max(0,tideLevel(s)-tileElevation(s,x,y)):null;
+    ctx.fillStyle=marineDepth!==null?waterColor(marineDepth):material==='rubble'?'#91928a':material==='stone'&&!waterTile(t)?'#7f8684':pal[t];
+    ctx.fillRect(tx,ty,z+.50,z+.50);
+    if(raw==='river'&&!s.waterFeeds&&!s.waters?.[cellKey(x,y)]){
+     const bed=tileElevation(s,x,y),head=waterSurfaceLevel(s,x,y,bed,raw);
+     if(head!==null){ctx.fillStyle=waterColor(head-bed);ctx.fillRect(tx,ty,z+.50,z+.50);}
+    }
     if(z>5){
      ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
      if(s.directed&&!waterTile(t)){const e=groundHeight(s,x,y);ctx.fillStyle=e<.2?'#443d3155':e>1.9?'#d5c6a62c':e>.9?'#d1c5a415':'#142c2530';ctx.fillRect(tx,ty,z,z);}
@@ -153,7 +162,6 @@ function mapArt(ctx,s,p,cam,c){
       ctx.fillRect(tx,ty,z,z);
      }
 
-     if(waterTile(t)&&hash(s.seed,x,y,31)>.5)stroke(ctx,tx+.18*z,ty+.49*z,tx+.75*z,ty+.49*z,'#b6ddd83b',Math.max(.8,z*.034));
      if(t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
     }
     if(claim){
@@ -208,7 +216,7 @@ function mapArt(ctx,s,p,cam,c){
 }
 function drawCachedMap(canvas,ctx,s,p,cam,c){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -224,6 +232,32 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   atlas={surface,version,w,h,pw,ph,pad,x:cam.x,y:cam.y,scale:z};
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
+}
+let waterArt=null;
+function drawMovingWater(ctx,s,p,cam){
+ const z=cam.scale,w=cam.w,h=cam.h;
+ const version=[s.seed,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
+ if(waterArt?.version!==version){
+  const cells=new Set([...Object.keys(s.voxelWater??{}),...Object.keys(s.waterFeeds??s.waters??{}),...Object.keys(s.waterMotion??{})]);
+  waterArt={version,cells:[...cells].map(id=>({point:id.split(',').map(Number),motion:s.waterMotion?.[id]}))};
+ }
+ const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
+ for(const sample of waterArt.cells){
+  const {point:[x,y],motion}=sample;
+  if(x<xmin||x>xmax||y<ymin||y>ymax||!explored(p,x,y))continue;
+  const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
+  if(sample.color===undefined){
+   const bed=tileElevation(s,x,y),head=waterRenderHead(s,x,y,bed);
+   sample.color=head===null?null:waterColor(head-bed);
+  }
+  if(sample.color===null)continue;
+  ctx.fillStyle=sample.color;ctx.fillRect(tx,ty,z+.50,z+.50);
+  if(z<5||!motion)continue;
+  for(const {u,v,start,end,lo,hi,strength} of (sample.bands??=waterFoamBands(s,x,y,motion))){
+   const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
+   stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+  }
+ }
 }
 const hinges=new Map();
 // Above the atlas zoom, roofing and interior cutaways use the same footprint.
@@ -377,6 +411,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
  drawCachedMap(canvas,ctx,s,p,cam,c);
+ drawMovingWater(ctx,s,p,cam);
  if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
  if(z>7){
