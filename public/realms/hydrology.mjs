@@ -1,7 +1,7 @@
-import {cellKey,hash,terrain,groundHeight,tideLevel,waterCapacity,tidalCell,realmOption,markWaterChanged,looseWaterAt,wallBlocks} from './world.mjs';
-import {placeLooseWater,wakeVoxel} from './voxels.mjs';
+import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks} from './world.mjs';
+import {placeLooseWater} from './voxels.mjs';
 
-const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_FEEDS=16000,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
 const hydroOffsets=Array.from({length:HYDRO_SIDE*HYDRO_SIDE},(_,i)=>[i%HYDRO_SIDE,Math.floor(i/HYDRO_SIDE)])
  .sort((a,b)=>Math.hypot(a[0]-7.5,a[1]-7.5)-Math.hypot(b[0]-7.5,b[1]-7.5)||a[1]-b[1]||a[0]-b[0]);
 const hydroBearing=Array.from({length:16},(_,i)=>[Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8)]);
@@ -10,13 +10,19 @@ const hydroEps=1e-7;
 const hydroAt=(x,y)=>[Math.floor((x+8)/HYDRO_SIDE),Math.floor((y+8)/HYDRO_SIDE)];
 
 export function enableOceanCycle(s){
- if(s.waterCycle?.version===1)return false;
- s.waterCycle={version:1,taken:0,returned:0,precipitated:0,imported:0,tick:0,next:s.time,regions:{},cursor:0};
+ if(s.waterCycle?.version===2)return false;
+ const state=s.waterCycle??={version:2,taken:0,returned:0,precipitated:0,imported:0,tick:0,next:s.time,regions:{},cursor:0};
+ state.version=2;
+ for(const r of Object.values(state.regions)){
+  r.vapor??=[];delete r.feeds;
+  // The old survey skipped snow on already scanned tiles in some annexes.
+  r.scan=0;
+ }
  s.waterFeeds??={};s.snowWater??={};
  markWaterChanged(s);return true;
 }
 function hydroCoast(s,x,y){
- const wet=(a,b)=>terrain(s,a,b)==='ocean'&&groundHeight(s,a+.5,b+.5)<tideLevel(s);
+ const wet=(a,b)=>terrain(s,a,b)==='ocean'&&marineWaterAt(s,a,b,'ocean');
  if(wet(x,y))return {x,y};
  const spin=Math.floor(hash(s.seed,x,y,531)*hydroBearing.length);
  for(const radius of hydroNearRadii)for(let i=0;i<hydroBearing.length;i++){
@@ -25,6 +31,7 @@ function hydroCoast(s,x,y){
  }
  return null;
 }
+function hydroInTransit(region){return (region.vapor??[]).reduce((n,v)=>n+v.units,0);}
 function hydroRegion(s,state,x,y){
  const [cx,cy]=hydroAt(x,y),id=cellKey(cx,cy);
  let r=state.regions[id];if(r){r.seen=state.tick;return r;}
@@ -34,13 +41,14 @@ function hydroRegion(s,state,x,y){
   // not erased, and will resume when that region is visited again.
   const old=keys.sort((a,b)=>{
    const ra=state.regions[a],rb=state.regions[b];
-   return Number(!!(ra.cloud||ra.snow.length))-Number(!!(rb.cloud||rb.snow.length))||ra.seen-rb.seen;
+   return Number(!!(ra.cloud||ra.snow.length||hydroInTransit(ra)))-Number(!!(rb.cloud||rb.snow.length||hydroInTransit(rb)))||ra.seen-rb.seen;
   })[0];
-  state.returned+=state.regions[old].cloud;
+  const vanishing=state.regions[old];
+  returnOceanWater(s,vanishing.cloud+hydroInTransit(vanishing));
   delete state.regions[old];
  }
  const west=cx*HYDRO_SIDE-8,north=cy*HYDRO_SIDE-8,ocean=hydroCoast(s,west+8,north+8);
- r={id,west,north,ocean,seen:state.tick,scan:0,cloud:0,wetCarry:0,feeds:[],snow:[],snowCursor:0};
+ r={id,west,north,ocean,seen:state.tick,scan:0,cloud:0,vapor:[],wetCarry:0,snow:[],snowCursor:0};
  state.regions[id]=r;return r;
 }
 function hydroProtected(s,x,y){
@@ -49,28 +57,38 @@ function hydroProtected(s,x,y){
   if(b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
  return false;
 }
-function hydroSurvey(s,state,r,limit){
- const end=Math.min(hydroOffsets.length,r.scan+limit);let size=Object.keys(s.waterFeeds).length;
+function hydroSurvey(s,r,limit){
+ const end=Math.min(hydroOffsets.length,r.scan+limit);
  for(;r.scan<end;r.scan++){
-  const [dx,dy]=hydroOffsets[r.scan],x=r.west+dx,y=r.north+dy,kind=terrain(s,x,y),id=cellKey(x,y);
+  const [dx,dy]=hydroOffsets[r.scan],id=cellKey(r.west+dx,r.north+dy);
   if(s.snowWater[id]>0&&!r.snow.includes(id))r.snow.push(id);
-  if(tidalCell(s,x,y,kind))continue;
-  const cap=waterCapacity(s,x,y);
-  if(cap<=0)continue;
-  if(r.feeds.length<96)r.feeds.push(id);
-  if(Object.hasOwn(s.waterFeeds,id)||size>=HYDRO_MAX_FEEDS)continue;
-  // Existing natural stocks are the result of pre-game precipitation. Credit
-  // that water explicitly to this surveyed ocean. Legacy extraction stays extracted.
-  const quantity=r.ocean?Math.max(0,cap-(s.waters?.[id]?.used??0)):0;
-  s.waterFeeds[id]=quantity;size++;
-  if(quantity){state.taken+=quantity;markWaterChanged(s);wakeVoxel(s,x,y);}
  }
+ // Surveying or discovering a region must never change its water mass.
+}
+function hydroDeliver(s,r){
+ const pending=[];
+ for(const parcel of r.vapor??[]){
+  if(parcel.arrives<=s.time)r.cloud+=parcel.units;
+  else pending.push(parcel);
+ }
+ r.vapor=pending;
+}
+function hydroEvaporate(s,r,wanted){
+ const active=hydroInTransit(r)+r.cloud;
+ const count=Math.max(0,Math.min(12-active,wanted,oceanWaterAvailable(s)));
+ if(!count)return;
+ const x=r.west+8,y=r.north+8;
+ if(!r.ocean||!marineWaterAt(s,r.ocean.x,r.ocean.y))r.ocean=hydroCoast(s,x,y);
+ if(!r.ocean||!drawOceanWater(s,count))return;
+ const tiles=Math.hypot(r.ocean.x-x,r.ocean.y-y);
+ // Moisture travels inland before any raindrop is allowed to hit the ground.
+ r.vapor.push({units:count,arrives:s.time+Math.max(HYDRO_STEP,Math.min(32,2.8+tiles*.065)),from:{...r.ocean}});
 }
 function hydroUpland(s,r,tick){
  const sample=[];
  for(let i=0;i<18;i++){
   const x=r.west+Math.floor(hash(s.seed,tick+i,r.west,602)*HYDRO_SIDE),y=r.north+Math.floor(hash(s.seed,tick-i,r.north,603)*HYDRO_SIDE);
-  if(tidalCell(s,x,y)||hydroProtected(s,x,y)||looseWaterAt(s,x,y)>=7)continue;
+  if(marineWaterAt(s,x,y)||hydroProtected(s,x,y)||looseWaterAt(s,x,y)>=7)continue;
   sample.push({x,y,h:groundHeight(s,x+.5,y+.5)});
  }
  sample.sort((a,b)=>b.h-a.h);
@@ -106,32 +124,26 @@ export function advanceOceanCycle(s,active,c){
  state.cursor=(state.cursor+3)%Math.max(1,keys.length);
  for(const id of work){
   const r=state.regions[id];if(!r)continue;
-  if(r.scan<hydroOffsets.length)hydroSurvey(s,state,r,r.scan?36:72);
+  if(r.scan<hydroOffsets.length)hydroSurvey(s,r,r.scan?36:72);
   hydroMelt(s,r,c.temperature);
-  const rain=Math.max(0,c.rain??0),snow=Math.max(0,c.snow??0),chance=Math.max(rain,snow)*realmOption(s,'rainfall');
-  if(!r.ocean||chance<=0){state.returned+=r.cloud;r.cloud=0;continue;}
+  hydroDeliver(s,r);
+  const rain=Math.max(0,c.rain??0),snow=Math.max(0,c.snow??0);
+  const chance=c.front&&!c.front.wet?0:Math.max(rain,snow)*realmOption(s,'rainfall');
+  if(chance<=0){
+   if(r.cloud)returnOceanWater(s,r.cloud);
+   r.cloud=0;r.wetCarry=0;continue;
+  }
   r.wetCarry=Math.min(4,r.wetCarry+chance*1.65);
   const quota=Math.floor(r.wetCarry);
   if(!quota)continue;
-  // Every cloud parcel is withdrawn from a real marine cell. Precipitation
-  // spends it once; blocked drops remain vapor for another pulse.
-  const vapor=Math.max(0,Math.min(12-r.cloud,quota+2));
-  r.cloud+=vapor;state.taken+=vapor;
   for(let i=0;i<quota&&r.cloud;i++){
    const serial=state.tick*19+i,rainOnSnow=snow>rain||c.temperature<0&&snow>=.20;
-   let done=false;
-   if(!rainOnSnow&&r.feeds.length&&hash(s.seed,serial,r.west,605)<.28){
-    const key=r.feeds[Math.floor(hash(s.seed,serial,r.north,606)*r.feeds.length)];
-    const [x,y]=key.split(',').map(Number),cap=waterCapacity(s,x,y);
-    if(Object.hasOwn(s.waterFeeds,key)&&s.waterFeeds[key]<cap){
-     s.waterFeeds[key]++;markWaterChanged(s);wakeVoxel(s,x,y);done=true;
-    }
-   }
-   if(!done){
-    const target=hydroUpland(s,r,serial);
-    if(target)done=rainOnSnow?hydroSnow(s,r,target.x,target.y,1):placeLooseWater(s,target.x,target.y,1);
-   }
+   const target=hydroUpland(s,r,serial);
+   const done=target&&(rainOnSnow?hydroSnow(s,r,target.x,target.y,1):placeLooseWater(s,target.x,target.y,1));
    if(done){r.cloud--;r.wetCarry--;state.precipitated++;}
   }
+  // No direct groundwater or channel refill: every new terrestrial unit
+  // has to arrive as precipitation and then follow the physical terrain.
+  hydroEvaporate(s,r,quota+2);
  }
 }

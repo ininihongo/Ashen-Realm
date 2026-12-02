@@ -1,4 +1,4 @@
-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,tideLevel,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
 // names layers that differ from the locally generated substrate.
@@ -112,7 +112,7 @@ function advanceVoxelWater(s,x,y,changed){
  const id=cellKey(x,y),q=looseWaterAt(s,x,y),native=q?0:nativeWaterAt(s,x,y);
  if(!(q||native)||voxelObstruction(s,x,y,null,false))return false;
  const kind=terrain(s,x,y),bed=vsHeight(s,x,y);
- const sea=tidalCell(s,x,y,kind)&&bed<tideLevel(s);
+ const sea=marineWaterAt(s,x,y,kind,bed);
  // Tide fills the generated coast but does not create finite inland runoff.
  if(sea){if(q&&s.waterCycle&&placeLooseWater(s,x,y,-q)){returnOceanWater(s,q);return true;}return false;}
  for(let step=0;step<2;step++){

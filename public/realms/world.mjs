@@ -656,25 +656,49 @@ export function foundationFootprint(s,x,y,r){
 export function tidalCell(s,x,y,kind=terrain(s,x,y)){
  return kind==='ocean'||kind==='sand'&&[[1,0],[-1,0],[0,1],[0,-1]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
 }
-export function marineWaterAt(s,x,y,kind=terrain(s,x,y)){
- return tidalCell(s,x,y,kind)&&groundHeight(s,x+.5,y+.5)<tideLevel(s);
+export function marineWaterAt(s,x,y,kind=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5)){
+ const tide=tideLevel(s);if(bed>=tide)return false;
+ if(kind==='ocean')return true; // mapped open sea
+ if(kind!=='sand')return false;
+ // The tide can only enter a beach over a real open edge. A dike or
+ // raised sill does not create new salt water behind it.
+ for(const [dx,dy] of [[0,-1],[-1,0],[1,0],[0,1]]){
+  const u=x+dx,v=y+dy;
+  if(terrain(s,u,v)!=='ocean'||groundHeight(s,u+.5,v+.5)>=tide||
+     wallBlocks(s,(x+u)/2+.5,(y+v)/2+.5))continue;
+  const a=x+(dx>0?1:0),b=y+(dy>0?1:0);
+  if(Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)))<tide)return true;
+ }
+ return false;
 }
 export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5);
- if(tidalCell(s,x,y,t)&&bed<tideLevel(s))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
+ if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))return 21;
  return t==='river'?35:0;
 }
 export function surfaceAt(s,x,y){
  const t=terrain(s,x,y);
  if(t==='river')return !s.waterFeeds||waterAt(s,x,y)>0?'river':'sand';
- if(groundHeight(s,x+.5,y+.5)<tideLevel(s)&&tidalCell(s,x,y,t))return 'ocean';
+ if(marineWaterAt(s,x,y,t))return 'ocean';
  return t==='ocean'?'sand':t;
+}
+// The large reference reserve bounds withdrawal without tying the small-scale
+// voxel simulation to a global sea-level calculation.
+export const OCEAN_REFERENCE_UNITS=20_000_000;
+export function oceanWaterAvailable(s){
+ const state=s.waterCycle;
+ if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
+ return Math.max(0,OCEAN_REFERENCE_UNITS-(state.taken-state.returned));
+}
+export function drawOceanWater(s,n){
+ if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
+ s.waterCycle.taken+=n;return true;
 }
 export function nativeWaterAt(s,x,y){
  const tile=cellKey(x,y);
  if(s.waterFeeds){
-  if(marineWaterAt(s,x,y))return waterCapacity(s,x,y); // sea cells share the ocean reservoir
+  if(marineWaterAt(s,x,y))return Math.min(waterCapacity(s,x,y),oceanWaterAvailable(s));
   const remaining=s.waterFeeds[tile]??0;
   return remaining>0?Math.min(remaining,waterCapacity(s,x,y)):0;
  }
@@ -684,7 +708,7 @@ export function nativeWaterAt(s,x,y){
 export function consumeNativeWater(s,x,y,n){
  if(!Number.isInteger(n)||n<1||nativeWaterAt(s,x,y)<n)return false;
  const tile=cellKey(x,y),marine=marineWaterAt(s,x,y);
- if(s.waterCycle&&marine)s.waterCycle.taken+=n;
+ if(s.waterCycle&&marine){if(!drawOceanWater(s,n))return false;}
  else if(s.waterFeeds&&!marine)s.waterFeeds[tile]-=n;
  else ((s.waters??={})[tile]??={used:0}).used+=n;
  markWaterChanged(s);return true;
@@ -700,9 +724,10 @@ export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.fl
 // Render and route from the same finite fresh-water surface. Sea level
 // remains a tidal plane and is not raised by a bucket entering the coast.
 export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terrain(s,x,y)){
- if(tidalCell(s,x,y,kind)&&bed<tideLevel(s))return tideLevel(s);
+ if(marineWaterAt(s,x,y,kind,bed))return tideLevel(s);
  const mobile=mobileWaterDepth(s,x,y);
- const native=nativeWaterAt(s,x,y);
+ const stored=s.waterFeeds?.[cellKey(x,y)]??0;
+ const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);
  const depth=mobile+Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT);
  return depth>0?bed+depth:null;
 }

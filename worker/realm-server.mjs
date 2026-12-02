@@ -8,6 +8,7 @@ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntr
 })):row;
 function worldView(s,g,role){
  const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,waterCycle:internalWaterCycle,...view}=s;
+ if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  view.players=partyPublicPlayers(g,role);
  // Enrich only heroes who already passed the party visibility filter.
