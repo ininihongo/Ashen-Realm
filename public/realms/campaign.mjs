@@ -33,14 +33,16 @@ export function directorOverview(s){
  const contacts=new Set(reports.map(r=>r.person));
  const people=Object.values(s.people).filter(n=>n.hp>0&&contacts.has(n.id))
   .map(n=>({id:n.id,name:n.name,job:n.job,home:n.home,persona:persona(s,n),town:n.town,flag:n.flag}));
- const towns=Object.values(d.towns).slice(-50).map(t=>({id:t.id,name:t.name,x:t.x,y:t.y,kind:t.kind,stage:t.stage,leader:t.leader,faction:t.faction,relation:t.relation??0}));
- return {hero:{x:hero.x,y:hero.y,hp:hero.hp,inside:hero.inside??null},towns,people,reports};
+ const towns=Object.values(d.towns).slice(-50).map(t=>({id:t.id,name:t.name,x:t.x,y:t.y,kind:t.kind,stage:t.stage,leader:t.leader,faction:t.faction,relation:t.relation??0,wallLayers:t.wallLayers??[],army:t.army?.size??0}));
+ return {hero:{x:hero.x,y:hero.y,hp:hero.hp,inside:hero.inside??null},towns,people,reports,wars:Object.values(d.wars??{}).slice(-12)};
 }
 export const EVENT_PLANS={
  fair:{minimum:3,staging:12,work:30,goods:{food:3},title:'A gathering in the square'},
  survey:{minimum:2,staging:14,work:16,goods:{food:2,water:2},title:'A frontier expedition'},
  build:{minimum:2,staging:12,work:24,goods:{wood:5,stone:3},title:'A new workshop'},
- raid:{minimum:3,staging:15,work:32,goods:{food:3,water:3},title:'An orc raid'}
+ raid:{minimum:3,staging:15,work:32,goods:{food:3,water:3},title:'A frontier raid'},
+ war:{minimum:3,staging:18,work:54,goods:{food:5,water:4},title:'A town war muster'},
+ colonize:{minimum:2,staging:13,work:30,goods:{food:6,water:5,wood:5},title:'New goblin outpost'}
 };
 export function planEvent(s,town,kind,workers,target){
  const d=stewardData(s),p=EVENT_PLANS[kind];
@@ -50,7 +52,8 @@ export function planEvent(s,town,kind,workers,target){
  const themes=d.catalog?.hooks?.filter(h=>h.kind===kind)??[];
  const theme=themes[Math.floor(hash(s.seed,d.serial,workers.length,287)*themes.length)];
  const plan={id,version:1,kind,title:theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
-  destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{})},cargo:{...p.goods},
+  destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{})},
+  ...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:{...p.goods},
   script:['assemble','load','outbound','resolve','return','unload'],...(kind==='raid'?{alternate:{capture:['occupy']}}:{}),plannedAt:s.time};
  d.events[id]={plan,stage:'assemble',cargo:{},finished:false,at:s.time,phaseHistory:['assemble'],arrived:[],outcome:null};
  for(const n of workers)n.event=id;
@@ -65,7 +68,7 @@ export function eventStage(e,stage,time){e.stage=stage;e.at=time;e.phaseHistory.
 export function visibleTownSeeds(s,p,r=1){
  const [cx,cy]=chunkAt(p.x,p.y),out=[];
  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){
-  const q=sitesFor(s.seed,x,y,s.settlementGen);if(q&&distance(p,q)<20)out.push(q);
+  const q=sitesFor(s,x,y,s.settlementGen);if(q&&distance(p,q)<20)out.push(q);
  }return out;
 }
 

@@ -40,7 +40,37 @@ export function motionBuffer(){
   reset(){pending=[];spent=0;stop=false;active=false;packet=null;}
  };
 }
-export function createRealmTransport({request,apply,motion,canPoll=()=>true}){
+/**
+ * Client presentation has its own monotonic clock. No speculative health, ammo,
+ * mana, shielding or position changes; the realm still resolves every action.
+ */
+export function createCombatPresentation(){
+ let seq=0,note=null,awaiting=0,consumed=null;
+ return {
+  begin(cue,now){
+   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000))return null;
+   const id=++seq;awaiting=id;note={cue,at:now,id};return id;
+  },
+  settle(id,ok,serverCue){
+   if(id==null||awaiting!==id)return;
+   awaiting=0;
+   if(!ok){if(note?.id===id)note=null;return;}
+   // Compare authoritative starts, not references: snapshots may deserialize the same cue repeatedly.
+   if(serverCue)consumed=serverCue.start;
+  },
+  frame(now,serverCue){
+   if(note){
+    const at=note.cue.start+Math.max(0,now-note.at)/1000;
+    if(at<note.cue.end)return {cue:note.cue,time:at};
+    note=null;
+   }
+   return serverCue?.start===consumed?{cue:null}:null;
+  },
+  busy(){return !!awaiting;},
+  clear(){note=null;awaiting=0;consumed=null;}
+ };
+}
+export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false}){
  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
  const id=crypto.randomUUID();
  async function send(a,gameplay=false){
@@ -67,7 +97,7 @@ export function createRealmTransport({request,apply,motion,canPoll=()=>true}){
  }
  async function poll(){
   const now=performance.now();
-  if(!running||queued||!canPoll()||now-at<(motion.has()?340:675))return;
+  if(!running||queued||!canPoll()||now-at<(inCombat()?156:motion.has()?340:675))return;
   at=now;
   try{await send({action:'status'});}catch{}
  }

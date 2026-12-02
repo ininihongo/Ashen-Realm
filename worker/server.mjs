@@ -204,7 +204,7 @@ export default {
     const args=JSON.parse(raw);
     if(!args||typeof args!=='object'||Array.isArray(args))return json({ok:false,error:'Invalid body.'},400);
     if(!env.DB)return json({ok:false,error:'Live rooms are temporarily unavailable.'},503);
-    return json(await (path===campaignAPI?campaignSource(env.DB,args):path===realmAPI?routeRealm(env.DB,args,false,env,ctx):dispatch(env.DB,args)));
+    return json(await (path===campaignAPI?campaignSource(env.DB,args,request.headers.get('oai-authenticated-user-id')):path===realmAPI?routeRealm(env.DB,args,false,env,ctx,request.headers.get('oai-authenticated-user-id')):dispatch(env.DB,args)));
    }
    const a=Object.hasOwn(ASSETS,path)?ASSETS[path]:null;if(a&&['GET','HEAD'].includes(request.method))return new Response(request.method==='HEAD'?null:a.content,{headers:{'Content-Type':a.type,'Cache-Control':'no-cache','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});
    return new Response('Not found',{status:404});

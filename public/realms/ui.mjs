@@ -1,10 +1,13 @@
+import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,waterAt,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,applyAutomaticRadio,roomAt,doorPoint} from './sim.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,applyAutomaticRadio,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
-import {motionBuffer,createRealmTransport} from './motion.mjs';
+import {createDisplay} from './display.mjs';
+import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
 const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive';
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
@@ -17,28 +20,46 @@ const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-
 const nice=n=>Number(n.toFixed(1));
 let s=createRealm(seed(),3),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
 let fps=60,frameMs=0,maxFrameMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
-const travel=motionBuffer();
+const travel=motionBuffer(),combatPresentation=createCombatPresentation();
 let modelReady=false,catalogBusy=false,catalogLine='Rules bundled with the game';
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
 const seenLetters=new Set();
+let party={},guestRoom=null,createdPartyLink='';
+const incoming=readPartyInvite(location.hash);
+if(incoming){
+ $('partyJoin').hidden=false;
+ $('partyJoinTitle').textContent=incoming.kind==='world'?'Join with your hero and propose a world annex':'Join with your hero';
+ const home=$('partyJoin').elements.home,last=get(LIVE);home.required=incoming.kind==='world';
+ if(last?.key)home.value=last.key;
+}
+$('partyJoin').onsubmit=e=>{
+ e.preventDefault();if(!incoming)return;
+ const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
+};
 let guardKey=false;
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
 $('resume').hidden=!(get(KEY)||get(LIVE));
-$('otherSaves').hidden=!(get(ARCHIVE)?.length);
+$('otherSaves').hidden=!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
 $('otherSaves').onclick=()=>open('saves');
 function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
 function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
 async function request(a,gameplay=false){
+ if(guestRoom&&!a.key&&!a.room)a={...a,room:guestRoom};
  const sent=performance.now();
- const r=await fetch('/api/realms',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(revision!==null&&a.key?{...a,revision}:a),signal:AbortSignal.timeout(gameplay?5000:4600)});
+ const r=await fetch('/api/realms',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(revision!==null&&(a.key||a.room)?{...a,revision}:a),signal:AbortSignal.timeout(gameplay?5000:4600)});
  if(!r.ok)throw Error('Realm connection interrupted.');
  const v=await r.json();rtt=performance.now()-sent;
  return v;
 }
 function receive(v,a={}){
- if(!v.ok){if(a.action!=='status')hint(v.error||'Network request failed.');return false;}
+ if(!v.ok){
+  if(v.accessRevoked){net?.close();net=null;mode=null;guestRoom=null;travel.reset();$('dialog').close();$('lobby').hidden=false;$('lobbyStatus').textContent=v.error;}
+  else if(a.action!=='status')hint(v.error||'Network request failed.');
+  return false;
+ }
+ if(v.party)party=v.party;
  if(typeof v.modelReady==='boolean')modelReady=v.modelReady;
  if(v.world||v.patch){
   const t=s.time;
@@ -47,7 +68,7 @@ function receive(v,a={}){
    for(const [k,vv] of Object.entries(v.patch.set))s[k]=vv;
    const merge=(o,{put,del})=>{Object.assign(o,put);for(const id of del)delete o[id];};
    for(const [k,changes] of Object.entries(v.patch.maps))merge(s[k]??={},changes);
-   merge(s.players[2],v.patch.hero);merge(s.players[2].vision,v.patch.vision);
+   const hero=s.players[v.role];merge(hero,v.patch.hero);merge(hero.vision,v.patch.vision);if(v.patch.peers)merge(s.players,v.patch.peers);
   }else s=v.world;
   revision=v.revision??null;role=v.role;active=v.active;
   const mark=performance.now();
@@ -89,31 +110,42 @@ function stopMotion(){
 function action(a,quiet=false){
  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
  return (async()=>{
+  let feedback=null;
   try{
    let res;
    if(mode==='solo'){
     const d=enableDirector(s),previous=d.serial;
-    if(a.action==='dmMode'&&['local','manual'].includes(a.mode)){d.radioMode=a.mode;res={ok:true,message:'Radio mode updated.'};}
+    if(a.action==='partyStock')res=realmEditStock(s,role,a);
+    else if(a.action==='partyGhost'){me().ghost=!me().ghost;res={ok:true,message:me().ghost?'Ghost mode enabled.':'Ghost mode disabled.'};}
+    else if(a.action==='partyEvent'&&a.mode==='direct')res=realmCustomEvent(s,me(),a.kind,a.town,a.rival);
+    else if(a.action==='dmMode'&&['local','manual'].includes(a.mode)){d.radioMode=a.mode;res={ok:true,message:'Radio mode updated.'};}
     else {
      res=applyRealm(s,role,a);
      if(res?.ok&&['chat','speak','parley'].includes(a.action)&&d.radioMode==='local')for(const q of d.reports.slice(-4))if(q.kind==='question'&&Number(q.id.slice(1))>previous)applyAutomaticRadio(s,q.id);
     }
    }
    else{
-    sample(performance.now());
+    const mark=performance.now();
+    sample(mark);
+    if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
+     if(combatPresentation.busy())return false;
+     const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face}:{}),guardHeld:guardKey};
+     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)),mark);
+    }
     if(a.action==='move'&&!keys.size){
      const visual=interpolated.get(me().id)??me();
      clickPrediction={...me(),x:visual.x,y:visual.y,goal:{x:a.x,y:a.y},confirmed:false};
     }
-    const v=await net?.send(a,true);if(!v?.ok)return false;res=v.result??{ok:true};
+    const v=await net?.send(a,true);if(!v?.ok){combatPresentation.settle(feedback,false);return false;}res=v.result??{ok:true};
+    combatPresentation.settle(feedback,res.ok,me().combatCue);
    }
    if(!quiet&&res?.message)hint(res.message);
    return !!res?.ok;
-  }catch{if(!quiet)hint('Could not reach the realm. Your confirmed progress is still on the server.');return false;}
+  }catch{combatPresentation.settle(feedback,false);if(!quiet)hint('Could not reach the realm. Your confirmed progress is still on the server.');return false;}
  })();
 }
 async function fetchCatalog(){
- if(mode!=='live'||!key||catalogBusy||document.hidden)return;
+ if(mode!=='live'||role!==2||!key||catalogBusy||document.hidden)return;
  catalogBusy=true;const k=key;
  try{
   const r=await fetch('/api/campaign-source',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
@@ -125,27 +157,35 @@ async function fetchCatalog(){
 setInterval(fetchCatalog,180000);
 function begin(){
  enableDirector(s,{combat:true});
- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
+ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
-async function live(code,create=false){
- if(busy)return;busy=true;revision=null;$('lobbyStatus').textContent='Connecting…';
+async function live(code,create=false,join=null){
+ if(busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
  try{
-  const v=await request(create?{action:'create'}:{key:code,action:'status'});
+  const v=await request(join??(create?{action:'create'}:{key:code,action:'status'}));
   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
-  receive(v);mode='live';key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
-  const previous=get(LIVE),archive=(get(ARCHIVE)??[]).filter(r=>r.key!==key&&r.key!==previous?.key);
-  if(previous?.key&&previous.key!==key)archive.unshift(previous);
-  put(ARCHIVE,archive.slice(0,20));$('otherSaves').hidden=!archive.length;
-  put(LIVE,{key,invite,seed:s.seed,gen:s.settlementGen??1});put(KEY+'-last','live');$('resume').hidden=false;begin();
+  receive(v);mode='live';guestRoom=role>=3?join?.room:null;key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
+  if(guestRoom){
+   removePartyFragment();
+   const rooms=(get(LIVE+'-guest')??[]).filter(r=>r.room!==guestRoom);
+   put(LIVE+'-guest',[{room:guestRoom,seed:s.seed},...rooms].slice(0,12));$('otherSaves').hidden=false;
+  }else{
+   const previous=get(LIVE),archive=(get(ARCHIVE)??[]).filter(r=>r.key!==key&&r.key!==previous?.key);
+   if(previous?.key&&previous.key!==key)archive.unshift(previous);
+   put(ARCHIVE,archive.slice(0,20));$('otherSaves').hidden=!(archive.length||get(LIVE+'-guest')?.length);
+   put(LIVE,{key,invite,seed:s.seed,gen:s.settlementGen??1});put(KEY+'-last','live');$('resume').hidden=false;
+  }
+  begin();
   net?.close();
-  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden});
+  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role)});
   net.start(key);setTimeout(fetchCatalog,1800);
-  if(create)open('room');
+  if(create)open('room');else if(join?.action==='partyJoin')hint(v.result?.message??'Joined the campaign.');
  }catch{$('lobbyStatus').textContent='The realm service is unavailable.';}
  finally{busy=false;}
 }
+function removePartyFragment(){if(readPartyInvite(location.hash))window.history.replaceState(null,'',location.pathname+location.search);$('partyJoin').hidden=true;}
 $('live').onclick=()=>live(null,true);
 $('solo').onclick=()=>{
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
@@ -172,7 +212,7 @@ function chooseArmy(k){if(mode){army=k===army?null:k;commands();}}
 async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
 for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
-for(const id of ['help','pack','special','quests','ledger','room','radio'])$(id).onclick=()=>open(id);
+for(const id of ['help','pack','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
 $('interact').onclick=()=>interact();
 $('attack').onclick=()=>attack();
@@ -186,6 +226,7 @@ function targetAt(pt){
  const x=Math.floor(pt.x),y=Math.floor(pt.y),tile={x:x+.5,y:y+.5};
  if(!explored(me(),x,y))return null;
  const candidates=[
+  ...Object.values(s.players).filter(x=>x.role!==role).map(x=>({...x,sel:'partner',label:x.name??'Host',r:.47})),
   ...Object.values(s.foes).filter(x=>!x.dead).map(x=>({...x,sel:'enemy',label:x.creature,r:.56})),
   ...Object.values(s.people).filter(x=>!x.bed&&x.hp>0).map(x=>({...x,sel:'person',label:x.name,r:.47})),
   ...Object.values(s.drops).map(x=>({...x,sel:'drop',label:'Dropped supplies',r:.4})),
@@ -193,7 +234,7 @@ function targetAt(pt){
   ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag').map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
  ];
  for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
- const q=sitesFor(s.seed,...chunkAt(pt.x,pt.y),s.settlementGen);if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
+ const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
  const n=nodeAt(s,x,y),t=surfaceAt(s,x,y);
  if(n&&n!=='clear'||waterTile(t))candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(n==='clear'||!n?'water':n),kind:n==='clear'||!n?'water':n,r:.62});
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
@@ -228,6 +269,7 @@ canvas.addEventListener('pointercancel',()=>drag=null);
 function targetNow(){
  if(!selected)return null;
  if(selected.sel==='door'){const b=s.buildings[selected.id];return b?{...selected,...doorPoint(b),door:b.door}:null;}
+ if(selected.sel==='partner'){const q=Object.values(s.players).find(v=>v.id===selected.id);return q?{...selected,...q}:null;}
  const d={enemy:s.foes,building:s.buildings,drop:s.drops,person:s.people,ballista:s.ballistae}[selected.sel]?.[selected.id];
  return d?{...selected,...d}:selected;
 }
@@ -256,7 +298,7 @@ async function interact(){
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
  if(a.sel==='person'){if(!s.directed||await action({action:'speak',id:a.id}))open('resident',a.id);}
- if(a.sel==='partner')open('radio');
+ if(a.sel==='partner'){if(s.players[a.role]?.hp<=0)return action({action:'aid'});open('radio');}
  if(a.sel==='ballista')open('ballista',a.id);
  if(a.sel==='node'){
   if(['tree','stump','sapling','stone','bush','spring'].includes(a.kind))open('node',a);
@@ -270,18 +312,18 @@ function statsBar(p){
 function hud(force=false){
  const p=me();
  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(s.time/DAY)+1)+' · '+String(Math.floor((s.time%DAY)/DAY*24)).padStart(2,'0')+':'+String(Math.floor((s.time%DAY)/DAY*1440)%60).padStart(2,'0');
- const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s.seed,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+ const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
  $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
- $('heroTitle').textContent=role===1?'Daedalus':'Wayfarer';
+ $('heroTitle').textContent=p.name??'Wayfarer';
  const flag=buildingsOf(s,'flag').find(x=>!x.generated),t=flag&&buildingsOf(s,null,flag.id),store=t?.find(x=>x.type==='store');
  $('nextStep').textContent=!mode?'':!flag?'First step: place a claim flag on clear, neutral ground.':!t.some(x=>HOUSING.includes(x.type))?'Build a tent. Gather fiber from berry bushes.':!store?'Build a storehouse for the town.':!Object.values(s.people).some(n=>n.settled)?'Put food and water into your storehouse, then give travellers time to explore.':!t.some(x=>x.type==='lumber'||x.type==='mine'||x.type==='gatherer')?'Add a gatherer, lumberyard, or mineshaft. Build more housing to attract workers.':'';
- $('connection').textContent=mode==='live'?'CLOUD SAVE':mode==='solo'?'SOLO':'LOBBY';
+ $('connection').textContent=mode==='live'?(role===2?'CLOUD HOST':'CLOUD GUEST'):mode==='solo'?'SOLO':'LOBBY';
  $('interior').hidden=!visualRoom();
  html($('meters'),statsBar(p));
  html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=cam.f<.14?'CLOUDMAP':cam.f>.69?'TACTICAL':'TRAVEL';
- $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Click to select, then Interact. E opens or closes a nearby door.';
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Click to select, then Interact. E opens or closes a nearby door.';
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
  commands();
@@ -377,6 +419,18 @@ function sitePane(q){
   (market?.stock[k]?button('Buy one',{act:'barter',mode:'buy',id:q.id,item:k}):'')+
   (p.pack[k]?button('Sell one',{act:'barter',mode:'sell',id:q.id,item:k}):'')+'</div>').join('');
 }
+function worldLedger(){
+ const towns=Object.values(s.director?.towns??{});
+ const known=t=>!!t&&(explored(me(),t.x,t.y)||!t.generated);
+ const places=towns.filter(known).slice(-24);
+ const wars=Object.values(s.director?.wars??{}).filter(w=>w.state==='active'||w.state==='truce').slice(-8);
+ if(!places.length&&!wars.length)return '';
+ return '<hr><h3>World chronicle</h3>'+
+  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp':display(t.stage??t.kind))+
+   (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' goblins':
+   (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+  wars.map(w=>{const a=s.director.towns[w.origin],b=s.director.towns[w.target];return known(a)||known(b)?'<p>'+esc((a?.name??'Unknown')+' / '+(b?.name??'Unknown'))+' · '+(w.state==='active'?'At war':'Truce')+'</p>':'';}).join('');
+}
 function summary(){
  const camps=buildingsOf(s,'flag').filter(x=>!x.generated);
  const names=camps.map(b=>'<h3>'+esc(s.founding)+' · Banner '+b.id+'</h3><p>'+
@@ -404,28 +458,41 @@ function radioAvailability(){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',room:'Realm and DM radio',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',room:'Realm and DM radio',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  let out='';
+ if(which==='display'){
+  const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
+  const status=screenSettings.status();
+  out='<form id="displayForm" class="display-settings"><label>Window mode <select name="mode">'+
+   pick('windowed','Windowed',d.mode)+pick('borderless','Borderless Window',d.mode)+pick('fullscreen','Fullscreen',d.mode)+'</select></label>'+
+   '<label>Render resolution <select name="resolution">'+pick('auto','Match display (Auto)',d.resolution)+pick('custom','Custom',d.resolution)+'</select></label>'+
+   '<div class="display-dimensions"'+(d.resolution==='auto'?' hidden':'')+'><label>Width <input name="width" type="number" min="320" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.width+'"></label>'+
+   '<label>Height <input name="height" type="number" min="180" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.height+'"></label></div>'+
+   '<p class="dim">Custom sizes set the exact render pixels and fit the map without stretching. Lower the resolution if combat feels slow. '+
+   (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
+   '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+ }
  if(which==='help')out='<p><b>WASD</b> to move. Left click selects without moving. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> attacks in the direction you last moved. Hold <b>Q</b> to block with a melee weapon. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=mode==='live'?
   '<p>Seed '+s.seed+' · Dungeon Master has no avatar</p>'+
   (invite?'<p>Share this private radio code in your Daedalus chat. It lets the DM read correspondence and author campaign decisions without joining as a character.</p><input id="invite" readonly value="'+esc(invite)+'" aria-label="DM radio code"> '+button('Copy radio code',{act:'copy'}):'')+
-  dmControls()+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
-  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+dmControls()+(mode?button('Return to lobby',{act:'lobby'}):'');
+  (party.host?dmControls():'')+button(party.host?'Players & developer options':party.permissions?.length?'Developer options':'Party information',{act:'partyOpen'})+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
+  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+dmControls()+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
+ if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite)+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Cut trees and uproot stumps, cut bushes, and haul any surface stone before placing a new foundation.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
- if(which==='saves')out=(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join('')||'<p>No earlier cloud worlds are stored in this browser.</p>';
+ if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state))+'</small></span>'+
   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
  if(which==='quests'&&s.settlementGen>=2){
-  const leads=nearSites(s.seed,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
+  const leads=nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
   if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Approximate routes to the nearest settlements. Roads and terrain remain under fog until you get there.</p>'+
    leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
  }
- if(which==='ledger')out=summary()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
+ if(which==='ledger')out=summary()+worldLedger()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
  if(which==='building'){
   const inside=p.inside&&p.inside===b?.id;
   const people=inside?Object.values(s.people).filter(n=>n.inside===b.id&&n.hp>0):[];
@@ -478,6 +545,26 @@ function body(){
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(act==='partyOpen')return open('party');
+ if(act==='resumeCopy'){try{await navigator.clipboard.writeText(key);hint('Private resume code copied. Never share it.');}catch{hint('Clipboard access was blocked.');}return;}
+ if(act==='rejoinGuest'){const row=(get(LIVE+'-guest')??[])[Number(a.index)];if(!mode&&row?.room){$('dialog').close();await live(null,false,{action:'status',room:row.room});}return;}
+ if(act.startsWith('party')){
+  const kind=act==='partyLinkWorld'?'world':act==='partyLinkPlayer'?'player':null;
+  if(kind){
+   const v=await net?.send({action:'partyInvite',kind},true);
+   if(!v?.result?.ok){hint(v?.result?.message??'Invite could not be created.');return;}
+   const q=v.result;
+   createdPartyLink=location.origin+'/#party='+q.room+'.'+q.token+'.'+q.kind;body();
+   try{await navigator.clipboard.writeText(createdPartyLink);hint(q.message);}catch{$('createdPartyLink')?.select();}
+   return;
+  }
+  if(act==='partyApprove'&&!confirm('Add the charted region of this source world to your campaign? The original source world stays unchanged.'))return;
+  if(act==='partyBan'&&!confirm('Ban this player from your realm?'))return;
+  if(act==='partyRevoke'){createdPartyLink='';}
+  const annex=['partyApprove','partyDecline'].includes(act);
+  if(await action({action:annex?'partyAnnex':act,targetRole:Number(a.targetRole)||undefined,...(annex?{approve:act==='partyApprove'}:{})}))body();
+  return;
+ }
  if(act==='lobby'){
   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
   net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||get(LIVE));return;
@@ -511,8 +598,35 @@ $('body').addEventListener('click',async e=>{
   body();
  }
 });
+$('body').addEventListener('change',e=>{
+ if(e.target.form?.id==='displayForm'&&e.target.name==='resolution'){
+  const show=e.target.value==='custom';
+  const dimensions=e.target.form.querySelector('.display-dimensions');
+  dimensions.hidden=!show;
+  for(const input of dimensions.querySelectorAll('input'))input.disabled=!show;
+ }
+});
 $('body').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(e.target.id==='displayForm'){
+  const f=new FormData(e.target),prev=screenSettings.current();
+  const submit=e.target.querySelector('button[type=submit]');submit.disabled=true;
+  try{
+   const resolution=f.get('resolution'),result=await screenSettings.apply({mode:f.get('mode'),resolution,
+    width:resolution==='custom'?Number(f.get('width')):prev.width,height:resolution==='custom'?Number(f.get('height')):prev.height});
+   if(result.ok){screenSettings.resize(cam);if(dialogContext?.which==='display')body();}
+   if($('displayResult'))$('displayResult').textContent=result.message;
+  }finally{submit.disabled=false;}
+  return;
+ }
+ if(e.target.matches('.party-perms')){
+  const f=new FormData(e.target);await action({action:'partyPerms',targetRole:Number(e.target.dataset.role),permissions:f.getAll('permissions'),aiAllowed:f.has('ai')});body();return;
+ }
+ if(e.target.id==='partyEvent'||e.target.id==='partyStock'){
+  const f=Object.fromEntries(new FormData(e.target));
+  if(e.target.id==='partyEvent'&&e.submitter?.value==='direct'&&!confirm('Start this event in the current world?'))return;
+  await action({action:e.target.id==='partyEvent'?'partyEvent':'partyStock',...f,mode:e.submitter?.value||'prompt'});body();return;
+ }
  if(e.target.id==='tradeform'){
   const sell={},buy={};
   for(const [k,n] of new FormData(e.target)){const v=Number(n);if(v>0)(k[0]==='s'?sell:buy)[k.slice(2)]=v;}
@@ -555,18 +669,10 @@ window.addEventListener('keyup',e=>{
  if(!keys.size){if(mode==='live')travel.stop();}
 });
 window.addEventListener('blur',()=>{if(keys.size||guardKey)stopMotion();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(keys.size||guardKey))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
 function updatePerformanceReadout(){
  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · recent draw peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
-}
-let resizeDirty=true;
-new ResizeObserver(()=>{resizeDirty=true;}).observe(canvas);
-function resize(){
- const b=canvas.getBoundingClientRect(),r=Math.min(1.75,devicePixelRatio||1);
- if(canvas.width!==Math.round(b.width*r)||canvas.height!==Math.round(b.height*r)){
-  canvas.width=Math.round(b.width*r);canvas.height=Math.round(b.height*r);
- }
- cam.w=b.width;cam.h=b.height;ctx.setTransform(r,0,0,r,0,0);resizeDirty=false;
 }
 let prev=performance.now(),spill=0;
 function frame(t){
@@ -582,11 +688,12 @@ function frame(t){
   if(document.hidden){requestAnimationFrame(frame);return;}
   const frameStart=performance.now();
   const renderDt=Math.min(.06,Math.max(0,(t-renderAt)/1000));renderAt=t;
-  if(resizeDirty)resize();
+  screenSettings.resize(cam);
   const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
   cam.scale=from*Math.pow(to/from,cam.f);
   const p=me(),seen=new Set();
-  const delay=Math.min(.62,Math.max(.15,averageArrival*.00118));
+  const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
+  const delay=fight?Math.min(.34,Math.max(.10,averageArrival*.00090)):Math.min(.62,Math.max(.15,averageArrival*.00118));
   const range=history.length>1?history.at(-1).time-history[0].time:0;
   const cursorTime=range?Math.min(s.time,s.time-delay+Math.max(0,t-arrival)/1000):s.time;
   const renderTime=playhead=Math.max(playhead,cursorTime);
@@ -632,6 +739,10 @@ function frame(t){
   }
   for(const id of interpolated.keys())if(!seen.has(id))interpolated.delete(id);
   const v=interpolated.get(p.id)??p;
+  if(mode==='live'){
+   v.presentation=combatPresentation.frame(t,p.combatCue);
+   v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
+  }
   if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
   drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,mode==='live'?renderTime:s.time);
   if(placing&&cursor){
@@ -675,4 +786,4 @@ function frame(t){
  }
  requestAnimationFrame(frame);
 }
-resize();requestAnimationFrame(frame);
+screenSettings.resize(cam);requestAnimationFrame(frame);

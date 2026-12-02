@@ -12,7 +12,41 @@ function noise(seed,x,y,span,k){
  const f=s*s*(3-2*s),g=t*t*(3-2*t);
  return blend(blend(hash(seed,a,b,k),hash(seed,a+1,b,k),f),blend(hash(seed,a,b+1,k),hash(seed,a+1,b+1,k),f),g);
 }
+// A stitched atlas uses world-coordinate rectangles, indexed by the small number of
+// annexes, without copying generated terrain into the persistent save.
+const ATLAS_COAST=12;
+function atlasHere(s,x,y){
+ const areas=s?.atlas;if(!areas?.length)return null;
+ for(const a of areas){
+  if(x>=(a.west??a.l)&&x<(a.east??a.r)&&y>=(a.north??a.t)&&y<(a.south??a.b))return a;
+ }
+ return null;
+}
+export function sameRealmLand(s,a,b){
+ return !s.atlas?.length||atlasHere(s,a.x,a.y)===atlasHere(s,b.x,b.y);
+}
+function atlasDepth(a,x,y){return Math.min(x-a.l,a.r-1-x,y-a.t,a.b-1-y);}
+function atlasCell(a,x,y){
+ return {x:x-a.dx,y:y-a.dy,seed:a.seed};
+}
+function atlasSite(a,q){
+ if(!q)return null;
+ const x=q.x+a.dx,y=q.y+a.dy;if(atlasDepth(a,x,y)<ATLAS_COAST+4)return null;
+ const [cx,cy]=chunkAt(x,y);
+ return {...q,id:cellKey(cx,cy),cx,cy,x,y};
+}
 export function terrain(seed,x,y){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,x,y);
+  if(a){
+   const w=atlasDepth(a,x,y);
+   if(w<ATLAS_COAST/2)return 'ocean';
+   const q=atlasCell(a,x,y),kind=terrain(q.seed,q.x,q.y);
+   if(w<ATLAS_COAST)return kind==='ocean'?'ocean':'sand';
+   return kind;
+  }
+  seed=seed.seed;
+ }
  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
  const height=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
  const h=height*(1-anchor)+(.52+.09*noise(seed,x,y,18,22))*anchor;
@@ -102,6 +136,11 @@ function regionSites(seed,rx,ry,gen=2){
  regionalCache.set(key,out);return out;
 }
 export function sitesFor(seed,cx,cy,gen=1){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,cx*SIDE,cy*SIDE);
+  if(a)return atlasSite(a,sitesFor(a.seed,cx-a.dx/SIDE,cy-a.dy/SIDE,a.gen));
+  gen=seed.settlementGen;seed=seed.seed;
+ }
  if(gen>=2)return regionSites(seed,regionFor(cx,gen),regionFor(cy,gen),gen).find(q=>q.cx===cx&&q.cy===cy)??null;
  if(cx===1&&cy===0)return {id:'1,0',kind:'village',name:'Willowcross',x:22.5,y:3.5};
  if(cx===0&&cy===1)return {id:'0,1',kind:'farm',name:'Alderstead',x:3.5,y:22.5};
@@ -112,6 +151,11 @@ export function sitesFor(seed,cx,cy,gen=1){
  return {id:cellKey(cx,cy),name:adj[Math.floor(hash(seed,cx,cy,13)*8)]+noun[Math.floor(hash(seed,cx,cy,14)*8)].toLowerCase(),kind,x:x+.5,y:y+.5};
 }
 export function baseNode(seed,x,y,gen=1){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,x,y);
+  if(a)return atlasDepth(a,x,y)<ATLAS_COAST?null:baseNode(a.seed,x-a.dx,y-a.dy,a.gen);
+  gen=seed.settlementGen;seed=seed.seed;
+ }
  const t=terrain(seed,x,y),[cx,cy]=chunkAt(x,y),q=sitesFor(seed,cx,cy,gen),r=hash(seed,x,y,15);
  if(q&&distance(q,{x:x+.5,y:y+.5})<4)return null;
  if(x>=-2&&x<=2&&y>=-2&&y<=2)return null;
@@ -130,7 +174,7 @@ export function baseNode(seed,x,y,gen=1){
  return null;
 }
 export function resourceAt(s,x,y){
- return s.nodes[cellKey(x,y)]?.kind??baseNode(s.seed,x,y,s.settlementGen);
+ return s.nodes[cellKey(x,y)]?.kind??baseNode(s,x,y);
 }
 export const RESOURCE_VERGE=[[0,0],[1,0],[0,1],[-1,0],[0,-1]];
 export function resourceSetback(s,x,y){
@@ -150,6 +194,18 @@ export function nodeAt(s,x,y){
  return kind==='tree'&&roadAt(s,x,y)?null:kind;
 }
 export function nearSites(seed,x,y,r=5,gen=1){
+ if(typeof seed==='object'){
+  if(!seed.atlas?.length)return nearSites(seed.seed,x,y,r,seed.settlementGen);
+  const host=seed,[cx,cy]=chunkAt(x,y);
+  const out=nearSites(host.seed,x,y,r,host.settlementGen).filter(q=>!atlasHere(host,q.x,q.y));
+  for(const a of host.atlas??[]){
+   if((cx+1+r)*SIDE<=a.l||(cx-r)*SIDE>=a.r||(cy+1+r)*SIDE<=a.t||(cy-r)*SIDE>=a.b)continue;
+   for(const q of nearSites(a.seed,x-a.dx,y-a.dy,r,a.gen)){
+    const converted=atlasSite(a,q);if(converted)out.push(converted);
+   }
+  }
+  return out.sort((a,b)=>distance(a,{x,y})-distance(b,{x,y})||a.id.localeCompare(b.id));
+ }
  const [cx,cy]=chunkAt(x,y),out=[];
  if(gen>=2){
   for(let j=regionFor(cy-r,gen);j<=regionFor(cy+r,gen);j++)
@@ -256,7 +312,27 @@ function regionalRoads(seed,cx,cy,gen=2){
  if(regionalRoadCache.size>=550)regionalRoadCache.delete(regionalRoadCache.keys().next().value);
  regionalRoadCache.set(id,points);roadTierCache.set(points,tiers);roadLinkCache.set(points,links);return points;
 }
+const annexRoads=new WeakMap();
 export function existingRoads(seed,cx,cy,gen=1){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,cx*SIDE,cy*SIDE);
+  if(a){
+   const memo=annexRoads.get(a)??new Map();annexRoads.set(a,memo);
+   const key=cellKey(cx,cy);if(memo.has(key))return memo.get(key);
+   const original=existingRoads(a.seed,cx-a.dx/SIDE,cy-a.dy/SIDE,a.gen),points=new Map(),tiers=new Map(),links=new Map();
+   for(const [id,kind] of original){
+    const [ix,iy]=id.split(',').map(Number),x=ix+a.dx,y=iy+a.dy;
+    if(atlasDepth(a,x,y)<ATLAS_COAST)continue;
+    const k=cellKey(x,y);points.set(k,kind);tiers.set(k,roadTierCache.get(original)?.get(id));
+    const bits=roadLinkCache.get(original)?.get(id)??0;
+    links.set(k,bits&roadSteps.reduce((mask,[u,v],i)=>mask|(atlasDepth(a,x+u,y+v)>=ATLAS_COAST?1<<i:0),0));
+   }
+   if(memo.size>=120)memo.delete(memo.keys().next().value);
+   memo.set(key,points);roadTierCache.set(points,tiers);roadLinkCache.set(points,links);
+   return points;
+  }
+  gen=seed.settlementGen;seed=seed.seed;
+ }
  if(gen>=2)return regionalRoads(seed,cx,cy,gen);
  const id=seed+'/'+cellKey(cx,cy);if(roadsCache.has(id))return roadsCache.get(id);
  const pts=new Map(),tiers=new Map(),links=new Map(),seen=new Set();
@@ -297,13 +373,13 @@ export function existingRoads(seed,cx,cy,gen=1){
  roadsCache.set(id,pts);roadTierCache.set(pts,tiers);roadLinkCache.set(pts,links);return pts;
 }
 export function roadAt(s,x,y){
- const k=cellKey(x,y);return s.roads[k]??existingRoads(s.seed,...chunkAt(x,y),s.settlementGen).get(k)??null;
+ const k=cellKey(x,y);return s.roads[k]??existingRoads(s,...chunkAt(x,y)).get(k)??null;
 }
 export const STREET_WIDTH=Object.freeze({major:.82,town:.53,home:.28,foot:.12});
 export function roadTier(s,x,y){
  const k=cellKey(x,y),own=s.roadTypes?.[k];if(own)return own;
  if(s.roads[k])return 'town';
- const source=existingRoads(s.seed,...chunkAt(x,y),s.settlementGen);
+ const source=existingRoads(s,...chunkAt(x,y));
  return roadTierCache.get(source)?.get(k)??(s.footpaths?.[k]?'foot':null);
 }
 const roadSteps=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
@@ -324,7 +400,7 @@ export function roadLinked(s,x,y,u,v){
  if((s.roadLinks?.[a]??0)&bit||(s.roadLinks?.[b]??0)&opp)return true;
  // Support player-laid dirt from older saves without accidentally connecting parallel, planned streets.
  if(s.roads[a]&&!s.roadTypes?.[a]||s.roads[b]&&!s.roadTypes?.[b])return true;
- const source=existingRoads(s.seed,...chunkAt(x,y),s.settlementGen);
+ const source=existingRoads(s,...chunkAt(x,y));
  return !!((roadLinkCache.get(source)?.get(a)??0)&bit);
 }
 export function roadPace(s,x,y){
@@ -361,16 +437,26 @@ export function wallBlocks(s,x,y,tolerance=.20){
 }
 
 export function elevation(seed,x,y){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,x,y);
+  if(a){
+   const depth=atlasDepth(a,x,y);
+   if(depth<ATLAS_COAST/2)return -5;
+   const h=elevation(a.seed,x-a.dx,y-a.dy);
+   return depth>=ATLAS_COAST?h:blend(-5,h,(depth-ATLAS_COAST/2)/(ATLAS_COAST/2));
+  }
+  seed=seed.seed;
+ }
  const d=Math.hypot(x,y),anchor=Math.max(0,Math.min(1,(70-d)/38));
  const h=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
  return ((h*(1-anchor)+(.52+.09*noise(seed,x,y,18,22))*anchor)-.38)*6;
 }
 export const tideLevel=time=>.10*Math.sin(time*Math.PI/110);
 export function groundHeight(s,x,y){
- return elevation(s.seed,x,y)+(s.earth?.[cellKey(...chunkAt(x,y))]??0)/10-(s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))]??0)/100;
+ return elevation(s,x,y)+(s.earth?.[cellKey(...chunkAt(x,y))]??0)/10-(s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))]??0)/100;
 }
 export function waterCapacity(s,x,y){
- const t=terrain(s.seed,x,y),n=baseNode(s.seed,x,y,s.settlementGen);
+ const t=terrain(s,x,y),n=baseNode(s,x,y);
  if(n==='spring'&&resourceAt(s,x,y)!=='clear'&&!resourceSetback(s,x,y))return 21;
  if(t==='river')return 35;
  if(t==='ocean')return Math.max(0,Math.ceil((tideLevel(s.time)-groundHeight(s,x,y)+.24)*65));
@@ -378,7 +464,7 @@ export function waterCapacity(s,x,y){
  return 0;
 }
 export function surfaceAt(s,x,y){
- const t=terrain(s.seed,x,y);
+ const t=terrain(s,x,y);
  if(groundHeight(s,x,y)<tideLevel(s.time)-.05)return t==='river'?'river':'ocean';
  if(t==='ocean')return 'sand';
  return t;
@@ -388,6 +474,15 @@ export function waterAt(s,x,y){
  return Math.min(capacity,Math.max(0,capacity-(s.waters?.[cellKey(x,y)]?.used??0)));
 }
 export function plateField(seed,x,y){
+ if(typeof seed==='object'){
+  const a=atlasHere(seed,x*SIDE,y*SIDE);
+  if(a){
+   if(atlasDepth(a,x*SIDE,y*SIDE)<ATLAS_COAST)return {plate:a.id+':sea',border:12,stress:0};
+   const q=plateField(a.seed,x-a.dx/SIDE,y-a.dy/SIDE);
+   return {...q,plate:a.id+':'+q.plate};
+  }
+  seed=seed.seed;
+ }
  const span=12,cx=Math.floor(x/span),cy=Math.floor(y/span);
  let first=null,second=null;
  for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
@@ -398,4 +493,175 @@ export function plateField(seed,x,y){
  }
  const sign=(first.vx-second.vx)*(second.x-first.x)+(first.vy-second.vy)*(second.y-first.y);
  return {plate:first.id,border:second.d-first.d,stress:sign/Math.max(.01,Math.hypot(second.x-first.x,second.y-first.y))};
+}
+
+// Saved realms begin as an unbounded procedural seed. What can be transferred is
+// an explicit finite atlas: charted country and every physical record in its save.
+const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
+const atlasFailure=message=>({ok:false,message});
+const atlasCoords=/^(-?\d+),(-?\d+)$/;
+const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters'];
+const atlasChunkMaps=['claims','earth'];
+const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
+const mapRows=(s,k)=>Object.entries(s[k]??{});
+function chartWorld(s){
+ const bounds={l:Infinity,r:-Infinity,t:Infinity,b:-Infinity};let count=0;
+ const include=(x,y,r=0)=>{
+  if(!Number.isFinite(x+y)||Math.abs(x)>800_000||Math.abs(y)>800_000)throw Error('A saved map coordinate is outside the atlas range.');
+  bounds.l=Math.min(bounds.l,x-r);bounds.r=Math.max(bounds.r,x+r);
+  bounds.t=Math.min(bounds.t,y-r);bounds.b=Math.max(bounds.b,y+r);
+ };
+ const point=(o,r=0)=>{if(o&&Number.isFinite(o.x)&&Number.isFinite(o.y))include(o.x,o.y,r);};
+ const grid=(id,m)=>{
+  const q=atlasCoords.exec(id);if(!q)throw Error('A saved terrain key cannot be imported.');
+  include(Number(q[1])*m,Number(q[2])*m,m);
+ };
+ const consume=n=>{count+=n;if(count>ATLAS_ENTRIES)throw Error('This save has too many charted or physical records for one transfer.');};
+ for(const a of s.atlas??[]){include(a.west??a.l,a.north??a.t);include(a.east??a.r,a.south??a.b);}
+ for(const p of Object.values(s.players??{})){
+  if(!p)continue;
+  point(p,2);point(p.goal);
+  for(const q of Object.values(p.quests??{}))if(q.state==='active')point(q.target);
+  const keys=Object.keys(p.vision??{});consume(keys.length);
+  for(const key of keys)grid(key,SIDE);
+ }
+ for(const field of atlasTileMaps.concat(atlasChunkMaps)){
+  const rows=Object.keys(s[field]??{});consume(rows.length);
+  for(const key of rows)grid(key,atlasChunkMaps.includes(field)?SIDE:1);
+ }
+ for(const field of [...atlasObjectMaps,'walls']){
+  const rows=mapRows(s,field);consume(rows.length);
+  for(const [,v] of rows){
+   point(v,Number.isFinite(v.radius)?v.radius:0);point(v.a);point(v.b);
+   if(field==='foes'){point({x:v.x0,y:v.y0});point(v.campDuty?.target);}
+   if(field==='formations'){point(v.base);for(const o of Object.values(v.anchored??{}))point(o);}
+   if(field==='roadJobs'){
+    for(const o of [...(v.route??[]),...(v.tiles??[])]){point(o);point(o.a);point(o.b);}
+   }
+  }
+ }
+ for(const t of Object.values(s.director?.towns??{}))point(t);
+ for(const e of Object.values(s.director?.events??{}))if(!e.finished)point(e.plan?.destination);
+ for(const m of Object.values(s.markets??{}))if(!['done','cancelled'].includes(m.phase)&&atlasCoords.test(m.target))grid(m.target,SIDE);
+ return bounds;
+}
+export function annexWorld(host,source){
+ if(!host?.players?.[2]||!source?.players?.[2]||host===source||!Number.isInteger(source.seed))return atlasFailure('Choose a different saved realm.');
+ if((host.atlas?.length??0)>=ATLAS_LIMIT)return atlasFailure('This campaign already has the maximum of eight annexes.');
+ if(source.atlas?.length)return atlasFailure('Import the original realms separately; an atlas with existing annexes cannot be nested.');
+ if(host.atlas?.some(a=>a.seed===source.seed))return atlasFailure('This realm seed already has an annex in the campaign.');
+ if(Object.values(source.markets??{}).some(o=>!['done','cancelled'].includes(o.phase))||
+    Object.values(source.director?.events??{}).some(o=>!o.finished)||Object.values(source.director?.wars??{}).some(o=>o.state==='active')||
+    Object.values(source.director?.messengers??{}).some(o=>!['done','lost'].includes(o.phase))||source.director?.wave)
+   return atlasFailure('Finish active expeditions, market orders, messenger journeys or waves in the source realm before transferring.');
+ // Never copy another participant's fog map, account, private journals, or inventory.
+ // Residents who were in a party stay at home in the new realm; the source is untouched.
+ const chart={...source,players:{2:source.players[2]}};
+ let original,current;
+ try{original=chartWorld(chart);current=chartWorld(host);}catch(e){return atlasFailure(e.message);}
+ const pad=SIDE*2,seam=SIDE*3,id='annex-'+((host.atlas?.length??0)+1);
+ const left=Math.floor((original.l-pad)/SIDE)*SIDE,right=Math.ceil((original.r+pad)/SIDE)*SIDE;
+ const top=Math.floor((original.t-pad)/SIDE)*SIDE,bottom=Math.ceil((original.b+pad)/SIDE)*SIDE;
+ if(right-left>ATLAS_SPAN||bottom-top>ATLAS_SPAN)return atlasFailure('The source is too wide for a single charted annex (3,072 tiles per side, including the coast).');
+ const l=Math.ceil((current.r+seam+SIDE)/SIDE)*SIDE;
+ const dx=l-left,dy=0,r=right+dx,t=top+dy,b=bottom+dy;
+ if(r+seam>800_000||Math.max(Math.abs(t-seam),Math.abs(b+seam))>800_000)return atlasFailure('There is not enough safe atlas space east of the current campaign.');
+ const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1};
+
+ const staged=Object.fromEntries([...atlasTileMaps,...atlasChunkMaps,...atlasObjectMaps,'walls'].map(k=>[k,{}]));
+ const towns={},names=Object.create(null);
+ const at=(o)=>{if(o&&Number.isFinite(o.x)&&Number.isFinite(o.y)){o.x+=dx;o.y+=dy;}return o;};
+ const coord=(k,m=1)=>{
+  const z=atlasCoords.exec(k);
+  if(!z)throw Error('A saved map key cannot be shifted.');
+  return cellKey(Number(z[1])+dx/m,Number(z[2])+dy/m);
+ };
+ const wallId=k=>{
+  const z=atlasWall.exec(k);
+  if(!z)throw Error('A saved wall key cannot be shifted.');
+  return z[1]+':'+cellKey(Number(z[2])+dx,Number(z[3])+dy);
+ };
+ const name=(k)=>typeof k==='string'&&Object.hasOwn(names,k)?names[k]:null;
+ const idList=xs=>(xs??[]).map(name).filter(Boolean);
+ const timeDelta=host.time-source.time;
+ const clock=(o,ks)=>{for(const k of ks)if(Number.isFinite(o[k])&&o[k]>0)o[k]=Math.max(0,o[k]+timeDelta);};
+ const move=(v,key)=>{if(v[key])at(v[key]);};
+ const idFields=(obj,fields)=>{for(const k of fields)if(Object.hasOwn(obj,k))obj[k]=name(obj[k]);};
+ const stow=(field,key,value)=>{if(Object.hasOwn(host[field]??{},key)||Object.hasOwn(staged[field],key))throw Error('The new annex would overlap existing records. No changes were made.');staged[field][key]=value;};
+ try{
+  for(const field of atlasObjectMaps)for(const [k] of mapRows(source,field)){
+   if(field==='known'){names[k]=coord(k,SIDE);continue;}
+   if(field==='foes'&&k[0]==='w'&&atlasCoords.test(k.slice(1))){names[k]='w'+coord(k.slice(1),SIDE);continue;}
+   names[k]=id+':'+k;
+  }
+  for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+  for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+   const value=field==='claims'?name(raw):structuredClone(raw);
+   if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+   if(field==='nodes')clock(value,['ready']);
+   stow(field,coord(k,atlasChunkMaps.includes(field)?SIDE:1),value);
+  }
+  for(const [k,raw] of mapRows(source,'walls')){
+   const w=at(structuredClone(raw));move(w,'a');move(w,'b');w.id=wallId(k);idFields(w,['flag']);stow('walls',w.id,w);
+  }
+  for(const field of atlasObjectMaps)for(const [k,raw] of mapRows(source,field)){
+   const v=at(structuredClone(raw));v.id=name(k);
+   if(!v.id)throw Error('A saved object cannot be assigned an annex ID.');
+   idFields(v,['flag']);
+   if(field==='known'){[v.cx,v.cy]=chunkAt(v.x,v.y);clock(v,['last']);}
+   if(field==='buildings'){
+    if(v.access)v.access=v.access.map(k=>coord(k));
+    if(v.door)clock(v.door,['closeAt']);
+    clock(v,['nextVisitor','closesAt']);
+    // Existing paid orders finish into local cargo, never into a host player's pack.
+    for(const q of v.queue??[])q.role=null;
+   }
+   if(field==='roadJobs'){
+    idFields(v,['worker']);clock(v,['due']);
+    for(const row of new Set([...(v.route??[]),...(v.tiles??[])])){
+     at(row);move(row,'a');move(row,'b');if(row.id)row.id=wallId(row.id);
+    }
+   }
+   if(field==='drops'){v.reserved=null;}
+   if(field==='ballistae')v.role=2;
+   if(field==='formations'){
+    v.role=2;v.order='hold';v.members=idList(v.members);
+    move(v,'base');v.anchored=Object.fromEntries(Object.entries(v.anchored??{}).flatMap(([key,pt])=>name(key)?[[name(key),at(pt)]]:[]));
+   }
+   if(field==='people'||field==='foes'){
+    idFields(v,['home','job','town','inside']);
+    if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
+    if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
+    if(v.camp)v.camp=name(v.camp);
+    if(v.campDuty){move(v.campDuty,'target');clock(v.campDuty,['after']);}
+    if(Number.isFinite(v.x0)&&Number.isFinite(v.y0)){v.x0+=dx;v.y0+=dy;}
+    clock(v,['mealUntil','workAt','socialAt','nextHit','lastVisit','nextRefresh','guardUntil','wardUntil']);
+    if(v.buffs)clock(v.buffs,Object.keys(v.buffs));
+    delete v.nav;delete v.tread;delete v.combat;delete v.combatCue;
+    const roadTask=v.task?.kind==='road'?name(v.task.road??v.task.id):null;
+    if(roadTask){if(v.task.road)v.task.road=roadTask;else v.task.id=roadTask;}
+    else v.task=null;
+    v.event=null;v.messenger=null;v.party=null;v.goal=null;v.dest=null;v.customJob=null;
+   }
+   stow(field,v.id,v);
+  }
+  for(const [k,raw] of mapRows(source.director??{},'towns')){
+   const v=at(structuredClone(raw));v.id=name(k);if(Object.hasOwn(host.director?.towns??{},v.id))throw Error('This town would overlap an existing town.');
+   if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
+   idFields(v,['flag','leader','origin','target','parent']);v.structures=idList(v.structures);v.roster=idList(v.roster);
+   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt']);
+   // Separate campaigns cannot carry an existing diplomatic promise or hostile command into each other.
+   v.relation=0;
+   towns[v.id]=v;
+  }
+ }catch(e){return atlasFailure(e.message);}
+ // Commit once all collision and reference validation is complete.
+ for(const [field,contents] of Object.entries(staged))host[field]={...host[field],...contents};
+ if(Object.keys(towns).length){host.director??={reports:[],serial:0,events:{},journal:[],towns:{}};host.director.towns={...host.director.towns,...towns};}
+ (host.atlas??=[]).push(area);
+ host.mapRevision=(host.mapRevision??0)+1;
+ const p=source.players[2];
+ const arrival={x:p.x+dx,y:p.y+dy,inside:name(p.inside)};
+ return {ok:true,id,offset:{x:dx,y:dy},arrival,bounds:{minX:l,minY:t,maxX:r,maxY:b},towns:Object.keys(towns).length,seaWidth:seam};
 }

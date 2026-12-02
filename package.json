@@ -5,6 +5,6 @@
   "scripts": {
     "dev": "node worker/preview.mjs",
     "build": "node worker/build.mjs",
-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-radio.mjs && node test-combat.mjs && node test-continental.mjs"
+    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-radio.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-atlas.mjs && node test-party.mjs"
   }
 }

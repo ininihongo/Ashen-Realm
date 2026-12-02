@@ -92,3 +92,48 @@ const swing={action:'attack'};
  assert.ok(raider.hp<150,'the standing watch engages a hostile in town');
 }
 console.log('PASS: directional wind-up/misses, cooldowns, player and enemy blocks, nontracking missiles, first unit/wall interception, fireball, heal, shields, civilian targets and standing town guards.');
+
+{
+ const {previewCombatCue}=await import('./public/realms/sim.mjs');
+ const {createCombatPresentation}=await import('./public/realms/motion.mjs');
+ const {s,p}=arena();
+ const notes=createCombatPresentation(),snapshot=JSON.stringify(s);
+ const cue=previewCombatCue(s,p,swing);
+ assert.equal(JSON.stringify(s),snapshot,'prediction only produces art cues, never changes game state');
+ const id=notes.begin(cue,1000);
+ assert.ok(id);
+ assert.equal(notes.frame(1016,null).cue.kind,'melee','first paint does not wait for network');
+ assert.ok(notes.frame(1400,null).time>cue.impact);
+ assert.equal(notes.begin(cue,1401),null,'avoid multiple speculative attacks while waiting for one acknowledgement');
+ const server={...cue,start:32};notes.settle(id,true,server);
+ assert.equal(notes.frame(2000,server).cue,null,'do not replay the same action after a late authoritative update');
+ p.weapon='bow';p.pack.arrows=2;p.nextHit=0;
+ const bow=previewCombatCue(s,p,swing);
+ assert.equal(bow.kind,'ranged');assert.equal(p.pack.arrows,2);
+ const retry=notes.begin(bow,2500);notes.settle(retry,false);
+ assert.equal(notes.frame(2530,null),null,'a rejected action clears unconfirmed art');
+ p.weapon='wand';p.mana=100;assert.equal(previewCombatCue(s,p,{action:'spell',spell:'shield'}).kind,'shield');
+ assert.equal(p.mana,100);assert.equal(p.wardHP,undefined);
+}
+
+{
+ process.env.EMBER_SELFTEST='1';
+ const {handler,DB}=await import('./worker/preview.mjs');
+ const {s,p}=arena();p.x=0;p.y=0;p.aimX=1;s.time=35;
+ const source=foe(s,'source',-2.05,0);source.event='fixture-do-not-step';
+ s.shots=[{free:true,ref:'test-bolt',source:source.id,x:source.x,y:source.y,x0:source.x,y0:source.y,vx:1,vy:0,left:10,born:35,
+  w:{line:'ranged',damage:17,range:10,stat:'agility'},k:'bow',mult:1,speed:12,expires:38}];
+ const stamp=Date.now(),key='b'.repeat(32),invite='a'.repeat(32);
+ await DB.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind('r-combat-dodge',invite,key,stamp,JSON.stringify({at:stamp-175,seen:[0,0,stamp],world:s,receipts:{1:[],2:[]}})).run();
+ const request=action=>handler.fetch(new Request('https://realm.example/api/realms',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({key,...action})}),{DB}).then(r=>r.json());
+ const update=await request({action:'status',motion:{id:'dodge-1',active:true,path:[[0,1,175]]}});
+ assert.equal(update.ack,'dodge-1');
+ assert.ok(update.world.players[2].y>.60,'the Worker applied the received evade movement');
+ assert.equal(update.world.players[2].hp,100,'Worker interleaves movement before nearby projectile impact, not afterward');
+ const dup=await request({action:'status',motion:{id:'dodge-1',active:true,path:[[0,1,175]]}});
+ assert.equal(dup.world.players[2].y,update.world.players[2].y,'replayed packet does not move twice');
+ const row=await DB.prepare('SELECT revision FROM rooms WHERE p2=?').bind(key).first();
+ assert.ok(row.revision>=1);
+}
+console.log('PASS: immediate and non-mutating melee, ranged, and spell cues, no replay of confirmed art, and bundled cloud Worker dodge with once-only motion.');

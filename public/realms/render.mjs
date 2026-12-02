@@ -17,7 +17,8 @@ function person(ctx,o,x,y,z,color,combatTime){
  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
  const forward=Math.atan2(o.aimY??0,o.aimX??d);
- const cue=o.combatCue,animated=cue&&combatTime>=cue.start-.03&&combatTime<cue.end;
+ const cue=o.presentation?o.presentation.cue:o.combatCue;combatTime=o.presentation?.time??combatTime;
+ const animated=cue&&combatTime>=cue.start-.03&&combatTime<cue.end;
  if((o.wardHP??0)>0){
   dot(ctx,x,y,z*.57,'#8574c72a');
   ctx.strokeStyle='#a997f6';ctx.lineWidth=Math.max(1,z*.045);ctx.beginPath();ctx.arc(x,y,z*.57,0,Math.PI*2);ctx.stroke();
@@ -119,7 +120,7 @@ function mapArt(ctx,s,p,cam){
     if(!(row&(1<<xx)))continue;
     const x=sx+xx,y=sy+yy;
     if(x<x0||x>x1||y<y0||y>y1)continue;
-    const tx=X(x),ty=Y(y),t=s.directed?surfaceAt(s,x,y):terrain(s.seed,x,y);
+    const tx=X(x),ty=Y(y),t=s.directed?surfaceAt(s,x,y):terrain(s,x,y);
     ctx.fillStyle=ground[t];ctx.fillRect(tx,ty,z+.50,z+.50);
     if(z>5){
      ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
@@ -161,7 +162,7 @@ function mapArt(ctx,s,p,cam){
     if(z>=8){const n=nodeAt(s,x,y);nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z,t);}
    }
   }
-  const q=sitesFor(s.seed,cx,cy,s.settlementGen);
+  const q=sitesFor(s,cx,cy,s.settlementGen);
   if(q&&explored(p,q.x,q.y)){
    const x=X(q.x),y=Y(q.y), n={camp:1,farm:2,village:4,town:6,city:9}[q.kind];
    if(roadNames&&!s.director?.towns[q.id]){
@@ -180,7 +181,7 @@ function mapArt(ctx,s,p,cam){
 }
 function drawCachedMap(canvas,ctx,s,p,cam){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,s.settlementGen,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*6):0].join('/');
+ const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.directed?Math.round(tideLevel(s.time)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -290,8 +291,10 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  .filter(visible).sort((a,b)=>a.y-b.y);
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
+  if(o.ghost)ctx.globalAlpha=.42;
   if(z>=10)person(ctx,o,x,y,z,color,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),color);
-  if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?'YOU':o.role===1?'DAEDALUS':o.role?'PLAYER 2':o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
+  if(o.ghost)ctx.globalAlpha=1;
+  if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
   if(o.task?.kind==='caravan'&&z>6){
    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
   }
@@ -308,7 +311,8 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  };
  for(const shot of s.shots??[]){
   if(shot.free){
-   const age=Math.max(0,combatTime-shot.born),travel=age*shot.speed;
+   if(combatTime<shot.born)continue;
+   const age=combatTime-shot.born,travel=age*shot.speed;
    const max=Math.hypot(shot.x-shot.x0,shot.y-shot.y0)+Math.min(shot.left,shot.speed*.2),d=Math.min(travel,max);
    drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic');
   }else if(explored(p,shot.x,shot.y))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
@@ -322,8 +326,8 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    continue;
   }
   if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime>f.t+.48)continue;
-  if(['heal','ward','strike','block','break','burst'].includes(f.k)){
-   const life=Math.max(0,Math.min(1,(combatTime-f.t)*2.5)),hue={heal:'#9fecba',ward:'#a597fc',strike:'#e9d0a2',block:'#d2eaf0',break:'#dfafb2',burst:'#ff9057'}[f.k];
+  if(['heal','ward','strike','block','break','burst','whiff'].includes(f.k)){
+   const life=Math.max(0,Math.min(1,(combatTime-f.t)*2.5)),hue={heal:'#9fecba',ward:'#a597fc',strike:'#e9d0a2',block:'#d2eaf0',break:'#dfafb2',burst:'#ff9057',whiff:'#d5d2c1'}[f.k];
    ctx.globalAlpha=Math.max(.02,1-life);ctx.strokeStyle=hue;ctx.lineWidth=Math.max(1,z*.06);
    ctx.beginPath();ctx.arc(X(f.tx),Y(f.ty),Math.max(2,z*(.2+life*(f.k==='burst'?1.0:.48))),0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
   }else stroke(ctx,X(f.x),Y(f.y),X(f.tx),Y(f.ty),f.k==='magic'?'#83f9df':f.k==='ranged'?'#f1d088':'#f6a493',Math.max(1,z*.05));

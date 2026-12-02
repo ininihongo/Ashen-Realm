@@ -3,3 +3,29 @@
 @media(max-width:960px){main{grid-template-columns:minmax(0,1fr) 235px;padding:12px;gap:10px}.mast{padding:10px 12px}.viewport{height:62vh}.edition{display:none}}
 @media(max-width:700px){main{display:block}.viewport{height:57dvh;min-height:380px}aside{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}.character{grid-row:span 2}.tabs{grid-column:2;align-content:start}.log{grid-column:2}.commands span{display:none}.commands button{flex:1}.commands{gap:4px;padding:6px}.ribbon{flex-wrap:wrap}.ribbon #focus{flex:1 0 100%}.ribbon button{flex:1}.lobby section{padding:15px}.marketgrid{grid-template-columns:minmax(80px,1fr) 55px 57px 57px}}
 .frontier-step{margin:9px 0 0;padding-top:7px;border-top:1px solid var(--line);font-size:.86rem;color:#d9cda5}.frontier-step:empty{display:none}
+#partyJoin label{display:block;margin:.35rem 0}.party-perms{display:flex;gap:.6rem 1rem;flex-wrap:wrap}.party-perms label{display:inline-flex;align-items:center;gap:.35rem}.party-perms input{min-height:initial}.party-perms button{margin-left:auto}#partyStock input[name=amount]{width:7rem}#createdPartyLink{width:min(100%,34rem)}
+/* Canvas fits its render aspect while the world controls remain at browser scale. */
+.viewport{display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;background:#0b1419}
+.mast>div{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}
+.display-settings{display:grid;gap:12px}
+.display-settings label{display:grid;grid-template-columns:minmax(95px,1fr) minmax(115px,1.2fr);align-items:center;gap:8px}
+.display-settings label input,.display-settings label select{width:100%;min-width:0}
+.display-dimensions{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.display-settings p{margin:0}
+#displayResult:empty{display:none}
+#displayResult{color:var(--gold)}
+html[data-display=borderless] body,html[data-display=fullscreen] body{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+html:not([data-display=windowed]) .mast{flex:0 0 auto;width:100%;max-width:none;min-height:0;padding:6px 12px}
+html:not([data-display=windowed]) main{flex:1 1 auto;width:100%;margin:0;max-width:none;min-height:0;padding:0;gap:0}
+html:not([data-display=windowed]) .play{min-height:0;display:flex;flex-direction:column}
+html:not([data-display=windowed]) .viewport{flex:1 1 auto;height:auto;min-height:0;border-radius:0}
+html:not([data-display=windowed]) aside{min-height:0;overflow:auto;padding:8px;margin:0}
+html:not([data-display=windowed]) footer{display:none}
+@media(max-width:700px){
+ html:not([data-display=windowed]) main{display:grid;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) min(27dvh,180px)}
+ .display-dimensions{grid-template-columns:1fr}
+}
+@media(max-height:520px){
+ html:not([data-display=windowed]) .lobby{place-items:start center;overflow:auto}
+ html:not([data-display=windowed]) .mast .edition{display:none}
+}

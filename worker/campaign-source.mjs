@@ -12,12 +12,13 @@ function validateCatalog(v){
  if(jobs.some(x=>!x)||new Set(jobs.map(j=>j.id)).size!==jobs.length)return null;
  return {revision:v.revision,hooks,jobs};
 }
-async function campaignSource(db,args){
+async function campaignSource(db,args,identity){
  if(!args||!SECRET.test(args.key??''))return {ok:false,error:'A valid realm is required.'};
  const lookup=()=>db.prepare("SELECT id,revision,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(args.key).first();
  const room=await lookup();if(!room)return {ok:false,error:'This is not a player realm code.'};
  const now=Date.now();
- const cur=await loadRealmState(room.state),current=Realms.enableDirector(cur.world);
+ const cur=await loadRealmState(room.state);if(cur.party?.owner&&identity!==cur.party.owner)return {ok:false,error:'Sign into the realm owner account.'};
+ const current=Realms.enableDirector(cur.world);
  if((current.catalog?.checkedAt??0)>now-165_000)return {ok:true,revision:current.catalog.revision,cached:true};
 
  let catalog;
