@@ -89,9 +89,10 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,3),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
+  if(env?.ASHEN_SELF_HOSTED)g.world.localDialogue=true;
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,JSON.stringify(g)).run();
-  return realmView(g,2,now,{key:p2,invite:p1,modelReady:radioAvailable(env)},0,null,identity);
+  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:radioAvailable(env)},0,null,identity);
  }
  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
  if(typeof a.action!=='string'||!guest&&(typeof a.key!=='string'||!SECRET.test(a.key)))return {ok:false,error:'Use a valid realm invite.'};
@@ -99,14 +100,16 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
  for(let n=0;n<5;n++){
   const now=Date.now();
   const row=guest?await partyRead(db,a.room):await db.prepare("SELECT id,p1,p2,revision,updated,state FROM rooms WHERE (p1=? OR p2=?) AND substr(id,1,1)='r'").bind(a.key,a.key).first();
-  if(!row||now-row.updated>realmLifetime)return {ok:false,error:'This realm is missing or expired.'};
+  if(!row||!env?.ASHEN_SELF_HOSTED&&now-row.updated>realmLifetime)return {ok:false,error:'This realm is missing or expired.'};
   let role=row.p1===a.key?1:2;
   if(requiredRole&&role!==1)return {ok:false,error:'Use the DM radio code.'};
   const g=await loadRealmState(row.state);
+  if(g.localTransfer)return {ok:false,error:'Use this transfer code with the matching invite, not Continue.'};
   Realms.enableDirector(g.world,{combat:true});
+  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
   if(guest){
    if(a.action==='partyJoin'){
-    const result=await partyJoin(db,g,row,a,identity,now);
+    const result=await partyJoin(db,g,row,a,identity,now,env);
     if(!result.ok)return {ok:false,error:result.message};
     const saved=await saveRealmState(g);
     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
@@ -152,8 +155,10 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   g.at=now;
   const dir=Realms.enableDirector(g.world),before=dir.serial;
   const result={};
-  if(a.action.startsWith('party')){
+  if(a.action.startsWith('party')&&a.action!=='party'){
    result.result=await partyAction(db,g,row,a,role,identity,now,env);
+  }else if(env?.ASHEN_SELF_HOSTED&&['chat','speak','parley','dmMode'].includes(a.action)){
+   result.result={ok:false,message:'Use the authored conversation choices.'};
   }else if(a.action==='dmMode'){
    const next=a.mode;
    const allowed=role===2&&(['local','manual'].includes(next)||next==='model'&&radioAvailable(env));

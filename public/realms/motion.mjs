@@ -2,7 +2,7 @@ import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
 
 export function motionBuffer(){
  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
- const session=crypto.randomUUID();
+ const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function buffer(dx,dy,ms){
   active=true;
   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
@@ -72,7 +72,7 @@ export function createCombatPresentation(){
 }
 export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false}){
  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
- const id=crypto.randomUUID();
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  async function send(a,gameplay=false){
   if(!running)return null;
   const nonce=gameplay?id+'-'+(++seq):undefined;

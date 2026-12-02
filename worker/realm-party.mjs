@@ -35,16 +35,20 @@ function partyPublicPlayers(g,role){
 function partyGenreEvent(world,p,kind,townId){
  return Realms.realmCustomEvent(world,p,kind,townId);
 }
-async function partyProfile(db,identity,a,now,target){
+async function partyProfile(db,identity,a,now,target,env){
  if(!SECRET.test(a.home??''))return null;
- const row=await db.prepare("SELECT id,updated,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(a.home).first();
- if(!row||row.id===target||now-row.updated>realmLifetime)return null;
+ const row=await db.prepare("SELECT id,revision,updated,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(a.home).first();
+ if(!row||row.id===target||!env?.ASHEN_SELF_HOSTED&&now-row.updated>realmLifetime)return null;
  const g=await loadRealmState(row.state);
  if(g.party?.owner&&g.party.owner!==identity)return null;
+ if(g.localTransfer){
+  if(!env?.ASHEN_SELF_HOSTED)return null;
+  return {world:g.world,id:row.id,staged:g.localTransfer,owner:g.party?.owner,revision:row.revision,stage:g};
+ }
  // The legacy owner resume credential proves ownership until that account opts in.
  return {world:g.world,id:row.id};
 }
-async function partyJoin(db,g,row,a,identity,now){
+async function partyJoin(db,g,row,a,identity,now,env){
  if(!identity)return partyReply(false,'Sign into the site before using this invite.');
  const p=g.party;
  if(!p?.owner||p.owner===identity||!SECRET.test(a.token??''))return partyReply(false,'This invite cannot be used.');
@@ -54,9 +58,16 @@ async function partyJoin(db,g,row,a,identity,now){
  if(existing&&p.members[existing].banned)return partyReply(false,'The host banned this account from the realm.');
  if(i.used&&i.used!==existing)return partyReply(false,'This invite has already been used.');
  if(existing&&!p.members[existing].kicked&&i.used&&(!a.home||i.mode!=='world'))return partyReply(true,'Connected to the camp.',{role:existing});
- const supplied=!!a.home,profile=await partyProfile(db,identity,a,now,row.id);
+ const supplied=!!a.home,profile=await partyProfile(db,identity,a,now,row.id,env);
  if((supplied||i.mode==='world')&&!profile)return partyReply(false,'Choose the resume code of your own cloud realm.');
+ if(profile?.staged&&profile.staged!==i.mode)return partyReply(false,'This transfer code was prepared for a different invite type.');
  if(Object.keys(p.members).length>=PARTY_LIMIT&&!existing)return partyReply(false,'This realm has no open seats.');
+ if(profile?.staged&&!profile.owner){
+  profile.stage.party={owner:identity,room:profile.id,members:{},invites:[],next:3};
+  const claim=await db.prepare('UPDATE rooms SET revision=revision+1,state=? WHERE id=? AND revision=?')
+   .bind(await saveRealmState(profile.stage),profile.id,profile.revision).run();
+  if(!claim.meta.changes)return partyReply(false,'Another browser is claiming this transfer. Retry in your own browser.');
+ }
  const next=existing||p.next++,name=typeof a.name==='string'?a.name.trim().replace(/[\p{Cc}\p{Cf}]/gu,'').slice(0,30):'';
  const m=p.members[next]??={account:identity,name:name||'Wayfarer '+(next-2),permissions:[],aiAllowed:false};
  if(i.mode==='world'&&m.annex?.source!==profile.id)m.annex={source:profile.id,state:'pending'};
@@ -88,6 +99,7 @@ async function partyAction(db,g,row,a,role,identity,now,env){
  const member=role>=3?p.members[role]:null,el=Number(a.targetRole),m=p.members[el];
  if(host&&p.owner!==identity||!host&&member?.account!==identity)return partyReply(false,'Not authorized.');
  if(type==='partyWake'){
+  if(env?.ASHEN_SELF_HOSTED)return partyReply(false,'This edition uses preset dialogue.');
   if(!host)return partyReply(false,'Only the cloud realm owner can change Dot wake access.');
   if(a.enabled===true&&g.world.director?.radioMode!=='manual')return partyReply(false,'Switch this realm to Manual radio before enabling Dot access.');
   p.eventWake=a.enabled===true;
@@ -109,7 +121,7 @@ async function partyAction(db,g,row,a,role,identity,now,env){
   if(!host||!m||m.banned||m.kicked||m.annex?.state!=='pending')return partyReply(false,'No eligible annex is awaiting approval.');
   if(a.approve!==true){m.annex.state='declined';return partyReply(true,'Annex declined. Neither map was changed.');}
   const found=await partyRead(db,m.annex.source);
-  if(!found||now-found.updated>realmLifetime)return partyReply(false,'The source world is no longer available.');
+  if(!found||!env?.ASHEN_SELF_HOSTED&&now-found.updated>realmLifetime)return partyReply(false,'The source world is no longer available.');
   const source=await loadRealmState(found.state);
   if(source.party?.owner!==m.account)return partyReply(false,'The guest must enable cloud ownership in the source realm before its map can be annexed.');
   const out=Realms.annexWorld(g.world,source.world);
@@ -138,6 +150,7 @@ async function partyAction(db,g,row,a,role,identity,now,env){
   return Realms.realmEditStock(g.world,role,a);
  }
  if(type==='partyEvent'){
+  if(env?.ASHEN_SELF_HOSTED&&a.mode!=='direct')return partyReply(false,'Choose a preset event.');
   if(!partyCan(g,role,'event')||(!host&&!member.aiAllowed))return partyReply(false,'The host has not enabled DM event requests from you.');
   return queuePartyEvent(g,a,role,now,env);
  }

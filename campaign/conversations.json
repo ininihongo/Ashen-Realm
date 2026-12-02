@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "revision": "frontier-choices-1",
+  "replies": {
+    "leaderWork": "I speak for the settlement. If you need something that affects the whole town, bring it to our banner.",
+    "unassigned": "I haven’t taken up a post yet.",
+    "tradeDirections": "The market is open for business. Walk inside and use its counter.",
+    "noMarket": "There isn’t a market here yet.",
+    "gift": "Three food will go straight to our stores. We’ll remember it.",
+    "pact": "We stand together. Watch the roads for our messengers.",
+    "letterAccept": "I’ll tell my leader you accepted. Check your quest journal.",
+    "letterDecline": "Understood. I’ll carry your answer back.",
+    "letterNegotiate": "I’ll return with your request for better terms. Nothing is promised yet."
+  }
+}

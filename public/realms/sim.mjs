@@ -2399,14 +2399,16 @@ function chooseDialogue(s,p,a){
   ((p.inside??null)!==(n.inside??null)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
  const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
+ const reply=(key,line)=>d.catalog?.conversations?.replies?.[key]??line;
  const say=(line,keep=false)=>{
+  noteWorld(s,'dialogue.choice',{actor:p.id,choice:a.choice,person:n.id,town:scope.town});
   if(keep)pushReport(s,n.name,line,'dialogue',scope);
   return msg(true,line);
  };
  if(n.messenger&&!t&&mission?.phase==='waiting'){
-  const options={accept:['accepted',8,'I’ll tell my leader you accepted. Check your quest journal.'],
-   decline:['declined',-3,'Understood. I’ll carry your answer back.'],
-   negotiate:['negotiated',1,'I’ll return with your request for better terms. Nothing is promised yet.']};
+  const options={accept:['accepted',8,reply('letterAccept','I’ll tell my leader you accepted. Check your quest journal.')],
+   decline:['declined',-3,reply('letterDecline','Understood. I’ll carry your answer back.')],
+   negotiate:['negotiated',1,reply('letterNegotiate','I’ll return with your request for better terms. Nothing is promised yet.')]};
   const choice=record(options,a.choice);
   if(a.choice==='letter')return say(mission.text);
   if(!choice||p!==s.players[2])return msg(false,'Choose a response to the messenger.');
@@ -2418,11 +2420,11 @@ function chooseDialogue(s,p,a){
   npcDialogue(s,p,n,{},t);
   return say(d.reports.at(-1).text);
  }
- if(a.choice==='work')return say(n.leader?'I speak for the settlement.':n.customJob?'My work is '+n.customJob+'.':work?'I work at the '+display(work.type).toLowerCase()+'.':n.party?'I’m travelling with your company.':'I haven’t taken up a post yet.');
+ if(a.choice==='work')return say(n.leader?reply('leaderWork','I speak for the settlement.'):n.customJob?'My work is '+n.customJob+'.':work?'I work at the '+display(work.type).toLowerCase()+'.':n.party?'I’m travelling with your company.':reply('unassigned','I haven’t taken up a post yet.'));
  if(a.choice==='town')return say(town?(town.name+' is '+(town.stage?'at the '+display(town.stage).toLowerCase()+' stage':'a '+display(town.kind).toLowerCase())+'. Relations stand at '+(town.relation??0)+'.'):'We’re still making a home here.');
  if(a.choice==='trade'){
   const market=buildingsOf(s,'market',n.flag)[0];
-  return say(market?'The market is open for business. Walk inside and use its counter.':'There isn’t a market here yet.');
+  return say(market?reply('tradeDirections','The market is open for business. Walk inside and use its counter.'):reply('noMarket','There isn’t a market here yet.'));
  }
  if(a.choice==='job'){
   if(t||!home||home.generated||home.owner&&home.owner!==p.role||!own(JOBS,a.job)&&a.job!=='planter')return msg(false,'You can assign work to settled residents in your own town.');
@@ -2441,13 +2443,13 @@ function chooseDialogue(s,p,a){
   if(!has(p.pack,{food:3}))return msg(false,'Bring three food to offer a gift.');
   shift(p.pack,depot.stock,'food',3);t.giftAgain=s.time+DAY;
   t.relation=clamp((t.relation??0)+10,-100,100);noteWorld(s,'relation.gift',{town:t.id,relation:t.relation,food:3});
-  return say('Three food will go straight to our stores. We’ll remember it.',true);
+  return say(reply('gift','Three food will go straight to our stores. We’ll remember it.'),true);
  }
  if(t&&a.choice==='pact'){
   if(t.pact)return say('Our pact still stands.');
   if((t.relation??0)<20)return msg(false,'We’ll consider an alliance once relations reach 20.');
   t.pact=true;t.relation=Math.max(25,t.relation);noteWorld(s,'relation.pact',{town:t.id,relation:t.relation});
-  return say('We stand together. Watch the roads for our messengers.',true);
+  return say(reply('pact','We stand together. Watch the roads for our messengers.'),true);
  }
  return msg(false,'That reply is not available here.');
 }
