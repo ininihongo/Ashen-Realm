@@ -9,6 +9,8 @@ const wakeDefinition={name:wakeName,description:'A pending Dungeon Master radio 
 const wakeSchema={name:'ashen_radio_request',description:'Read or resolve a single radio request from an opted-in Ashen Realms host account. Requires the realm and request identifiers, never a DM code.',
  inputSchema:{type:'object',properties:{...wakeFields,request:{type:'string'},action:{type:'string',enum:['read','reply','resolve','decline']},
   text:{type:'string',maxLength:390},kind:{type:'string',enum:['earthquake','raid','war','fair','survey','build']}},required:['realm','request','action']}};
+const wakeQueueSchema={name:'ashen_radio_queue',description:'Check whether automatic Dungeon Master radio is reachable, and list only pending request IDs in your own opted-in Ashen Realms cloud realm.',
+ inputSchema:{type:'object',properties:wakeFields,required:['realm'],additionalProperties:false}};
 const wakeRow=room=>'mcp-radio-sub:'+room;
 const wakeEnc=new TextEncoder();
 const wakeEq=(a,b)=>{if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;};
@@ -23,8 +25,11 @@ function wakeURL(value,env){
  if(typeof value!=='string'||value.length>1500)return null;
  try{
   const u=new URL(value);
-  const hosts=['chatgpt.com','api.chatgpt.com','mcp-events.chatgpt.com',...(env.ASHEN_MCP_CALLBACK_HOSTS??'').split(',').map(x=>x.trim()).filter(x=>/^(?:[a-z0-9-]+\.)+(?:chatgpt\.com|openai\.com)$/.test(x))];
-  if(u.protocol==='https:'&&hosts.includes(u.hostname)&&!u.port&&!u.username&&!u.password&&!u.hash&&u.pathname!=='/')return u.href;
+  const host=u.hostname;
+  // ChatGPT can select a regional callback host. Only OpenAI-controlled DNS
+  // zones are permitted; redirects, IP literals, and lookalike domains are not.
+  const managed=/^(?:[a-z0-9-]+\.)*(?:chatgpt\.com|openai\.com)$/.test(host);
+  if(u.protocol==='https:'&&managed&&!u.port&&!u.username&&!u.password&&!u.hash&&u.pathname!=='/')return u.href;
  }catch{}
  return null;
 }
@@ -50,7 +55,11 @@ async function wakeRPC(db,method,a,identity,env,ctx){
  if(method==='events/list')return {result:{events:[wakeDefinition]}};
  if(!['events/subscribe','events/unsubscribe'].includes(method))return wakeFailure(-32601,'Unknown event method.');
  const room=a?.arguments?.realm,allowed=await wakeWorld(db,room,identity,method!=='events/unsubscribe');
- if(!allowed)return wakeFailure(-32001,'Only the signed-in owner of an opted-in realm in Manual mode can subscribe.');
+ if(!allowed){
+  const owner=identity?await wakeWorld(db,room,identity,false):null;
+  const reason=!identity?'missing_identity':!owner?'realm_not_owned':!owner.g.party.eventWake?'wake_disabled':'manual_required';
+  return wakeFailure(-32001,'Only the signed-in owner of an opted-in realm in Manual mode can subscribe.',reason);
+ }
  const url=wakeURL(a?.delivery?.url,env);
  if(a.name!==wakeName||a?.delivery?.mode!=='webhook')return wakeFailure(-32602,'Invalid event name or delivery type.');
  if(!url)return wakeFailure(-32015,'Unsupported callback host or URL.','invalid_url');
@@ -60,7 +69,7 @@ async function wakeRPC(db,method,a,identity,env,ctx){
   if(old?.id===id)await db.prepare('DELETE FROM rooms WHERE id=? AND state=?').bind(wakeRow(room),JSON.stringify(old)).run();
   return {result:{}};
  }
- if(!wakeKey(a.delivery.secret))return wakeFailure(-32602,'Invalid signing key.');
+ if(!wakeKey(a.delivery.secret))return wakeFailure(-32602,'Invalid signing key.','invalid_signing_key');
  if(old&&old.id!==id&&old.until>Date.now())return wakeFailure(-32001,'This realm already has an active subscription. Disconnect it in ChatGPT before replacing it.');
  const requested=Number.isFinite(a.ttlMs)?Math.floor(a.ttlMs):86_400_000;
  const sub={id,url,secret:a.delivery.secret,account:identity,until:Date.now()+Math.min(86_400_000,Math.max(60_000,requested))};
@@ -77,7 +86,7 @@ async function wakeRPC(db,method,a,identity,env,ctx){
  if(!await wakeWorld(db,room,identity))return wakeFailure(-32001,'Realm authorization changed.');
  const up=await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,updated=excluded.updated WHERE rooms.state=?')
   .bind(wakeRow(room),random(),random(),Date.now(),JSON.stringify(sub),old?JSON.stringify(old):'').run();
- if(!up.meta.changes)return wakeFailure(-32001,'Subscription changed. Retry.');
+ if(!up.meta.changes)return wakeFailure(-32001,'Subscription changed. Retry.','write_conflict');
  // New notifications wake the subscriber; there is no history replay.
  return {result:{id,refreshBefore:new Date(sub.until).toISOString(),cursor:null,truncated:false}};
 }
@@ -123,4 +132,17 @@ async function wakeTool(db,a,identity){
   if(q.meta.changes)return result;
  }
  return partyReply(false,'The realm was busy; retry this request.');
+}
+
+async function wakeQueue(db,a,identity){
+ if(!identity)return {ok:false,code:'site_sign_in_missing'};
+ const owned=await wakeWorld(db,a?.realm,identity,false);
+ if(!owned)return {ok:false,code:'realm_not_available_to_this_account'};
+ if(!owned.g.party.eventWake)return {ok:false,code:'wake_disabled'};
+ if(owned.g.world.director?.radioMode!=='manual')return {ok:false,code:'manual_required'};
+ const now=Date.now(),g=owned.g,sub=await wakeSubscription(db,a.realm);
+ const subscribed=!!sub&&sub.account===identity&&sub.until>now;
+ const pending=[...(g.world.director?.reports??[]).filter(v=>v.kind==='question'&&!v.reply).map(v=>v.id),
+  ...(g.party.prompts??[]).filter(v=>v.state==='pending'&&v.until>now&&eventAuthorized(g,v.role)).map(v=>v.id)];
+ return {ok:true,subscribed,pending:pending.slice(-12).map(request=>({request,category:request.startsWith('event-')?'event':'dialogue'}))};
 }

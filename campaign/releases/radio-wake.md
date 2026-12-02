@@ -12,3 +12,7 @@ The game now exposes the private Ashen Realms plugin event `realm.radio.requeste
 The game's restart-safe subscriptions expire after up to one day and can be refreshed. Cross-account writes, duplicate resolutions, unverified callback URLs and non-Manual mode are denied. Transient delivery failures get bounded retries with the same event ID. An MCP Events subscription is still required before live delivery can work, and workspace plugin/event controls apply. See [OpenAI's MCP Events instructions](https://developers.openai.com/plugins/build/mcp-events) for platform testing and rescanning.
 
 This release does not add on-demand tsunamis or reinterpret them as earthquakes.
+
+## Subscription compatibility update
+
+The MCP 2.0 discovery reply now includes its completion marker. Signed callbacks work with regional ChatGPT/OpenAI callback hosts, without following redirects or allowing untrusted destinations. The read-only `ashen_radio_queue` check distinguishes a missing sign-in, unavailable realm, disabled access, or Manual-mode requirement without revealing another realm's records. The game logs only fixed subscription status categories, never codes, callback URLs or request text.

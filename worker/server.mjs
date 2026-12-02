@@ -184,11 +184,16 @@ async function mcp(request,env,ctx){
  const msg=await request.json();const {id,method,params}=msg;
  const identity=request.headers.get('oai-authenticated-user-id');
  const out=result=>json({jsonrpc:'2.0',id,result});
- if(method==='server/discover')return out({supportedVersions:['2026-07-28'],capabilities:{tools:{},events:{}}});
+ if(method==='server/discover')return out({resultType:'complete',supportedVersions:['2026-07-28'],capabilities:{tools:{},events:{}}});
  if(method==='initialize')return out({protocolVersion:'2025-06-18',capabilities:{tools:{},events:{}},serverInfo:{name:'ember-and-tide',version:'1.0.0'}});
  if(method?.startsWith('notifications/'))return new Response(null,{status:202});
- if(method?.startsWith('events/'))return json({jsonrpc:'2.0',id,...await wakeRPC(env.DB,method,params,identity,env,ctx)});
- if(method==='tools/list')return out({tools:[toolSchema,realmsSchema,wakeSchema]});
+ if(method?.startsWith('events/')){
+  const result=await wakeRPC(env.DB,method,params,identity,env,ctx);
+  if(method!=='events/list')console.info('ash-radio-event',method,result.error?.data?.reason??(result.error?'rejected':'accepted'));
+  return json({jsonrpc:'2.0',id,...result});
+ }
+ if(method==='tools/list')return out({tools:[toolSchema,realmsSchema,wakeSchema,wakeQueueSchema]});
+ if(method==='tools/call'&&params?.name===wakeQueueSchema.name){const v=await wakeQueue(env.DB,params.arguments??{},identity);return out({content:[{type:'text',text:JSON.stringify(v)}]});}
  if(method==='tools/call'&&params?.name===wakeSchema.name){const v=await wakeTool(env.DB,params.arguments??{},identity);return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
  if(method==='tools/call'&&params?.name===realmsSchema.name){const v=realmAgent(await routeRealm(env.DB,params.arguments??{},true));return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
  if(method==='tools/call'&&params?.name===toolSchema.name){const v=agentView(await dispatch(env.DB,params.arguments??{},1));return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
