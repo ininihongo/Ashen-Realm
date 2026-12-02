@@ -133,10 +133,14 @@ function snapPanOnMove(ox,oy,pose){
 function updateMouseAim(e){
  if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
 }
+function canvasPoint(e){
+ const box=canvas.getBoundingClientRect();
+ return {x:(e.x-box.left)*cam.w/Math.max(1,box.width),y:(e.y-box.top)*cam.h/Math.max(1,box.height)};
+}
 function aimHero(hero,relief=drawingRelief){
  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
-  const b=canvas.getBoundingClientRect(),x=pointer.x-b.left,y=pointer.y-b.top;
-  if(x>=0&&y>=0&&x<=b.width&&y<=b.height){
+  const {x,y}=canvasPoint(pointer);
+  if(x>=0&&y>=0&&x<=cam.w&&y<=cam.h){
    const dir=pointerWorldAim(cam,hero,relief?realmVisualHeight(s,hero,.56):0,x,y,relief);
    if(dir)localAim=dir;
   }
@@ -347,7 +351,7 @@ $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
 function zoom(dir){if(keys.size)sample(performance.now());cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
-function screen(e){const b=canvas.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
+function screen(e){const {x:px,y:py}=canvasPoint({x:e.clientX,y:e.clientY});
  if(drawingRelief){
   const eye={...me(),...interpolated.get(me().id)};
   return {...reliefUnproject(s,cam,px,py,houseLevel(eye)?realmVisualHeight(s,eye):null),px,py};
@@ -442,7 +446,8 @@ window.addEventListener('pointermove',e=>{
  // has no middle button; the window listener allows drags outside the map.
  if(drag.travel&&(drag.button===1||drag.touch)){
   updateMouseAim(e);pan=true;
-  const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};
+  const b=canvas.getBoundingClientRect(),x=dx*cam.w/Math.max(1,b.width),y=dy*cam.h/Math.max(1,b.height);
+  const v=drawingRelief?screenShift3d(cam,x,y):{x:x/cam.scale,y:y/cam.scale};
   cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;
  }
 });
@@ -897,7 +902,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click to gather a nearby resource or attack a hostile ahead. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Face an item, person, or door within reach and press <b>E</b> to interact. No tile click needed. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click to gather a nearby resource or attack a hostile ahead. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views.</p><p>Face an item, person, or door within reach and press <b>E</b> to interact. No tile click needed. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?'<p class="dim">'+esc(backupLine)+'</p>'+button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
@@ -1161,6 +1166,10 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('blur',()=>{if(keys.size||guardKey||drag)stopMotion();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(keys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
+function zoomScale(){
+ const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
+ return from*Math.pow(to/from,cam.f);
+}
 function updatePerformanceReadout(){
  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · recent draw peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
 }
@@ -1179,8 +1188,7 @@ function frame(t){
   const frameStart=performance.now();
   const renderDt=Math.min(.06,Math.max(0,(t-renderAt)/1000));renderAt=t;
   screenSettings.resize(cam);
-  const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
-  cam.scale=from*Math.pow(to/from,cam.f);
+  cam.scale=zoomScale();
   const p=me(),seen=new Set();
   const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
   const delay=fight?Math.min(.34,Math.max(.10,averageArrival*.00090)):Math.min(.62,Math.max(.15,averageArrival*.00118));
@@ -1241,17 +1249,25 @@ function frame(t){
    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
   }
   if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
-  const selection=targetNow(),combatClock=mode==='live'?renderTime:s.time;
+  const combatClock=mode==='live'?renderTime:s.time;
+  // The input above samples the view already on screen. Switch every
+  // inverse transform together before drawing the next projection, so
+  // a held key starts its next sample in screen axes of that new view.
   const wantRelief=viewStyle==='relief'&&cam.scale>=11&&landscape3d.available();
-  if(wantRelief)cam.h3=reliefCenter(s,cam,v);
-  const aim=aimHero(v,wantRelief);
-  if(aim&&p.hp>0){
+  drawingRelief=wantRelief;
+  if(drawingRelief)cam.h3=reliefCenter(s,cam,v);
+  const applyAim=()=>{
+   const aim=aimHero(v);
+   if(!aim||p.hp<=0)return;
    if(mode==='solo')setRealmFacing(p,aim);
    else if(localPose)setRealmFacing(localPose,aim);
    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+  };
+  applyAim();
+  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock)){
+   drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
   }
-  drawingRelief=wantRelief&&landscape3d.draw(ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
+  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
   const displayView=drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(placing&&cursor){
    const z=cam.scale,xy=mapPoint;

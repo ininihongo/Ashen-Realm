@@ -113,14 +113,16 @@ function person(ctx,o,x,y,z,color,combatTime){
   stroke(ctx,px-r*.70*uy,py+r*.70*ux,px+r*.70*uy,py-r*.70*ux,'#e9f4db',r*.11);
  }
  if(animated&&cue.kind==='melee'){
-  const aim=Math.atan2(cue.y,cue.x),elapsed=Math.max(0,combatTime-cue.start),lead=cue.impact-cue.start;
-  const phase=elapsed<lead?-.3-.72*Math.min(1,elapsed/lead):-1.05+2.42*Math.min(1,(elapsed-lead)/.23);
+  const aim=Math.atan2(cue.y,cue.x),end=cue.contactEnd??cue.impact+.125;
+  const stretch=(now,a,b)=>Math.max(0,Math.min(1,(now-a)/Math.max(.001,b-a)));
+  const prepared=stretch(combatTime,cue.start,cue.impact),cut=stretch(combatTime,cue.impact,end),recovered=stretch(combatTime,end,cue.end);
+  const phase=combatTime<cue.impact?-.32-.73*prepared:combatTime<=end?-1.05+2.10*cut:1.05-.70*recovered;
   const h=aim+phase, len=r*(weapon==='gauntlet'?1.5:2.7);
   const a=x+Math.cos(h)*r*.53,b=y+Math.sin(h)*r*.53;
   stroke(ctx,a,b,x+Math.cos(h)*len,y+Math.sin(h)*len,'#fae8b9',r*.19);
-  if(elapsed>=lead&&elapsed-lead<.30){
+  if(combatTime>=cue.impact&&combatTime<=end){
    ctx.strokeStyle='#fff1c5b0';ctx.lineWidth=Math.max(1,z*.033);ctx.beginPath();
-   ctx.arc(x,y,z*Math.min(cue.range??1.5,1.35),aim-1.04,Math.max(aim-1.03,h));ctx.stroke();
+   ctx.arc(x,y,z*Math.min(cue.range??1.5,1.35),aim-1.05,Math.max(aim-1.04,h));ctx.stroke();
   }
   return;
  }

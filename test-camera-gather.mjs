@@ -22,7 +22,10 @@ class Element extends Events {
   super();this.name=name;this.ownerDocument=doc;this.tagName='CANVAS';this.dataset={};this.style={};
   this.width=this.clientWidth=800;this.height=this.clientHeight=600;this.attrs={};this.classList={toggle(){},add(){},remove(){}};
  }
- getContext(which){return which==='2d'?{setTransform(){}}:null;}
+ getContext(which){return which==='2d'?new Proxy({},{
+  get(o,k){if(k in o)return o[k];if(k==='createLinearGradient'||k==='createRadialGradient')return ()=>({addColorStop(){}});
+   return ()=>{};}
+ }):null;}
  getBoundingClientRect(){return {left:0,top:0,right:800,bottom:600,width:800,height:600};}
  focus(){} setPointerCapture(){} contains(){return false;}
  setAttribute(k,v){this.attrs[k]=v;}
@@ -54,6 +57,9 @@ export const aimState=()=>aimHero(me(),false);
 export const stepKeys=ms=>sample(inputClock+ms);
 export const chooseInteraction=()=>{const {eye,aim}=lookingAround();return interactionTarget(eye,aim);};
 export const setupClient=send=>{net={send};};
+export const renderZoom=(f,preference='relief')=>{
+ cam.f=f;viewStyle=preference;const now=inputClock+.5;renderAt=now-18;prev=now;frame(now);return drawingRelief;
+};
 `).toString('base64'));
 const canvas=doc.getElementById('map');
 const key=(name,type='keydown')=>win.fire(type,{key:name});
@@ -105,7 +111,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  s.nodes['1,0']={kind:'bush',ready:s.time+300};p.combatCue=undefined;
  left(690,300);await tick();assert.equal(p.combatCue.kind,'melee');
  // A right press and release still guards, instead of gathering.
- s.nodes['1,0']={kind:'tree',ready:0};s.time+=.30;
+ s.nodes['1,0']={kind:'tree',ready:0};s.time+=.40;
  mouse('mousedown',2,690,300);await tick();assert(p.guardHeld);
  left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'tree');
  mouse('mouseup',2,690,300);await tick();assert(!p.guardHeld);
@@ -127,4 +133,30 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  left(690,300);await tick();
  assert.deepEqual(sent,{action:'gather',target:'1,0',aim:[1,0],mode:'cut'},'co-op computes the same target and sends explicit facing to the host');
 }
-console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, left-click gathers forward without target selection or readiness/guard shortcuts, E picks up ahead, and co-op preserves explicit aim.');
+{
+ const {s,p}=make();controls.setFixture(s);
+ assert.equal(controls.renderZoom(.72),true);
+ key('d');const x=p.x,y=p.y;controls.stepKeys(35);
+ assert(p.x>x&&p.y<y&&Math.abs((p.x-x)+(p.y-y))<1e-8,'D is screen-right in relief using two world axes');
+ assert.equal(controls.renderZoom(.22),false);
+ assert.equal(canvas.dataset.renderer,'2d');
+ const bx=p.x,by=p.y;controls.stepKeys(35);
+ assert(p.x>bx&&Math.abs(p.y-by)<1e-8,'held D moves only east after entering Classic 2D');
+ key('d','keyup');key('w');
+ const cx=p.x,cy=p.y;controls.stepKeys(35);
+ assert(p.y<cy&&Math.abs(p.x-cx)<1e-8,'W uses only north at far zoom');
+ key('w','keyup');
+ assert.equal(controls.renderZoom(.72),true);assert.equal(canvas.dataset.renderer,'3d');
+ assert.equal(controls.renderZoom(.72,'flat'),false,'manual Classic display uses flat axes even at high zoom');
+}
+{
+ const {s}=make();controls.setFixture(s);const original=canvas.getBoundingClientRect;
+ canvas.getBoundingClientRect=()=>({left:25,top:20,right:425,bottom:320,width:400,height:300});
+ try{
+  // A CSS-scaled canvas still uses its logical center (400,300).
+  // This pointer is exactly right of the hero in the displayed view.
+  point(290,170);
+  const aim=controls.aimState();assert(aim[0]>.999&&Math.abs(aim[1])<.001,'canvas scaling cannot introduce a diagonal aim');
+ }finally{canvas.getBoundingClientRect=original;}
+}
+console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, left-click gathers forward without target selection or readiness/guard shortcuts, E picks up ahead, co-op preserves explicit aim, and held movement uses the displayed projection in 3D, distant 2D, and manually selected Classic.');

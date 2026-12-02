@@ -118,7 +118,7 @@ function idNumber(v){
  return n>>>0;
 }
 function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o.aimX||o.aimY))return Math.atan2(o.aimY,o.aimX);return o.face<0?Math.PI:0;}
-export function addActorModel(mesh,o,h,time=0){
+export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const x=o.x,y=o.y,num=idNumber(o.id??o.name),yaw=actorForward(o),skinColor=skin[num%skin.length];
  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
@@ -148,11 +148,31 @@ export function addActorModel(mesh,o,h,time=0){
  joint(0,0,.63,.14,.217,.084,.118,.10,chestTop,7);
  box(0,0,.404,.314,.253,.045,'#544436');
  box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
+ const cue=o.presentation?o.presentation.cue:o.combatCue,clock=o.presentation?.time??combatTime;
+ const active=cue&&clock>=cue.start-.03&&clock<cue.end;
+ const guard=o.guardHeld||(o.guardUntil??0)>combatTime;
+ const swing=active&&cue.kind==='melee';
+ const direction=swing?Math.atan2(cue.y,cue.x)-yaw:0;
+ const strikeEnd=swing?(cue.contactEnd??cue.impact+.125):0;
+ const prepare=swing?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
+ const contact=swing?minmax((clock-cue.impact)/Math.max(.001,strikeEnd-cue.impact),0,1):0;
+ const settle=swing?minmax((clock-strikeEnd)/Math.max(.001,cue.end-strikeEnd),0,1):0;
+ const angle=direction+(guard?1.36:swing&&clock<cue.impact?ratio(prepare,.38,1.08):ratio(settle,ratio(contact,1.08,-1.08),.32));
+ const dx=Math.sin(angle),dy=Math.cos(angle);
+ const handA=swing||guard?dx*(guard?.13:.22):.282,handB=swing||guard?(guard?.30:.12+dy*.22):.032;
+ const handH=guard?.58:swing?ratio(settle,ratio(contact,.66,.50),.51):.46;
  const armored=o.armor==='armor'||watch;
  for(const a of [-1,1]){
   const elbow=.226*a,relay=a*.022,travel=a*gait;
   joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':shade(hue,a<0?-.05:.07),5);
-  joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
+  if(a===1&&(guard||active)){
+   const aa=(swing||guard)?handA:.22,bb=(swing||guard)?handB:.19,hh=(swing||guard)?handH:.53;
+   const a0=p(elbow,.02,.52),a1=p(aa,bb,hh);
+   const corners=(v,side,up)=>[v[0]+sideX*side,v[1]+sideY*side,v[2]+up];
+   mesh.quad(corners(a0,-.046,0),corners(a1,-.041,0),corners(a1,.041,0),corners(a0,.046,0),shade(hue,.12));
+   mesh.quad(corners(a0,-.046,.035),corners(a0,-.046,-.035),corners(a1,-.041,-.03),corners(a1,-.041,.03),hue);
+   joint(aa,bb,hh-.035,.055,.053,.054,.05,.075,face,5);
+  }else joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
   if(armored)jewel(mesh,sx(elbow,.011),sy(elbow,.011),h+scale*.594,.085,.091*build,scale*.123,'#a7b1b8',5,yaw);
  }
  joint(0,0,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
@@ -185,10 +205,29 @@ export function addActorModel(mesh,o,h,time=0){
   box(0,.112,.365,.218,.035,.165,apron);
   if(num%3!==0)box(-.162,.056,.36,.068,.094,.119,'#765441');
  }
- const weapon=o.weapon??o.watch?.issued??(monster?(ogre?'greatclub':wight?'bow':'axe'):o.job?'hammer':null);
- if(!weapon)return;
+ const weapon=o.weapon??o.watch?.issued??(monster?(ogre?(swing?'greatclub':'wand'):wight?'bow':'axe'):o.job?'hammer':null);
  const wood='#735136',metal='#bbc2b9',grip=[.282,.032];
- const active=o.combatCue&&time>=o.combatCue.start&&time<o.combatCue.end;
+ if(guard||swing){
+  if(!weapon||weapon==='gauntlet'){
+   if(weapon)box(handA,handB,handH-.032,.10,.108,.065,metal,-angle);
+   return;
+  }
+  const staff=/staff|club/.test(weapon),ax=/axe|hammer/.test(weapon),len=staff?.73:ax?.50:.58;
+  const blade=guard?.03:clock<cue.impact?ratio(prepare,.15,.43):ratio(settle,ratio(contact,.43,-.10),.16);
+  const a=staff?-.29:-.10,z=handH+.017;
+  const at=(along,side,up)=>p(handA+dx*along+dy*side,handB+dy*along-dx*side,z+up+along*blade);
+  const bar=(from,to,wide,high,c)=>{
+   const A=at(from,-wide,-high),B=at(from,wide,-high),C=at(to,wide,-high),D=at(to,-wide,-high);
+   const E=at(from,-wide,high),F=at(from,wide,high),G=at(to,wide,high),H=at(to,-wide,high);
+   mesh.quad(E,F,G,H,c);mesh.quad(B,A,E,F,shade(c,-.15));mesh.quad(A,D,H,E,shade(c,-.20));
+   mesh.quad(C,B,F,G,shade(c,-.16));mesh.quad(D,C,G,H,shade(c,.10));
+  };
+  bar(a,staff||ax?len:.06,.024,.027,wood);
+  if(ax)bar(len-.14,len+.044,.10,.045,metal);
+  else if(!staff){bar(.075,len,.043,.019,metal);bar(.05,.093,.10,.032,'#c49b62');}
+  return;
+ }
+ if(!weapon)return;
  if(/bow/.test(weapon)){
   const lean=active?.13:.035,gr=grip[0],b=grip[1];
   for(const k of [-1,1]){

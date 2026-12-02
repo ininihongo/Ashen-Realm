@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import {createRealm,enableDirector,advanceRealm} from './public/realms/sim.mjs';
+import {enableOceanCycle} from './public/realms/hydrology.mjs';
+import {groundHeight,cellKey,setRealmOptions,drawOceanWater,marineWaterAt} from './public/realms/world.mjs';
+import {placeLooseWater,tickVoxelTerrain,writeVoxelSolid} from './public/realms/voxels.mjs';
+import {carryWaterFlow} from './public/realms/waves.mjs';
+
+const build=()=>{
+ const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
+ setRealmOptions(s,{tideStrength:0,hazards:0,worldEvents:0,weatherIntensity:0});
+ const y=2;
+ const row=[[14,1.38],[15,.32],[16,.35],[17,.68],[18,.44],[19,.23],[20,.12],[21,.18]];
+ const level=(x,u,h)=>writeVoxelSolid(s,x,u,Math.round((h-groundHeight(s,x+.5,u+.5))*10));
+ for(const [x,h] of row){level(x,y,h);level(x,y-1,1.27);level(x,y+1,1.27);assert(!marineWaterAt(s,x,y));}
+ level(13,y,1.9);level(22,y,1.8);
+ s.voxelWater={};
+ return {s,y};
+};
+const add=(s,x,y,n)=>{assert(drawOceanWater(s,n));assert(placeLooseWater(s,x,y,n,false));};
+const step=(s,n=1)=>{for(let i=0;i<n;i++){s.time=s.voxelFlow.next;tickVoxelTerrain(s);}};
+const mark=(s,x,y)=>s.voxelWater[cellKey(x,y)]??0;
+const sum=s=>Object.values(s.voxelWater).reduce((a,b)=>a+b,0);
+{
+ const {s,y}=build();
+ add(s,15,y,2);add(s,16,y,2);
+ carryWaterFlow(s,15,y,16,y,.52,false);step(s,12);
+ assert.equal(mark(s,17,y),0,'unfunded surface motion and a low pool cannot overtop a raised sill');
+ assert.equal(mark(s,20,y),0);assert.equal(sum(s),4);
+ for(let i=0;i<12;i++){add(s,14,y,2);step(s,5);}
+ step(s,28);
+ assert(mark(s,15,y)>0&&mark(s,16,y)>0,'the low part of the first basin remains filled');
+ assert(mark(s,19,y)+mark(s,20,y)+mark(s,21,y)>0,'water above the sill traverses the canyon and gathers downstream');
+ assert.equal(sum(s),28);assert.equal(sum(s),s.waterCycle.taken-s.waterCycle.returned);
+ const reloaded=JSON.parse(JSON.stringify(s));
+ delete s.voxelFlow;delete reloaded.voxelFlow;
+ const p=s.players[2];Object.assign(p,{x:702,y:789});Object.assign(reloaded.players[2],{x:p.x,y:p.y});
+ advanceRealm(s,13,[]);advanceRealm(reloaded,13,[]);
+ assert.deepEqual(reloaded.voxelWater,s.voxelWater,'the offscreen basin and its outlet resume consistently after save/load');
+ assert.equal(sum(s),28);
+}
+console.log('PASS: true water volume fills a hole, spills only after overtopping a real raised outlet, flows down a canyon across a chunk seam, and remains conserved after offscreen save/load.');

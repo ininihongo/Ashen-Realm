@@ -35,6 +35,55 @@ const swing={action:'attack'};
 }
 
 {
+ const {s,p}=arena(),front=foe(s,'front',1.3,0),other=foe(s,'other',1.25,.65),
+       entrant=foe(s,'entrant',1.3,1.6),late=foe(s,'late',1.3,-1.6);
+ const ally={id:'ally',x:1.15,y:-.40,hp:100,pack:{},buffs:{},bed:true};s.people.ally=ally;
+ order(s,swing);assert.equal(p.combatCue.contactEnd-p.combatCue.impact,.125);
+ advanceRealm(s,.24,[]);assert.equal(front.hp,150);assert.equal(other.hp,150);assert.equal(ally.hp,100);
+ advanceRealm(s,.055,[]);assert.ok(front.hp<150&&other.hp<150&&ally.hp<100,'one swing damages all bodies in the arc, including allies');
+ const alreadyHit=[front.hp,other.hp,ally.hp];
+ entrant.y=-.64;
+ // A snapshot/load inside the contact window must not allow repeat strikes.
+ const resumed=JSON.parse(JSON.stringify(s));advanceRealm(resumed,.065,[]);
+ assert.equal(resumed.foes.front.hp,alreadyHit[0],'a reload preserves already struck bodies');
+ advanceRealm(s,.065,[]);assert.ok(entrant.hp<150,'a combatant stepping in is hit during the live contact window');
+ advanceRealm(s,.04,[]);late.y=0;advanceRealm(s,.10,[]);
+ assert.equal(late.hp,150,'entering after contact ends is safe');
+ assert.deepEqual([front.hp,other.hp,ally.hp],alreadyHit,'no damage repeats over subsequent frames of the same swing');
+}
+
+{
+ const {s,p}=arena();p.stamina=9;
+ const attacker=foe(s,'attacker',1.02,0,150,true);
+ order(s,{action:'guard',held:true});advanceRealm(s,.48,[]);
+ assert.equal(p.hp,100,'any positive stamina at contact fully protects HP');
+ assert.ok(!p.guardHeld,'a strike that empties stamina drops the guard');
+ p.stamina=0;order(s,{action:'guard',held:true},false);
+ advanceRealm(s,1.8,[]);assert.ok(p.hp<100,'the next unguarded hit damages HP');
+ assert.ok(attacker.hp>0);
+}
+
+{
+ const {s,p}=arena();
+ s.buildings.sharedFlag={id:'sharedFlag',type:'flag',x:5,y:2,hp:100,flag:'sharedFlag',generated:true,radius:.7};
+ const npc={id:'npc-speed',x:5,y:2,hp:100,pack:{},buffs:{},flag:'sharedFlag',settled:true,mealUntil:100,watch:{issued:'quarterstaff'}};
+ s.people[npc.id]=npc;
+ foe(s,'npc-practice',6,2);order(s,swing);advanceRealm(s,.10,[]);
+ assert.ok(npc.combat,'an NPC readies an attack against its own nearby target');
+ const timings=n=>[n.combatCue.impact-n.combatCue.start,n.combatCue.contactEnd-n.combatCue.impact,n.nextHit-n.combatCue.start].map(x=>Math.round(x*1000));
+ assert.deepEqual(timings(npc),timings(p),'an NPC and the player with the same weapon have equal wind-up, contact and cooldown');
+}
+
+{
+ const {s,p}=arena(),edge=foe(s,'just-outside-missile',7.9,.76);
+ p.weapon='wand';order(s,swing);
+ advanceRealm(s,.39,[]);assert.equal(s.shots.length,0,'casting telegraphs before releasing a missile');assert.equal(edge.hp,150);
+ advanceRealm(s,1.5,[]);assert.equal(s.shots.length,0);
+ assert.equal(edge.hp,150,'a spell that reaches maximum range without hitting anything does no damage');
+ assert.ok(!s.fx.some(q=>q.k==='burst'),'a miss does not produce a contact burst');
+}
+
+{
  const {s,p}=arena(),attacker=foe(s,'attacker',1.02,0,100,true);
  order(s,{action:'guard',held:true});advanceRealm(s,.65,[]);
  assert.equal(p.hp,100,'a block turns away a front strike');
@@ -61,6 +110,22 @@ const swing={action:'attack'};
  advanceRealm(s,1.5,[]);interceptor.y=2;s.walls['v:2,-2']={id:'v:2,-2',kind:'stone'};
  order(s,swing);advanceRealm(s,.85,[]);assert.equal(target.hp,150,'terrain/walls absorb a swept projectile');
  assert.ok(s.fx.some(q=>q.k==='trace'));
+}
+
+{
+ for(const [weapon,ammo] of [['bow','arrows'],['crossbow','bolts'],['wand',null]]){
+  const {s,p}=arena(),shooter=(s.players[1]=createRealm(1234,2).players[1]);shooter.x=5;shooter.y=0;shooter.weapon=weapon;shooter.aimX=-1;shooter.aimY=0;
+  if(ammo)shooter.pack[ammo]=2;
+  assert.equal(applyRealm(s,1,swing).ok,true);p.stamina=12;order(s,{action:'guard',held:true});
+  advanceRealm(s,.47,[]);assert.equal(s.shots.length,1);assert.equal(p.hp,100);
+  shooter.x=-5; // Walking to the other side must not reverse a flying missile.
+  advanceRealm(s,.74,[]);
+  assert.equal(p.hp,100,`guard absorbs frontal ${weapon} contact, even if its shooter crossed behind`);
+  assert.ok(!p.guardHeld,`${weapon} contact depletes the guard's last stamina`);
+ }
+ const {s,p}=arena(),shooter=(s.players[1]=createRealm(1234,2).players[1]);shooter.x=-4;shooter.y=0;shooter.weapon='bow';shooter.aimX=1;shooter.aimY=0;shooter.pack.arrows=2;
+ assert.equal(applyRealm(s,1,swing).ok,true);order(s,{action:'guard',held:true});
+ advanceRealm(s,1,[]);assert.ok(p.hp<100,'a projectile striking from behind bypasses directional guard');
 }
 
 {

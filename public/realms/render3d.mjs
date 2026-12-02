@@ -585,7 +585,7 @@ export function createRealm3d(canvas){
   return true;
  };
  const oceanClock=makeOceanClock();let seaMask=null,seaMaskKey='';
- return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime){
+ return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
   if(!ready())return false;
   const eye={...p,...units.get(p.id)},c=realmClimate(s);
   cam.h3=reliefCenter(s,cam,eye);
@@ -600,7 +600,7 @@ export function createRealm3d(canvas){
   }
   waterCache.update(s,p,t);
   const seaTime=oceanClock(t,s.time);
-  const scene=new RealmMesh(),floors=new Map(),labels=[],z=cam.scale;
+  const scene=new RealmMesh(),floors=new Map(),labels=[],wards=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
@@ -627,7 +627,8 @@ export function createRealm3d(canvas){
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
    const o={...item,...units.get(item.id)};
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
-    const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t);
+    const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t,combatTime);
+    if(o.wardHP>0)wards.push({o,h});
     if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
     if(o.task?.kind==='caravan')addWorldProp(scene,'caravan',{...o,x:o.x+.42,y:o.y+.28},h);
    }
@@ -660,12 +661,34 @@ export function createRealm3d(canvas){
    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
   }
   if(selection?.x!=null)ring(ctx,reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04)),Math.max(6,z*.39),'#f6d49b');
+  for(const {o,h} of wards)ring(ctx,reliefProject(cam,o.x,o.y,h+.52),Math.max(5,z*.46),'#b5a5fcb8');
+  const drawMissile=(o,vx=0,vy=0,magic=false)=>{
+   if(!visible(o))return;
+   const h=realmVisualHeight(s,o,.58),q=reliefProject(cam,o.x,o.y,h);
+   if(vx||vy){
+    const size=magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
+    ctx.strokeStyle=magic?'#ff9a5e':'#f5db9d';ctx.lineWidth=Math.max(1.4,z*(magic?.085:.046));
+    ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+   }
+   ctx.fillStyle=magic?'#ffd09b':'#eddfa3';ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(magic?.09:.035)),0,Math.PI*2);ctx.fill();
+  };
   for(const shot of s.shots??[]){
-   if(!visible(shot)||!same(shot))continue;
-   const q=reliefProject(cam,shot.x,shot.y,realmVisualHeight(s,shot,.56));
-   ctx.fillStyle=shot.w?.line==='magic'?'#f4aa65':'#eddfa3';ctx.beginPath();ctx.arc(q.x,q.y,shot.w?.line==='magic'?3.5:2,0,Math.PI*2);ctx.fill();
+   if(!same(shot))continue;
+   if(!shot.free){drawMissile(shot,0,0,shot.w?.line==='magic');continue;}
+   if(combatTime<shot.born)continue;
+   const shown=Math.hypot(shot.x-shot.x0,shot.y-shot.y0)+Math.min(shot.left,shot.speed*.2);
+   const dist=Math.min((combatTime-shot.born)*shot.speed,shown);
+   drawMissile({...shot,x:shot.x0+shot.vx*dist,y:shot.y0+shot.vy*dist},shot.vx,shot.vy,shot.w.line==='magic');
   }
   for(const f of s.fx){
+   if(f.k==='trace'){
+    if(same(f)&&combatTime>=f.born&&combatTime<=f.t+.055){
+     const dx=f.tx-f.x,dy=f.ty-f.y,dist=Math.max(.01,Math.hypot(dx,dy));
+     const u=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.09,f.t-f.born)));
+     drawMissile({...f,x:f.x+dx*u,y:f.y+dy*u},dx/dist,dy/dist,f.line==='magic');
+    }
+    continue;
+   }
    if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
    const q=reliefProject(cam,f.tx,f.ty,reliefHeight(s,f.tx,f.ty)+.6);
    ring(ctx,q,3+(combatTime-f.t)*z*1.2,f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':'#ffe2a6');

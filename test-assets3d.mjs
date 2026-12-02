@@ -31,6 +31,16 @@ assert.equal(new Set([m,ally,civilian,guard,goblin,wight,ogre].map(p=>JSON.strin
 assert(goblin.axis(2)[1]<9&&ogre.axis(2)[1]>9.25);
 assert(guard.boxes.some(x=>x[6]==='#526674'),'guard crest is unique');
 assert.deepEqual(actor(unit('player-hero',{role:2,weapon:'quarterstaff'})).faces,m.faces);
+{
+ const o=unit('player-hero',{role:2,weapon:'quarterstaff',aimX:1,aimY:0});
+ const cue={kind:'melee',start:30,impact:30.25,contactEnd:30.375,end:30.95,x:1,y:0};
+ const model=(extras,combatTime)=>{const p=probe();addActorModel(p,{...o,...extras},8,3,combatTime);return p;};
+ const wind=model({combatCue:cue},30.24),impact=model({combatCue:cue},30.315),settle=model({combatCue:cue},30.57);
+ assert.equal(new Set([wind,impact,settle].map(p=>JSON.stringify(p.faces))).size,3,'wind-up, live contact and recovery are distinct 3D poses');
+ assert.deepEqual(wind.faces,model({presentation:{cue,time:30.24}},3).faces,'local prediction animates on its own synchronized combat clock');
+ assert.deepEqual(model({combatCue:cue},31).faces,model({},31).faces,'3D pose clears after recovery');
+ assert.notDeepEqual(model({guardHeld:true},30).faces,model({},30).faces,'holding guard raises the item before the hero');
+}
 const models=['tree','bush','stone','sapling','stump','spring'].map(kind=>{const p=probe();addLandscapeModel(p,kind,.5,4.5,2,.5);assert(p.axis(2)[1]>2);return p;});
 assert.equal(new Set(models.map(p=>JSON.stringify(p.faces))).size,6);
 const trees=[.1,.51,.91].map(v=>{const p=probe();addLandscapeModel(p,'tree',0,0,0,v);return p;});

@@ -274,12 +274,13 @@ function vsWaterPass(s,cells){
    for(const [dx,dy] of vsCardinal){
     const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
     if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea||!voxelBorder(s,x,y,b.x,b.y,false))continue;
-    // Neither a rendered crest nor a carry-over impulse may drive a
-    // packet over a higher bed. On nearly level beds a real water-head
-    // difference can spread a connected sheet into an empty neighbor.
-    if(b.bed>a.bed+.006)continue;
-    const lift=waterKineticHead(s,x,y,dx,dy),drop=from-(b.head??b.bed)-arriving*VOXEL_HEIGHT;
-    if(drop<=VOXEL_HEIGHT+vsEps||from<=sift(a,b)+vsEps)continue;
+    // A basin retains water below its outlet. When the real, resting
+    // surface rises above the shared sill and can afford a full voxel,
+    // the overflow can descend into the next reach even if the dry
+    // outlet bed is higher than the bottom of the filled basin.
+    const sill=sift(a,b),lift=waterKineticHead(s,x,y,dx,dy),drop=from-(b.head??b.bed)-arriving*VOXEL_HEIGHT;
+    if(drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps)continue;
+    if(b.bed>a.bed+.006&&from<=Math.max(sill,b.bed)+VOXEL_HEIGHT+vsEps)continue;
     const delta=drop+Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
     if(!best||delta>best.delta+vsEps)best={b,drop,delta};
    }

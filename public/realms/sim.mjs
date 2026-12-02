@@ -1377,7 +1377,7 @@ function playerSpell(s,n,spell,target){
  const {w,modular}=heroWeapon(n,n.weapon);
  if(!w)return 'Repair your weapon at a forge.';
  if(w.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
- if((n.nextHit??0)>s.time)return 'Your magic is recovering.';
+ if(attackInProgress(n,s.time)||(n.nextHit??0)>s.time)return 'Your magic is recovering.';
  if(n.guardHeld)return 'Lower your guard first.';
  let err;
  if(spell==='heal'){
@@ -1387,28 +1387,39 @@ function playerSpell(s,n,spell,target){
  }else if(spell==='shield')err=shieldSpell(s,n);
  else return 'Choose Heal or Shield.';
  if(!err){
-  gearWear(modular);n.nextHit=s.time+1.6*option(s,'attackRecovery');
-  n.combatCue={kind:spell,start:s.time,impact:s.time+.15,end:s.time+.75,...aimVector(n)};
+  gearWear(modular);supportTurn(s,n,spell);
  }
  return err;
+}
+function supportTurn(s,n,spell){
+ n.nextHit=s.time+1.6*option(s,'attackRecovery');
+ n.combatCue={kind:spell,start:s.time,impact:s.time+.15,end:s.time+.75,...aimVector(n)};
+}
+const MELEE_CONTACT=.125;
+function attackInProgress(n,now){
+ const a=n.combat;return a&&now<(a.w?.line==='melee'?(a.contactEnd??a.impact+MELEE_CONTACT):a.impact);
 }
 function setGuard(s,n,held){
  if(!held){n.guardHeld=false;return null;}
  const {w}=heroWeapon(n,n.weapon);
  if(!w)return 'Repair or unequip your broken weapon before blocking.';
  if(w.line!=='melee')return 'Use a melee weapon or empty hands to block.';
- if((n.combat?.impact??0)>s.time||(n.stamina??0)<8)return 'Recover before raising your guard.';
+ if(attackInProgress(n,s.time)||(n.stamina??0)<=0)return 'Recover before raising your guard.';
  n.goal=null;
  n.guardHeld=true;return null;
 }
 function strikeTiming(s,n,k,w){
- const unique=.92+hash(s.seed,(n.id??'').length,[...(n.id??'')].reduce((a,x)=>a+x.charCodeAt(0),0),536)*.20;
- const cooldown=Math.max(.87,w.time??1)*unique*(n.role?1.35:1.6)*option(s,'attackRecovery');
+ // Role, AI status and actor ID never affect the cadence of an equivalent weapon.
+ const cooldown=Math.max(.87,w.time??1)*1.4*option(s,'attackRecovery');
  const wind=w.line==='melee'?.25:w.line==='ranged'?.32:.42;
- return {cooldown,wind};
+ return {cooldown,wind,contact:w.line==='melee'?MELEE_CONTACT:0};
+}
+function attackCue(s,n,k,w,at){
+ const {wind,cooldown,contact}=strikeTiming(s,n,k,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
+ return {kind:w.line,start:at,impact,contactEnd,end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
 }
 export function previewCombatCue(s,p,a,at=s.time){
- if(!usesDuels(s)||p.hp<=0||p.guardHeld||(p.nextHit??0)>at+.035)return null;
+ if(!usesDuels(s)||p.hp<=0||p.guardHeld||attackInProgress(p,at)||(p.nextHit??0)>at+.035)return null;
  const spell=a.action==='spell'?a.spell:null;
  const meleeAbility=a.action==='ability'&&a.stat==='strength';
  if(a.action!=='attack'&&!meleeAbility&&!spell)return null;
@@ -1427,11 +1438,10 @@ export function previewCombatCue(s,p,a,at=s.time){
     w.ammo&&(p.pack?.[w.ammo]??0)<option(s,'ammoUse')||
     w.line==='magic'&&(p.mana??0)<manaCost(s,Math.max(8,w.mana??10))||
     w.line==='melee'&&(p.stamina??100)<7)return null;
- const {wind,cooldown}=strikeTiming(s,p,gun?'ballista':p.weapon,w);
- return {kind:w.line,start:at,impact:at+wind,end:at+Math.min(.95,cooldown),x,y,range:w.range};
+ return attackCue(s,p,gun?'ballista':p.weapon,w,at);
 }
 function startDuelAttack(s,n,k,w,options={}){
- if((n.nextHit??0)>s.time)return 'Weapon is recovering.';
+ if(attackInProgress(n,s.time)||(n.nextHit??0)>s.time)return 'Weapon is recovering.';
  if(n.guardHeld)return 'Lower your guard before attacking.';
  const ammo=option(s,'ammoUse');
  if(w.ammo&&!options.unlimited&&(n.pack?.[w.ammo]??0)<ammo)return 'Not enough '+w.ammo+' in your pack.';
@@ -1441,13 +1451,13 @@ function startDuelAttack(s,n,k,w,options={}){
  if(w.ammo&&!options.unlimited&&ammo)add(n.pack,w.ammo,-ammo);
  if(mana)n.mana-=mana;
  if(w.line==='melee')n.stamina=(n.stamina??100)-7;
- const {cooldown,wind}=strikeTiming(s,n,k,w),v=aimVector(n),impact=s.time+wind;
+ const {cooldown}=strikeTiming(s,n,k,w),cue=attackCue(s,n,k,w,s.time),v={x:cue.x,y:cue.y};
  const strong=options.strong??false,crit=(n.buffs?.fortune??0)>s.time;
  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
  n.nextHit=s.time+cooldown;
- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
- n.combatCue={kind:w.line,start:s.time,impact,end:s.time+Math.min(.95,cooldown),x:v.x,y:v.y,range:w.range};
+ n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+ n.combatCue=cue;
  return null;
 }
 function playerDuelAttack(s,n,a,strong=false){
@@ -1495,18 +1505,18 @@ function closeInArc(s,from,to,v,range,cos=.55){
  if(to.inside&&s.buildings[to.inside]?.type==='tower'&&from.inside!==to.inside)return true;
  return !firstCover(s,from.x,from.y,dx/len,dy/len,len-.12);
 }
-function duelHit(s,a,b,w,k,mult){
+function duelHit(s,a,b,w,k,mult,incoming=null){
  if(b.hp<=0)return;
- if(w.line==='melee'&&(b.guardHeld||(b.guardUntil??0)>s.time)){
-  const v=aimVector(b),dx=a.x-b.x,dy=a.y-b.y,l=Math.hypot(dx,dy);
+ if((b.stamina??90)>0&&(b.guardHeld||(b.guardUntil??0)>s.time)){
+  // Incoming direction points toward the source of the contact, which may no longer be where the shooter stands.
+  const v=aimVector(b),dx=incoming?.x??a.x-b.x,dy=incoming?.y??a.y-b.y,l=Math.hypot(dx,dy);
   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
    b.stamina=Math.max(0,(b.stamina??90)-18);
-   if(b.stamina>0){
-    gearWear(gearEquippedItem(b,'weapon'));eventPoint(s,'block',b.x,b.y);
-    // A successful guard still carries some force, but leaves no unavoidable chip damage.
-    return;
-   }
-   b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y);
+   gearWear(gearEquippedItem(b,'weapon'));
+   if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y);}
+   else eventPoint(s,'block',b.x,b.y);
+   // A guard that was up at contact protects HP, even if that contact empties the stamina bar.
+   return;
   }
  }
  hit(s,a,b,w,k,mult);
@@ -1517,29 +1527,36 @@ function finishDuelAttacks(s,actors){
   if(n.hp<=0||n.dead)continue;
   const a=n.combat;
   if(!a||a.impact>s.time)continue;
-  n.combat=null;
-  const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
-  if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
   if(a.w.line==='melee'){
+   const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
+   if(s.time>end+1e-7){
+    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69);
+    n.combat=null;continue;
+   }
    const door=a.door?record(s.buildings,a.door):null;
-   if(door?.door?.hp>0){
+   if(door?.door?.hp>0&&!hitIds.includes(door.id)){
     const d=doorPoint(door),dist=distance(n,d);
-    if(dist<=a.w.range+.45&&(dist<.1||((d.x-n.x)*a.dir.x+(d.y-n.y)*a.dir.y)/dist>.5)){
+    if(dist<=a.w.range+.45&&!houseLevel(n)&&(dist<.1||((d.x-n.x)*a.dir.x+(d.y-n.y)*a.dir.y)/dist>.5)){
+     hitIds.push(door.id);
      door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage)*damageScale(s,a.w));
      if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
      eventPoint(s,'strike',n.x,n.y,d.x,d.y);
     }
-    continue;
    }
-   const targets=nearCombat(s,n.x,n.y,a.w.range+1).filter(o=>isEnemyOf(s,n,o)&&inSameSpace(s,n,o)&&closeInArc(s,n,o,a.dir,a.w.range,a.wide?.30:.55)).sort((x,y)=>distance(x,n)-distance(y,n));
-   if(!targets.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69);
-   for(const target of targets.slice(0,a.wide?3:1)){
+   // During contact any body at this floor in the arc can be struck, once per turn.
+   for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
+    if(target===n||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
+    hitIds.push(target.id);
     const tower=s.buildings[target.inside];
-    if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside)towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));
-    else duelHit(s,n,target,a.w,a.k,a.mult);
+    if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
+     if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));}
+    }else duelHit(s,n,target,a.w,a.k,a.mult);
    }
    continue;
   }
+  n.combat=null;
+  const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
+  if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
   const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
    speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
@@ -1547,7 +1564,7 @@ function finishDuelAttacks(s,actors){
 }
 function endShot(s,q,x,y){
  // A short terminal trace allows the client to animate fast shots between cloud snapshots.
- s.fx.push({k:'trace',ref:q.ref,x:q.x0,y:q.y0,tx:x,ty:y,t:s.time,born:q.born,line:q.w.line});
+ s.fx.push({k:'trace',ref:q.ref,x:q.x0,y:q.y0,tx:x,ty:y,t:s.time,born:q.born,line:q.w.line,inside:q.inside,houseHeight:q.houseHeight});
  if(s.fx.length>45)s.fx.shift();
 }
 function freeShot(s,shot,dt){
@@ -1575,11 +1592,12 @@ function freeShot(s,shot,dt){
    eventPoint(s,target.wardHP?'ward':'break',target.x,target.y);
    endShot(s,shot,x+vx*range,y+vy*range);return false;
   }
-  duelHit(s,n,target,shot.w,shot.k,shot.mult);
+  duelHit(s,n,target,shot.w,shot.k,shot.mult,{x:-vx,y:-vy});
  }else{
   shot.x=x+vx*run;shot.y=y+vy*run;shot.left-=run;
   if(shot.left>.02)return true;
-  center={x:shot.x,y:shot.y};
+  // Exhausted range is a miss, not a magic collision or an area hit.
+  endShot(s,shot,shot.x,shot.y);return false;
  }
  endShot(s,shot,center.x,center.y);
  if(shot.w.line==='magic'){
@@ -1589,7 +1607,7 @@ function freeShot(s,shot,dt){
    if(gap>1.10)continue;
    if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
    if(other.wardHP>0)other.wardHP=Math.max(0,other.wardHP-shot.w.damage*.42*damageScale(s,shot.w));
-   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45);
+   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y});
   }
  }
  return false;
@@ -1599,7 +1617,7 @@ function duelProjectiles(s,dt){
  s.shots=s.shots.filter(q=>q.free&&freeShot(s,q,dt));
 }
 function perhapsGuard(s,n,w){
- if(w.line!=='melee'||(n.guardUntil??0)>s.time||(n.blockBackAt??0)>s.time||(n.combat?.impact??0)>s.time)return false;
+ if(w.line!=='melee'||(n.stamina??100)<=0||(n.guardUntil??0)>s.time||(n.blockBackAt??0)>s.time||attackInProgress(n,s.time))return false;
  const threatening=nearest(nearCombat(s,n.x,n.y,2).filter(o=>isEnemyOf(s,n,o)&&o.combat?.w?.line==='melee'&&inSameSpace(s,n,o)&&
   o.combat.impact-s.time<.32&&distance(o,n)<2&&closeInArc(s,o,n,o.combat.dir,o.combat.w.range)),n);
  if(!threatening)return false;
@@ -1608,15 +1626,15 @@ function perhapsGuard(s,n,w){
  aimToward(n,threatening.x-n.x,threatening.y-n.y);n.guardUntil=s.time+.53;return true;
 }
 function aimNPC(s,n,target,w,k,bonus=1){
- if(n.combat?.impact>s.time||(n.guardUntil??0)>s.time)return false;
+ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return false;
  if(perhapsGuard(s,n,w))return true;
  if((n.nextHit??0)>s.time)return false;
  const allies=w.line==='melee'?[]:nearCombat(s,n.x,n.y,Math.max(6,w.range*bonus)).filter(o=>o!==n&&!isEnemyOf(s,n,o)&&inSameSpace(s,n,o));
  if(w.line==='magic'){
   const patient=[n,...allies].filter(o=>o.hp<(o.maxHp??100)*.7&&distance(n,o)<=5.8).sort((a,b)=>a.hp/(a.maxHp??100)-b.hp/(b.maxHp??100))[0];
-  if(patient&&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,patient)){n.nextHit=s.time+2.1*option(s,'attackRecovery');n.combatCue={kind:'heal',start:s.time,impact:s.time+.15,end:s.time+.7,...aimVector(n)};return true;}
+  if(patient&&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,patient)){supportTurn(s,n,'heal');return true;}
   if(!n.wardHP&&(n.mana??0)>=manaCost(s,21)&&s.shots.some(q=>q.free&&q.source!==n.id&&rayCircle(q.x,q.y,q.vx,q.vy,Math.min(q.left,6),n,.55)<Infinity)&&!shieldSpell(s,n)){
-   n.nextHit=s.time+1.55*option(s,'attackRecovery');n.combatCue={kind:'shield',start:s.time,impact:s.time+.15,end:s.time+.7,...aimVector(n)};return true;
+   supportTurn(s,n,'shield');return true;
   }
  }
  if(!target||distance(n,target)>w.range*bonus+.15||!inSameSpace(s,n,target))return false;
@@ -1699,7 +1717,7 @@ function duelFoes(s,dt){
   const w=enemyStyle(e);
   const danger=nearest(nearCombat(s,e.x,e.y,10).filter(p=>!p.creature&&distance(p,e)<(e.event?10:7.4)&&!p.bed&&inSameSpace(s,e,p)),e);
   if(!danger){if(distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);continue;}
-  if(e.combat?.impact>s.time||(e.guardUntil??0)>s.time||perhapsGuard(s,e,w))continue;
+  if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||perhapsGuard(s,e,w))continue;
   const tower=s.buildings[danger.inside];
   const stage=tower?.type==='tower'&&tower.hp>0?tower:danger;
   if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,2.65);continue;}
@@ -1739,7 +1757,7 @@ function watchAssignments(s){
 }
 function watchPatrol(s,n,f,dt){
  const w=WEAPONS[n.weapon??n.watch.issued]??bareHand,k=n.weapon??n.watch.issued??'fist';
- if(n.combat?.impact>s.time||(n.guardUntil??0)>s.time)return;
+ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return;
  const foe=nearest(nearCombat(s,n.x,n.y,13).filter(o=>isEnemyOf(s,n,o)&&distance(o,f)<=21&&distance(o,n)<13&&inSameSpace(s,n,o)),n);
  if(foe){
   if(distance(n,foe)>w.range*.90){walk(s,n,foe,dt,3.15);return;}
@@ -3202,7 +3220,7 @@ function territorialClash(s,d,e,army,dt){
  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
  for(const n of army){
   const k=n.weapon??n.watch?.issued??'quarterstaff',w=WEAPONS[k]??bareHand;
-  if(n.combat?.impact>s.time||(n.guardUntil??0)>s.time)continue;
+  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
   const rival=nearest(guard.filter(a=>!a.bed&&!a.inside),n);
   if(rival&&distance(n,rival)<=w.range+.1&&inSameSpace(s,n,rival)){aimNPC(s,n,rival,w,k);continue;}
   walk(s,n,rival??{x:banner.x,y:banner.y},dt,3.05);
