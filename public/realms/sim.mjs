@@ -1,8 +1,10 @@
+import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const homeOf=(s,e)=>s.buildings[e.home];
@@ -385,6 +387,18 @@ function nearNode(s,pos,kind,r=12,flag=null){
  }
  return best;
 }
+function miningTool(p,kind,base,oldBonus=1){
+ const item=gearEquippedItem(p,kind);
+ if(item?.durability>0){const extra=gearStats(item).yield;gearWear(item);return base+Math.max(0,oldBonus-1)+extra;}
+ return base+(p.pack[kind]?oldBonus:0);
+}
+function heroWeapon(p,k,gun=null){
+ const modular=gun?gun.gearItem:k===p.weapon?gearEquippedItem(p,'weapon'):null;
+ if(!modular)return {w:WEAPONS[k]??bareHand,modular:null};
+ if(modular.durability<=0)return {w:null,modular};
+ const effects=gearStats(modular),base=WEAPONS[k];
+ return {w:{...base,damage:effects.damage,range:effects.reach,modular:true},modular};
+}
 function harvest(s,p,k,mode,works=false){
  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
@@ -401,7 +415,7 @@ function harvest(s,p,k,mode,works=false){
   wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
  }
  if(kind==='tree'){
-  if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,3+(p.pack.hatchet?2:0)));add(p.pack,'seed',yieldCount(s,1));return null;}
+  if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,miningTool(p,'hatchet',3,2)));add(p.pack,'seed',yieldCount(s,1));return null;}
   add(p.pack,'wood',yieldCount(s,1));add(p.pack,'seed',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;
  }
  if(kind==='stump'||kind==='sapling'){
@@ -411,11 +425,11 @@ function harvest(s,p,k,mode,works=false){
  const growth=kind==='bush'?realmPlantWeather(s):null;
  if((kind==='bush'&&mode==='cut')||(kind==='stone'&&mode==='haul')||(kind==='spring'&&mode==='cap')){
   if(kind==='bush'){if(!(n?.ready>s.time))add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));}
-  if(kind==='stone')add(p.pack,'stone',yieldCount(s,p.pack.pick?4:3));
+  if(kind==='stone')add(p.pack,'stone',yieldCount(s,miningTool(p,'pick',3)));
   s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;
  }
  if(kind==='bush'){add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));s.nodes[k]={kind,ready:s.time+rate(s,18,'resourceRegrow')/growth.regrow};return null;}
- if(kind==='stone'){add(p.pack,'stone',yieldCount(s,p.pack.pick?4:3));if(hash(s.seed,x,y,Math.floor(s.time/20))>.42)add(p.pack,'ore',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;}
+ if(kind==='stone'){add(p.pack,'stone',yieldCount(s,miningTool(p,'pick',3)));if(hash(s.seed,x,y,Math.floor(s.time/20))>.42)add(p.pack,'ore',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;}
  return 'Nothing to gather here.';
 }
 function plant(s,p,x,y){
@@ -1093,6 +1107,10 @@ function smithWork(s,n,b,dt){
  }
  if(!walk(s,n,door,dt))return;
  o.progress+=dt;
+ if(o.modular){
+  if(!gearFinishCommission(s,b,o,realmCommissionSeconds(s)))return;
+  b.queue.shift();log(s,'Master '+display(o.item)+' finished at the forge.');return;
+ }
  if(o.progress<realmCommissionSeconds(s))return;
  if(o.role){addProduct(b.stock,b.qualities,o.item,5);}
  else{
@@ -1215,10 +1233,10 @@ function quest(s,p,q,a){
  return a.choice?'This quest is not ready for that action.':null;
 }
 function hit(s,attacker,target,w,k,mult=1){
- const armor=GEAR[target.armor]?.defense??0;
+ const armorItem=gearEquippedItem(target,'armor'),armor=armorItem?gearStats(armorItem).defense:GEAR[target.armor]?.defense??0;
  const guarded=(target.buffs?.guard??0)>s.time;
- const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
- target.hp=Math.max(0,target.hp-force);
+ const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+ target.hp=Math.max(0,target.hp-force);if(force>0)gearWear(armorItem);
  if(target.hp===0&&s.foes[target.id]){
   if(target.dead)return;target.dead=true;
   let loot={gold:4+target.tier*2,food:1};
@@ -1354,7 +1372,9 @@ function shieldSpell(s,n){
  eventPoint(s,'ward',n.x,n.y);return null;
 }
 function playerSpell(s,n,spell,target){
- if(WEAPONS[n.weapon]?.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
+ const {w,modular}=heroWeapon(n,n.weapon);
+ if(!w)return 'Repair your weapon at a forge.';
+ if(w.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
  if((n.nextHit??0)>s.time)return 'Your magic is recovering.';
  if(n.guardHeld)return 'Lower your guard first.';
  let err;
@@ -1365,14 +1385,16 @@ function playerSpell(s,n,spell,target){
  }else if(spell==='shield')err=shieldSpell(s,n);
  else return 'Choose Heal or Shield.';
  if(!err){
-  n.nextHit=s.time+1.6*option(s,'attackRecovery');
+  gearWear(modular);n.nextHit=s.time+1.6*option(s,'attackRecovery');
   n.combatCue={kind:spell,start:s.time,impact:s.time+.15,end:s.time+.75,...aimVector(n)};
  }
  return err;
 }
 function setGuard(s,n,held){
  if(!held){n.guardHeld=false;return null;}
- if(WEAPONS[n.weapon]?.line&&WEAPONS[n.weapon].line!=='melee')return 'Use a melee weapon or empty hands to block.';
+ const {w}=heroWeapon(n,n.weapon);
+ if(!w)return 'Repair or unequip your broken weapon before blocking.';
+ if(w.line!=='melee')return 'Use a melee weapon or empty hands to block.';
  if((n.combat?.impact??0)>s.time||(n.stamina??0)<8)return 'Recover before raising your guard.';
  n.goal=null;
  n.guardHeld=true;return null;
@@ -1390,14 +1412,15 @@ export function previewCombatCue(s,p,a,at=s.time){
  if(a.action!=='attack'&&!meleeAbility&&!spell)return null;
  const {x,y}=aimVector(p);
  if(spell){
-  if(!['heal','shield'].includes(spell)||WEAPONS[p.weapon]?.line!=='magic')return null;
+  if(!['heal','shield'].includes(spell)||heroWeapon(p,p.weapon).w?.line!=='magic')return null;
   if(spell==='shield'?(p.mana??0)<manaCost(s,21)||p.wardHP>0:(p.mana??0)<manaCost(s,17))return null;
   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
  }
  const door=a.door?record(s.buildings,a.door):null;
- const gun=!door&&Object.values(s.ballistae).some(b=>b.role===p.role&&b.aim&&distance(p,b)<1.4);
+ const gun=!door&&nearest(Object.values(s.ballistae).filter(b=>b.role===p.role&&b.aim&&distance(p,b)<1.4),p);
  if(!gun&&p.weapon==='ballista')return null;
- const w=WEAPONS[gun?'ballista':p.weapon]??bareHand;
+ const {w}=heroWeapon(p,gun?'ballista':p.weapon,gun);
+ if(!w)return null;
  if(door&&(!door.door?.hp||distance(p,doorPoint(door))>1.65||w.line!=='melee')||
     w.ammo&&(p.pack?.[w.ammo]??0)<option(s,'ammoUse')||
     w.line==='magic'&&(p.mana??0)<manaCost(s,Math.max(8,w.mana??10))||
@@ -1433,9 +1456,12 @@ function playerDuelAttack(s,n,a,strong=false){
  if(gun){
   k='ballista';
  }else if(k==='ballista')return 'Deploy and aim the mini-ballista before firing.';
- const w=WEAPONS[k]??bareHand;
+ const {w,modular}=heroWeapon(n,k,gun);
+ if(!w)return 'Repair the broken weapon at a forge first.';
  if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65||houseLevel(n)))return 'Stand within reach of a solid door.';
- return startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:(n.buffs?.eye??0)>s.time&&w.line==='ranged'?(w.range+4)/w.range:1});
+ const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:(n.buffs?.eye??0)>s.time&&w.line==='ranged'?(w.range+4)/w.range:1});
+ if(!err)gearWear(modular);
+ return err;
 }
 function rayCircle(x,y,vx,vy,run,actor,r){
  const dx=actor.x-x,dy=actor.y-y,t=dx*vx+dy*vy;
@@ -1474,7 +1500,7 @@ function duelHit(s,a,b,w,k,mult){
   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
    b.stamina=Math.max(0,(b.stamina??90)-18);
    if(b.stamina>0){
-    eventPoint(s,'block',b.x,b.y);
+    gearWear(gearEquippedItem(b,'weapon'));eventPoint(s,'block',b.x,b.y);
     // A successful guard still carries some force, but leaves no unavoidable chip damage.
     return;
    }
@@ -1612,7 +1638,8 @@ function playerAttack(s,p,targetId,strong=false){
  if(k==='ballista')return 'Deploy the mini-ballista before firing.';
  gun=nearest(Object.values(s.ballistae).filter(b=>b.role===p.role&&distance(p,b)<1.4),p);
  if(gun&&gun.aim){k='ballista';attacker={...p,x:gun.x,y:gun.y};}
- const w=WEAPONS[k]??{damage:5,time:.65,line:'melee',range:1,stat:'strength'};
+ const {w,modular}=heroWeapon(p,k,k==='ballista'?gun:null);
+ if(!w)return 'Repair the broken weapon at a forge first.';
  const reach=w.range+(p.buffs.eye>s.time&&w.line==='ranged'?4:0);
  if(distance(attacker,target)>reach)return 'Target outside weapon range.';
  if(p.nextHit>s.time)return 'Weapon is not ready.';
@@ -1626,7 +1653,7 @@ function playerAttack(s,p,targetId,strong=false){
  const surge=p.buffs.arcane>s.time&&w.line==='magic';if(surge)p.buffs.arcane=0;
  p.nextHit=s.time+w.time*option(s,'attackRecovery');if(gun)gun.ready=p.nextHit;
  const mult=(crit?1.75:1)*(surge?1.5:1);
- launch(s,gun?{...p,x:gun.x,y:gun.y}:p,target,w,k,mult,k==='book'||strong);
+ gearWear(modular);launch(s,gun?{...p,x:gun.x,y:gun.y}:p,target,w,k,mult,k==='book'||strong);
  return null;
 }
 function npcAttack(s,n,bonus=1){
@@ -1963,7 +1990,7 @@ export function applyRealm(s,role,a){
   if(!shift(from,to,item,type==='withdraw'?Math.min(qty,freeAt(s,b,item)):qty)){err='None available here, or it is reserved for an order.';break;}
   if(type==='withdraw'&&b.qualities[item])p.quality[item]=b.qualities[item];
   if(type==='deposit'&&p.quality[item])b.qualities[item]=p.quality[item];
-  if(!p.pack[item]&&p.weapon===item)p.weapon=null;if(!p.pack[item]&&p.armor===item)p.armor=null;
+  if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
  case 'pickup':{
@@ -1975,7 +2002,7 @@ export function applyRealm(s,role,a){
   const bag={};
   if(!item||!shift(p.pack,bag,item,qty)){err='Nothing to drop.';break;}
   const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);if(p.quality[item])d.qualities={[item]:p.quality[item]};
-  if(!p.pack[item]&&p.weapon===item)p.weapon=null;if(!p.pack[item]&&p.armor===item)p.armor=null;
+  if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
  case 'eat':
@@ -1985,8 +2012,25 @@ export function applyRealm(s,role,a){
   if(!own(STATS,a.stat)||p.points<1||p.stats[a.stat]>=7){err='No point available or stat already at 7.';break;}
   p.points--;p.stats[a.stat]++;break;
  case 'ability':err=ability(s,p,a);break;
+ case 'gearPart':case 'gearAssemble':case 'gearRune':case 'gearSocket':case 'gearRepair':case 'gearSalvage':case 'gearScrapPart':case 'gearCommission':case 'gearClaim':{
+  if(!near()||b.type!=='smith'){err='Walk into the blacksmith’s shop.';break;}
+  if(type==='gearCommission'&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled)){
+   err='No smith is assigned here. You can still make components yourself.';break;
+  }
+  const result=type==='gearCommission'?gearForgeCommission(s,p,b,a.kind):type==='gearClaim'?gearClaimOrder(p,b,a):gearForgeAction(s,p,b,a);
+  if(!result.ok)err=result.message;
+  else {if(result.xp)grant(s,p,result.xp);dialogue=msg(true,result.message);}
+  break;
+ }
+ case 'gearEquip':case 'gearUnequip':{
+  if(p.combat||p.guardHeld){err='Lower your guard and finish your attack before changing equipment.';break;}
+  const result=gearEquipAction(p,a);
+  if(!result.ok)err=result.message;else dialogue=msg(true,result.message);
+  break;
+ }
  case 'forge':
   if(!near()||b.type!=='smith')err='Walk into the blacksmith’s shop.';
+  else if(s.settlementGen>=3&&a.self)err='Craft components first, then assemble them at the forge.';
   else if(s.localDialogue&&b.generated&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
   else if(s.localDialogue&&!a.self&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='No smith is assigned here. You can still forge it yourself.';
   else {err=smithOrder(s,p,b,a);if(!err)dialogue=msg(true,a.self?'The item is in your pack.':'Order accepted. Check the forge again once the smith has finished.');}
@@ -1996,15 +2040,21 @@ export function applyRealm(s,role,a){
   add(p.pack,item,option(s,'ammoYield'));break;
  case 'equip':
   if(!item||!GEAR[item]||!p.pack[item]||GEAR[item].slot==='tool'){err='Choose gear in your pack.';break;}
-  p[GEAR[item].slot]=item;break;
+  if(p.gearEquipped)delete p.gearEquipped[GEAR[item].slot];p[GEAR[item].slot]=item;break;
  case 'deploy':{
-  if(houseLevel(p)||!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
-  add(p.pack,'ballista',-1);if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
-  const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0};break;
+  const modular=a.gear?record(p.gearItems??{},a.gear):null;
+  if(a.gear&&(!modular||modular.kind!=='ballista'||!modular.durability)){err='Choose a working mini-ballista from your pack.';break;}
+  if(houseLevel(p)||!modular&&!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
+  if(modular)delete p.gearItems[modular.id];else add(p.pack,'ballista',-1);
+  if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
+  const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0,...(modular?{gearItem:modular}:{})};break;
  }
  case 'ballista':{
   const g=record(s.ballistae,a.id);if(!g||g.role!==role||distance(g,p)>1.5){err='Stand beside your deployed ballista.';break;}
-  if(a.mode==='pack'){add(p.pack,'ballista',1);delete s.ballistae[g.id];}else g.aim=!g.aim;
+  if(a.mode==='pack'){
+   if(g.gearItem)(p.gearItems??={})[g.gearItem.id]=g.gearItem;else add(p.pack,'ballista',1);
+   delete s.ballistae[g.id];
+  }else g.aim=!g.aim;
   break;
  }
  case 'attack':err=usesDuels(s)?playerDuelAttack(s,p,a):playerAttack(s,p,a.target);break;
@@ -2036,6 +2086,7 @@ export function applyRealm(s,role,a){
   if(!q||distance(p,q)>4){err='Walk into the settlement.';break;}
   err=quest(s,p,touchSite(s,q),a);break;
  }
+ case 'shopCheckout':return checkoutRealmShop(s,p,a,realmTradePrice);
  case 'barter':{
   const q=record(s.known,a.id);
   if(!q||(s.directed?!(p.inside&&s.buildings[p.inside]?.type==='market'&&s.buildings[p.inside]?.flag===stewardData(s).towns[q.id]?.flag):distance(p,q)>4)||!item||item==='gold'){err='Visit the trading post.';break;}
@@ -2059,8 +2110,8 @@ export function applyRealm(s,role,a){
   if(GEAR[item]?.slot==='weapon'&&item!=='ballista')n.weapon=item;
   if(GEAR[item]?.slot==='armor')n.armor=item;
   if(p.quality[item])n.quality[item]=p.quality[item];
-  if(!p.pack[item]&&p.weapon===item)p.weapon=null;
-  if(!p.pack[item]&&p.armor===item)p.armor=null;
+  if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;
+  if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
  case 'recruit':if(!near()||b.generated)err='Walk to the military building.';else err=recruit(s,p,b,a.person);break;
@@ -2938,7 +2989,11 @@ function alterGround(s,p,a){
  const net=change+(donor?1:0),amount=current+net,placed=a.mode==='stone'?'stone':'dirt';
  if(Math.abs(amount)>VOXEL_HAND_LIMIT)return 'This tile cannot be shaped farther by hand.';
  if(change===1&&!pay(p.pack,{[placed]:1}))return 'You need one '+placed+' in your pack.';
- if(change===-1)add(p.pack,top==='dirt'?'dirt':'stone',1);
+ if(change===-1){
+  const shovel=gearEquippedItem(p,'shovel'),cost=shovel?.durability>0?Math.max(1,5-gearStats(shovel).yield):5;
+  if(s.settlementGen>=3)p.stamina=Math.max(0,p.stamina-cost);
+  gearWear(shovel);add(p.pack,top==='dirt'?'dirt':'stone',1);
+ }
  writeVoxelSolid(s,x,y,amount,change===1?placed:null);wakeVoxel(s,x,y);
  if(donor){
   const [u,v]=donor.tile.split(',').map(Number);
@@ -3282,6 +3337,7 @@ export function realmGuest(s,role,profile){
  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
   if(profile[k]!==undefined)p[k]=structuredClone(profile[k]);
  }
+ if(profile)restoreModularGear(p,profile);
  p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;p.vision={};p.fogRevision=0;reveal(s,p);return p;
 }
 
@@ -3295,7 +3351,7 @@ export function realmEditStock(s,role,a){
  if(!store)return msg(false,'Choose a player or a town with a storehouse.');
  if((store[item]??0)+amount<0||(store[item]??0)+amount>99999)return msg(false,'That change would exceed stock limits.');
  add(store,item,amount);
- if(playerTarget&&!store[item]){if(playerTarget.weapon===item)playerTarget.weapon=null;if(playerTarget.armor===item)playerTarget.armor=null;}
+ if(playerTarget&&!store[item]){if(playerTarget.weapon===item&&!gearEquippedItem(playerTarget,'weapon'))playerTarget.weapon=null;if(playerTarget.armor===item&&!gearEquippedItem(playerTarget,'armor'))playerTarget.armor=null;}
  noteWorld(s,'developer.stock',{actor:'p'+role,target:playerTarget?.id??town.id,item,amount});
  return msg(true,'Stock updated.');
 }

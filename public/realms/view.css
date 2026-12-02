@@ -41,3 +41,43 @@ html:not([data-display=windowed]) footer{display:none}
 .rule-field input{width:100%;min-width:0}
 .realm-options-actions{position:sticky;bottom:-20px;background:#151e23;padding:.7rem 0 .8rem;border-top:1px solid var(--line)}
 .rule-filter{display:block;margin:.5rem 0 .75rem}.rule-filter input{margin-left:.35rem;width:min(100%,19rem)}
+/* Workbench, pack and merchant cards use the same material and rarity hierarchy. */
+.hero-kit{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.hero-kit>span{min-width:0;color:#e5d7bc;border:1px solid #43473e;border-radius:5px;padding:.32rem .42rem;background:#202c2c}
+.hero-kit small{letter-spacing:.14em;font-size:.60rem;color:#b4ac91}.hero-coordinates{display:flex;justify-content:space-between;gap:5px;margin-top:7px;font-variant-numeric:tabular-nums}
+.hero-coordinates b{color:var(--gold)}#block[aria-pressed=true]{background:#805c34;color:#fff7da;border-color:var(--gold)}
+.loot-tabs{display:flex;flex-wrap:wrap;gap:.45rem;margin:.75rem 0;align-items:center;border-bottom:1px solid #42514d;padding-bottom:.6rem}
+.loot-tabs [aria-pressed=true]{background:#b48653;color:#1d1b17;border-color:#efc477;font-weight:750}
+.loot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,142px),1fr));gap:.55rem}
+.loot-card{display:flex;align-items:flex-start;flex-direction:column;gap:.34rem;border:1px solid #435550;border-radius:7px;padding:.6rem;background:linear-gradient(145deg,#263638,#1c282d 72%);min-width:0}
+.loot-card strong{color:#f1ead8;line-height:1.18;overflow-wrap:anywhere}.loot-card small{line-height:1.36;color:#b9c1b7}.loot-card button{font-size:.82rem;min-height:34px;padding:.27rem .48rem}.loot-card details{width:100%;font-size:.82rem}.loot-card summary{cursor:pointer;color:var(--gold)}
+.stack-qty,.item-stat{font-size:.8rem;font-variant-numeric:tabular-nums;color:#e0c391}
+.loot-grade{border:1px solid currentColor;border-radius:3px;padding:0 .28rem;font-size:.66rem;letter-spacing:.07em;text-transform:uppercase;color:#b7bdaf}.loot-grade[data-rarity="1"]{color:#a8d198}.loot-grade[data-rarity="2"]{color:#9abef1}.loot-grade[data-rarity="3"]{color:#d9aae7}.loot-grade[data-rarity="4"]{color:#f1c36f}
+.loot-actions{display:flex;gap:.28rem;flex-wrap:wrap}.quick-pack{margin:.75rem 0}
+.forge-form{display:grid;gap:.5rem}.forge-select{display:grid;grid-template-columns:minmax(6rem,1fr) minmax(8rem,2.5fr);align-items:center;gap:.5rem;margin:.5rem 0;color:#e3d6be}
+.forge-select select{width:100%;min-width:0}.forge-focus{padding:.75rem}.socket-row{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;width:100%;padding:.35rem 0;border-top:1px solid var(--line)}
+.empty-inventory{border:1px dashed #526560;border-radius:6px;padding:.65rem;background:#19272e;color:#c5c7b6}.workshop-record{margin-top:.8rem;border-top:1px solid var(--line);padding-top:.5rem}.workshop-record>summary{cursor:pointer;color:#d9bd8b}
+@media(max-width:545px){.loot-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,124px),1fr))}.forge-select{grid-template-columns:1fr;gap:0}}
+.shop-counter{--shop-amber:#e0b36c;--shop-canvas:#17262a;--shop-edge:#50615e;margin:14px 0 3px}
+.shop-intro{margin:0 0 9px;color:var(--soft);font-size:.9rem}
+.shop-intro strong{color:var(--ink)}.shop-tools,.shop-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.shop-tools{margin:0 0 9px}.shop-tools b{margin-right:4px;color:var(--soft);font-size:.82rem}
+.shop-tools button,.shop-basket button{min-height:33px;padding:4px 8px}
+.shop-tools button[aria-pressed=true]{color:#241b13;background:var(--shop-amber);border-color:var(--shop-amber)}
+.shop-shelves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.shop-side{min-width:0;min-height:178px;padding:8px;background:var(--shop-canvas);border:1px solid var(--shop-edge);border-radius:7px}
+.shop-side.shop-drop-target{box-shadow:inset 0 0 0 2px var(--shop-amber);background:#263331}
+.shop-side h3{display:flex;font-size:1rem;margin:0 0 8px;align-items:center;justify-content:space-between;gap:4px;color:#efddbf}
+.shop-side h3 span{font-size:.8rem;color:var(--shop-amber);white-space:nowrap}
+.shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(90px,100%),1fr));gap:5px}
+.shop-stack{position:relative;text-align:left;display:grid;align-content:start;overflow-wrap:anywhere;min-width:0;min-height:75px;padding:6px;background:linear-gradient(153deg,#344244,#223033 65%);border-color:#586762;cursor:grab}
+.shop-stack:active{cursor:grabbing}.shop-stack-staged{border-color:#bf9b62}
+.shop-stack:hover{background:#35494a}.shop-icon{font-size:1.15rem;line-height:1;color:#e2bc7f}
+.shop-stack-count{position:absolute;right:5px;top:4px;padding:1px 3px;border-radius:3px;font-size:.71rem;background:#141f24;color:#f1e3c9}
+.shop-stack-name{margin-top:5px;font-size:.79rem;line-height:1.1}.shop-stack small{font-size:.67rem;line-height:1.1;margin-top:3px}
+.shop-checkout{margin-top:9px;padding:9px;border:1px solid var(--shop-edge);border-radius:7px;background:#1d292c}
+.shop-basket{display:grid;grid-template-columns:62px 1fr;gap:4px 8px;align-items:center;color:var(--soft);font-size:.82rem}
+.shop-basket div{display:flex;gap:4px;flex-wrap:wrap}.shop-basket button{font-size:.79rem}
+.shop-status{margin:7px 0;color:#ead7ae;font-size:.87rem}.shop-actions{justify-content:flex-end}
+@media(max-width:500px){.shop-shelves{gap:6px}.shop-side{padding:5px}.shop-side h3{font-size:.77rem}.shop-side h3 span{font-size:.69rem}.shop-grid{grid-template-columns:repeat(auto-fill,minmax(min(64px,100%),1fr))}.shop-stack{padding:4px;min-height:67px}}
+dialog.wide-workshop{width:min(980px,calc(100% - 22px))}

@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createRealm,enableDirector,applyRealm,advanceRealm} from './public/realms/sim.mjs';
-import {GEAR,BUILD,itemPrice} from './public/realms/rules.mjs';
+import {BUILD,itemPrice} from './public/realms/rules.mjs';
 import {DAY} from './public/realms/world.mjs';
 
 const s=createRealm(123,3),d=enableDirector(s),p=s.players[2];
@@ -42,8 +42,12 @@ yes(talk(a.id,'job',{job:'smith'}));
 p.pack={wood:30,ore:50,fiber:25,food:15,gold:100,water:10};
 no({action:'forge',id:smith.id,item:'armor',self:true});
 stand(smith.x,smith.y,smith.id);
-const ore=p.pack.ore;
-yes({action:'forge',id:smith.id,item:'armor',self:true});assert.equal(p.pack.armor,1);assert.equal(p.pack.ore,ore-GEAR.armor.cost.ore);
+const partIds=['mail','lining','buckles'].map(part=>{
+ yes({action:'gearPart',id:smith.id,part});return Object.values(p.gearParts).find(v=>v.kind===part).id;
+});
+yes({action:'gearAssemble',id:smith.id,kind:'armor',parts:partIds});
+const mail=Object.values(p.gearItems).find(v=>v.kind==='armor');
+yes({action:'gearEquip',gear:mail.id});assert.equal(p.armor,'armor');assert.equal(p.gearEquipped.armor,mail.id);
 const order={action:'forge',id:smith.id,item:'sword',source:'pack'};
 yes(order);assert.equal(smith.queue.length,1);assert.equal(p.pack.sword,undefined);
 s.foes={};Object.assign(a,{x:smith.x-.5,y:smith.y-.3,inside:smith.id});
@@ -94,7 +98,7 @@ try{
  assert.match(page,/data-edition="local"/);assert.match(page,/connect-src 'none'/);
  assert.doesNotMatch(page,/<script[^>]+src=|<link[^>]+href=/);
  const map=JSON.parse(page.match(/<script type="importmap">([^<]+)<\/script>/)[1]).imports;
- assert.deepEqual(Object.keys(map).sort(),['assets3d','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world'].map(k=>'ashen-'+k).sort());
+ assert.deepEqual(Object.keys(map).sort(),['assets3d','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world','gear','gear-ui','shop','shop-ui'].map(k=>'ashen-'+k).sort());
  for(const [name,inline] of Object.entries(map)){
   const code=Buffer.from(inline.split(',')[1],'base64').toString(),dependencies=[...code.matchAll(/^import .* from '([^']+)';$/gm)];
   for(const path of dependencies)assert(Object.hasOwn(map,path[1]),name+' depends on missing '+path[1]);

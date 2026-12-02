@@ -16,7 +16,7 @@ export const fingerprint=k=>sha(createPublicKey(k).export({type:'spki',format:'d
 export function makeTransfer(world,kind,key){
  if(!['player','world'].includes(kind)||!world?.players?.[2])throw Error('Choose a valid owned profile and transfer type.');
  const {director={},...main}=world, {reports,...campaign}=director, hero=world.players[2];
- const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title'].includes(k))),vision:{}}}};
+ const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped'].includes(k))),vision:{}}}};
  const encoded=gzipSync(JSON.stringify({schema:1,kind,data})).toString('base64');
  if(encoded.length>2_000_000)throw Error('The charted world exceeds the transfer limit.');
  const pub=createPublicKey(key).export({type:'spki',format:'der'});

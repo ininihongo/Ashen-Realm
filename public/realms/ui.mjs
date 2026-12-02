@@ -1,3 +1,5 @@
+import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
@@ -45,7 +47,8 @@ $('partyJoin').onsubmit=e=>{
  e.preventDefault();if(!incoming)return;
  const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
 };
-let guardKey=false,pointer=null,localAim=null;
+let guardKey=false,pointer=null,localAim=null,gatherPending=false;
+const guardInputs=new Set();
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
@@ -130,10 +133,21 @@ function pendingAim(){
  if(!localAim||p.hp<=0)return null;
  return !p.mouseFacing||Math.hypot(localAim[0]-p.aimX,localAim[1]-p.aimY)>.025?localAim:null;
 }
+function blockInput(source,on){
+ if(on&&(!mode||$('dialog').open||s.combatRules!==2||me().hp<=0))return;
+ if(on)guardInputs.add(source);else guardInputs.delete(source);
+ const held=guardInputs.size>0;
+ if(held===guardKey)return;
+ guardKey=held;
+ $('block').setAttribute('aria-pressed',String(held));
+ if(mode)action({action:'guard',held},!held).then(ok=>{
+  if(!ok&&held&&guardKey){guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');}
+ });
+}
 function stopMotion(){
  if(keys.size){sample(performance.now());if(mode==='live')travel.stop();}
  keys.clear();inputClock=performance.now();
- if(guardKey){guardKey=false;if(mode)action({action:'guard',held:false},true);}
+ blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
 }
 function action(a,quiet=false){
  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
@@ -252,7 +266,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);}
  $('radio').textContent='Guide';
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;
+ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -328,7 +342,7 @@ function mapPoint(x,y,rise=.045){
  return drawingRelief?reliefProject(cam,x,y,reliefHeight(s,x,y)+rise):{x:(x-cam.x)*cam.scale+cam.w/2,y:(y-cam.y)*cam.scale+cam.h/2};
 }
 function targetAt(pt){
- const x=Math.floor(pt.x),y=Math.floor(pt.y),tile={x:x+.5,y:y+.5};
+ const x=Math.floor(pt.x),y=Math.floor(pt.y);
  const eye={...me(),...interpolated.get(me().id)},authed=x=>{
   const house=x.inside&&s.buildings[x.inside];
   return matchingHouseFloor(eye,x)&&(!houseSpec(s,house)||eye.inside===house.id||distance(eye,house)<=house.radius+1.15&&cam.scale>=12);
@@ -343,30 +357,65 @@ function targetAt(pt){
  ];
  for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
- const n=nodeAt(s,x,y),t=surfaceAt(s,x,y),wet=looseWaterAt(s,x,y);
- if(!houseLevel(eye)&&(n&&n!=='clear'||waterTile(t)||wet)){
-  const kind=wet?'water':n==='clear'||!n?'water':n;
-  candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(kind),kind,r:.62});
+ const nodes=new Set();
+ function nodeCandidate(u,v,base=false){
+  const id=cellKey(u,v);
+  if(nodes.has(id)||!explored(eye,u,v))return;nodes.add(id);
+  const n=nodeAt(s,u,v),wet=looseWaterAt(s,u,v);
+  if(n&&n!=='clear'||base&&(wet||waterTile(surfaceAt(s,u,v)))){
+   const kind=wet&&(!n||n==='clear')?'water':!n||n==='clear'?'water':n;
+   candidates.push({x:u+.5,y:v+.5,id,sel:'node',label:display(kind),kind,r:.55,base});
+  }
+ }
+ if(!houseLevel(eye)){
+  nodeCandidate(x,y,true);
+  if(drawingRelief){
+   // Leaves project above the tile beneath the pointer. Sample a short
+   // ray through actual plant heights so clicking a crown hits its trunk.
+   const floor=reliefHeight(s,pt.x,pt.y);
+   for(const h of [.27,.65,1.12,1.62,2.18]){
+    const q=reliefUnproject(s,cam,pt.px,pt.py,floor+h),u=Math.floor(q.x),v=Math.floor(q.y);
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)nodeCandidate(u+dx,v+dy);
+   }
+  }
  }
  if(drawingRelief){
   const hits=[];
   for(const raw of candidates){
    const o={...raw,...interpolated.get(raw.id)};
    if(!explored(me(),o.x,o.y))continue;
-   const center=realmVisualHeight(s,o,['enemy','partner','person'].includes(o.sel)?.56:['node','door','building'].includes(o.sel)?.35:.14);
+   if(o.sel==='node'){
+    const [rise,width,stretch]=({tree:[.83,.51,1.65],sapling:[.32,.22,.65],bush:[.23,.42,.43],stone:[.22,.39,.45],stump:[.12,.26,.30]}[o.kind]??[.055,.54,.45]);
+    const v=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o,rise));
+    const d=Math.hypot((pt.px-v.x)/Math.max(6,cam.scale*width),(pt.py-v.y)/Math.max(6,cam.scale*stretch*.54));
+    if(d<=1||o.base)hits.push({o,d:d<=1?d:1,depth:v.depth});
+    continue;
+   }
+   const center=realmVisualHeight(s,o,['enemy','partner','person'].includes(o.sel)?.56:['door','building'].includes(o.sel)?.35:.14);
    const q=reliefProject(cam,o.x,o.y,center),r=Math.max(9,cam.scale*o.r),d=Math.hypot(pt.px-q.x,pt.py-q.y)/r;
-   if(d<=1||(o.sel==='node'&&Math.floor(o.x)===x&&Math.floor(o.y)===y))hits.push({o,d,depth:q.depth});
+   if(d<=1)hits.push({o,d,depth:q.depth});
   }
   hits.sort((a,b)=>a.d-b.d||b.depth-a.depth);return hits[0]?.o??null;
  }
  if(!explored(me(),x,y))return null;
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
 }
-canvas.addEventListener('pointerdown',e=>{
- if(!mode)return;
+function mapPress(e,isPointer=false){
+ if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
  if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
- drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false};canvas.setPointerCapture(e.pointerId);
+ drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false,button:e.button,touch:e.pointerType==='touch'};
+ if(e.button===1)e.preventDefault();
+ if(isPointer)canvas.setPointerCapture(e.pointerId);
+}
+canvas.addEventListener('mousedown',e=>{
+ if(e.button===2){
+  e.preventDefault();pointer={x:e.clientX,y:e.clientY};
+  blockInput('mouse',true);return;
+ }
+ mapPress(e);
 });
+canvas.addEventListener('contextmenu',e=>{if(mode)e.preventDefault();});
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'){e.preventDefault();mapPress(e,true);}});
 canvas.addEventListener('pointermove',e=>{
  if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
  if(placing)cursor=screen(e);if(!drag)return;
@@ -374,9 +423,20 @@ canvas.addEventListener('pointermove',e=>{
  if(Math.hypot(dx,dy)>7)drag.travel=true;
  if(drag.travel){pan=true;const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;}
 });
-canvas.addEventListener('pointerup',e=>{
- if(!drag||!mode)return;
- const wasDrag=drag.travel;drag=null;if(wasDrag)return;
+async function gatherClick(node){
+ if(gatherPending)return;
+ gatherPending=true;
+ try{
+  const mode=node.kind==='tree'?'cut':node.kind==='stump'?'uproot':['water','spring'].includes(node.kind)?'scoop':undefined;
+  if(await action({action:'gather',target:node.id,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
+ }finally{gatherPending=false;}
+}
+function mapRelease(e){
+ if(!drag||!mode||e.button!==drag.button)return;
+ const press=drag;drag=null;
+ const rect=canvas.getBoundingClientRect();
+ if(press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+ if(!press.touch)pointer={x:e.clientX,y:e.clientY};
  const pt=screen(e);canvas.focus({preventScroll:true});
  if(placing){
   const plan=placing;
@@ -387,11 +447,23 @@ canvas.addEventListener('pointerup',e=>{
   return;
  }
  const tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
- selected=e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
+ const inspect=e.shiftKey||press.touch;
+ selected=inspect&&e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
  hud(true);
-});
-canvas.addEventListener('pointercancel',()=>{drag=null;pointer=null;});
+ if(inspect)return;
+ if(selected.sel==='node'&&selected.kind!=='sapling'){void gatherClick(selected);return;}
+ if(selected.sel==='enemy'||selected.sel==='ground'&&s.combatRules===2)void attack();
+}
+window.addEventListener('mouseup',e=>{if(e.button===2)blockInput('mouse',false);else mapRelease(e);});
+canvas.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')mapRelease(e);});
+canvas.addEventListener('pointercancel',()=>{drag=null;pointer=null;blockInput('mouse',false);});
 canvas.addEventListener('pointerleave',()=>{pointer=null;});
+const blockButton=$('block');
+blockButton.addEventListener('pointerdown',e=>{
+ if(e.button!==0)return;
+ e.preventDefault();blockButton.setPointerCapture(e.pointerId);blockInput('button',true);
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])blockButton.addEventListener(type,()=>blockInput('button',false));
 function targetNow(){
  if(!selected)return null;
  if(selected.sel==='door'){const b=s.buildings[selected.id];return b&&!houseLevel({...me(),...interpolated.get(me().id)})?{...selected,...doorPoint(b),door:b.door}:null;}
@@ -422,7 +494,7 @@ async function interact(){
   return open('building',a.id);
  }
  if(a.sel==='ground')return open('terrain',a);
- if(a.sel==='enemy'){if(s.combatRules===2){hint('Face the enemy and press Space to attack.');return;}return attack();}
+ if(a.sel==='enemy'){if(s.combatRules===2){hint('Left-click to attack, or press Space.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
  if(a.sel==='person')await talkTo(a.id);
@@ -463,21 +535,30 @@ function hud(force=false){
  $('interior').textContent=plan?.stories>1?'Floor '+(houseLevel(pose)+1)+' / '+plan.stories:'Use room';
  $('interior').title=plan?.stories>1?'Walk along the marked stairs with WASD.':'Use the current room';
  html($('meters'),statsBar(p));
- html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
+ const eq=p.gearEquipped??{},kit=p.gearItems??{};
+ const badge=(g,old)=>esc(g?(GEAR[g.kind]?.name??display(g.kind))+' · '+Math.round(100*g.durability/g.maxDurability)+'%':old?display(old):'None');
+ html($('gear'),'<div class="hero-kit"><span><small>WEAPON</small>'+badge(kit[eq.weapon],p.weapon)+'</span><span><small>ARMOR</small>'+badge(kit[eq.armor],p.armor)+'</span></div>'+
+  '<div class="hero-coordinates"><b>Lv. '+(1+Math.floor(p.xp/50))+'</b><span>'+p.points+' SPECIAL pts</span><span>'+esc(nice(p.x)+', '+nice(p.y))+'</span></div>');
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
- $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Mouse to face. Click to select, then Interact. E opens or closes a nearby door.';
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD moves · Left-click attacks or gathers · Hold right-click to block.';
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+ $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
  commands();
  if(force&&dialogContext)body();
 }
 function inventory(p){
- const cards=list(p.pack).map(([k,n])=>'<div class="row"><span>'+esc(display(k))+' ×'+n+(GEAR[k]?' · '+grade(p.quality[k]):'')+'</span>'+
+ const t=dialogContext?.packTab??'supplies';
+ const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
+  '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
+ const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
+  (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
   (['food','water'].includes(k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
-  button('Drop one',{act:'drop',item:k})+button('Drop all',{act:'drop',item:k,qty:n})+'</div>');
- return '<p class="dim">Supplies are physical inventory. Drop them in your claim to let workers collect them.</p>'+cards.join('')+
-  button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed at feet',{act:'plant'})+
+  button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
+ return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
+  (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
+  (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
   (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
 }
 function special(p){
@@ -494,28 +575,15 @@ function storage(b){
   (b.stock[k]?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
 }
 function localForge(b){
- const category=dialogContext?.category;
- const groups={weapon:'Weapons',armor:'Armor',tool:'Tools'};
- const smith=Object.values(s.people).find(n=>n.job===b.id&&n.settled&&n.hp>0);
- const top='<p>'+(smith?esc(smith.name)+' can take an order. Commissions take in-game time; finished personal gear is collected at the forge.':'No smith is assigned. You can still use the forge yourself.')+'</p>'+
-  (b.queue.length?'<p>In the queue: '+b.queue.length+' · Now working on '+esc(display(b.queue[0].item))+' ('+Math.min(100,Math.floor(b.queue[0].progress/realmCommissionSeconds(s)*100))+'%).</p>':'')+
-  (Object.keys(b.stock).some(k=>GEAR[k])?'<h3>Collect finished work</h3>'+storage(b):'');
- if(!category)return top+Object.entries(groups).map(([kind,label])=>button(label,{act:'forgeCategory',kind})).join(' ');
- return top+button('Back to categories',{act:'forgeCategory',kind:''})+'<h3>'+groups[category]+'</h3>'+
-  Object.entries(GEAR).filter(([,g])=>g.slot===category).map(([item,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(realmCost(s,g.cost,'gearCost')))+'</small></span>'+
-   button('Forge myself',{act:'forge',id:b.id,item,self:1})+
-   (smith?button('Commission with pack materials',{act:'forge',id:b.id,item,source:'pack'})+
-   (!b.generated?button('Commission from town stock',{act:'forge',id:b.id,item,source:'town'}):''):'')+'</div>').join('');
+ const old=(b.queue??[]).filter(o=>!o.modular),legacy=Object.entries(b.stock??{}).some(([key,n])=>n>0&&GEAR[key]);
+ return renderRealmForge(s,me(),b,dialogContext??{})+
+  ((old.length||legacy||!b.generated)?'<details class="workshop-record"><summary>Settlement and older forge orders</summary>'+
+   (old.length?'<p class="dim">'+old.length+' other order(s) in progress.</p>':'')+
+   (legacy?storage(b):'')+
+   (!b.generated?'<p class="dim">Order standard supplies for workers and recruits from town stock.</p><div class="loot-grid">'+Object.entries(GEAR).map(([k,v])=>'<article class="loot-card"><strong>'+esc(v.name)+'</strong><small>'+esc(showQty(realmCost(s,v.cost,'gearCost')))+'</small>'+button('Order for town',{act:'forge',id:b.id,item:k,source:'town'})+'</article>').join('')+'</div>':'')+'</details>':'');
 }
 function localCounter(t){
- const stock=s.known[t.id]?.stock??{},p=me();
- const tab=dialogContext?.tradeTab??'buy',buy=tab==='buy',items=COMMODITIES.filter(k=>k!=='gold'&&(buy?stock[k]:p.pack[k]));
- return '<p>Trading with '+esc(t.name)+' · Your gold: '+(p.pack.gold??0)+' · Merchant gold: '+(stock.gold??0)+'</p>'+
-  [button('Browse goods to buy',{act:'counterTab',kind:'buy'}),button('Offer goods to sell',{act:'counterTab',kind:'sell'})].join(' ')+
-  '<h3>'+(buy?'Buy from the merchant':'Sell from your pack')+'</h3>'+
-  (items.map(k=>{const price=realmTradePrice(s,k,buy?'buy':'sell');return '<div class="row"><span>'+esc(display(k))+'<small>'+(buy?stock[k]:p.pack[k])+' available · '+price+' gold each</small></span>'+
-   button(buy?'Buy 1':'Sell 1',{act:'barter',mode:tab,id:t.id,item:k,qty:1})+
-   ((buy?stock[k]:p.pack[k])>=5?button(buy?'Buy 5':'Sell 5',{act:'barter',mode:tab,id:t.id,item:k,qty:5}):'')+'</div>';}).join('')||'<p>Nothing available on this side of the counter.</p>');
+ return renderRealmShop(s,me(),t,dialogContext,realmTradePrice);
 }
 function localOrder(b,stock,gold){
  const d=dialogContext,orders=d.orderDraft??={sell:{},buy:{}};
@@ -595,9 +663,7 @@ function sitePane(q){
  return '<p>'+display(q.kind)+' · Your gold: '+gold+'</p>'+
  (quest?'<h3>'+esc(quest.name)+'</h3><p>'+esc(quest.kind==='supplies'?'Bring '+quest.qty+' '+display(quest.item):quest.kind==='scout'?'Survey '+nice(quest.target.x)+', '+nice(quest.target.y):'Hunt near '+nice(quest.target.x)+', '+nice(quest.target.y))+'</p>'+
   (quest.state==='offered'?button('Accept quest',{act:'quest',id:q.id,choice:'accept'}):quest.state==='active'?button('Turn in quest',{act:'quest',id:q.id,choice:'finish'}):'<p>Complete.</p>'):'')+
- '<h3>Trading post</h3>'+COMMODITIES.filter(k=>k!=='gold'&&(market?.stock[k]||p.pack[k])).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+(market.stock[k]??0)+' here · '+realmTradePrice(s,k,'buy')+'g</span>'+
-  (market?.stock[k]?button('Buy one',{act:'barter',mode:'buy',id:q.id,item:k}):'')+
-  (p.pack[k]?button('Sell one',{act:'barter',mode:'sell',id:q.id,item:k}):'')+'</div>').join('');
+ '<h3>Trading post</h3>'+renderRealmShop(s,p,q,dialogContext,realmTradePrice);
 }
 function worldLedger(){
  const towns=Object.values(s.director?.towns??{});
@@ -719,6 +785,7 @@ function body(){
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
  const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',room:'Realm',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
+ $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
  if(which==='display'){
   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
@@ -733,7 +800,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left click selects without moving. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> attacks in the direction you face. Hold <b>Q</b> to block with a melee weapon. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click attacks a hostile or swings on open ground; click a resource to gather it. Hold right-click to block. Shift-click inspects terrain. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?'<p class="dim">'+esc(backupLine)+'</p>'+button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
@@ -797,6 +864,7 @@ function body(){
  if(which==='help')updatePerformanceReadout();
  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
 }
+installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,checkout:a=>action(a)});
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
@@ -829,6 +897,11 @@ $('body').addEventListener('click',async e=>{
   dialogContext.line=work?'Meet them inside the '+display(work.type).toLowerCase()+' to use that service.':'That workplace is no longer available.';
   dialogContext.error=false;body();return;
  }
+ if(act==='gearPackTab'||act==='gearForgeTab'){
+  dialogContext[act==='gearPackTab'?'packTab':'gearTab']=a.kind;dialogContext.line='';body();return;
+ }
+ if(act==='gearSocket')a.socket=Number(a.socket);
+ if(act==='gearSalvage'&&!confirm('Salvage this item for one material? Its parts and fitted runes are lost.'))return;
  if(['forgeCategory','counterTab','orderTab'].includes(act)){
   dialogContext[{forgeCategory:'category',counterTab:'tradeTab',orderTab:'orderTab'}[act]]=a.kind;
   dialogContext.line='';body();return;
@@ -904,6 +977,13 @@ $('body').addEventListener('toggle',e=>{
  dialogContext.optionGroups=new Set([...$('body').querySelectorAll('[data-option-group][open]')].map(d=>d.dataset.optionGroup));
 },true);
 $('body').addEventListener('change',e=>{
+ const gearField=e.target.dataset.gearChange;
+ if(dialogContext&&['gearPartFilter','gearKind','gearFocus'].includes(gearField)){
+  dialogContext[gearField]=e.target.value;if(gearField==='gearKind')dialogContext.gearParts={};body();return;
+ }
+ if(dialogContext&&e.target.dataset.gearPart!==undefined){
+  (dialogContext.gearParts??={})[e.target.dataset.gearPart]=e.target.value;return;
+ }
  if(e.target.form?.id==='displayForm'&&e.target.name==='resolution'){
   const show=e.target.value==='custom';
   const dimensions=e.target.form.querySelector('.display-dimensions');
@@ -913,6 +993,12 @@ $('body').addEventListener('change',e=>{
 });
 $('body').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(e.target.id==='gearAssembleForm'){
+  if(!e.target.reportValidity())return;
+  const d=dialogContext,parts=new FormData(e.target).getAll('part');
+  if(await action({action:'gearAssemble',id:e.target.dataset.id,kind:e.target.dataset.kind,parts})&&dialogContext===d){d.gearParts={};body();}
+  return;
+ }
  if(e.target.id==='realmOptionsForm'){
   if(!e.target.reportValidity())return;
   const source=mode?s:{calendar:{version:1,anchor:30,pace:5},options:get(OPTIONS_KEY)??{}};
@@ -959,10 +1045,7 @@ function keydown(e){
  if(e.repeat)return;
  if(k==='e')interact();if(k===' ')attack();if(k==='b')open('build');
  if(s.combatRules===2){
-  if(k==='q'&&!guardKey){
-   guardKey=true;
-   action({action:'guard',held:true}).then(ok=>{if(!ok)guardKey=false;});
-  }
+  if(k==='q')blockInput('key',true);
   if(k==='h')action({action:'spell',spell:'heal',...(selected?.sel==='person'?{target:selected.id}:{})});
   if(k==='r')action({action:'spell',spell:'shield'});
  }
@@ -972,13 +1055,13 @@ function keydown(e){
 }
 window.addEventListener('keydown',keydown);
 window.addEventListener('keyup',e=>{
- const k=e.key.toLowerCase();if(k==='q'&&guardKey){guardKey=false;action({action:'guard',held:false},true);}
+ const k=e.key.toLowerCase();if(k==='q')blockInput('key',false);
  if(!keys.has(k))return;
  sample(performance.now());keys.delete(k);
  if(!keys.size){if(mode==='live')travel.stop();}
 });
-window.addEventListener('blur',()=>{if(keys.size||guardKey)stopMotion();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&(keys.size||guardKey))stopMotion();});
+window.addEventListener('blur',()=>{if(keys.size||guardKey||drag)stopMotion();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(keys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
 function updatePerformanceReadout(){
  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · recent draw peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
