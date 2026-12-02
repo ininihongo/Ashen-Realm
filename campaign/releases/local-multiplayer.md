@@ -2,10 +2,10 @@
 Run the game and save it on your PC. Friends’ browsers connect to your host, not to OpenAI. Conversations and developer events use preset options.
 
 ## Start on Windows
-1. Install [Node.js 24 LTS](https://nodejs.org/en/download) if you don’t already have it.
-2. Extract the whole ZIP. Double-click **Start Ashen Realms.cmd** for this PC only, or **Host Ashen Realms Multiplayer.cmd** for a trusted LAN/private VPN. Leave the window open.
-3. In the browser, choose **Host a local realm**. Saves are under `local-data`. Keep this folder and use the same browser profile and address to resume.
-4. Hosting for friends: choose one of the reachable private-network addresses printed by the launcher. Open it yourself **before** creating the realm, so invites use that address. Friends use that same address. If Windows Firewall asks, allow Node on Private networks only. Don’t expose this app directly to the public internet or port-forward it. Remote friends need a trusted private VPN that can reach the host.
+1. Extract **Ashen Realms - Windows Portable.zip** completely. No Node.js or npm installation is required.
+2. Double-click **Start Ashen Realms.cmd** for this PC only, or **Host Ashen Realms Multiplayer.cmd** for a trusted LAN/private VPN. Leave its window open. The bundled runtime stays inside the game folder.
+3. In the browser, choose **Host a local realm**. Saves are under `local-data`. Keep this folder and use the same browser profile and address to resume. If you’re upgrading, close the old host first, then extract into the old game folder without deleting `local-data` or `host.env`.
+4. To host for friends, use the reachable private-network address printed by the launcher. Use it yourself before creating a new multiplayer realm so invite links point to that address. Friends use the same address with their own browsers. If Windows Firewall asks, allow access on Private networks only. Don’t expose this app directly to the public internet or port-forward it. Remote friends need a trusted private VPN that can reach the host.
 5. **Realm → Players, invites and developer options** offers both invite types. Only share a link with its intended recipient.
 
 ## Two invite types
@@ -20,7 +20,7 @@ Two independent paths: public campaign content is read as data; save checkpoints
 1. Create a **private** GitHub repo initialized with a README. Don’t use the public Ashen-Realm repo for saves.
 2. Create a [fine-grained GitHub token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) for **only that repo**, with **Contents: Read and write**.
 3. Copy `host.env.example` to `host.env` in the extracted folder. Fill in the private repo’s `owner/name` and paste the token in that local file. Don’t share, post, or commit this file or token.
-4. Restart the launcher. The host checks about every 10 minutes and writes changed checkpoints to `campaign-saves/` via the [GitHub Contents API](https://docs.github.com/en/rest/repos/contents). **Realm** shows the last result. For an immediate check: `node --env-file=host.env worker/local-host.mjs --sync-now`.
+4. Restart the launcher. The host checks about every 10 minutes and writes changed checkpoints to `campaign-saves/` via the [GitHub Contents API](https://docs.github.com/en/rest/repos/contents). **Realm** shows the last result. For an immediate check, double-click **Sync Ashen GitHub Saves.cmd**.
 5. Edit [campaign/conversations.json](https://github.com/ininihongo/Ashen-Realm/blob/main/campaign/conversations.json) to revise the preset NPC replies. Use existing keys and bump the revision. The host checks for valid updates while the host is playing; when offline it uses the last valid pack or built-in defaults. Remote content can’t execute code or change button costs or permissions.
 
 Checkpoints include player stats, world state, campaign events, and recorded preset choices. They omit resume codes, browser identities, invites, and free-text radio logs. They are one-way archives, not active multiplayer storage or automatic cloud restore. Copy the full `local-data` folder when the game is closed to back up a working installation, including existing seats. GitHub failures don’t stop play.
@@ -30,3 +30,6 @@ Checkpoints include player stats, world state, campaign events, and recorded pre
 - Invite a friend using **Player**, then test **Player + world** with a different guest. Approve the annex and check the ledger.
 - As guest, try a developer action before and after the host grants that power. Test ghost mode and confirm the host can still see you. A developer cannot kick the host or another developer.
 - Click a preset NPC option, then check the private GitHub checkpoint after sync. Live GitHub and your network must be verified on your installation.
+
+## Source builds
+The download includes the official standalone Windows x64 binary. Contributors can reproduce the download with `python scripts/package-windows.py`. For development from source, `npm run start:local` remains available.

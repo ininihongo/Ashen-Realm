@@ -1,13 +1,13 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where node >nul 2>&1
-if errorlevel 1 (
-  echo Install Node.js 24 LTS first, then reopen this file.
-  pause
-  exit /b 1
-)
+if not exist "runtime\node.exe" goto missing
 set "OPTIONS="
-if exist "host.env" set OPTIONS=--env-file=host.env
-node %OPTIONS% worker\local-host.mjs --open-browser
+if exist "host.env" set "OPTIONS=--env-file=host.env"
+"runtime\node.exe" %OPTIONS% worker\local-host.mjs --open-browser
 pause
+exit /b
+:missing
+echo The bundled runtime is missing. Extract the full Windows Portable ZIP before opening this launcher.
+pause
+exit /b 1
