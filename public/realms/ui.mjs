@@ -5,9 +5,12 @@ import {SIDE,DAY,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSit
 import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
 import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
+import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+import {reliefHeight,reliefProject,reliefUnproject,screenShift3d} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+const landscape3d=createRealm3d(canvas);
 const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
 const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
 const scripted=()=>true;
@@ -15,6 +18,8 @@ const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
+const VIEW_PREF=KEY+'-view-style';
+let viewStyle=get(VIEW_PREF)==='flat'?'flat':'relief',drawingRelief=false;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const list=(obj={})=>Object.entries(obj).filter(([,v])=>v>0);
 const showQty=(obj={})=>list(obj).map(([k,v])=>v+' '+display(k)).join(' · ')||'None';
@@ -294,11 +299,17 @@ $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
 function zoom(dir){cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));if(cam.f>.52)pan=false;}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
-function screen(e){const b=canvas.getBoundingClientRect();
- return {x:(e.clientX-b.left-cam.w/2)/cam.scale+cam.x,y:(e.clientY-b.top-cam.h/2)/cam.scale+cam.y};}
+function screen(e){const b=canvas.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
+ if(drawingRelief){
+  const eye={...me(),...interpolated.get(me().id)};
+  return {...reliefUnproject(s,cam,px,py,houseLevel(eye)?realmVisualHeight(s,eye):null),px,py};
+ }
+ return {x:(px-cam.w/2)/cam.scale+cam.x,y:(py-cam.h/2)/cam.scale+cam.y};}
+function mapPoint(x,y,rise=.045){
+ return drawingRelief?reliefProject(cam,x,y,reliefHeight(s,x,y)+rise):{x:(x-cam.x)*cam.scale+cam.w/2,y:(y-cam.y)*cam.scale+cam.h/2};
+}
 function targetAt(pt){
  const x=Math.floor(pt.x),y=Math.floor(pt.y),tile={x:x+.5,y:y+.5};
- if(!explored(me(),x,y))return null;
  const eye={...me(),...interpolated.get(me().id)},authed=x=>{
   const house=x.inside&&s.buildings[x.inside];
   return matchingHouseFloor(eye,x)&&(!houseSpec(s,house)||eye.inside===house.id||distance(eye,house)<=house.radius+1.15&&cam.scale>=12);
@@ -315,6 +326,18 @@ function targetAt(pt){
  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
  const n=nodeAt(s,x,y),t=surfaceAt(s,x,y);
  if(!houseLevel(eye)&&(n&&n!=='clear'||waterTile(t)))candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(n==='clear'||!n?'water':n),kind:n==='clear'||!n?'water':n,r:.62});
+ if(drawingRelief){
+  const hits=[];
+  for(const raw of candidates){
+   const o={...raw,...interpolated.get(raw.id)};
+   if(!explored(me(),o.x,o.y))continue;
+   const center=realmVisualHeight(s,o,['enemy','partner','person'].includes(o.sel)?.56:['node','door','building'].includes(o.sel)?.35:.14);
+   const q=reliefProject(cam,o.x,o.y,center),r=Math.max(9,cam.scale*o.r),d=Math.hypot(pt.px-q.x,pt.py-q.y)/r;
+   if(d<=1||(o.sel==='node'&&Math.floor(o.x)===x&&Math.floor(o.y)===y))hits.push({o,d,depth:q.depth});
+  }
+  hits.sort((a,b)=>a.d-b.d||b.depth-a.depth);return hits[0]?.o??null;
+ }
+ if(!explored(me(),x,y))return null;
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
 }
 canvas.addEventListener('pointerdown',e=>{
@@ -325,7 +348,7 @@ canvas.addEventListener('pointermove',e=>{
  cursor=screen(e);if(!drag)return;
  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.hypot(dx,dy)>7)drag.travel=true;
- if(drag.travel){pan=true;cam.x=drag.cx-dx/cam.scale;cam.y=drag.cy-dy/cam.scale;}
+ if(drag.travel){pan=true;const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;}
 });
 canvas.addEventListener('pointerup',e=>{
  if(!drag||!mode)return;
@@ -417,7 +440,7 @@ function hud(force=false){
  html($('meters'),statsBar(p));
  html($('gear'),esc('Lv. '+(1+Math.floor(p.xp/50))+' · '+p.points+' SPECIAL pts · '+(p.weapon?display(p.weapon):'Unarmed')+' · '+nice(p.x)+', '+nice(p.y)+(p.armor?' · '+display(p.armor):'')));
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
- $('zoomLabel').textContent=cam.f<.14?'CLOUDMAP':cam.f>.69?'TACTICAL':'TRAVEL';
+ $('zoomLabel').textContent=drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
  $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD to move. Click to select, then Interact. E opens or closes a nearby door.';
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
@@ -677,6 +700,7 @@ function body(){
   const status=screenSettings.status();
   out='<form id="displayForm" class="display-settings"><label>Window mode <select name="mode">'+
    pick('windowed','Windowed',d.mode)+pick('borderless','Borderless Window',d.mode)+pick('fullscreen','Fullscreen',d.mode)+'</select></label>'+
+   '<label>World view <select name="worldView">'+pick('relief','Orthographic 3D',viewStyle)+pick('flat','Classic 2D',viewStyle)+'</select></label>'+
    '<label>Render resolution <select name="resolution">'+pick('auto','Match display (Auto)',d.resolution)+pick('custom','Custom',d.resolution)+'</select></label>'+
    '<div class="display-dimensions"'+(d.resolution==='auto'?' hidden':'')+'><label>Width <input name="width" type="number" min="320" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.width+'"></label>'+
    '<label>Height <input name="height" type="number" min="180" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.height+'"></label></div>'+
@@ -874,7 +898,10 @@ $('body').addEventListener('submit',async e=>{
   try{
    const resolution=f.get('resolution'),result=await screenSettings.apply({mode:f.get('mode'),resolution,
     width:resolution==='custom'?Number(f.get('width')):prev.width,height:resolution==='custom'?Number(f.get('height')):prev.height});
-   if(result.ok){screenSettings.resize(cam);if(dialogContext?.which==='display')body();}
+   if(result.ok){
+    viewStyle=f.get('worldView')==='flat'?'flat':'relief';put(VIEW_PREF,viewStyle);
+    screenSettings.resize(cam);if(dialogContext?.which==='display')body();
+   }
    if($('displayResult'))$('displayResult').textContent=result.message;
   }finally{submit.disabled=false;}
   return;
@@ -998,30 +1025,39 @@ function frame(t){
    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
   }
   if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
-  drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,mode==='live'?renderTime:s.time);
+  const selection=targetNow(),combatClock=mode==='live'?renderTime:s.time;
+  drawingRelief=viewStyle==='relief'&&cam.scale>=11&&landscape3d.draw(ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
+  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,selection,interpolated,t/1000,combatClock);
+  const displayView=drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(placing&&cursor){
-   const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
+   const z=cam.scale,xy=mapPoint;
+   const tileOutline=(x,y,fill=true)=>{
+    ctx.beginPath();
+    [[x,y],[x+1,y],[x+1,y+1],[x,y+1]].forEach(([a,b],i)=>{const v=xy(a,b);if(i)ctx.lineTo(v.x,v.y);else ctx.moveTo(v.x,v.y);});ctx.closePath();
+    if(fill)ctx.fill();ctx.stroke();
+   };
    ctx.strokeStyle='#ffd28b';ctx.fillStyle='#ffd28b60';ctx.lineWidth=2;ctx.setLineDash([6,5]);
    if(placing.type==='wall'){
     const a=placing.start??cursor;
     if(placing.start&&distance(a,cursor)<160){
      for(const w of wallRun(a,cursor)){
-      ctx.lineWidth=Math.max(3,z*.22);ctx.beginPath();ctx.moveTo(X(w.a.x),Y(w.a.y));ctx.lineTo(X(w.b.x),Y(w.b.y));ctx.stroke();
-      ctx.fillRect(X(w.a.x)-3,Y(w.a.y)-3,6,6);ctx.fillRect(X(w.b.x)-3,Y(w.b.y)-3,6,6);
+      const A=xy(w.a.x,w.a.y),B=xy(w.b.x,w.b.y);
+      ctx.lineWidth=Math.max(3,z*.22);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.stroke();
+      ctx.fillRect(A.x-3,A.y-3,6,6);ctx.fillRect(B.x-3,B.y-3,6,6);
      }
-    }else ctx.strokeRect(X(Math.round(a.x/2)*2)-5,Y(Math.round(a.y/2)*2)-5,10,10);
+    }else {const q=xy(Math.round(a.x/2)*2,Math.round(a.y/2)*2);ctx.strokeRect(q.x-5,q.y-5,10,10);}
    }else if(placing.type==='road'){
     if(placing.start&&distance(placing.start,cursor)<=160){
-     for(const tile of trail(placing.start,cursor))ctx.fillRect(X(tile.x)+1,Y(tile.y)+1,z-1,z-1);
-    }else ctx.strokeRect(X(Math.floor(cursor.x)),Y(Math.floor(cursor.y)),z,z);
+     for(const tile of trail(placing.start,cursor))tileOutline(tile.x,tile.y);
+    }else tileOutline(Math.floor(cursor.x),Math.floor(cursor.y),false);
    }else{
     const x=Math.floor(cursor.x)+.5,y=Math.floor(cursor.y)+.5,r=BUILD[placing.type][2];
     if(s.directed){
      const {tiles,flat}=foundationFootprint(s,x,y,r);
      ctx.setLineDash([]);ctx.lineWidth=1;
      ctx.fillStyle=flat?'#8fcc8550':'#ed6a565a';ctx.strokeStyle=flat?'#b6e6a2':'#ff9e8d';
-     for(const tile of tiles){ctx.fillRect(X(tile.x),Y(tile.y),z,z);ctx.strokeRect(X(tile.x)+.5,Y(tile.y)+.5,z-1,z-1);}
-    }else{ctx.beginPath();ctx.arc(X(x),Y(y),z*r,0,Math.PI*2);ctx.stroke();}
+     for(const tile of tiles)tileOutline(tile.x,tile.y);
+    }else{const q=xy(x,y);ctx.beginPath();ctx.arc(q.x,q.y,z*r,0,Math.PI*2);ctx.stroke();}
    }
    ctx.setLineDash([]);
   }

@@ -308,7 +308,7 @@ function floorPlan(ctx,b,x,y,z,show,tm,snowCover,spec=null,story=0){
  ctx.restore();
  if(!show&&z>12)label(ctx,br[b.type]??'⌂',gx,gy+z*.15,Math.min(26,z*.60));
 }
-function drawSky(ctx,s,c,cam,time,sheltered){
+export function drawSky(ctx,s,c,cam,time,sheltered){
  const w=cam.w,h=cam.h,z=cam.scale;
  if(sheltered&&z>9)return;
  const alpha=Math.min(.20,c.cloud*.115),fog=Math.min(.32,c.fog*.36),q=Math.floor(time*.69);

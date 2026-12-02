@@ -2,7 +2,7 @@ import {existsSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
 const assets={};
 const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
- ...['world.mjs','rules.mjs','sim.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','motion.mjs','display.mjs','party-ui.mjs','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ ...['world.mjs','rules.mjs','sim.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','display.mjs','party-ui.mjs','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
 for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
 const model=assets['/model.mjs'].content;
 const realm=['world','rules','campaign','radio','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

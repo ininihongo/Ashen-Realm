@@ -66,7 +66,7 @@ createServer(async(req,res)=>{
   if(!host||!(/^(?:localhost|127\.0\.0\.1|\[::1\]|[a-z0-9.-]+)(?::\d{1,5})?$/i).test(host))return no(400,'Invalid host.');
   const url=new URL(req.url,'http://'+host),path=url.pathname;
   if(url.host!==host.toLowerCase()||!hosts.has(url.hostname))return no(403,'Wrong game address.');
-  if(!endpoint.has(path)&&!/^\/realms\/[a-z-]+\.(?:mjs|css)$/.test(path))return no(404,'Not found.');
+  if(!endpoint.has(path)&&!/^\/realms\/[a-z0-9-]+\.(?:mjs|css)$/.test(path))return no(404,'Not found.');
   if(req.method==='POST'&&(req.headers.origin!==url.origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return no(403,'Open the game at this address before playing.');
   const {id,cookie}=browserIdentity(req.headers.cookie);
   // Identity headers from a player are never honored. The same browser/profile
