@@ -1,4 +1,4 @@
-import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,sameRealmLand,wallBlocks} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
 
 const WAVE_STEP=.18,WAVE_MAX_CELLS=240,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
 const waveAxes=[[0,-1],[-1,0],[1,0],[0,1]];
@@ -108,8 +108,12 @@ function waveRunup(s,w,bedAt,closed,writeWater){
   let beach=null;
   for(const [dx,dy] of waveAxes){
    const b=bedAt(a.x+dx,a.y+dy),key=cellKey(b.x,b.y);
-   if(b.sea||b.head!==null||b.floor<a.head-.045||b.floor>top-.022||w.runup[key]||closed(b.x,b.y,a)||top<=shoreSill(s,a,b))continue;
-   if(!beach||b.floor<beach.floor)beach=b;
+   // A crest runs over water already on the beach as well as bare
+   // sand. The existing column contributes to the opposing water head.
+   const head=b.head??b.floor,clearance=b.head===null?.022:VOXEL_HEIGHT*.68;
+   if(b.sea||(b.head===null&&b.floor<a.head-.045)||head>top-clearance||looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT||
+      w.runup[key]||closed(b.x,b.y,a)||top<=shoreSill(s,a,b))continue;
+   if(!beach||head<(beach.head??beach.floor))beach=b;
   }
   if(!beach||!drawOceanWater(s,1))continue;
   if(!writeWater(s,beach.x,beach.y,1,false)){returnOceanWater(s,1);continue;}

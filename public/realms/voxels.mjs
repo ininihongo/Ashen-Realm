@@ -1,5 +1,5 @@
 import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waveBackwashReady,waterKineticHead,waterReflectFlow} from './waves.mjs';
-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
 // names layers that differ from the locally generated substrate.
@@ -82,12 +82,96 @@ export function placeLooseWater(s,x,y,count,splash=true){
  if(n+count)water[k]=n+count;else delete water[k];
  wakeVoxel(s,x,y);markWaterChanged(s);if(splash&&count>0)splashWave(s,x,y,count);return true;
 }
+// Sediment is counted in hundredths of a terrain layer's world height.
+// This ledger moves existing soil: bed change + suspended load always sums
+// to zero. Micro-wear is independent of the player's tenth-unit earthwork.
+const ER_STRESS_LIMIT=768,ER_LOAD_LIMIT=1024,ER_BED_LIMIT=12_000,ER_BED_DEPTH=36,ER_LOAD_DEPTH=9;
+const erRainTime=s=>Math.max(90,realmDayLength(s));
+function erProtected(s,x,y){
+ const id=cellKey(x,y),claim=s.claims?.[cellKey(...chunkAt(x,y))];
+ return (claim&&s.buildings[claim]?.generated)||voxelObstruction(s,x,y,null,true)||
+  wallBlocks(s,x+.5,y+.5,.54)||!!(s.roads&&roadAt(s,x,y));
+}
+function erMoveBed(s,id,n){
+ const bed=s.sedimentBed??={},h=(bed[id]??0)+n;
+ if(h)bed[id]=h;else delete bed[id];
+ vsMarkMap(s);markWaterChanged(s);
+}
+function erCanMoveBed(s,id,n){
+ const bed=s.sedimentBed;
+ return Math.abs((bed?.[id]??0)+n)<=ER_BED_DEPTH&&
+  (bed?.[id]!==undefined||Object.keys(bed??{}).length<ER_BED_LIMIT);
+}
+function erCarry(s,x,y,u,v,units,energy){
+ if(!s.waterCycle||!realmOption(s,'voxelDynamics'))return;
+ const from=cellKey(x,y),to=cellKey(u,v),loads=s.sedimentLoad;
+ const a=loads?.[from],b=loads?.[to];
+ const delay=Math.max(6,erRainTime(s)*.024);
+ const canLoad=()=>(s.sedimentLoad?.[to]?.units??0)<ER_LOAD_DEPTH&&
+  (s.sedimentLoad?.[to]||Object.keys(s.sedimentLoad??{}).length<ER_LOAD_LIMIT);
+ if(a&&canLoad()){
+  const take=Math.min(a.units,units,ER_LOAD_DEPTH-(b?.units??0));
+  loads[to]={units:(b?.units??0)+take,at:s.time+delay};
+  a.units-=take;if(!a.units)delete loads[from];
+ }
+ // Pressure crests alone do not abrade: require an actual water packet,
+ // above a bed-shear threshold. Credit leaks away during long dry periods.
+ if(energy<.05||voxelType(s,x,y)!=='dirt')return;
+ const er=s.erosion??={stress:{},next:0,cursor:0};
+ let stress=er.stress[from];
+ if(!stress){
+  const ids=Object.keys(er.stress);
+  if(ids.length>=ER_STRESS_LIMIT){
+   const expired=ids.find(id=>s.time-er.stress[id].at>erRainTime(s));
+   delete er.stress[expired??ids[0]];
+  }
+  stress=er.stress[from]={value:0,at:s.time};
+ }
+ const day=erRainTime(s),gap=Math.max(0,s.time-stress.at-8);
+ stress.value=Math.min(1,Math.max(0,stress.value-gap/(day*2))+
+  (Math.min(.50,energy)-.04)*1.7*units/day);
+ stress.at=s.time;
+ if(stress.value<1||!canLoad()||
+    !erCanMoveBed(s,from,-1)||erProtected(s,x,y))return;
+ const floor=vsHeight(s,x,y);
+ // Ordinary weathering cannot dig a near-vertical notch into a natural bank.
+ // Stop before the next centimeter would worsen an already steep edge.
+ if(voxelOffsets.slice(0,4).some(([dx,dy])=>sameRealmLand(s,vsPoint(x,y),vsPoint(x+dx,y+dy))&&
+    vsHeight(s,x+dx,y+dy)-floor>.23))return;
+ erMoveBed(s,from,-1);
+ const ledger=s.sedimentLoad??={},prior=ledger[to];
+ ledger[to]={units:(prior?.units??0)+1,at:s.time+delay};
+ stress.value=0;wakeVoxel(s,x,y);
+}
+function settleSediment(s){
+ if(!s.sedimentLoad||!s.waterCycle||!realmOption(s,'voxelDynamics'))return;
+ const er=s.erosion??={stress:{},next:0,cursor:0};
+ if(s.time<er.next)return;
+ er.next=s.time+2;
+ const ids=Object.keys(s.sedimentLoad);if(!ids.length){er.cursor=0;return;}
+ const n=Math.min(24,ids.length);
+ for(let i=0;i<n;i++){
+  const id=ids[(er.cursor+i)%ids.length],load=s.sedimentLoad[id];
+  if(s.time<load.at)continue;
+  const [x,y]=id.split(',').map(Number),floor=vsHeight(s,x,y);
+  // A drained puddle can leave silt. A continuing current keeps moving it.
+  // Roads, masonry, and established foundations are not filled or undercut.
+  if(erProtected(s,x,y)||!erCanMoveBed(s,id,1)||voxelOffsets.slice(0,4).some(([dx,dy])=>
+   sameRealmLand(s,vsPoint(x,y),vsPoint(x+dx,y+dy))&&floor-vsHeight(s,x+dx,y+dy)>.23))continue;
+  erMoveBed(s,id,1);
+  if(--load.units>0)load.at=s.time+Math.max(6,erRainTime(s)*.024);
+  else delete s.sedimentLoad[id];
+  wakeVoxel(s,x,y);
+ }
+ er.cursor=(er.cursor+n)%ids.length;
+}
 function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  const source=cellKey(x,y),sink=!!s.waterCycle&&marineWaterAt(s,u,v);
  if(fromNative&&!s.waterFeeds&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
  if(!sink&&!placeLooseWater(s,u,v,n,false))return false;
  if(fromNative){if(!consumeNativeWater(s,x,y,n))return false;wakeVoxel(s,x,y);}
  else placeLooseWater(s,x,y,-n);
+ erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
  if(sink)returnOceanWater(s,n);
  carryWaterFlow(s,x,y,u,v,drop,sink);
  return true;
@@ -169,6 +253,7 @@ function advanceVoxelSolid(s,x,y,changed){
  changed.add(id);changed.add(best.key);return true;
 }
 export function tickVoxelTerrain(s){
+ settleSediment(s);
  const f=s.voxelFlow;
  if(!f||!realmOption(s,'voxelDynamics')||s.time+vsEps<f.next)return {water:0,solid:0};
  const dt=Math.min(3,Math.max(1,Math.floor((s.time-f.next)/vsStep)+1));

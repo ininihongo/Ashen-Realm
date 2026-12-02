@@ -611,6 +611,7 @@ export function wallBlocks(s,x,y,tolerance=.20){
  return false;
 }
 
+const terrainFade=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
 export function elevation(seed,x,y){
  if(typeof seed==='object'){
   const a=atlasHere(seed,x,y);
@@ -618,20 +619,31 @@ export function elevation(seed,x,y){
    const depth=atlasDepth(a,x,y);
    if(depth<ATLAS_COAST/2)return -5;
    const h=elevation(a.seed,x-a.dx,y-a.dy);
-   return depth>=ATLAS_COAST?h:blend(-5,h,(depth-ATLAS_COAST/2)/(ATLAS_COAST/2));
+   return depth>=ATLAS_COAST?h:blend(-5,h,terrainFade((depth-ATLAS_COAST/2)/(ATLAS_COAST/2)));
   }
   seed=seed.seed;
  }
  const d=Math.hypot(x,y),anchor=Math.max(0,Math.min(1,(70-d)/38));
- const h=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
- return ((h*(1-anchor)+(.52+.09*noise(seed,x,y,18,22))*anchor)-.38)*6;
+ const h=blend(noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15,.52+.09*noise(seed,x,y,18,22),anchor);
+ const raw=(h-.38)*6,depth=Math.abs(raw);
+ // Compress the natural grade around sea level, not the player's earthwork.
+ // The monotonic profile keeps the coastline datum and blends into uplands.
+ const shelf=raw-Math.sign(raw)*.15*depth/(depth+.24)*(1-terrainFade((depth-.23)/.51));
+ if(d<=9||h<=.414||h>=.72)return shelf;
+ const stream=Math.abs(noise(seed,x,y,55,5)-.49);
+ if(stream>=.045)return shelf;
+ // Widen the shoulder past the nominal stream tile. The bed is shaped
+ // continuously by the same stream field; a dry channel remains dry.
+ const damp=terrainFade((noise(seed,x,y,35,4)-.40)/.055);
+ const channel=terrainFade(1-stream/.045)*terrainFade((d-9)/12)*terrainFade((h-.414)/.035)*terrainFade((.72-h)/.05)*damp;
+ return shelf-.15*channel;
 }
 export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
  // Legacy sitework and natural tectonics remain in the chunk layer. Hand-tool
  // edits are separate integer tenths, so no migration can flatten nearby tiles.
- return elevation(s,x,y)+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10-(s.footpaths?.[tile]??0)/100;
+ return elevation(s,x,y)+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
 }
 // Corners are shared by the four adjacent diamond tiles. Water uses
 // the same sill as the visible mesh rather than flowing through a ridge.
@@ -768,7 +780,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -869,6 +881,14 @@ export function annexWorld(host,source){
    if(field==='nodes')clock(value,['ready']);
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
     throw Error('A saved water or snow amount is invalid.');
+   if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+    throw Error('A saved sediment bed height is invalid.');
+   if(field==='sedimentLoad'){
+    if(!value||!Number.isInteger(value.units)||value.units<1||value.units>9||!Number.isFinite(value.at))
+     throw Error('A saved suspended sediment amount is invalid.');
+    // Preserve remaining settling time when moving across campaign clocks.
+    value.at+=timeDelta;
+   }
    stow(field,coord(k,atlasChunkMaps.includes(field)?SIDE:1),value);
   }
   for(const [k,raw] of mapRows(source,'walls')){
@@ -927,7 +947,7 @@ export function annexWorld(host,source){
  }catch(e){return atlasFailure(e.message);}
  // Commit once all collision and reference validation is complete.
  for(const [field,contents] of Object.entries(staged)){
-  if(['waterFeeds','snowWater'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
   host[field]={...host[field],...contents};
  }
  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']

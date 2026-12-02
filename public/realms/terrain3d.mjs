@@ -5,7 +5,7 @@ const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
 function sampleCache(bank,s){
- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth];
+ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed];
  let value=bank.get(s);
  if(!value||signature.some((v,i)=>v!==value.signature[i])){
   value={signature,map:new Map()};bank.set(s,value);
@@ -180,7 +180,9 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
  const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
- const centerDepth=(water[4][2]-ground[4][2])/RELIEF_VERTICAL,shade=[.015,0,.027,-.010];
+ // Color follows the fluid column, not the height of its crest.
+ const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
+ const shade=[.015,0,.027,-.010];
  let count=0;
  // Both surfaces are linear on the very same triangles. Clip their
  // difference to zero so banks show through and no flat blue quad is drawn.
@@ -193,7 +195,7 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
   for(let j=1;j+1<wet.length;j++){
-   const depth=centerDepth*.32+(wet[0][3]+wet[j][3]+wet[j+1][3])*.68/3;
+   const depth=storedDepth*.64+(wet[0][3]+wet[j][3]+wet[j+1][3])*.36/3;
    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),waterColor(depth,shade[i]));count++;
   }
   if(wet.length<3)continue;
