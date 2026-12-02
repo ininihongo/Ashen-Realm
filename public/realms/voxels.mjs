@@ -1,4 +1,4 @@
-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,tideLevel,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,tideLevel,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
 // names layers that differ from the locally generated substrate.
@@ -82,13 +82,12 @@ export function placeLooseWater(s,x,y,count){
  wakeVoxel(s,x,y);markWaterChanged(s);return true;
 }
 function transferVoxelWater(s,x,y,u,v,n,fromNative){
- const source=cellKey(x,y);
- if(fromNative&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
- if(!placeLooseWater(s,u,v,n))return false;
- if(fromNative){
-  const w=(s.waters??={})[source]??={used:0};w.used+=n;
-  wakeVoxel(s,x,y);
- }else placeLooseWater(s,x,y,-n);
+ const source=cellKey(x,y),sink=!!s.waterCycle&&marineWaterAt(s,u,v);
+ if(fromNative&&!s.waterFeeds&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
+ if(!sink&&!placeLooseWater(s,u,v,n))return false;
+ if(fromNative){if(!consumeNativeWater(s,x,y,n))return false;wakeVoxel(s,x,y);}
+ else placeLooseWater(s,x,y,-n);
+ if(sink)returnOceanWater(s,n);
  return true;
 }
 // Seed a bounded drip of finite springs and streams around active heroes.
@@ -115,7 +114,7 @@ function advanceVoxelWater(s,x,y,changed){
  const kind=terrain(s,x,y),bed=vsHeight(s,x,y);
  const sea=tidalCell(s,x,y,kind)&&bed<tideLevel(s);
  // Tide fills the generated coast but does not create finite inland runoff.
- if(sea)return false;
+ if(sea){if(q&&s.waterCycle&&placeLooseWater(s,x,y,-q)){returnOceanWater(s,q);return true;}return false;}
  for(let step=0;step<2;step++){
   const from=waterSurfaceLevel(s,x,y,bed,kind);
   if(from===null)return step>0;

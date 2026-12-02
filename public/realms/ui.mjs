@@ -1,3 +1,4 @@
+import {enableOceanCycle} from './hydrology.mjs';
 import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
 import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
@@ -263,7 +264,7 @@ async function fetchCatalog(){
 if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  enableDirector(s,{combat:true});
- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);}
+ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);}
  $('radio').textContent='Guide';
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
@@ -523,7 +524,10 @@ function hud(force=false){
  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(time/DAY)+1)+' · '+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
  const climate=realmClimate(s);
  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
- $('climate').title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length;
+ const front=climate.front,climateElement=$('climate');
+ climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+  (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
+ climateElement.classList.toggle('weather-warning',front?.severity==='severe');
  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
  $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
  $('heroTitle').textContent=p.name??'Wayfarer';
@@ -830,7 +834,8 @@ function body(){
  }
  if(which==='terrain'){
   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
-  out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+'</p>'+
+  const snow=s.snowWater?.[cellKey(x,y)]??0;
+  out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+(snow?' · snow '+snow:'')+'</p>'+
     '<p class="dim">Dig or add one layer at a time. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
     button('Dig (1 '+(material==='dirt'?'dirt':'stone')+')',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y})+' '+

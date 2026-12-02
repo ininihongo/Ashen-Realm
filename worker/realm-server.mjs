@@ -1,13 +1,13 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata']);
-const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode'];
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater']);
+const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
  const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
 function worldView(s,g,role){
- const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,...view}=s;
+ const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,waterCycle:internalWaterCycle,...view}=s;
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  view.players=partyPublicPlayers(g,role);
  // Enrich only heroes who already passed the party visibility filter.
@@ -95,7 +95,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,3),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
-  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);}
+  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);}
   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
    const adjusted=Realms.setRealmOptions(g.world,a.options);
@@ -120,7 +120,8 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   Realms.enableDirector(g.world,{combat:true});
   const pacePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSlowerClock(g.world);
   const frontierPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableLivingFrontier(g.world);
-  const patched=pacePatched||frontierPatched;
+  const hydroPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableOceanCycle(g.world);
+  const patched=pacePatched||frontierPatched||hydroPatched;
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
   if(guest){
    if(a.action==='partyJoin'){

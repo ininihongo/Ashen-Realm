@@ -1,6 +1,8 @@
+import {advanceOceanCycle} from './hydrology.mjs';
+import {advanceWeatherEvents} from './weather.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -411,7 +413,7 @@ function harvest(s,p,k,mode,works=false){
   const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
   const loose=Math.min(amount,looseWaterAt(s,x,y));
   if(loose)placeLooseWater(s,x,y,-loose);
-  if(amount>loose){const body=(s.waters??={})[k]??={used:0};body.used+=amount-loose;}
+  if(amount>loose)consumeNativeWater(s,x,y,amount-loose);
   wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
  }
  if(kind==='tree'){
@@ -1906,7 +1908,10 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
 
   peopleTick(s,dt);foesTick(s,dt);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
-  if(s.directed){noticeVoxelSources(s,active);tickVoxelTerrain(s);directedTick(s,dt,active);}
+  if(s.directed){
+   if(s.waterCycle&&s.time+1e-7>=s.waterCycle.next)advanceOceanCycle(s,active,realmClimate(s));
+   noticeVoxelSources(s,active);tickVoxelTerrain(s);directedTick(s,dt,active);
+  }
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
   if(duels)battleFields.delete(s);
  }
@@ -2482,7 +2487,7 @@ function waterAndPlates(s,d,active=[2]){
  const previous=d.hydroTick??0;if(s.time-previous<4*realmClockPace(s))return;d.hydroTick=s.time;
  // Rain replenishes finite stocks; the material solver owns all runoff.
  const rain=s.calendar?.version===1?realmClimate(s).rain:(Math.floor(realmCalendarTime(s)/50)%5===3?1:0),refill=option(s,'rainfall')*rain;
- if(refill>0)for(const [id,w] of Object.entries(s.waters).slice(-100)){
+ if(!s.waterCycle&&refill>0)for(const [id,w] of Object.entries(s.waters).slice(-100)){
   if(w.used<=0)continue;
   const [x,y]=id.split(',').map(Number),cap=waterCapacity(s,x,y);
   const n=Math.floor(refill+hash(s.seed,x,y,Math.floor(s.time)));
@@ -2566,6 +2571,11 @@ function directedTick(s,dt,active=[2]){
  if(s.frontier||s.settlementGen>=3)evolutionTick(s,d,dt);
  if(option(s,'worldEvents')&&s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+rate(s,(70+hash(s.seed,d.serial,0,47)*80)*strategicPace(s),'worldEvents');chooseCampaignEvent(s,d);}
  for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
+ if((d.weatherCheck??0)<=s.time||d.weatherFront&&option(s,'weatherIntensity')===0){
+  d.weatherCheck=s.time+1;
+  const w=advanceWeatherEvents(s,d,realmClimate(s),noteWorld)?.started;
+  if(w&&(w.wet||w.severity==='severe'))log(s,(w.severity==='severe'?'Weather warning: ':'Weather: ')+w.name+' arrived.');
+ }
  alliedLetters(s,d);messengerTick(s,d,dt);waterAndPlates(s,d,active);advanceWave(s,d,dt);
 }
 export function applyAutomaticRadio(s,id,proposal=null,source='local'){
@@ -2975,7 +2985,7 @@ function alterGround(s,p,a){
  if(claim&&s.buildings[claim]?.generated)return 'The local leader protects this ground.';
  if(a.mode==='pour'){
   if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
-  if(!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
+  if(!(s.waterCycle&&marineWaterAt(s,x,y)&&returnOceanWater(s,1))&&!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
   pay(p.pack,{water:1});
   noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
  }

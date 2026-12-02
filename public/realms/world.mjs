@@ -1,3 +1,4 @@
+import {weatherFrontForSlot} from './weather.mjs';
 export const SIDE=16, DAY=180;
 // Local definitions are also rendered by the controller. All updates are
 // validated atomically by the simulation, never trusted from a guest.
@@ -11,7 +12,7 @@ export const REALM_OPTIONS=Object.freeze({
  hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
  tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
  voxelDynamics:sandboxRule('Material flow','Time and environment',0,1,1,1,'Let water flow and quake-stressed ground settle or fracture. 0 pauses material flow without undoing edits.'),
- rainfall:scale('Rain refill','Time and environment','Water recovered during rainy periods.',0,3),
+ rainfall:scale('Precipitation and recharge','Time and environment','How much ocean-fed rain and snow is deposited during wet weather.',0,3),
  fogRadius:sandboxRule('Base sight distance (tiles)','Travel and exploration',4,64,1,22,'Number of tiles a normal hero reveals while walking. Already surveyed map stays visible.'),
  playerSpeed:scale('Hero movement','Travel and exploration','Walking rate for keyboard controls and routes.',.3,3),
  npcSpeed:scale('NPC movement','Travel and exploration','Walking rate for residents, foes, workers and caravans.',.3,3),
@@ -135,12 +136,6 @@ const skyTypes={
  blizzard:['Blizzard',.91,0,1.25,.89,.65,0,-6],frost:['Frost',.12,0,0,.06,.09,0,-5],
  icefog:['Freezing fog',.47,0,0,.07,.68,0,-6],
 };
-const skyOdds=[
- {clear:24,overcast:10,breeze:8,fog:8,drizzle:13,rain:15,heavy:6,thunder:6,hail:4,sleet:3,frost:3},
- {clear:37,overcast:9,breeze:10,fog:4,drizzle:4,rain:10,heavy:5,thunder:12,hail:2,heatwave:7},
- {clear:17,overcast:13,breeze:13,fog:14,drizzle:10,rain:12,heavy:5,thunder:4,hail:2,sleet:5,frost:5},
- {clear:12,overcast:13,breeze:5,sleet:8,snow:24,blizzard:10,frost:17,icefog:11},
-];
 const cycleMod=(n,r)=>(n%r+r)%r;
 const climateClamp=x=>Math.max(0,Math.min(1,x));
 const climateMix=(a,b,x)=>a+(b-a)*x;
@@ -150,17 +145,7 @@ function climatePhase(s,day){
  return (anchor?.phase??0)+(day-(anchor?.day??0))/realmOption(s,'seasonLengthDays');
 }
 const climateSlot=day=>Math.max(0,Math.floor(day*4));
-function chooseSky(s,slot){
- const day=(slot+.5)/4,phase=climatePhase(s,day),season=Math.floor(phase),i=cycleMod(season,4),f=phase-season;
- const edge=climateEase((f-.83)/.34)-climateEase((.17-f)/.34);
- const limit=hash(s.seed,slot,503,19)*100,neighbor=skyOdds[cycleMod(i+Math.sign(edge),4)];
- let cursor=0;
- for(const k of Object.keys(skyTypes)){
-  cursor+=climateMix(skyOdds[i][k]??0,neighbor[k]??0,Math.abs(edge));
-  if(limit<cursor)return k;
- }
- return 'clear';
-}
+function chooseSky(s,slot){return weatherFrontForSlot(s,slot,day=>climatePhase(s,day)).kind;}
 const climateHistory=new WeakMap();
 export function realmClimate(s){
  const day=Math.max(0,(realmCalendarTime(s)||0)/DAY),phase=climatePhase(s,day),season=Math.floor(phase),i=cycleMod(season,4),progress=phase-season;
@@ -174,13 +159,14 @@ export function realmClimate(s){
   v={key,recent,snowNow:snowHistory(0),snowBefore:snowHistory(1)};climateHistory.set(s,v);
  }
  const current=v.recent[0],prior=v.recent[1],kind=intensity===0?'clear':transition<.5?prior:current;
+ const front=intensity===0?null:weatherFrontForSlot(s,Math.max(0,transition<.5?slot-1:slot),d=>climatePhase(s,d));
  const get=j=>climateMix(skyTypes[prior][j],skyTypes[current][j],transition)*intensity;
  const seasonalSnow=climateMix([.00,0,0,.50][i],[.00,0,0,.50][next],Math.abs(mix));
  const snowCover=climateClamp(seasonalSnow+climateMix(v.snowBefore,v.snowNow,transition)*.70*intensity);
  const thermal=climateMix([11,23,12,-6][i],[11,23,12,-6][next],Math.abs(mix));
  const temperature=Math.round(thermal+get(7)+Math.cos((day-.57)*Math.PI*2)*4);
  return {season:ASHEN_SEASONS[i],index:i,blendTo:next,blend:Math.abs(mix),year:Math.floor(season/4)+1,day:Math.floor(progress*realmOption(s,'seasonLengthDays'))+1,
-  length:realmOption(s,'seasonLengthDays'),progress,slot,kind,weather:skyTypes[kind][0],temperature,
+  length:realmOption(s,'seasonLengthDays'),progress,slot,kind,front,weather:skyTypes[kind][0],temperature,
   cloud:get(1),rain:get(2),snow:get(3),wind:get(4),fog:get(5),lightning:get(6),snowCover};
 }
 export function realmPlantWeather(s){
@@ -670,6 +656,9 @@ export function foundationFootprint(s,x,y,r){
 export function tidalCell(s,x,y,kind=terrain(s,x,y)){
  return kind==='ocean'||kind==='sand'&&[[1,0],[-1,0],[0,1],[0,-1]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
 }
+export function marineWaterAt(s,x,y,kind=terrain(s,x,y)){
+ return tidalCell(s,x,y,kind)&&groundHeight(s,x+.5,y+.5)<tideLevel(s);
+}
 export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5);
  if(tidalCell(s,x,y,t)&&bed<tideLevel(s))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
@@ -678,13 +667,31 @@ export function waterCapacity(s,x,y){
 }
 export function surfaceAt(s,x,y){
  const t=terrain(s,x,y);
- if(t==='river')return t;
+ if(t==='river')return !s.waterFeeds||waterAt(s,x,y)>0?'river':'sand';
  if(groundHeight(s,x+.5,y+.5)<tideLevel(s)&&tidalCell(s,x,y,t))return 'ocean';
  return t==='ocean'?'sand':t;
 }
 export function nativeWaterAt(s,x,y){
+ const tile=cellKey(x,y);
+ if(s.waterFeeds){
+  if(marineWaterAt(s,x,y))return waterCapacity(s,x,y); // sea cells share the ocean reservoir
+  const remaining=s.waterFeeds[tile]??0;
+  return remaining>0?Math.min(remaining,waterCapacity(s,x,y)):0;
+ }
  const capacity=waterCapacity(s,x,y);
- return Math.min(capacity,Math.max(0,capacity-(s.waters?.[cellKey(x,y)]?.used??0)));
+ return Math.min(capacity,Math.max(0,capacity-(s.waters?.[tile]?.used??0)));
+}
+export function consumeNativeWater(s,x,y,n){
+ if(!Number.isInteger(n)||n<1||nativeWaterAt(s,x,y)<n)return false;
+ const tile=cellKey(x,y),marine=marineWaterAt(s,x,y);
+ if(s.waterCycle&&marine)s.waterCycle.taken+=n;
+ else if(s.waterFeeds&&!marine)s.waterFeeds[tile]-=n;
+ else ((s.waters??={})[tile]??={used:0}).used+=n;
+ markWaterChanged(s);return true;
+}
+export function returnOceanWater(s,n){
+ if(!s.waterCycle||!Number.isSafeInteger(n)||n<1)return false;
+ s.waterCycle.returned+=n;return true;
 }
 export const VOXEL_HEIGHT=.1;
 export const MOBILE_WATER_LIMIT=100;
@@ -736,7 +743,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater'];
 const atlasChunkMaps=['claims','earth'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -835,6 +842,8 @@ export function annexWorld(host,source){
    const value=field==='claims'?name(raw):structuredClone(raw);
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes')clock(value,['ready']);
+   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+    throw Error('A saved water or snow amount is invalid.');
    stow(field,coord(k,atlasChunkMaps.includes(field)?SIDE:1),value);
   }
   for(const [k,raw] of mapRows(source,'walls')){
@@ -892,7 +901,12 @@ export function annexWorld(host,source){
   }
  }catch(e){return atlasFailure(e.message);}
  // Commit once all collision and reference validation is complete.
- for(const [field,contents] of Object.entries(staged))host[field]={...host[field],...contents};
+ for(const [field,contents] of Object.entries(staged)){
+  if(['waterFeeds','snowWater'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+  host[field]={...host[field],...contents};
+ }
+ if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']
+  .reduce((total,field)=>total+Object.values(staged[field]).reduce((n,v)=>n+(Number.isFinite(v)?v:0),0),0);
  if(Object.keys(towns).length){host.director??={reports:[],serial:0,events:{},journal:[],towns:{}};host.director.towns={...host.director.towns,...towns};}
  (host.atlas??=[]).push(area);
  host.mapRevision=(host.mapRevision??0)+1;

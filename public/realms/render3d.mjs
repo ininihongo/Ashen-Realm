@@ -198,6 +198,18 @@ function paintWater(s,p,region,native){
   if(Math.abs(x-region.x)>region.r||Math.abs(y-region.y)>region.r||!explored(p,x,y))continue;
   reliefWater(mesh,s,x,y,undefined,head,corner);
  }
+ // Small drifts are individual stored snow units, not another water
+ // surface. Their cosmetic height does not change terrain or runoff.
+ for(const [id,n] of Object.entries(s.snowWater??{})){
+  const [x,y]=id.split(',').map(Number);
+  if(Math.abs(x-region.x)>region.r||Math.abs(y-region.y)>region.r||!explored(p,x,y)||head(x,y)!==null)continue;
+  const extent=Math.min(.85,.36+Math.sqrt(n)*.11),cx=x+.5,cy=y+.5;
+  const rim=[[0,-1],[1,0],[0,1],[-1,0]].map(([dx,dy])=>{
+   const u=cx+dx*extent*.5,v=cy+dy*extent*.5;return [u,v,reliefHeight(s,u,v)+.017];
+  });
+  const tip=[cx,cy,reliefHeight(s,cx,cy)+Math.min(.085,.025+n*.007)];
+  for(let i=0;i<4;i++)mesh.tri(rim[i],rim[(i+1)%4],tip,i%2?'#d6e3e3':'#baccd3');
+ }
  return mesh;
 }
 export function realmVisualHeight(s,o,offset=0){
