@@ -16,6 +16,7 @@ function partyView(g,role,now,identity){
  const admin=host||partyRole(g,identity)===String(role)&&m[role]?.permissions?.length>0;
  return {host,room:p?.room??null,identified:!!identity,canInvite:host&&!!identity&&(!p?.owner||p.owner===identity),
   permissions:host?PARTY_PERMS:admin?m[role].permissions:[],aiAllowed:host||m[role]?.aiAllowed===true,
+  eventWake:host&&!!p?.eventWake,
   prompts:(p?.prompts??[]).filter(v=>(host||v.role===role)&&v.until>now).map(({id,role,state,text})=>({id,role,state,text})),
   players:admin?Object.entries(m).map(([id,v])=>({role:Number(id),name:v.name,online:now-(g.seen[id]??0)<realmSeen&&!v.kicked&&!v.banned,
     banned:!!v.banned,kicked:!!v.kicked,permissions:host?v.permissions:undefined,aiAllowed:host?!!v.aiAllowed:undefined,
@@ -86,6 +87,12 @@ async function partyAction(db,g,row,a,role,identity,now,env){
  if(!p||!identity)return partyReply(false,'Only authenticated participants may use cloud administration.');
  const member=role>=3?p.members[role]:null,el=Number(a.targetRole),m=p.members[el];
  if(host&&p.owner!==identity||!host&&member?.account!==identity)return partyReply(false,'Not authorized.');
+ if(type==='partyWake'){
+  if(!host)return partyReply(false,'Only the cloud realm owner can change Dot wake access.');
+  if(a.enabled===true&&g.world.director?.radioMode!=='manual')return partyReply(false,'Switch this realm to Manual radio before enabling Dot access.');
+  p.eventWake=a.enabled===true;
+  return partyReply(true,p.eventWake?'Dot wake access enabled. Subscribe from ChatGPT to activate delivery.':'Dot wake access disabled. No more events will be delivered.');
+ }
  if(type==='partyRevoke'){
   if(!host)return partyReply(false,'Only the host can revoke links.');
   p.invites=[];return partyReply(true,'All outstanding invite links have been revoked.');

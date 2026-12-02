@@ -453,7 +453,7 @@ function dmControls(){
 }
 function radioAvailability(){
  const m=s.director?.radioMode??'manual';
- return m==='model'?'Replies are generated in the background.':m==='local'?'Residents reply automatically using the game rules.':'In-game messages do not wake Daedalus automatically. Use your private DM code in ChatGPT.';
+ return m==='model'?'Replies are generated in the background.':m==='local'?'Residents reply automatically using the game rules.':'Manual radio waits for a Dungeon Master. Cloud hosts can enable Dot wake access under Players & developer options and subscribe in ChatGPT.';
 }
 function body(){
  if(!dialogContext)return;
@@ -562,7 +562,7 @@ $('body').addEventListener('click',async e=>{
   if(act==='partyBan'&&!confirm('Ban this player from your realm?'))return;
   if(act==='partyRevoke'){createdPartyLink='';}
   const annex=['partyApprove','partyDecline'].includes(act);
-  if(await action({action:annex?'partyAnnex':act,targetRole:Number(a.targetRole)||undefined,...(annex?{approve:act==='partyApprove'}:{})}))body();
+  if(await action({action:annex?'partyAnnex':act,targetRole:Number(a.targetRole)||undefined,...(act==='partyWake'?{enabled:a.enable==='yes'}:{}),...(annex?{approve:act==='partyApprove'}:{})}))body();
   return;
  }
  if(act==='lobby'){

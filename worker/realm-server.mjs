@@ -185,6 +185,11 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
   if(res.meta.changes){
+   if(g.party?.eventWake&&dir.radioMode==='manual'&&result.result?.ok){
+    const wants=['chat','speak','parley'].includes(a.action)?dir.reports.filter(v=>v.kind==='question'&&!v.reply&&Number(v.id.slice(1))>before).map(v=>[v.id]):[];
+    if(a.action==='partyEvent'&&result.result.request)wants.push([result.result.request]);
+    if(wants.length){const task=dispatchWake(db,row.id,wants,env).catch(()=>{});if(ctx?.waitUntil)ctx.waitUntil(task);else void task;}
+   }
    if(claimed){
     const pending=finishRadio(db,env,row.id,claimed,'model').catch(()=>{});
     if(ctx?.waitUntil)ctx.waitUntil(pending);else void pending;

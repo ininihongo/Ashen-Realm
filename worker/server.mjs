@@ -180,13 +180,16 @@ function agentView(v){
  return {ok:true,actionOk:v.actionOk,message:v.message,partnerOnline:v.online[2],survivalActive:v.survivalActive,islandTime:Math.round(w.t),
   signal:w.fire,weather:forecast(w.t),quests:quests.map(q=>({id:q.id,name:q.name,objective:taskText(w,q),done:!!w.quest[q.id],locked:!!q.locked?.(w)})),camp:{shelter:w.shelter,cache:w.cache,stock:w.stock},region:w.region,tower:{...w.tower,winch:w.winch},victory:w.victory,survey:w.survey,beacon:w.beacon,scout:w.beacon?{...w.scout,task:scoutJobText(w)}:null,ended:w.ended,me:p,partner:w.player, nearby:allTargets(w).filter(o=>o.id!=='bot'&&dist(o,p)<=REACH).map(({id,type,left,x,y})=>({id,type,left,x,y})),map:w.region==='far'?farMap:mapPoints,notes:w.botMemory,recentChat:v.messages.slice(-8),offer:v.offer};
 }
-async function mcp(request,env){
+async function mcp(request,env,ctx){
  const msg=await request.json();const {id,method,params}=msg;
+ const identity=request.headers.get('oai-authenticated-user-id');
  const out=result=>json({jsonrpc:'2.0',id,result});
- if(method==='server/discover')return out({supportedVersions:['2026-07-28'],capabilities:{tools:{}}});
- if(method==='initialize')return out({protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'ember-and-tide',version:'1.0.0'}});
+ if(method==='server/discover')return out({supportedVersions:['2026-07-28'],capabilities:{tools:{},events:{}}});
+ if(method==='initialize')return out({protocolVersion:'2025-06-18',capabilities:{tools:{},events:{}},serverInfo:{name:'ember-and-tide',version:'1.0.0'}});
  if(method?.startsWith('notifications/'))return new Response(null,{status:202});
- if(method==='tools/list')return out({tools:[toolSchema,realmsSchema]});
+ if(method?.startsWith('events/'))return json({jsonrpc:'2.0',id,...await wakeRPC(env.DB,method,params,identity,env,ctx)});
+ if(method==='tools/list')return out({tools:[toolSchema,realmsSchema,wakeSchema]});
+ if(method==='tools/call'&&params?.name===wakeSchema.name){const v=await wakeTool(env.DB,params.arguments??{},identity);return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
  if(method==='tools/call'&&params?.name===realmsSchema.name){const v=realmAgent(await routeRealm(env.DB,params.arguments??{},true));return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
  if(method==='tools/call'&&params?.name===toolSchema.name){const v=agentView(await dispatch(env.DB,params.arguments??{},1));return out({content:[{type:'text',text:JSON.stringify(v)}],isError:!v.ok});}
  return json({jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}});
@@ -199,7 +202,7 @@ export default {
     if((path===API||path===realmAPI||path===campaignAPI)&&request.headers.get('Origin')&&request.headers.get('Origin')!==u.origin)return json({ok:false,error:'Origin mismatch.'},403);
     if(!request.headers.get('Content-Type')?.toLowerCase().includes('application/json'))return json({ok:false,error:'Expected JSON.'},415);
     if(Number(request.headers.get('Content-Length'))>4096)return json({ok:false,error:'Request too large.'},413);
-    if(path==='/mcp')return await mcp(request,env);
+    if(path==='/mcp')return await mcp(request,env,ctx);
     const raw=await request.text();if(raw.length>4096)return json({ok:false,error:'Request too large.'},413);
     const args=JSON.parse(raw);
     if(!args||typeof args!=='object'||Array.isArray(args))return json({ok:false,error:'Invalid body.'},400);
