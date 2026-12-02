@@ -1,4 +1,10 @@
 export const SIDE=16, DAY=180;
+// The world calendar uses a separate scale. s.time stays in simulation seconds
+// for walking, the fixed-step engine, combat and other control-sensitive work.
+export const realmClockPace=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?5:1;
+export const realmCalendarTime=s=>realmClockPace(s)===5?s.calendar.anchor+(s.time-s.calendar.anchor)/5:s.time;
+export const realmDayLength=s=>DAY*realmClockPace(s);
+
 export const cellKey=(x,y)=>x+','+y, chunkAt=(x,y)=>[Math.floor(x/SIDE),Math.floor(y/SIDE)];
 export const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 export function hash(seed,x,y,k=0){
@@ -453,7 +459,7 @@ export function elevation(seed,x,y){
  const h=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
  return ((h*(1-anchor)+(.52+.09*noise(seed,x,y,18,22))*anchor)-.38)*6;
 }
-export const tideLevel=time=>.10*Math.sin(time*Math.PI/110);
+export const tideLevel=time=>.10*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
  // Legacy sitework and natural tectonics remain in the chunk layer. Hand-tool
@@ -476,13 +482,13 @@ export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),n=baseNode(s,x,y);
  if(n==='spring'&&resourceAt(s,x,y)!=='clear'&&!resourceSetback(s,x,y))return 21;
  if(t==='river')return 35;
- if(t==='ocean')return Math.max(0,Math.ceil((tideLevel(s.time)-groundHeight(s,x,y)+.24)*65));
- if(t==='sand'&&groundHeight(s,x,y)<tideLevel(s.time))return 7;
+ if(t==='ocean')return Math.max(0,Math.ceil((tideLevel(s)-groundHeight(s,x,y)+.24)*65));
+ if(t==='sand'&&groundHeight(s,x,y)<tideLevel(s))return 7;
  return 0;
 }
 export function surfaceAt(s,x,y){
  const t=terrain(s,x,y);
- if(groundHeight(s,x,y)<tideLevel(s.time)-.05)return t==='river'?'river':'ocean';
+ if(groundHeight(s,x,y)<tideLevel(s)-.05)return t==='river'?'river':'ocean';
  if(t==='ocean')return 'sand';
  return t;
 }

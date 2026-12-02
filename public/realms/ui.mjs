@@ -1,8 +1,9 @@
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
-import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,waterAt,surfaceAt} from './world.mjs';
+import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+import {SIDE,DAY,realmCalendarTime,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,waterAt,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
@@ -157,7 +158,56 @@ async function refreshBackupStatus(){
  }catch{backupLine='Could not read GitHub backup status. Your local save is independent.';}
  if(dialogContext?.which==='room')body();
 }
+let hubResult=null;
+async function fetchHub(force=false){
+ if(!SELF||!mode||role!==2||!s.director?.hub?.enabled||catalogBusy||!force&&document.hidden)return;
+ const world=s,k=key,saveMode=mode;
+ if(mode==='live'&&!k)return;
+ catalogBusy=true;hubResult=null;if(dialogContext?.which==='party')body();
+ try{
+  const client=mode==='solo';
+  const r=await fetch(client?'/api/local-hub':'/api/campaign-source',{method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify(client?{optIn:true}:{key:k,force}),signal:AbortSignal.timeout(9500)});
+  const a=await r.json();if(k!==key||saveMode!==mode||client&&s!==world)return;
+  if(!s.director?.hub?.enabled)return;
+  if(client&&a.ok){
+   const pack=validateHubQuests(a.pack);
+   if(!pack)throw Error('Malformed quest pack.');
+   const h=s.director.hub,changed=JSON.stringify(h.pack)!==JSON.stringify(pack);h.pack=pack;
+   if(changed)h.importedAt=Date.now();
+   delete h.error;
+   if(a.catalog||a.conversations)s.director.catalog={...s.director.catalog,...a.catalog,...(a.conversations?{conversations:a.conversations}:{})};
+   put(KEY,s);
+  }
+  hubResult=a.ok?{ok:!a.error,message:a.error??'Quest pack checked.'}:{ok:false,message:a.error??'Could not check the Ashen Hub.'};
+  if(force)hint(hubResult.message);
+ }catch{
+  hubResult={ok:false,message:'The Ashen Hub is unreachable. Your previous quests are unchanged.'};
+  if(force)hint(hubResult.message);
+ }finally{catalogBusy=false;if(dialogContext?.which==='party')body();}
+}
+async function hubPreference(enabled){
+ if(!SELF||!mode||role!==2)return;
+ let ok;
+ if(mode==='solo'){
+  (s.director.hub??={}).enabled=enabled;put(KEY,s);ok=true;
+ }else ok=await action({action:'hubPreference',enabled},true);
+ if(!ok){hint('Could not save the host’s Hub setting.');return;}
+ hubResult=null;body();if(enabled)await fetchHub(true);
+}
+function hubSettings(){
+ const h=s.director?.hub??{},pack=h.pack;
+ const status=catalogBusy?'Checking GitHub…':typeof h.error==='string'&&h.enabled?h.error:hubResult?.message??'';
+ return '<hr><h3>Public Ashen Hub</h3><p>Opt in to pull new quests and compatible campaign content from the public GitHub hub. No save data is sent and no programs are downloaded. Accepted and offered quests stay in your journal.</p>'+
+  '<p><b>'+ (h.enabled?'Automatic checks on':'Automatic checks off')+'</b>'+
+  (pack?' · '+pack.quests.length+' downloaded quests · '+esc(pack.revision):' · No pack downloaded yet')+'</p>'+
+  button(h.enabled?'Turn off Ashen Hub':'Enable Ashen Hub updates',{act:'hubSetting',enabled:h.enabled?'no':'yes'})+' '+
+  (h.enabled?'<button data-act="hubSync"'+(catalogBusy?' disabled':'')+'>Pull updated quests now</button>':'')+
+  (status?'<p class="dim" role="status">'+esc(status)+'</p>':'')+
+  '<p><a href="'+ASHEN_REPOSITORY+'/tree/main/campaign/hub" target="_blank" rel="noopener noreferrer">View the public quest catalog</a></p>';
+}
 async function fetchCatalog(){
+ if(SELF)return fetchHub();
  if(mode!=='live'||role!==2||!key||catalogBusy||document.hidden)return;
  catalogBusy=true;const k=key;
  try{
@@ -170,8 +220,9 @@ async function fetchCatalog(){
 if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  enableDirector(s,{combat:true});
- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableLivingFrontier(s);}
+ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);}
  $('radio').textContent=scripted()?'Guide':'Radio';
+ if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
@@ -337,7 +388,8 @@ function statsBar(p){
 }
 function hud(force=false){
  const p=me();
- $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(s.time/DAY)+1)+' · '+String(Math.floor((s.time%DAY)/DAY*24)).padStart(2,'0')+':'+String(Math.floor((s.time%DAY)/DAY*1440)%60).padStart(2,'0');
+ const time=realmCalendarTime(s),minutes=Math.floor(time%DAY/DAY*1440);
+ $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(time/DAY)+1)+' · '+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
  $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
  $('heroTitle').textContent=p.name??'Wayfarer';
@@ -530,6 +582,14 @@ function localTown(id,t){
   choice('Tell me about this settlement',id,'town',opts)+' '+choice('Where can I trade?',id,'trade',opts)+' '+
   choice('Offer 3 food as a gift',id,'gift',opts)+' '+choice(t.pact?'Ask about our alliance':'Propose an alliance',id,'pact',opts);
 }
+function hubResidentChoices(n,p,scope){
+ const offers=hubQuestOffers(s,p,n);if(!offers.length)return '';
+ const page=Math.min(Math.max(0,scope.hubPage??0),Math.ceil(offers.length/7)-1),first=page*7;
+ return '<h3>Ashen Hub requests</h3>'+
+  offers.slice(first,first+7).map(q=>'<div class="row"><span>'+esc(q.title)+'<small>'+esc(q.brief)+'</small></span>'+button('Discuss quest',{act:'hubOffer',id:n.id,quest:q.id})+'</div>').join('')+
+  (page>0?button('Previous requests',{act:'hubPage',page:page-1}):'')+
+  (first+7<offers.length?button('More requests',{act:'hubPage',page:page+1}):'')+'<hr>';
+}
 function localResident(n,qs,p){
  if(!n)return '<p>This resident has moved on.</p>';
  const town=s.buildings[n.flag],work=s.buildings[n.job],mission=s.director?.messengers?.[n.messenger];
@@ -545,7 +605,7 @@ function localResident(n,qs,p){
    Object.entries(types).filter(([k])=>buildingsOf(s,k==='planter'?'store':k,n.flag).length).map(([k,label])=>choice(label,n.id,'job',{job:k})).join(' ')+
    '<p>'+button('Back to conversation',{act:'talkPage',kind:''})+'</p>';
  }
- if(scope.page==='quests')return (qs.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item):q.kind==='hunt'?'Defeat the foe near the marked objective':'Visit the marked survey point'))+'</small></span>'+
+ if(scope.page==='quests')return hubResidentChoices(n,p,scope)+(qs.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item):q.kind==='hunt'?'Defeat the foe near the marked objective':'Visit the marked survey point'))+'</small></span>'+
   (q.state==='offered'?button('Accept quest',{act:'npcQuest',id:q.id,choice:'accept'}):q.state==='active'?button('Turn in quest',{act:'npcQuest',id:q.id,choice:'finish'}):'Complete')+'</div>').join('')||'<p>They have no work for you right now.</p>')+
   button('Back to conversation',{act:'talkPage',kind:''});
  if(scope.page==='give')return Object.keys(p.pack).filter(k=>COMMODITIES.includes(k)).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'give',id:n.id,item:k})+'</div>').join('')+button('Back to conversation',{act:'talkPage',kind:''});
@@ -584,7 +644,7 @@ function body(){
   (invite?'<p>Share this private radio code in your Daedalus chat. It lets the DM read correspondence and author campaign decisions without joining as a character.</p><input id="invite" readonly value="'+esc(invite)+'" aria-label="DM radio code"> '+button('Copy radio code',{act:'copy'}):'')+
   (party.host?dmControls():'')+button(party.host?'Players & developer options':party.permissions?.length?'Developer options':'Party information',{act:'partyOpen'})+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
- if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite,SELF)+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
+ if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite,SELF)+(SELF&&mode&&role===2?hubSettings():'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='build')out='<p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt one tile at a time; the highest and lowest tiles must be within 0.15 height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
@@ -662,6 +722,14 @@ $('body').addEventListener('click',async e=>{
   return;
  }
  if(act==='guideQuests'||act==='guideLedger')return open(act==='guideQuests'?'quests':'ledger');
+ if(act==='hubSetting'){await hubPreference(a.enabled==='yes');return;}
+ if(act==='hubSync'){await fetchHub(true);return;}
+ if(act==='hubPage'){dialogContext.hubPage=Number(a.page);body();return;}
+ if(act==='hubOffer'){
+  const previous=dialogContext;
+  if(await action({action:'hubOffer',id:a.id,quest:a.quest})&&dialogContext===previous){previous.line='Quest added as an offer. Accept it below to begin.';previous.error=false;body();}
+  return;
+ }
  if(act==='localReply'){await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
  if(act==='talkPage'){dialogContext.page=a.kind;dialogContext.line='';body();return;}
  if(act==='residentService'){

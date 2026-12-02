@@ -33,6 +33,7 @@ async function githubConversationPack(){
  }catch{return null;}
 }
 async function campaignSource(db,args,identity,localHost=false){
+ if(localHost)return pullHostHub(db,args,identity);
  if(!args||!SECRET.test(args.key??''))return {ok:false,error:'A valid realm is required.'};
  const lookup=()=>db.prepare("SELECT id,revision,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(args.key).first();
  const room=await lookup();if(!room)return {ok:false,error:'This is not a player realm code.'};
@@ -64,4 +65,72 @@ async function campaignSource(db,args,identity,localHost=false){
   if(up.meta.changes)return {ok:true,revision:catalog.revision};
  }
  return {ok:false,error:'The catalog will be retried outside the movement loop.'};
+}
+
+const localHubAPI='/api/local-hub';
+const githubHubQuests='https://raw.githubusercontent.com/ininihongo/Ashen-Realm/main/campaign/hub/quests.json';
+const HUB_AUTO_MS=165_000,HUB_MANUAL_MS=6000;
+let hubInflight=null,hubRecent=null;
+async function readHubJson(url,limit){
+ const r=await fetch(url,{headers:{Accept:'application/json'},cache:'no-cache',redirect:'error',signal:AbortSignal.timeout(7000)});
+ if(!r.ok||!r.body)throw Error('download');
+ const decoder=new TextDecoder('utf-8',{fatal:true}),reader=r.body.getReader();let raw='',bytes=0;
+ try{
+  for(;;){const p=await reader.read();if(p.done)break;bytes+=p.value.byteLength;if(bytes>limit){await reader.cancel();throw Error('size');}
+   raw+=decoder.decode(p.value,{stream:true});}
+  raw+=decoder.decode();return JSON.parse(raw);
+ }finally{reader.releaseLock();}
+}
+async function pullPublicHub(){
+ if(hubRecent&&Date.now()-hubRecent.at<HUB_MANUAL_MS)return hubRecent.result;
+ if(hubInflight)return hubInflight;
+ hubInflight=(async()=>{
+  let result;
+  try{
+   const [q,other,voices]=await Promise.all([readHubJson(githubHubQuests,65_536),
+    readHubJson(githubCatalog,16_000).catch(()=>null),githubConversationPack()]);
+   const pack=Realms.validateHubQuests(q);
+   result=pack?{ok:true,pack,catalog:validateCatalog(other),conversations:voices}:{ok:false,error:'The public quest pack did not pass validation.'};
+  }catch{result={ok:false,error:'The public Ashen Hub could not be read. The previous quests are unchanged.'};}
+  hubRecent={at:Date.now(),result};return result;
+ })();
+ try{return await hubInflight;}finally{hubInflight=null;}
+}
+function localHubView(d,cached=false){
+ const h=d.hub;
+ return {ok:true,enabled:h?.enabled===true,revision:h?.pack?.revision??null,total:h?.pack?.quests?.length??0,
+  importedAt:h?.importedAt??null,error:h?.error??null,cached};
+}
+async function pullHostHub(db,args,identity){
+ if(!args||!SECRET.test(args.key??'')||!identity)return {ok:false,error:'Open this realm as the host.'};
+ const lookup=()=>db.prepare("SELECT id,revision,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(args.key).first();
+ const row=await lookup();if(!row)return {ok:false,error:'Could not find that realm.'};
+ const initial=await loadRealmState(row.state);
+ if(initial.localTransfer||initial.party?.owner!==identity)return {ok:false,error:'Only the host can sync this realm.'};
+ const h=initial.world.director?.hub;
+ if(!h?.enabled)return {ok:false,enabled:false,error:'Ashen Hub is off. Enable it under developer options.'};
+ const now=Date.now(),limit=args.force===true?HUB_MANUAL_MS:HUB_AUTO_MS;
+ if((h.checkedAt??0)>now-limit)return localHubView(initial.world.director,true);
+ const update=await pullPublicHub();
+ for(let i=0;i<8;i++){
+  const latest=await lookup();if(!latest)return {ok:false,error:'Realm closed.'};
+  const g=await loadRealmState(latest.state),d=g.world.director;
+  if(g.party?.owner!==identity||!d?.hub?.enabled)return {ok:false,enabled:false,error:'Ashen Hub was turned off. No content was imported.'};
+  if((d.hub.checkedAt??0)>now)return localHubView(d,true);
+  d.hub.checkedAt=now;
+  if(update.ok){
+   if(d.hub.pack?.revision!==update.pack.revision||JSON.stringify(d.hub.pack)!==JSON.stringify(update.pack)){
+    d.hub.pack=update.pack;d.hub.importedAt=now;
+    Realms.noteWorld(g.world,'hub.pack_imported',{revision:update.pack.revision,quests:update.pack.quests.length});
+   }
+   delete d.hub.error;
+   if(update.catalog||update.conversations)d.catalog={...d.catalog,...update.catalog,checkedAt:now,
+    ...(update.conversations?{conversations:update.conversations}:{})};
+  }else d.hub.error=update.error;
+  const saved=await saveRealmState(g);
+  if(saved.length>1_600_000)return {ok:false,error:'There is not enough space in this realm for the Hub pack. The old pack is intact.'};
+  const wrote=await db.prepare('UPDATE rooms SET revision=revision+1,state=? WHERE id=? AND revision=?').bind(saved,latest.id,latest.revision).run();
+  if(wrote.meta.changes)return localHubView(d);
+ }
+ return {ok:false,error:'The realm is busy. Try again shortly.'};
 }

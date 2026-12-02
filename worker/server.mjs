@@ -203,14 +203,16 @@ export default {
  async fetch(request,env,ctx){
   const u=new URL(request.url),path=u.pathname;
   try{
-   if(request.method==='POST'&&(path===API||path===realmAPI||path===campaignAPI||path==='/mcp')){
-    if((path===API||path===realmAPI||path===campaignAPI)&&request.headers.get('Origin')&&request.headers.get('Origin')!==u.origin)return json({ok:false,error:'Origin mismatch.'},403);
+   if(request.method==='POST'&&(path===API||path===realmAPI||path===campaignAPI||path===localHubAPI||path==='/mcp')){
+    if((path===API||path===realmAPI||path===campaignAPI||path===localHubAPI)&&request.headers.get('Origin')&&request.headers.get('Origin')!==u.origin)return json({ok:false,error:'Origin mismatch.'},403);
     if(!request.headers.get('Content-Type')?.toLowerCase().includes('application/json'))return json({ok:false,error:'Expected JSON.'},415);
     if(Number(request.headers.get('Content-Length'))>4096)return json({ok:false,error:'Request too large.'},413);
     if(path==='/mcp')return await mcp(request,env,ctx);
     const raw=await request.text();if(raw.length>4096)return json({ok:false,error:'Request too large.'},413);
     const args=JSON.parse(raw);
     if(!args||typeof args!=='object'||Array.isArray(args))return json({ok:false,error:'Invalid body.'},400);
+    if(path===localHubAPI)return env.ASHEN_SELF_HOSTED&&args.optIn===true&&request.headers.get('oai-authenticated-user-id')?
+     json(await pullPublicHub()):json({ok:false,error:'Use the local game’s opt-in controls.'},403);
     if(!env.DB)return json({ok:false,error:'Live rooms are temporarily unavailable.'},503);
     return json(await (path===campaignAPI?campaignSource(env.DB,args,request.headers.get('oai-authenticated-user-id'),!!env.ASHEN_SELF_HOSTED):path===realmAPI?routeRealm(env.DB,args,false,env,ctx,request.headers.get('oai-authenticated-user-id')):dispatch(env.DB,args)));
    }

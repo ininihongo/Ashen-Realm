@@ -99,3 +99,33 @@ export function jobFromWords(d,text){
  }
  return null;
 }
+
+const hubKinds=new Set(['supplies','scout','hunt']);
+const hubGivers=new Set(['leader','resident','any']);
+const hubItems=new Set(['wood','stone','ore','crystal','fiber','food','water','seed']);
+const hubText=(v,n)=>typeof v==='string'&&v.trim().length>0&&v.length<=n&&!/[\p{Cc}\p{Cf}]/u.test(v);
+export function validateHubQuests(v){
+ if(v?.schema!==1||typeof v.revision!=='string'||!/^[A-Za-z0-9._-]{1,45}$/.test(v.revision)||!Array.isArray(v.quests)||v.quests.length>160)return null;
+ const ids=new Set(),quests=[];
+ for(const q of v.quests){
+  if(!q||!['id','title','brief','kind','giver'].every(k=>Object.hasOwn(q,k))||typeof q.id!=='string'||!/^[a-z][a-z0-9-]{2,43}$/.test(q.id)||ids.has(q.id)||
+   !hubText(q.title,75)||!hubText(q.brief,260)||!hubKinds.has(q.kind)||!hubGivers.has(q.giver))return null;
+  const permitted=new Set(['id','title','brief','kind','giver',...(q.kind==='supplies'?['item','quantity']:['distance'])]);
+  if(Object.keys(q).some(k=>!permitted.has(k)))return null;
+  if(q.kind==='supplies'&&(!hubItems.has(q.item)||!Number.isInteger(q.quantity)||q.quantity<1||q.quantity>20))return null;
+  if(q.kind!=='supplies'&&(!Number.isInteger(q.distance)||q.distance<8||q.distance>36))return null;
+  ids.add(q.id);quests.push({id:q.id,title:q.title.trim(),brief:q.brief.trim(),kind:q.kind,giver:q.giver,
+   ...(q.kind==='supplies'?{item:q.item,quantity:q.quantity}:{distance:q.distance})});
+ }
+ return {schema:1,revision:v.revision,quests};
+}
+export function hubQuestOffers(s,p,n){
+ const hub=s.director?.hub;
+ if(!hub?.enabled||!p||!n?.settled||n.hp<=0||n.party||n.messenger||n.unit||!s.buildings[n.flag]||s.buildings[n.flag].hp<=0)return [];
+ const kind=n.leader?'leader':'resident';
+ const offers=(hub.pack?.quests??[]).filter(q=>(q.giver==='any'||q.giver===kind)&&!Object.hasOwn(p.quests,'hub:'+q.id));
+ if(!offers.length)return offers;
+ // Different residents present the whole catalogue in different orders.
+ const start=[...n.id].reduce((k,l)=>(k+l.charCodeAt(0))%offers.length,0);
+ return [...offers.slice(start),...offers.slice(0,start)];
+}

@@ -42,7 +42,7 @@ else {
 execFileSync(process.execPath,['worker/build.mjs']);
 const {default:handler}=await import('../dist/server/index.js');
 const DB={prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>({meta:sqlite.prepare(sql).run(...a)})}}}}};
-const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-save-status','/api/local-transfer']);
+const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer']);
 const browserIdentity=cookie=>{
  const alias=cookie?.match(/(?:^|;\s*)ashen_local=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
  if(alias&&timingSafeEqual(Buffer.from(alias[2]),Buffer.from(mac(alias[1]))))return {id:alias[1]};

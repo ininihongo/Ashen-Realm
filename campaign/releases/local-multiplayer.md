@@ -35,5 +35,7 @@ Checkpoints include player stats, world state, campaign events, and recorded pre
 
 For patch details and save compatibility, see [Living Frontier and Tile Foundations](living-frontier-tiles.md).
 
+See [Slow Time and Public Ashen Hub](slow-time-and-ashen-hub.md) for opt-in quest updates and the slower local day.
+
 ## Source builds
 The download includes the official standalone Windows x64 binary. Contributors can reproduce the download with `python scripts/package-windows.py`. For development from source, `npm run start:local` remains available.

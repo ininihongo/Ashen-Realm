@@ -100,7 +100,8 @@ const owner='fixture-account';
 const direct=(path,a)=>handler.fetch(new Request('https://example.test'+path,{method:'POST',headers:{'content-type':'application/json','oai-authenticated-user-id':owner},body:JSON.stringify(a)}),localEnv).then(r=>r.json());
 const x=await direct('/api/realms',{action:'create'}),old=globalThis.fetch;
 try{
- globalThis.fetch=async url=>String(url).endsWith('/conversations.json')?
+ assert((await direct('/api/realms',{action:'hubPreference',key:x.key,enabled:true})).result.ok);
+ globalThis.fetch=async url=>String(url).endsWith('/hub/quests.json')?Response.json({schema:1,revision:'fixture-quests',quests:[]}):String(url).endsWith('/conversations.json')?
   Response.json({schema:1,revision:'test-2',replies:{gift:'Our town thanks you.'}}):
   Response.json({schema:1,revision:'fixture-hooks',hooks:[]});
  assert((await direct('/api/campaign-source',{key:x.key})).ok);
