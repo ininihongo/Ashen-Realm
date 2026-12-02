@@ -1,13 +1,14 @@
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,waterAt,surfaceAt} from './world.mjs';
-import {STATS,GEAR,WEAPONS,BUILD,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,applyAutomaticRadio,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
+import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
+const OFFLINE=document.documentElement.dataset.edition==='local';
 const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive';
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
 const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
@@ -25,7 +26,8 @@ let modelReady=false,catalogBusy=false,catalogLine='Rules bundled with the game'
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
 const seenLetters=new Set();
 let party={},guestRoom=null,createdPartyLink='';
-const incoming=readPartyInvite(location.hash);
+const incoming=OFFLINE?null:readPartyInvite(location.hash);
+if(OFFLINE)$('live').hidden=true;
 if(incoming){
  $('partyJoin').hidden=false;
  $('partyJoinTitle').textContent=incoming.kind==='world'?'Join with your hero and propose a world annex':'Join with your hero';
@@ -40,8 +42,8 @@ let guardKey=false;
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
-$('resume').hidden=!(get(KEY)||get(LIVE));
-$('otherSaves').hidden=!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
+$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
+$('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
 $('otherSaves').onclick=()=>open('saves');
 function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
 function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
@@ -114,15 +116,12 @@ function action(a,quiet=false){
   try{
    let res;
    if(mode==='solo'){
-    const d=enableDirector(s),previous=d.serial;
+    enableDirector(s);
     if(a.action==='partyStock')res=realmEditStock(s,role,a);
     else if(a.action==='partyGhost'){me().ghost=!me().ghost;res={ok:true,message:me().ghost?'Ghost mode enabled.':'Ghost mode disabled.'};}
     else if(a.action==='partyEvent'&&a.mode==='direct')res=realmCustomEvent(s,me(),a.kind,a.town,a.rival);
-    else if(a.action==='dmMode'&&['local','manual'].includes(a.mode)){d.radioMode=a.mode;res={ok:true,message:'Radio mode updated.'};}
-    else {
-     res=applyRealm(s,role,a);
-     if(res?.ok&&['chat','speak','parley'].includes(a.action)&&d.radioMode==='local')for(const q of d.reports.slice(-4))if(q.kind==='question'&&Number(q.id.slice(1))>previous)applyAutomaticRadio(s,q.id);
-    }
+    else if(['chat','speak','parley','dmMode'].includes(a.action))res={ok:false,message:'Use the conversation choices in a local realm.'};
+    else res=applyRealm(s,role,a);
    }
    else{
     const mark=performance.now();
@@ -139,9 +138,13 @@ function action(a,quiet=false){
     const v=await net?.send(a,true);if(!v?.ok){combatPresentation.settle(feedback,false);return false;}res=v.result??{ok:true};
     combatPresentation.settle(feedback,res.ok,me().combatCue);
    }
-   if(!quiet&&res?.message)hint(res.message);
+   if(!quiet&&res?.message){
+    hint(res.message);
+    if(mode==='solo'&&dialogContext){dialogContext.line=res.message;dialogContext.error=!res.ok;body();}
+   }
+   if(mode==='solo'&&res?.ok&&!['stop','move','guard'].includes(a.action)&&$('dialog').open)put(KEY,s);
    return !!res?.ok;
-  }catch{combatPresentation.settle(feedback,false);if(!quiet)hint('Could not reach the realm. Your confirmed progress is still on the server.');return false;}
+  }catch{combatPresentation.settle(feedback,false);if(!quiet)hint(mode==='solo'?'The local action could not be completed.':'Could not reach the realm. Your confirmed progress is still on the server.');return false;}
  })();
 }
 async function fetchCatalog(){
@@ -154,15 +157,17 @@ async function fetchCatalog(){
   catalogLine=a.ok?'GitHub story pack '+a.revision:'Kept existing rules · '+(a.stale?'GitHub last known '+a.stale:a.error??'GitHub unavailable');
  }catch{catalogLine='Kept existing rules · GitHub could not be reached';}finally{catalogBusy=false;}
 }
-setInterval(fetchCatalog,180000);
+if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  enableDirector(s,{combat:true});
+ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';}
+ $('radio').textContent=mode==='solo'?'Guide':'Radio';
  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
 async function live(code,create=false,join=null){
- if(busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
+ if(OFFLINE||busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
  try{
   const v=await request(join??(create?{action:'create'}:{key:code,action:'status'}));
   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
@@ -193,7 +198,7 @@ $('solo').onclick=()=>{
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
 $('resume').onclick=()=>{
- const a=get(KEY),b=get(LIVE);
+ const a=get(KEY),b=OFFLINE?null:get(LIVE);
  if(b&&(!a||get(KEY+'-last')==='live'))return live(b.key);
  if(a){mode='solo';role=2;s=a;begin();}
 };
@@ -290,20 +295,28 @@ async function interact(){
  if(!a||a.sel==='ground'){const room=visualRoom();if(room)return open('building',room.id);}
  if(!a){hint('Select a building, resource, or character on the map.');return;}
  if(a.sel==='building'){
-  if(a.generated){if(await action({action:'parley',id:a.id}))open('parley',a.id);return;}
+  if(a.generated){await talkTo(a.id,true);return;}
   return open('building',a.id);
  }
  if(a.sel==='ground')return open('terrain',a);
  if(a.sel==='enemy'){if(s.combatRules===2){hint('Face the enemy and press Space to attack.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
- if(a.sel==='person'){if(!s.directed||await action({action:'speak',id:a.id}))open('resident',a.id);}
+ if(a.sel==='person')await talkTo(a.id);
  if(a.sel==='partner'){if(s.players[a.role]?.hp<=0)return action({action:'aid'});open('radio');}
  if(a.sel==='ballista')open('ballista',a.id);
  if(a.sel==='node'){
   if(['tree','stump','sapling','stone','bush','spring'].includes(a.kind))open('node',a);
   else if(await action({action:'gather',target:a.id}))hint('Gathered from '+a.label.toLowerCase()+'.');
  }
+}
+async function talkTo(id,banner=false){
+ const prior=dialogContext;
+ const ok=await action(mode==='solo'?{action:'dialogue',id,banner,choice:'greet'}:{action:banner?'parley':'speak',id});
+ if(!ok)return;
+ open(banner?'parley':'resident',id);
+ if(prior?.which==='building')dialogContext.back=prior.context;
+ body();
 }
 function statsBar(p){
  const fills={hp:'#d76f63',mana:'#8d9de6',stamina:'#e1b971',food:'#a8be75',water:'#76b7ce'},name={hp:'Health',mana:'Mana',stamina:'Stamina',food:'Food',water:'Water'};
@@ -350,6 +363,40 @@ function storage(b){
   (p.pack[k]&&b.type!=='smith'?button('Deposit all',{act:'deposit',id:b.id,item:k,qty:Math.min(500,p.pack[k])}):'')+
   (b.stock[k]?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
 }
+function localForge(b){
+ const category=dialogContext?.category;
+ const groups={weapon:'Weapons',armor:'Armor',tool:'Tools'};
+ const smith=Object.values(s.people).find(n=>n.job===b.id&&n.settled&&n.hp>0);
+ const top='<p>'+(smith?esc(smith.name)+' can take an order. Commissions take in-game time; finished personal gear is collected at the forge.':'No smith is assigned. You can still use the forge yourself.')+'</p>'+
+  (b.queue.length?'<p>In the queue: '+b.queue.length+' · Now working on '+esc(display(b.queue[0].item))+' ('+Math.min(100,Math.floor(b.queue[0].progress/(DAY*1.35)*100))+'%).</p>':'')+
+  (Object.keys(b.stock).some(k=>GEAR[k])?'<h3>Collect finished work</h3>'+storage(b):'');
+ if(!category)return top+Object.entries(groups).map(([kind,label])=>button(label,{act:'forgeCategory',kind})).join(' ');
+ return top+button('Back to categories',{act:'forgeCategory',kind:''})+'<h3>'+groups[category]+'</h3>'+
+  Object.entries(GEAR).filter(([,g])=>g.slot===category).map(([item,g])=>'<div class="row"><span>'+esc(g.name)+'<small>'+esc(showQty(g.cost))+'</small></span>'+
+   button('Forge myself',{act:'forge',id:b.id,item,self:1})+
+   (smith?button('Commission with pack materials',{act:'forge',id:b.id,item,source:'pack'})+
+   (!b.generated?button('Commission from town stock',{act:'forge',id:b.id,item,source:'town'}):''):'')+'</div>').join('');
+}
+function localCounter(t){
+ const stock=s.known[t.id]?.stock??{},p=me();
+ const tab=dialogContext?.tradeTab??'buy',buy=tab==='buy',items=COMMODITIES.filter(k=>k!=='gold'&&(buy?stock[k]:p.pack[k]));
+ return '<p>Trading with '+esc(t.name)+' · Your gold: '+(p.pack.gold??0)+' · Merchant gold: '+(stock.gold??0)+'</p>'+
+  [button('Browse goods to buy',{act:'counterTab',kind:'buy'}),button('Offer goods to sell',{act:'counterTab',kind:'sell'})].join(' ')+
+  '<h3>'+(buy?'Buy from the merchant':'Sell from your pack')+'</h3>'+
+  (items.map(k=>{const price=buy?itemPrice(k):Math.max(1,Math.floor(itemPrice(k)*.8));return '<div class="row"><span>'+esc(display(k))+'<small>'+(buy?stock[k]:p.pack[k])+' available · '+price+' gold each</small></span>'+
+   button(buy?'Buy 1':'Sell 1',{act:'barter',mode:tab,id:t.id,item:k,qty:1})+
+   ((buy?stock[k]:p.pack[k])>=5?button(buy?'Buy 5':'Sell 5',{act:'barter',mode:tab,id:t.id,item:k,qty:5}):'')+'</div>';}).join('')||'<p>Nothing available on this side of the counter.</p>');
+}
+function localOrder(b,stock,gold){
+ const d=dialogContext,orders=d.orderDraft??={sell:{},buy:{}};
+ const tab=d.orderTab??'sell',side=orders[tab],qtys=[-5,-1,1,5];
+ return '<p>Bank gold: '+gold+'. Assign a merchant and a cart will physically carry the order to another settlement.</p>'+
+  ['sell','buy'].map(k=>button(k==='sell'?'Set goods to sell':'Set goods to buy',{act:'orderTab',kind:k})).join(' ')+
+  '<h3>'+(tab==='sell'?'Sell from your stores':'Buy with bank gold')+'</h3>'+
+  COMMODITIES.filter(k=>k!=='gold'&&(tab==='buy'||stock[k]||side[k])).map(k=>'<div class="row"><span>'+esc(display(k))+'<small>'+((stock[k]??0)+' stored · '+(tab==='buy'?itemPrice(k):Math.max(1,Math.floor(itemPrice(k)*.8)))+'g each')+'</small></span><b>'+ (side[k]??0)+'</b><span>'+
+   qtys.map(n=>'<button aria-label="'+(n<0?'Remove ':'Add ')+Math.abs(n)+' '+esc(display(k))+'" data-act="orderAmount" data-item="'+esc(k)+'" data-qty="'+n+'">'+(n>0?'+':'−')+Math.abs(n)+'</button>').join(' ')+'</span></div>').join('')+
+  '<h3>Order summary</h3><p>Sell: '+esc(showQty(orders.sell))+'<br>Buy: '+esc(showQty(orders.buy))+'</p>'+button('Finalize caravan order',{act:'localOrder',id:b.id});
+}
 function market(b){
  const o=s.markets[b.id];
  if(o&&!['done','cancelled'].includes(o.phase)){
@@ -358,6 +405,7 @@ function market(b){
  }
  const st={},gold=buildingsOf(s,'bank',b.flag).reduce((n,a)=>n+(a.stock.gold??0),0);
  for(const a of buildingsOf(s,'store',b.flag))for(const [k,v] of list(a.stock))st[k]=(st[k]??0)+v;
+ if(mode==='solo')return (o?'<p>Last order: '+esc(display(o.phase))+'</p>':'')+localOrder(b,st,gold);
  return (o?'<p>Last order: '+esc(display(o.phase))+(o.exchange?' · Sold '+esc(showQty(o.exchange.sold))+' · Bought '+esc(showQty(o.exchange.bought)):'')+'</p>':'')+
  '<p>Bank gold: '+gold+' · Workers collect the listed goods and gold, then take a cart to the nearest settlement.</p>'+
  '<form id="tradeform" data-id="'+b.id+'"><div class="marketgrid"><b>Good</b><b>In store</b><b>Sell</b><b>Buy</b></div>'+
@@ -385,9 +433,11 @@ function buildingPane(b){
   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
    (t?button('Upgrade to '+display(t)+' · '+showQty(BUILD[t][1]),{act:'upgrade',id:b.id}):'');
  }
+ if(mode==='solo'&&b.type==='smith')return top+(me().inside===b.id?localForge(b):'<p>Enter the forge to use the workbench or talk to the smith.</p>');
  if(b.generated){
   const t=Object.values(s.director?.towns??{}).find(t=>t.flag===b.flag);
   if(b.type==='market'&&t&&visualRoom()?.id===b.id){
+   if(mode==='solo')return top+localCounter(t);
    const stock=s.known[t.id]?.stock??{};
    return top+'<p>'+esc(t.name)+' trading counter</p>'+COMMODITIES.filter(k=>k!=='gold'&&(stock[k]||me().pack[k])).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+(stock[k]??0)+' here</span>'+
     (stock[k]?button('Buy',{act:'barter',mode:'buy',id:t.id,item:k}):'')+(me().pack[k]?button('Sell',{act:'barter',mode:'sell',id:t.id,item:k}):'')+'</div>').join('');
@@ -455,10 +505,46 @@ function radioAvailability(){
  const m=s.director?.radioMode??'manual';
  return m==='model'?'Replies are generated in the background.':m==='local'?'Residents reply automatically using the game rules.':'Manual radio waits for a Dungeon Master. Cloud hosts can enable Dot wake access under Players & developer options and subscribe in ChatGPT.';
 }
+const choice=(label,id,what,extra={})=>button(label,{act:'localReply',id,choice:what,...extra});
+function localTown(id,t){
+ if(!t)return '<p>No leader is available.</p>';
+ const n=s.people[t.leader], opts={banner:'yes'};
+ return '<p><b>'+esc(t.name)+'</b> · '+esc(n?.name??'The leader')+' · Relations '+(t.relation??0)+(t.pact?' · Allied':'')+'</p>'+
+  choice('Tell me about this settlement',id,'town',opts)+' '+choice('Where can I trade?',id,'trade',opts)+' '+
+  choice('Offer 3 food as a gift',id,'gift',opts)+' '+choice(t.pact?'Ask about our alliance':'Propose an alliance',id,'pact',opts);
+}
+function localResident(n,qs,p){
+ if(!n)return '<p>This resident has moved on.</p>';
+ const town=s.buildings[n.flag],work=s.buildings[n.job],mission=s.director?.messengers?.[n.messenger];
+ const scope=dialogContext;
+ const b='<p>'+esc(n.persona?.voice??'Good to see you.')+'</p>';
+ const back=scope.back?' '+button('Back to '+display(s.buildings[scope.back]?.type??'room'),{act:'view',id:scope.back}):'';
+ if(mission?.phase==='waiting')return '<h3>'+esc(mission.title)+'</h3><p>'+esc(mission.text)+'</p>'+
+  [choice('Accept the request',n.id,'accept'),choice('Ask for better terms',n.id,'negotiate'),choice('Decline politely',n.id,'decline')].join(' ')+back;
+ if(mission?.phase==='returning')return '<p>I’m on my way home with your answer.</p>'+back;
+ if(scope.page==='jobs'){
+  const types={...JOBS,planter:'Planter'};
+  return '<p>Choose a job. The resident walks to the workplace and carries out its normal duties.</p>'+
+   Object.entries(types).filter(([k])=>buildingsOf(s,k==='planter'?'store':k,n.flag).length).map(([k,label])=>choice(label,n.id,'job',{job:k})).join(' ')+
+   '<p>'+button('Back to conversation',{act:'talkPage',kind:''})+'</p>';
+ }
+ if(scope.page==='quests')return (qs.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item):q.kind==='hunt'?'Defeat the foe near the marked objective':'Visit the marked survey point'))+'</small></span>'+
+  (q.state==='offered'?button('Accept quest',{act:'npcQuest',id:q.id,choice:'accept'}):q.state==='active'?button('Turn in quest',{act:'npcQuest',id:q.id,choice:'finish'}):'Complete')+'</div>').join('')||'<p>They have no work for you right now.</p>')+
+  button('Back to conversation',{act:'talkPage',kind:''});
+ if(scope.page==='give')return Object.keys(p.pack).filter(k=>COMMODITIES.includes(k)).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'give',id:n.id,item:k})+'</div>').join('')+button('Back to conversation',{act:'talkPage',kind:''});
+ const canAssign=n.home&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&town&&!town.generated;
+ const services={smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
+ return b+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+  (services[work?.type]?button(services[work.type],{act:'residentService',id:work.id,person:n.id})+' ':'')+
+  button('Do you have a quest?',{act:'talkPage',kind:'quests'})+' '+
+  (canAssign?button('I have a job for you',{act:'talkPage',kind:'jobs'})+' ':'')+
+  (n.settled&&!n.leader&&!n.unit&&!n.event&&(!n.party||n.party===p.role)?button(n.party?'Release from party':'Invite to party',{act:'party',id:n.id})+' ':'')+
+  (n.party===p.role?button('Give supplies or gear',{act:'talkPage',kind:'give'})+' ':'')+back+'</div>';
+}
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',room:'Realm and DM radio',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',room:mode==='solo'?'Local realm':'Realm and DM radio',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:OFFLINE||mode==='solo'?'Field guide':'Expedition radio',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  let out='';
  if(which==='display'){
@@ -478,7 +564,7 @@ function body(){
   '<p>Seed '+s.seed+' · Dungeon Master has no avatar</p>'+
   (invite?'<p>Share this private radio code in your Daedalus chat. It lets the DM read correspondence and author campaign decisions without joining as a character.</p><input id="invite" readonly value="'+esc(invite)+'" aria-label="DM radio code"> '+button('Copy radio code',{act:'copy'}):'')+
   (party.host?dmControls():'')+button(party.host?'Players & developer options':party.permissions?.length?'Developer options':'Party information',{act:'partyOpen'})+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
-  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Solo. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+dmControls()+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
+  '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite)+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Cut trees and uproot stumps, cut bushes, and haul any surface stone before placing a new foundation.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
@@ -509,13 +595,13 @@ function body(){
  if(which==='parley'){
   const t=Object.values(s.director?.towns??{}).find(x=>x.flag===context);
   const thread=(s.director?.reports??[]).filter(r=>r.banner===t?.id||r.kind==='reply'&&s.director.reports.find(q=>q.id===r.for)?.banner===t?.id).slice(-14);
-  out=t?'<h3>'+esc(t.name)+'</h3><p>Relations: '+(t.relation??0)+'</p><ol>'+thread.map(r=>'<li>'+esc((r.kind==='question'?'You':r.speaker)+': '+r.text)+'</li>').join('')+'</ol>'+
+  out=mode==='solo'?localTown(context,t):t?'<h3>'+esc(t.name)+'</h3><p>Relations: '+(t.relation??0)+'</p><ol>'+thread.map(r=>'<li>'+esc((r.kind==='question'?'You':r.speaker)+': '+r.text)+'</li>').join('')+'</ol>'+
    '<form id="townRadio" data-id="'+esc(context)+'"><input name="text" required maxlength="160" placeholder="Send word to the town leader" aria-label="Parley message"><button>Send</button></form>':'No leader is available.';
  }
  if(which==='resident'){
   const n=s.people[context],qs=Object.values(p.quests).filter(q=>q.person===context);
   const messages=(s.director?.reports??[]).filter(r=>r.person===context||r.kind==='reply'&&(s.director.reports.find(q=>q.id===r.for)?.person===context)).slice(-9);
-  out=n?'<p>'+esc(n.persona?.manner??'Town resident')+' · '+esc(n.leader?'Town leader':n.party?'Party companion':n.settled?'Town resident':'Visiting traveller')+'</p>'+
+  out=mode==='solo'?localResident(n,qs,p):n?'<p>'+esc(n.persona?.manner??'Town resident')+' · '+esc(n.leader?'Town leader':n.party?'Party companion':n.settled?'Town resident':'Visiting traveller')+'</p>'+
    '<ol>'+messages.map(r=>'<li>'+esc(r.kind==='question'?'You: '+r.text:r.speaker+': '+r.text)+'</li>').join('')+'</ol>'+
    qs.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item):q.kind==='hunt'?'Defeat the foe near the marked objective':'Visit the marked survey point'))+'</small></span>'+
     (q.state==='offered'?button('Accept',{act:'npcQuest',id:q.id,choice:'accept'}):q.state==='active'?button('Turn in',{act:'npcQuest',id:q.id,choice:'finish'}):'Complete')+'</div>').join('')+
@@ -534,21 +620,42 @@ function body(){
   }[context.kind]?.()??resource('Gather'));
  }
  if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
- if(which==='radio')out=s.directed?
+ if(which==='radio')out=OFFLINE||mode==='solo'?'<p>Stand near someone, click to select them and press <b>E</b>. Choose a reply to ask about their work, find quests or offer a job. Open a door and walk inside to use a service.</p><p>Talk at foreign flags to give gifts or propose an alliance. Allied messengers bring requests to you on foot.</p>'+button('Open quest journal',{act:'guideQuests'})+' '+button('Open town ledger',{act:'guideLedger'}):s.directed?
   '<p class="dim">'+esc(radioAvailability())+'</p><ol>'+
    (s.director?.reports??[]).slice(-18).map(r=>'<li>'+esc(r.kind==='question'?'Question to '+r.speaker+': '+r.text:r.speaker+': '+r.text)+'</li>').join('')+'</ol>'+
    '<form id="radioForm"><input maxlength="160" required name="text" aria-label="Radio message" placeholder="Ask the dungeon master"><button>Send</button></form>':
   '<ol>'+s.log.filter(v=>/^(Daedalus|Player 2):/.test(v.text)).slice(-12).map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol><form id="radioForm"><input maxlength="160" required name="text" aria-label="Radio message" placeholder="Message the party"><button>Send</button></form>';
- html(h,out);
+ html(h,out+(dialogContext.line?'<p class="dialog-result'+(dialogContext.error?' error':'')+'" role="status">'+esc(dialogContext.line)+'</p>':''));
  if(which==='help')updatePerformanceReadout();
 }
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(act==='guideQuests'||act==='guideLedger')return open(act==='guideQuests'?'quests':'ledger');
+ if(act==='localReply'){await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
+ if(act==='talkPage'){dialogContext.page=a.kind;dialogContext.line='';body();return;}
+ if(act==='residentService'){
+  const n=s.people[a.person],work=s.buildings[a.id];
+  if(n&&work&&work.hp>0&&distance(n,me())<=2.2&&n.inside===work.id&&me().inside===work.id)return open('building',work.id);
+  dialogContext.line=work?'Meet them inside the '+display(work.type).toLowerCase()+' to use that service.':'That workplace is no longer available.';
+  dialogContext.error=false;body();return;
+ }
+ if(['forgeCategory','counterTab','orderTab'].includes(act)){
+  dialogContext[{forgeCategory:'category',counterTab:'tradeTab',orderTab:'orderTab'}[act]]=a.kind;
+  dialogContext.line='';body();return;
+ }
+ if(act==='orderAmount'){
+  const orders=dialogContext.orderDraft??={sell:{},buy:{}},side=orders[dialogContext.orderTab??'sell'];
+  side[a.item]=Math.max(0,Math.min(500,(side[a.item]??0)+Number(a.qty)));body();return;
+ }
+ if(act==='localOrder'){
+  const {sell,buy}=dialogContext.orderDraft??{sell:{},buy:{}};
+  if(await action({action:'market',id:a.id,sell,buy})){dialogContext.orderDraft=null;dialogContext.line='The market crew is loading your order.';body();}return;
+ }
  if(act==='partyOpen')return open('party');
  if(act==='resumeCopy'){try{await navigator.clipboard.writeText(key);hint('Private resume code copied. Never share it.');}catch{hint('Clipboard access was blocked.');}return;}
  if(act==='rejoinGuest'){const row=(get(LIVE+'-guest')??[])[Number(a.index)];if(!mode&&row?.room){$('dialog').close();await live(null,false,{action:'status',room:row.room});}return;}
- if(act.startsWith('party')){
+ if(act.startsWith('party')&&act!=='party'){
   const kind=act==='partyLinkWorld'?'world':act==='partyLinkPlayer'?'player':null;
   if(kind){
    const v=await net?.send({action:'partyInvite',kind},true);
@@ -567,13 +674,13 @@ $('body').addEventListener('click',async e=>{
  }
  if(act==='lobby'){
   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
-  net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||get(LIVE));return;
+  net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));return;
  }
  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
  if(act==='dmMode'&&a.mode==='model'&&!confirm('Enable the project AI for this realm? Short excerpts of your in-game dialogue and relevant fictional context will be sent to OpenAI. Your ChatGPT chats and password are not used.'))return;
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
  if(act==='view')return open('building',a.id);
- if(act==='converse'){if(await action({action:'speak',id:a.id}))open('resident',a.id);return;}
+ if(act==='converse'){await talkTo(a.id);return;}
  if(act==='exportJournal'){
   const report={schema:1,seed:s.seed,gameTime:Math.floor(s.time),entries:s.director?.journal??[]};
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
@@ -634,6 +741,7 @@ $('body').addEventListener('submit',async e=>{
    $('dialog').close();hint('Order finalized. The market crew is loading your trade.');
   }
  }
+ if(mode==='solo')return;
  if(e.target.id==='townRadio'){const f=new FormData(e.target);if(await action({action:'parley',id:e.target.dataset.id,text:f.get('text')})){e.target.reset();body();}}
  if(e.target.id==='npcRadio'){
   const fd=new FormData(e.target);
@@ -781,7 +889,7 @@ function frame(t){
   if(dialogContext&&['radio','room'].includes(dialogContext.which)&&!$('dialog').contains(document.activeElement))body();
   if(dialogContext?.which==='building'&&s.buildings[dialogContext.context]?.type==='market'&&document.activeElement?.tagName!=='INPUT'){
    const status=s.markets[dialogContext.context]?.phase;
-   if(['loading','outbound','returning','cancelling'].includes(status)||(! $('tradeform')&&status))body();
+   if(['loading','outbound','returning','cancelling'].includes(status)||(mode!=='solo'&&! $('tradeform')&&status))body();
   }
  }
  requestAnimationFrame(frame);

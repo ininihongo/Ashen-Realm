@@ -1,6 +1,6 @@
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand} from './world.mjs';
-import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
+import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -1748,6 +1748,7 @@ export function applyRealm(s,role,a){
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
  if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
+ let dialogue=null;
  const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:distance(p,b)<b.radius+r);
  const item=COMMODITIES.includes(a.item)?a.item:null;
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
@@ -1781,7 +1782,12 @@ export function applyRealm(s,role,a){
   if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
   npcDialogue(s,p,n,a);break;
  }
- case 'npcQuest':err=advanceNpcQuest(s,p,a);break;
+ case 'dialogue':{
+  dialogue=chooseDialogue(s,p,a);
+  if(!dialogue.ok)err=dialogue.message;
+  break;
+ }
+ case 'npcQuest':err=advanceNpcQuest(s,p,a);if(!err&&s.localDialogue)dialogue=msg(true,a.choice==='accept'?'Quest accepted. Check the journal for the objective.':'Quest completed.');break;
  case 'earth':err=alterGround(s,p,a);break;
  case 'move':{
   const x=Number(a.x),y=Number(a.y);
@@ -1801,7 +1807,7 @@ export function applyRealm(s,role,a){
  case 'gather':err=harvest(s,p,String(a.target),a.mode);if(!err)grant(p,2);break;
  case 'plant':if(!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
  case 'deposit':case 'withdraw':{
-  if(!item||!near()||b.generated||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+  if(!item||!near()||b.generated&&!(s.localDialogue&&b.type==='smith'&&type==='withdraw'&&GEAR[item])||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
   const from=type==='withdraw'?b.stock:p.pack,to=type==='withdraw'?p.pack:b.stock;
   if(!shift(from,to,item,type==='withdraw'?Math.min(qty,freeAt(s,b,item)):qty)){err='None available here, or it is reserved for an order.';break;}
   if(type==='withdraw'&&b.qualities[item])p.quality[item]=b.qualities[item];
@@ -1828,7 +1834,12 @@ export function applyRealm(s,role,a){
   if(!own(STATS,a.stat)||p.points<1||p.stats[a.stat]>=7){err='No point available or stat already at 7.';break;}
   p.points--;p.stats[a.stat]++;break;
  case 'ability':err=ability(s,p,a);break;
- case 'forge':if(!near()||b.type!=='smith')err='Walk to the blacksmith.';else err=smithOrder(s,p,b,a);break;
+ case 'forge':
+  if(!near()||b.type!=='smith')err='Walk into the blacksmith’s shop.';
+  else if(s.localDialogue&&b.generated&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
+  else if(s.localDialogue&&!a.self&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='No smith is assigned here. You can still forge it yourself.';
+  else {err=smithOrder(s,p,b,a);if(!err)dialogue=msg(true,a.self?'The item is in your pack.':'Order accepted. Check the forge again once the smith has finished.');}
+  break;
  case 'ammo':
   if(!['arrows','bolts'].includes(item)||!pay(p.pack,item==='bolts'?{ore:1,wood:1}:{wood:1,fiber:1})){err='Arrows need wood and fiber; bolts need wood and ore.';break;}
   add(p.pack,item,8);break;
@@ -1858,7 +1869,11 @@ export function applyRealm(s,role,a){
  }
  case 'road':err=planRoad(s,p,a);break;
  case 'wall':err=planWall(s,p,a);break;
- case 'market':if(!near()||b.type!=='market'||b.generated)err='Visit the settlement market.';else err=openOrder(s,p,b,a);break;
+ case 'market':
+  if(!near()||b.type!=='market'||b.generated)err='Visit the settlement market.';
+  else if(s.localDialogue&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='Assign a merchant to this market before placing an order.';
+  else err=openOrder(s,p,b,a);
+  break;
  case 'cancel':{
   const o=record(s.markets,a.id);if(!near()||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
   o.abort=true;if(o.phase==='loading')o.phase='cancelling';break;
@@ -1876,7 +1891,7 @@ export function applyRealm(s,role,a){
   const buy=a.mode==='buy', from=buy?q.stock:p.pack,to=buy?p.pack:q.stock;
   const rate=buy?itemPrice(item):Math.max(1,Math.floor(itemPrice(item)*.8));
   if(!has(from,{[item]:qty})||!has(to,{gold:rate*qty})){err='Not enough stock or gold.';break;}
-  shift(from,to,item,qty);shift(to,from,'gold',rate*qty);break;
+  shift(from,to,item,qty);shift(to,from,'gold',rate*qty);dialogue=msg(true,(buy?'Bought ':'Sold ')+qty+' '+display(item)+' for '+rate*qty+' gold.');break;
  }
  case 'party':{
   const n=record(s.people,a.id);
@@ -1917,7 +1932,7 @@ export function applyRealm(s,role,a){
  }
  default:err='Unknown action.';
  }
- return msg(!err,err??'');
+ return err?msg(false,err):dialogue??msg(true,'');
 }
 
 function provisioner(s,n,b,dt){
@@ -2372,6 +2387,70 @@ function npcDialogue(s,p,n,a,banner=null){
  const r=pushReport(s,n.name,text,'question',scope);
  noteWorld(s,'conversation.opened',{report:r.id,person:n.id,town:scope.town,...(scope.mission?{mission:scope.mission}:{})});
 }
+// Button IDs represent authored choices, not free text. Recheck the speaker,
+ // proximity and ownership on every choice, even when the panel is already open.
+function chooseDialogue(s,p,a){
+ if(!s.directed||!s.localDialogue)return msg(false,'No conversation is available.');
+ const d=stewardData(s),flag=a.banner?record(s.buildings,a.id):null;
+ const t=a.banner?Object.values(d.towns).find(v=>v.flag===flag?.id):null;
+ const n=record(s.people,a.banner?t?.leader:a.id);
+ if(!n||n.hp<=0)return msg(false,'They are not available.');
+ if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
+  ((p.inside??null)!==(n.inside??null)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
+ const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
+ const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
+ const say=(line,keep=false)=>{
+  if(keep)pushReport(s,n.name,line,'dialogue',scope);
+  return msg(true,line);
+ };
+ if(n.messenger&&!t&&mission?.phase==='waiting'){
+  const options={accept:['accepted',8,'I’ll tell my leader you accepted. Check your quest journal.'],
+   decline:['declined',-3,'Understood. I’ll carry your answer back.'],
+   negotiate:['negotiated',1,'I’ll return with your request for better terms. Nothing is promised yet.']};
+  const choice=record(options,a.choice);
+  if(a.choice==='letter')return say(mission.text);
+  if(!choice||p!==s.players[2])return msg(false,'Choose a response to the messenger.');
+  const report=pushReport(s,n.name,choice[0],'question',scope);
+  const result=applyDirector(s,{action:'radioReply',report:report.id,text:choice[2],decision:choice[0],relation:choice[1]});
+  return result.ok?say(choice[2]):result;
+ }
+ if(a.choice==='greet'){
+  npcDialogue(s,p,n,{},t);
+  return say(d.reports.at(-1).text);
+ }
+ if(a.choice==='work')return say(n.leader?'I speak for the settlement.':n.customJob?'My work is '+n.customJob+'.':work?'I work at the '+display(work.type).toLowerCase()+'.':n.party?'I’m travelling with your company.':'I haven’t taken up a post yet.');
+ if(a.choice==='town')return say(town?(town.name+' is '+(town.stage?'at the '+display(town.stage).toLowerCase()+' stage':'a '+display(town.kind).toLowerCase())+'. Relations stand at '+(town.relation??0)+'.'):'We’re still making a home here.');
+ if(a.choice==='trade'){
+  const market=buildingsOf(s,'market',n.flag)[0];
+  return say(market?'The market is open for business. Walk inside and use its counter.':'There isn’t a market here yet.');
+ }
+ if(a.choice==='job'){
+  if(t||!home||home.generated||home.owner&&home.owner!==p.role||!own(JOBS,a.job)&&a.job!=='planter')return msg(false,'You can assign work to settled residents in your own town.');
+  let registered=false;
+  if(a.job==='planter'&&!findCustomJob(s,'planter')){
+   (d.jobs??={}).planter={id:'planter',label:'Planter',steps:[...PLANT_LOOP],batch:4};registered=true;
+  }
+  const error=assignJob(s,n,a.job);
+  if(error){if(registered)delete d.jobs.planter;return msg(false,error);}
+  return say('I’ll get to work as '+(a.job==='planter'?'a planter':'the '+JOBS[a.job].toLowerCase())+'.',true);
+ }
+ if(t&&a.choice==='gift'){
+  if((t.giftAgain??0)>s.time)return msg(false,'You’ve already presented a gift today.');
+  const depot=buildingsOf(s,'store',t.flag)[0]??buildingsOf(s,'market',t.flag)[0];
+  if(!depot)return msg(false,'The town has nowhere to store a gift.');
+  if(!has(p.pack,{food:3}))return msg(false,'Bring three food to offer a gift.');
+  shift(p.pack,depot.stock,'food',3);t.giftAgain=s.time+DAY;
+  t.relation=clamp((t.relation??0)+10,-100,100);noteWorld(s,'relation.gift',{town:t.id,relation:t.relation,food:3});
+  return say('Three food will go straight to our stores. We’ll remember it.',true);
+ }
+ if(t&&a.choice==='pact'){
+  if(t.pact)return say('Our pact still stands.');
+  if((t.relation??0)<20)return msg(false,'We’ll consider an alliance once relations reach 20.');
+  t.pact=true;t.relation=Math.max(25,t.relation);noteWorld(s,'relation.pact',{town:t.id,relation:t.relation});
+  return say('We stand together. Watch the roads for our messengers.',true);
+ }
+ return msg(false,'That reply is not available here.');
+}
 function findCustomJob(s,id){
  const d=stewardData(s);return record(d.jobs??{},id)??d.catalog?.jobs?.find(j=>j.id===id)??null;
 }
@@ -2460,7 +2539,7 @@ function messengerTick(s,d,dt){
 }
 function advanceNpcQuest(s,p,a){
  const q=record(p.quests,a.id),n=q&&record(s.people,q.person);
- if(!q||!n||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!q||!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
  if(a.choice==='accept'&&q.state==='offered'){
   q.state='active';
   if(q.kind==='hunt')enemy(s,q.foe,q.target.x,q.target.y,1);

@@ -29,3 +29,7 @@ html:not([data-display=windowed]) footer{display:none}
  html:not([data-display=windowed]) .lobby{place-items:start center;overflow:auto}
  html:not([data-display=windowed]) .mast .edition{display:none}
 }
+.mast .brand{color:var(--ink);display:flex;align-items:center;gap:6px;letter-spacing:.145em;font-size:.84rem;font-weight:650}
+.replyChoices{display:flex;gap:8px;flex-wrap:wrap}
+.dialog-result{padding:9px 12px;margin-bottom:0;background:#233533;border:1px solid #59736c;border-radius:6px;color:#eee3c9}
+.dialog-result.error{border-color:#ae7963;background:#3a2c29}
