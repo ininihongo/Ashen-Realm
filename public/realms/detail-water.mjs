@@ -3,7 +3,7 @@ import {cellKey} from './world.mjs';
 // A bounded, coupled SPH free-surface layer inspired by Müller, Charypar &
 // Gross (SCA '03), §§2–5. The column solver owns volume, terrain and long
 // travel. These are equal-mass surface samples, not extra water in the save.
-const FD_H=1.52,FD_MAX=120,FD_STEP=.03,FD_STEPS=6,FD_EPS=1e-7;
+const FD_H=1.52,FD_MAX=88,FD_STEP=.03,FD_STEPS=6,FD_EPS=1e-7;
 const fdH2=FD_H*FD_H,fdPolyCoef=315/(64*Math.PI*FD_H**9);
 const fdSpikyCoef=45/(Math.PI*FD_H**6),fdViscCoef=fdSpikyCoef;
 const fdClamp=(n,a,b)=>Math.max(a,Math.min(b,n));
@@ -66,12 +66,12 @@ function fdIntegrate(cells,closed){
    nz[i]+=g*dz/rho[j];nz[j]-=g*dz/rho[i];lap[i]+=dd/rho[j];lap[j]+=dd/rho[i];
   }
   for(const [i,j,du,dv,dz,r] of pairs){
-   const a=cells[i],b=cells[j],k=waterParticleKernels(r);
+   const a=cells[i],b=cells[j],remaining=FD_H-r;
    // Equation of state with local rest-density correction at the free
    // boundary; shared pressures apply equal and opposite impulses.
    const pressure=fdClamp((rho[i]-rest[i])+(rho[j]-rest[j]),-.11,.26)*2.2;
-   const repel=-pressure*k.spiky/(r*(rho[i]+rho[j]));
-   const mix=.055*k.viscosity/(rho[i]+rho[j]);
+   const repel=-pressure*fdSpikyCoef*remaining*remaining/(r*(rho[i]+rho[j]));
+   const mix=.055*fdViscCoef*remaining/(rho[i]+rho[j]);
    const fx=repel*du+mix*(b.vx-a.vx),fy=repel*dv+mix*(b.vy-a.vy);
    const fz=repel*dz+mix*(b.vz-a.vz);
    ax[i]+=fx;ax[j]-=fx;ay[i]+=fy;ay[j]-=fy;az[i]+=fz;az[j]-=fz;
@@ -98,10 +98,16 @@ function fdIntegrate(cells,closed){
 export function tickWaterDetail(s,w,active,bedAt,blocked){
  const heroes=active.slice(0,5).map(id=>s.players?.[id]).filter(p=>p?.hp>0&&!p.offline);
  const memo=s.waterDetail??={};
- const candidate=Object.values(w.cells).map(q=>({q,d:Math.min(...heroes.map(p=>(p.x-q.x)**2+(p.y-q.y)**2))}))
-  .filter(({d})=>d<23**2).sort((a,b)=>a.d-b.d).slice(0,FD_MAX);
+ const candidate=[];
+ for(const q of Object.values(w.cells)){
+  let d=Infinity;
+  for(const p of heroes)d=Math.min(d,(p.x-q.x)**2+(p.y-q.y)**2);
+  if(d<23**2)candidate.push({q,d});
+ }
+ candidate.sort((a,b)=>(a.d-b.d)||
+  Math.abs(b.q.h)+Math.abs(b.q.v)-Math.abs(a.q.h)-Math.abs(a.q.v));
  const next={},cells=[];
- for(const {q} of candidate){
+ for(const {q} of candidate.slice(0,FD_MAX)){
   const k=cellKey(q.x,q.y),b=bedAt(q.x,q.y);
   if(b.head===null||b.head-b.floor<.022||blocked(q.x,q.y))continue;
   const target=Math.max(b.floor+.021,b.head+q.h);

@@ -735,8 +735,8 @@ export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Mat
 export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
 // Render and route from the same finite fresh-water surface. Sea level
 // remains a tidal plane and is not raised by a bucket entering the coast.
-export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terrain(s,x,y)){
- if(marineWaterAt(s,x,y,kind,bed))return tideLevel(s);
+export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terrain(s,x,y),marine=marineWaterAt(s,x,y,kind,bed)){
+ if(marine)return tideLevel(s);
  const mobile=mobileWaterDepth(s,x,y);
  const stored=s.waterFeeds?.[cellKey(x,y)]??0;
  const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);

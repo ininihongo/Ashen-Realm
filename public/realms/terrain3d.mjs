@@ -29,6 +29,11 @@ export function joinedCorner(s,x,y){
  return h;
 }
 const mix=(a,b,t)=>a+(b-a)*t;
+// Presentation time is independent of simulation time. A new packet
+// starts at the currently displayed surface, even if the last one is in flight.
+export const waterBlend=(t,start,duration)=>duration>0?Math.max(0,Math.min(1,(t-start)/duration)):1;
+export const waterBlendDuration=(t,previous)=>previous===null||t<=previous?0:Math.max(.12,Math.min(.54,(t-previous)*.86));
+export const waterMix=mix;
 export function reliefHeight(s,x,y){
  const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b;
  const h=tileElevation(s,a,b),dx=u-.5,dy=v-.5;
@@ -180,8 +185,11 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
  const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
- // Color follows the fluid column, not the height of its crest.
  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
+ return waterFacets(mesh,x,y,water,ground,storedDepth,bands);
+}
+export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[]){
+ // Color follows the fluid column, not the height of its crest.
  const shade=[.015,0,.027,-.010];
  let count=0;
  // Both surfaces are linear on the very same triangles. Clip their

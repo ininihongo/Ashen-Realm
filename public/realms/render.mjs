@@ -1,6 +1,6 @@
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {tileElevation,waterColor,waterRenderHead,waterFoamBands} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterFoamBands,waterBlend,waterBlendDuration,waterMix} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -326,30 +326,52 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
-let waterArt=null;
-function drawMovingWater(ctx,s,p,cam){
+const waters2d=new WeakMap();
+const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0};
+function waterStyle(a,b,t){
+ if(t===0||a===b)return a;if(t===1)return b;
+ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t)};
+}
+function drawMovingWater(canvas,ctx,s,p,cam,time){
  const z=cam.scale,w=cam.w,h=cam.h;
- const version=[s.seed,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
- if(waterArt?.version!==version){
-  const cells=new Set([...Object.keys(s.voxelWater??{}),...Object.keys(s.waterFeeds??s.waters??{}),...Object.keys(s.waterMotion??{})]);
-  waterArt={version,cells:[...cells].map(id=>({point:id.split(',').map(Number),motion:s.waterMotion?.[id]}))};
+ const key=s.seed+'/'+p.id+'/'+p.role;
+ const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
+ const version=[key,rx,ry,rw,rh,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
+ let previous=waters2d.get(canvas);
+ if(previous?.key!==key)previous=null;
+ if(previous?.version!==version){
+  const first=new Set([...Object.keys(s.voxelWater??{}),...Object.keys(s.waterFeeds??s.waters??{}),...Object.keys(s.waterMotion??{})]);
+  const ids=new Set([...first,...previous?.cells.keys()??[]]),cells=new Map();
+  const phase=previous?waterBlend(time,previous.start,previous.duration):1;
+  for(const id of ids){
+   const old=previous?.cells.get(id),[x,y]=old?.point??id.split(',').map(Number);
+   if(Math.abs(x-rx)>rw||Math.abs(y-ry)>rh)continue;
+   const m=s.waterMotion?.[id],bed=tileElevation(s,x,y),base=waterSurfaceLevel(s,x,y,bed);
+   const to=base!==null&&first.has(id)?{depth:base-bed+((m?.crest??0)+(m?.lift??0))*.18,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+   const from=old?waterStyle(old.from,old.to,phase):previous?EMPTY_2D_WATER:to;
+   if(!from.visible&&!to.visible)continue;
+   cells.set(id,{point:[x,y],from,to});
+  }
+  previous={key,version,cells,start:time,duration:waterBlendDuration(time,previous?.start??null)};
+  waters2d.set(canvas,previous);
  }
+ const phase=waterBlend(time,previous.start,previous.duration);
  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
- for(const sample of waterArt.cells){
-  const {point:[x,y],motion}=sample;
+ for(const [id,{point:[x,y],from,to}] of previous.cells){
+  if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
   if(x<xmin||x>xmax||y<ymin||y>ymax||!explored(p,x,y))continue;
   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
-  if(sample.color===undefined){
-   const bed=tileElevation(s,x,y),head=waterRenderHead(s,x,y,bed);
-   sample.color=head===null?null:waterColor(head-bed);
-  }
-  if(sample.color===null)continue;
-  ctx.fillStyle=sample.color;ctx.fillRect(tx,ty,z+.50,z+.50);
-  if(z<5||!motion)continue;
-  for(const {u,v,start,end,lo,hi,strength} of (sample.bands??=waterFoamBands(s,x,y,motion))){
+  const sample=waterStyle(from,to,phase);
+  if(sample.visible<=0)continue;
+  // The minimap gradually reveals wet volume over its existing soil color
+  // instead of switching the full tile on/off when a voxel crosses a border.
+  ctx.globalAlpha=sample.visible;
+  ctx.fillStyle=waterColor(sample.depth);ctx.fillRect(tx,ty,z+.50,z+.50);
+  if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
   }
+  ctx.globalAlpha=1;
  }
 }
 const hinges=new Map();
@@ -504,7 +526,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
  drawCachedMap(canvas,ctx,s,p,cam,c);
- drawMovingWater(ctx,s,p,cam);
+ drawMovingWater(canvas,ctx,s,p,cam,time);
  if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
  if(z>7){

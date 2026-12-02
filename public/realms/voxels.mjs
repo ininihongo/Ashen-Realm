@@ -5,12 +5,18 @@ import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealm
 // names layers that differ from the locally generated substrate.
 export const VOXEL_HAND_LIMIT=32,VOXEL_FRONT_MAX=480,VOXEL_EDIT_MAX=20_000;
 const vsStep=.42,vsBudget=42,vsEps=1e-8;
-const voxelOffsets=[[0,-1],[-1,0],[1,0],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]];
+const vsCardinal=[[0,-1],[-1,0],[1,0],[0,1]];
+const voxelOffsets=[...vsCardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
 const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
 const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
 const vsMarkMap=s=>s.mapRevision=(s.mapRevision??0)+1;
-const vsStructures=new WeakMap();
+const vsStructures=new WeakMap(),vsFrontCounts=new WeakMap();
+function vsFrontCount(front){
+ let n=vsFrontCounts.get(front);
+ if(n===undefined){n=Object.keys(front).length;vsFrontCounts.set(front,n);}
+ return n;
+}
 function voxelObstruction(s,x,y,from,solid){
  if(from&&wallBlocks(s,(from.x+x)/2+.5,(from.y+y)/2+.5))return true;
  // Hard construction, not naturally grown flora, supports banks and dams.
@@ -35,7 +41,10 @@ export function wakeVoxel(s,x,y,geological=false){
  const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
  for(const [dx,dy] of [[0,0],...voxelOffsets]){
   const k=cellKey(x+dx,y+dy);
-  if(!Object.hasOwn(f.front,k)&&Object.keys(f.front).length>=VOXEL_FRONT_MAX)continue;
+  if(!Object.hasOwn(f.front,k)){
+   const n=vsFrontCount(f.front);if(n>=VOXEL_FRONT_MAX)continue;
+   vsFrontCounts.set(f.front,n+1);
+  }
   if(geological)(f.fault??={})[k]=f.tick+26;
   f.front[k]=f.tick+26;
  }
@@ -136,7 +145,7 @@ function erCarry(s,x,y,u,v,units,energy){
  const floor=vsHeight(s,x,y);
  // Ordinary weathering cannot dig a near-vertical notch into a natural bank.
  // Stop before the next centimeter would worsen an already steep edge.
- if(voxelOffsets.slice(0,4).some(([dx,dy])=>sameRealmLand(s,vsPoint(x,y),vsPoint(x+dx,y+dy))&&
+ if(vsCardinal.some(([dx,dy])=>sameRealmLand(s,vsPoint(x,y),vsPoint(x+dx,y+dy))&&
     vsHeight(s,x+dx,y+dy)-floor>.23))return;
  erMoveBed(s,from,-1);
  const ledger=s.sedimentLoad??={},prior=ledger[to];
@@ -156,7 +165,7 @@ function settleSediment(s){
   const [x,y]=id.split(',').map(Number),floor=vsHeight(s,x,y);
   // A drained puddle can leave silt. A continuing current keeps moving it.
   // Roads, masonry, and established foundations are not filled or undercut.
-  if(erProtected(s,x,y)||!erCanMoveBed(s,id,1)||voxelOffsets.slice(0,4).some(([dx,dy])=>
+  if(erProtected(s,x,y)||!erCanMoveBed(s,id,1)||vsCardinal.some(([dx,dy])=>
    sameRealmLand(s,vsPoint(x,y),vsPoint(x+dx,y+dy))&&floor-vsHeight(s,x+dx,y+dy)>.23))continue;
   erMoveBed(s,id,1);
   if(--load.units>0)load.at=s.time+Math.max(6,erRainTime(s)*.024);
@@ -167,6 +176,7 @@ function settleSediment(s){
 }
 function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  const source=cellKey(x,y),sink=!!s.waterCycle&&marineWaterAt(s,u,v);
+ if((fromNative?nativeWaterAt(s,x,y):looseWaterAt(s,x,y))<n)return false;
  if(fromNative&&!s.waterFeeds&&!s.waters?.[source]&&Object.keys(s.waters??{}).length>=VOXEL_EDIT_MAX)return false;
  if(!sink&&!placeLooseWater(s,u,v,n,false))return false;
  if(fromNative){if(!consumeNativeWater(s,x,y,n))return false;wakeVoxel(s,x,y);}
@@ -197,7 +207,7 @@ export function noticeVoxelSources(s,active){
    const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
    if(head===null||voxelObstruction(s,u,v,null,false))continue;
    const marine=marineWaterAt(s,u,v);
-   if(marine?!!s.voxelWater?.[id]:voxelOffsets.slice(0,4).some(([dx,dy])=>{
+   if(marine?!!s.voxelWater?.[id]:vsCardinal.some(([dx,dy])=>{
     const a=u+dx,b=v+dy,ground=vsHeight(s,a,b);
     if(!voxelBorder(s,u,v,a,b,false))return false;
     const other=waterSurfaceLevel(s,a,b,ground)??ground;
@@ -216,59 +226,83 @@ export function noticeVoxelSources(s,active){
   }
  }
 }
-function advanceVoxelWater(s,x,y,changed){
- const id=cellKey(x,y),q=looseWaterAt(s,x,y),native=q?0:nativeWaterAt(s,x,y);
- if(!(q||native)||!waveBackwashReady(s,x,y)||voxelObstruction(s,x,y,null,false))return false;
- const kind=terrain(s,x,y),bed=vsHeight(s,x,y);
- const sea=marineWaterAt(s,x,y,kind,bed);
- // Tide fills the generated coast but does not create finite inland runoff.
- if(sea){if(q&&s.waterCycle&&placeLooseWater(s,x,y,-q)){returnOceanWater(s,q);return true;}return false;}
- // An ordinary breaker sends a top layer up the beach, then its
- // actual backwash follows the open route to the sea. Don't make a
- // declining wave fill successively lower inland cells like a pump.
- const shore=s.waterWaves?.beach?.[id];
- if(shore&&q){
-  const {x:u,y:v}=shore,dx=u-x,dy=v-y,key=cellKey(u,v);
-  const from=waterSurfaceLevel(s,x,y,bed,kind),down=waterSurfaceLevel(s,u,v);
-  const a=x+(dx===1?1:0),b=y+(dy===1?1:0);
-  const sill=Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)));
-  const lift=waterKineticHead(s,x,y,dx,dy);
-  if(Math.abs(dx)+Math.abs(dy)===1&&down!==null&&from!==null&&from>down+.035&&from+lift>sill+vsEps&&
-     marineWaterAt(s,u,v)&&voxelBorder(s,x,y,u,v,false)){
-   if(changed.has(key))return false; // Retry an occupied outlet next pass, not inland.
-   if(transferVoxelWater(s,x,y,u,v,1,false,from-down)){
-    delete s.waterWaves.beach[id];changed.add(id);changed.add(key);return true;
+// Propose the compatible edge transfers from a common snapshot, then
+// apply the volume ledger. A tile can receive from upstream and let its
+// own existing water continue downstream in one pass. Arriving water
+// cannot jump a second tile that same pass.
+function vsWaterPass(s,cells){
+ const cache=new Map(),incoming=new Map(),outlet=[],edges=new Map(),touched=new Set();
+ const water=(x,y)=>{
+  const id=cellKey(x,y);let q=cache.get(id);if(q)return q;
+  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
+  const head=waterSurfaceLevel(s,x,y,bed,kind,sea),loose=looseWaterAt(s,x,y);
+  q={id,x,y,bed,head,kind,sea,loose};cache.set(id,q);return q;
+ };
+ const sift=(a,b)=>{
+  const dx=b.x-a.x,dy=b.y-a.y,x=a.x+(dx>0?1:0),y=a.y+(dy>0?1:0);
+  return Math.min(groundCornerHeight(s,x,y),groundCornerHeight(s,x+Math.abs(dy),y+Math.abs(dx)));
+ };
+ const reserve=(a,b,drop,native)=>{
+  const isSea=b.sea&&s.waterCycle,key=a.id+'>'+b.id;
+  if(!isSea)incoming.set(b.id,(incoming.get(b.id)??0)+1);
+  const e=edges.get(key);
+  if(e)e.n++;
+  else edges.set(key,{a,b,n:1,drop,native});
+ };
+ for(const {x,y} of cells){
+  const a=water(x,y),{id,bed,head,loose,sea}=a;
+  if(head===null||!waveBackwashReady(s,x,y)||voxelObstruction(s,x,y,null,false))continue;
+  if(sea){if(loose&&s.waterCycle)outlet.push(a);continue;}
+  const stock=loose||nativeWaterAt(s,x,y);
+  if(!stock)continue;
+  const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
+  if(beach&&loose){
+   const {x:u,y:v}=beach,dx=u-x,dy=v-y;
+   if(Math.abs(dx)+Math.abs(dy)===1){
+    const b=water(u,v),lift=waterKineticHead(s,x,y,dx,dy);
+    if(b.sea&&b.head!==null&&head>b.head+.035&&head+lift>sift(a,b)+vsEps&&voxelBorder(s,x,y,u,v,false)){
+     reserve(a,b,head-b.head,false);edges.get(id+'>'+b.id).beach=true;
+     continue;
+    }
    }
   }
-  // A closed or newly raised sill is a real obstruction. Let gravity
-  // route the water normally if the beach was physically blocked.
- }
-
- for(let step=0;step<2;step++){
-  const from=waterSurfaceLevel(s,x,y,bed,kind);
-  if(from===null)return step>0;
-  const crest=waveDisplacement(s,x,y);
-  let best=null;
-  for(const [dx,dy] of voxelOffsets.slice(0,4)){
-   const u=x+dx,v=y+dy,key=cellKey(u,v),n=looseWaterAt(s,u,v);
-   if(changed.has(key)||n>=MOBILE_WATER_LIMIT||!voxelBorder(s,x,y,u,v,false))continue;
-   const floor=vsHeight(s,u,v),head=waterSurfaceLevel(s,u,v,floor)??floor;
-   // Kinetic head covers a small rise until spent. Walls still stop a
-   // packet, and a dry depression never receives a unit without a donor.
-   const lift=waterKineticHead(s,x,y,dx,dy),drop=from-head;
-   const delta=drop+crest-waveDisplacement(s,u,v)+lift;
-   if(delta<=VOXEL_HEIGHT+vsEps)continue;
-   const a=x+(dx===1?1:0),b=y+(dy===1?1:0);
-   const sill=Math.min(groundCornerHeight(s,a,b),groundCornerHeight(s,a+Math.abs(dy),b+Math.abs(dx)));
-   if(from+crest+lift<=sill+vsEps)continue;
-   if(!best||delta>best.delta+vsEps)best={u,v,delta,key,drop};
+  let n=0;
+  for(;n<Math.min(stock,2);n++){
+   // A small native spring can round differently from a placed voxel.
+   const from=loose?head-n*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-n)*VOXEL_HEIGHT);
+   let best=null;
+   for(const [dx,dy] of vsCardinal){
+    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+    if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea||!voxelBorder(s,x,y,b.x,b.y,false))continue;
+    const lift=waterKineticHead(s,x,y,dx,dy),drop=from-(b.head??b.bed)-arriving*VOXEL_HEIGHT;
+    const delta=drop+crest-waveDisplacement(s,b.x,b.y)+lift;
+    if(delta<=VOXEL_HEIGHT+vsEps||from+crest+lift<=sift(a,b)+vsEps)continue;
+    if(!best||delta>best.delta+vsEps)best={b,drop,delta};
+   }
+   if(!best)break;
+   reserve(a,best.b,best.drop,!loose);
   }
-  if(!best){if(!step)waterReflectFlow(s,x,y);return step>0;}
-  const remaining=q?looseWaterAt(s,x,y):nativeWaterAt(s,x,y);
-  if(!remaining||!transferVoxelWater(s,x,y,best.u,best.v,1,!q,best.drop))return step>0;
-  changed.add(best.key);changed.add(id);
+  if(n===0)waterReflectFlow(s,x,y);
  }
- return true;
+ for(const e of edges.values()){
+  // Matching opposing allocations exchange no water and generate no
+  // fake pulses or erosion at equilibrium.
+  const other=edges.get(e.b.id+'>'+e.a.id);
+  if(other?.n&&e.n){
+   const cancel=Math.min(e.n,other.n);e.n-=cancel;other.n-=cancel;
+  }
+ }
+ // Debit the ocean catchments independently of new arrivals; they cannot
+ // reinject the finite stock into another terrestrial tile.
+ for(const a of outlet){
+  if(placeLooseWater(s,a.x,a.y,-a.loose)){returnOceanWater(s,a.loose);touched.add(a.id);}
+ }
+ for(const {a,b,n,drop,native,beach} of edges.values()){
+  if(n&&transferVoxelWater(s,a.x,a.y,b.x,b.y,n,native,drop)){
+   if(beach)delete s.waterWaves.beach[a.id];touched.add(a.id);
+  }
+ }
+ return touched.size;
 }
 function advanceVoxelSolid(s,x,y,changed){
  const id=cellKey(x,y),depth=vsHeight(s,x,y),kind=voxelType(s,x,y);
@@ -304,13 +338,19 @@ export function tickVoxelTerrain(s){
  const keys=Object.keys(f.front);
  if(!keys.length){f.cursor=0;return {water:0,solid:0};}
  f.tick++;
- let water=0,solid=0;
- const wet=new Set(),earth=new Set(),n=Math.min(vsBudget,keys.length);
+ let solid=0;
+ const earth=new Set(),work=[],n=Math.min(vsBudget,keys.length);
  for(let i=0;i<n;i++){
   const key=keys[(f.cursor+i)%keys.length],expires=f.front[key];
-  if(expires<f.tick){delete f.front[key];if(f.fault)delete f.fault[key];continue;}
-  const [x,y]=key.split(',').map(Number);
-  if(!wet.has(key)&&advanceVoxelWater(s,x,y,wet))water++;
+  if(expires<f.tick){
+   const count=vsFrontCount(f.front);
+   delete f.front[key];vsFrontCounts.set(f.front,count-1);if(f.fault)delete f.fault[key];continue;
+  }
+  const [x,y]=key.split(',').map(Number);work.push({x,y,key});
+ }
+ work.sort((a,b)=>a.y-b.y||a.x-b.x);
+ const water=vsWaterPass(s,work);
+ for(const {x,y,key} of work){
   if(f.tick%2===0&&(f.fault?.[key]??0)>=f.tick&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
  }
  f.cursor=(f.cursor+n)%Math.max(1,keys.length);

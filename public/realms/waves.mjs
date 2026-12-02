@@ -1,7 +1,8 @@
 import {tickWaterDetail} from './detail-water.mjs';
 import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
 
-const WAVE_STEP=.18,WAVE_MAX_CELLS=240,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
+const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
+const waveEdges=[[1,0],[0,1]];
 const waveAxes=[[0,-1],[-1,0],[1,0],[0,1]];
 const waveLook=[[0,0],[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4],[3,3],[-3,3],[-3,-3],[3,-3],[7,1],[-7,-1],[1,-7],[-1,7],[9,0],[-9,0],[0,9],[0,-9],[13,0],[-13,0],[0,13],[0,-13],[11,11],[-11,11],[11,-11],[-11,-11],[18,0],[-18,0],[0,18],[0,-18]];
 const waveClamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -10,9 +11,23 @@ function waveState(s){
  if(!s.waterCycle)return null;
  return s.waterWaves??={next:s.time+WAVE_STEP,publishAt:0,windAt:0,tick:0,cells:{},momentum:{},runup:{}};
 }
+const waveCounts=new WeakMap();
+function waveCount(w){
+ let n=waveCounts.get(w.cells);
+ if(n===undefined){n=Object.keys(w.cells).length;waveCounts.set(w.cells,n);}
+ return n;
+}
+function waveForget(w,id){
+ if(!w.cells[id])return;
+ const n=waveCount(w);
+ delete w.cells[id];waveCounts.set(w.cells,n-1);
+}
 function waveCell(w,x,y){
  const k=cellKey(x,y);let q=w.cells[k];
- if(!q&&Object.keys(w.cells).length<WAVE_MAX_CELLS)q=w.cells[k]={x,y,h:0,v:0,foam:0,dx:0,dy:0};
+ if(!q&&waveCount(w)<WAVE_MAX_CELLS){
+  q=w.cells[k]={x,y,h:0,v:0,foam:0,dx:0,dy:0};
+  waveCounts.set(w.cells,waveCount(w)+1);
+ }
  return q;
 }
 function wavePush(w,x,y,v,dx=0,dy=0,foam=0){
@@ -99,7 +114,31 @@ function shoreSill(s,a,b){
  const dx=b.x-a.x,dy=b.y-a.y,x=a.x+(dx>0?1:0),y=a.y+(dy>0?1:0);
  return Math.min(groundCornerHeight(s,x,y),groundCornerHeight(s,x+Math.abs(dy),y+Math.abs(dx)));
 }
-function waveRunup(s,w,bedAt,closed,writeWater){
+const waveTerrainCache=new WeakMap();
+function waveGeometryFor(s){
+ let prior=waveTerrainCache.get(s);
+ const rev=s.mapRevision??0;
+ if(prior?.rev===rev&&prior.tiles.size<8192)return prior;
+ const tiles=new Map(),corners=new Map(),sills=new Map();
+ const tile=(x,y)=>{
+  const id=cellKey(x,y);let v=tiles.get(id);
+  if(!v){v={kind:terrain(s,x,y),floor:groundHeight(s,x+.5,y+.5)};tiles.set(id,v);}
+  return v;
+ };
+ const corner=(x,y)=>{
+  const id=cellKey(x,y);let n=corners.get(id);
+  if(n===undefined){n=(tile(x-1,y-1).floor+tile(x,y-1).floor+tile(x-1,y).floor+tile(x,y).floor)*.25;corners.set(id,n);}
+  return n;
+ };
+ const sill=(a,b)=>{
+  const dx=b.x-a.x,dy=b.y-a.y,x=Math.max(a.x,b.x),y=Math.max(a.y,b.y);
+  const id=(dx?'v':'h')+cellKey(x,y);let n=sills.get(id);
+  if(n===undefined){n=Math.min(corner(x,y),corner(x+Math.abs(dy),y+Math.abs(dx)));sills.set(id,n);}
+  return n;
+ };
+ prior={rev,tile,sill,tiles};waveTerrainCache.set(s,prior);return prior;
+}
+function waveRunup(s,w,bedAt,closed,writeWater,sill){
  const candidates=Object.values(w.cells).filter(q=>q.h>.068&&q.v>0&&bedAt(q.x,q.y).sea)
   .sort((a,b)=>b.h-a.h);
  let count=0;
@@ -113,7 +152,7 @@ function waveRunup(s,w,bedAt,closed,writeWater){
    // sand. The existing column contributes to the opposing water head.
    const head=b.head??b.floor,clearance=b.head===null?.022:VOXEL_HEIGHT*.68;
    if(b.sea||w.beach?.[key]||(b.head===null&&b.floor<a.head-.045)||head>top-clearance||looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT||
-      w.runup[key]||closed(b.x,b.y,a)||top<=shoreSill(s,a,b))continue;
+      w.runup[key]||closed(b.x,b.y,a)||top<=sill(a,b))continue;
    if(!beach||head<(beach.head??beach.floor))beach=b;
   }
   if(!beach||!drawOceanWater(s,1))continue;
@@ -151,39 +190,52 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   if(s.waterDetail)delete s.waterDetail;
   w.next=s.time+.60;return 0;
  }if(s.time+WAVE_EPS<w.next)return 0;
- w.next=s.time+WAVE_STEP;w.tick++;
- if(w.tick%5===0&&active.length){
-  const heroes=active.map(id=>s.players?.[id]).filter(p=>p?.hp>0&&!p.offline);
-  if(heroes.length)for(const [id,q] of Object.entries(w.cells))
-   if(heroes.every(p=>Math.abs(p.x-q.x)>40||Math.abs(p.y-q.y)>40))delete w.cells[id];
- }
- const cache=new Map();
+ w.next=Math.max(w.next+WAVE_STEP,s.time-WAVE_STEP);w.tick++;
+ // Reuse static height and shore geometry across pulses. Topology itself
+ // is checked against today's wet cells, tide and walls every step, so a
+ // new inlet links immediately and a drained sill separates the two sides.
+ const geometry=waveGeometryFor(s),cache=new Map(),openCache=new Map();
  const bedAt=(x,y)=>{
   const id=cellKey(x,y);let v=cache.get(id);if(v)return v;
-  const floor=groundHeight(s,x+.5,y+.5),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,floor);
-  const head=waterSurfaceLevel(s,x,y,floor,kind);
+  const {floor,kind}=geometry.tile(x,y),sea=marineWaterAt(s,x,y,kind,floor);
+  const head=waterSurfaceLevel(s,x,y,floor,kind,sea);
   v={x,y,id,floor,head,sea};cache.set(id,v);return v;
  };
- windImpulse(s,w,active,climate,bedAt,blocked);
- // A dry neighbor reflects pressure unless a real run-up unit wets it.
- const connected=(a,b)=>b.head!==null&&!blocked(b.x,b.y,a)&&Math.max(a.head,b.head)>shoreSill(s,a,b)+.003;
+ const closed=(x,y,from)=>{
+  const id=cellKey(x,y)+(from?'>'+cellKey(from.x,from.y):'');
+  if(!openCache.has(id))openCache.set(id,blocked(x,y,from));
+  return openCache.get(id);
+ };
+ windImpulse(s,w,active,climate,bedAt,closed);
+ // Connected tiles use the same signed edge flux, regardless of map
+ // chunks, render batches, the order they were awakened or hero distance.
+ // Weak samples leave before a saturated domain can freeze the front.
+ const crowded=waveCount(w)>=WAVE_MAX_CELLS*.86;
  for(const q of Object.values(w.cells)){
+  const a=bedAt(q.x,q.y),quiet=Math.abs(q.h)+Math.abs(q.v);
+  if(a.head===null||closed(q.x,q.y)||quiet<.0004&&!q.foam){waveForget(w,a.id);continue;}
+  // Leave gentle motion inside the connected mesh, free the farthest
+  // quiet margins when pressured (never discard a real water voxel).
+  if(crowded&&quiet<.012&&q.foam<.04&&w.tick%3===0)waveForget(w,a.id);
+ }
+ const linked=(a,b)=>b.head!==null&&a.head!==null&&
+  Math.min(a.head,b.head)>geometry.sill(a,b)+.002&&!closed(b.x,b.y,a)&&!closed(a.x,a.y);
+ const expansion=Object.values(w.cells).filter(q=>Math.abs(q.h)+Math.abs(q.v)>.005)
+  .sort((a,b)=>Math.abs(b.h)+Math.abs(b.v)-Math.abs(a.h)-Math.abs(a.v)||a.y-b.y||a.x-b.x);
+ for(const q of expansion){
   const a=bedAt(q.x,q.y);
-  if(a.head===null||blocked(q.x,q.y)){delete w.cells[a.id];continue;}
-  if(Math.abs(q.h)+Math.abs(q.v)<=.003)continue;
+  if(waveCount(w)>=WAVE_MAX_CELLS)break;
   for(const [dx,dy] of waveAxes){
    const b=bedAt(q.x+dx,q.y+dy);
-   if(!w.cells[b.id]&&connected(a,b))waveCell(w,b.x,b.y);
+   if(!w.cells[b.id]&&linked(a,b))waveCell(w,b.x,b.y);
   }
  }
  const force={},step=Object.values(w.cells);
  for(const q of step){
   const a=bedAt(q.x,q.y);
-  // Evaluate each shared edge once and apply opposite pressures. Cells
-  // created at this step participate immediately, with no source term.
-  for(const [dx,dy] of [[1,0],[0,1]]){
-   const b=bedAt(q.x+dx,q.y+dy),n=w.cells[b.id];
-   if(!n||!connected(a,b))continue;
+  for(const [dx,dy] of waveEdges){
+   const id=cellKey(q.x+dx,q.y+dy),n=w.cells[id];if(!n)continue;
+   const b=bedAt(n.x,n.y);if(!linked(a,b))continue;
    const depth=Math.min(a.head-a.floor,b.head-b.floor);
    const pressure=(n.h-q.h)*(.10+Math.min(.10,Math.max(0,depth)*.15));
    force[a.id]=(force[a.id]??0)+pressure;force[b.id]=(force[b.id]??0)-pressure;
@@ -196,17 +248,17 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   q.v=level===q.h+velocity?velocity:0;q.h=level;q.foam=Math.max(0,q.foam-.064);
   if(a.sea&&a.head-a.floor<.31&&level>.045&&q.v>.046){
    const landing=waveAxes.map(([dx,dy])=>bedAt(q.x+dx,q.y+dy))
-    .find(b=>!blocked(b.x,b.y,a)&&(!b.sea||b.head-b.floor<.13)&&b.floor<=a.head+.25);
+    .find(b=>!closed(b.x,b.y,a)&&(!b.sea||b.head-b.floor<.13)&&b.floor<=a.head+.25);
    if(landing){
     q.foam=Math.max(q.foam,Math.min(.75,.17+q.v*1.8));
     q.dx=landing.x-q.x;q.dy=landing.y-q.y;
    }
   }
-  if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)delete w.cells[a.id];
+  if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)waveForget(w,a.id);
  }
- const runup=waveRunup(s,w,bedAt,blocked,writeWater);
+ const runup=waveRunup(s,w,bedAt,closed,writeWater,geometry.sill);
  for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
- const detail=active.length?tickWaterDetail(s,w,active,bedAt,blocked):{};
+ const detail=active.length?tickWaterDetail(s,w,active,bedAt,closed):{};
  if(!active.length&&s.waterDetail)delete s.waterDetail;
  for(const k of Object.keys(w.runup))if(w.runup[k]+1<s.time)delete w.runup[k];
  if(w.tick%5===0)for(const id of Object.keys(w.momentum))if(!(s.voxelWater?.[id]>0))delete w.momentum[id];
