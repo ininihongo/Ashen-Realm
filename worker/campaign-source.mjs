@@ -1,5 +1,5 @@
 const campaignAPI='/api/campaign-source';
-const githubCatalog='connector_76869538009648d5b282a4bb21c3d157';
+const githubCatalog='https://raw.githubusercontent.com/ininihongo/Ashen-Realm/main/campaign/hooks.json';
 function validateCatalog(v){
  if(!v||v.schema!==1||typeof v.revision!=='string'||!(/^[A-Za-z0-9._-]{1,45}$/).test(v.revision)||!Array.isArray(v.hooks)||v.hooks.length>25)return null;
  const hooks=[];
@@ -9,22 +9,26 @@ function validateCatalog(v){
  }
  return {revision:v.revision,hooks};
 }
-async function campaignSource(db,connector,args){
+async function campaignSource(db,args){
  if(!args||!SECRET.test(args.key??''))return {ok:false,error:'A valid realm is required.'};
  const lookup=()=>db.prepare("SELECT id,revision,state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").bind(args.key).first();
  const room=await lookup();if(!room)return {ok:false,error:'This is not a player realm code.'};
  const now=Date.now();
  const cur=await loadRealmState(room.state),current=Realms.enableDirector(cur.world);
  if((current.catalog?.checkedAt??0)>now-165_000)return {ok:true,revision:current.catalog.revision,cached:true};
- if(!connector?.invoke)return {ok:false,stale:current.catalog?.revision??null,error:'GitHub is not available in this session.'};
+
  let catalog;
  try{
-  const out=await connector.invoke(githubCatalog,'fetch_file',{repository_full_name:'ininihongo/Ashen-Realm',path:'campaign/hooks.json',ref:'main'});
-  if(out?.status!=='success')return {ok:false,stale:current.catalog?.revision??null,error:'GitHub did not confirm a read. Existing campaign rules are unchanged.'};
-  const data=out.result?.structuredContent;
-  if(typeof data?.content!=='string'||data.content.length>16000||data.encoding&&data.encoding!=='utf-8')return {ok:false,error:'Unsupported campaign catalog.'};
-  catalog=validateCatalog(JSON.parse(data.content));if(!catalog)return {ok:false,error:'Campaign catalog validation failed.'};
-  catalog.commitBlob=typeof data.sha==='string'?data.sha.slice(0,64):null;
+  const out=await fetch(githubCatalog,{headers:{Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(5000)});
+  if(!out.ok||!out.body) return {ok:false,stale:current.catalog?.revision??null,error:'GitHub did not confirm a read. Existing campaign rules are unchanged.'};
+  const reader=out.body.getReader(),utf=new TextDecoder('utf-8',{fatal:true});
+  let size=0,raw='';
+  try{
+   for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>16000){await reader.cancel();return {ok:false,error:'Campaign catalog is too large.'};}raw+=utf.decode(part.value,{stream:true});}
+   raw+=utf.decode();
+  }finally{reader.releaseLock();}
+  catalog=validateCatalog(JSON.parse(raw));if(!catalog)return {ok:false,error:'Campaign catalog validation failed.'};
+  catalog.sourceTag=out.headers.get('etag')?.slice(0,80)??null;
  }catch{return {ok:false,stale:current.catalog?.revision??null,error:'GitHub catalog is not reachable.'};}
  for(let i=0;i<8;i++){
   const row=await lookup();if(!row)return {ok:false,error:'Realm is closed.'};

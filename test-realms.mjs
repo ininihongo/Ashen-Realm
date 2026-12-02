@@ -251,13 +251,19 @@ assert(repeat.world.director.reports.some(v=>v.text.includes('The clearing is qu
 assert.deepEqual(repeat.active,[2]);
 assert(!(await req('/api/expedition',{action:'status',key:start.key})).ok);
 const fixtureCatalog={schema:1,revision:'test-catalog',hooks:[{kind:'fair',title:'A Lantern Fair',premise:'Only after dark.'}]};
-const caps={props:{CONNECTORS:{invoke:async(id,action,opts)=>{
- assert.equal(action,'fetch_file');assert.equal(opts.repository_full_name,'ininihongo/Ashen-Realm');
- assert.equal(opts.path,'campaign/hooks.json');return {status:'success',result:{structuredContent:{content:JSON.stringify(fixtureCatalog),encoding:'utf-8'}}};
-}}}};
-const imported=await req('/api/campaign-source',{key:start.key},caps);
-assert(imported.ok);assert.equal(imported.revision,'test-catalog');
-assert(!(await req('/api/campaign-source',{key:start.invite},caps)).ok);
+const fetchBefore=globalThis.fetch;
+try{
+ globalThis.fetch=async(url,options)=>{
+  assert.equal(url,'https://raw.githubusercontent.com/ininihongo/Ashen-Realm/main/campaign/hooks.json');
+  assert.equal(options.redirect,'error');
+  return new Response(JSON.stringify(fixtureCatalog),{headers:{'Content-Type':'application/json',etag:'"test-hash"'}});
+ };
+ const imported=await req('/api/campaign-source',{key:start.key});
+ assert(imported.ok);assert.equal(imported.revision,'test-catalog');
+ assert(!(await req('/api/campaign-source',{key:start.invite})).ok);
+ globalThis.fetch=async()=>{throw Error('cache hit must not reach GitHub');};
+ const cached=await req('/api/campaign-source',{key:start.key});assert(cached.ok&&cached.cached);
+}finally{globalThis.fetch=fetchBefore;}
 const html=await handler.fetch(new Request('https://ember.example/'),{DB});
 assert.match(await html.text(),/Ashen Realms/);
 console.log('PASS: new private Worker realm, read-only DM status and disabled direct control, once-only radio reply, validated fixed GitHub catalog, and original expedition isolation.');
