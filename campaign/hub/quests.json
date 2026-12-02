@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "new-settlements-1",
+  "revision": "frontier-signals-1",
   "quests": [
     {"id":"stones-for-the-crossing","title":"Stones for the Crossing","giver":"leader","kind":"supplies","item":"stone","quantity":5,"brief":"Wheel ruts are opening by the ford. Bring five stones so the road gang can shore up the crossing."},
     {"id":"lantern-mile","title":"The Lantern Mile","giver":"leader","kind":"scout","distance":23,"brief":"A lantern was set beyond the last milepost. Walk to the marked spot, then come back and tell us whether the route is clear."},
@@ -12,6 +12,7 @@
     {"id":"water-for-the-messengers","title":"Water for the Messengers","giver":"any","kind":"supplies","item":"water","quantity":3,"brief":"Three messengers leave at dawn. Bring three water so they can fill their flasks before taking the road."},
     {"id":"seed-for-the-new-lots","title":"Seed for the New Lots","giver":"resident","kind":"supplies","item":"seed","quantity":3,"brief":"The next households will need seed for their plots. Bring me three seeds to put aside for them."},
     {"id":"the-boundary-ledger","title":"The Boundary Ledger","giver":"leader","kind":"scout","distance":14,"brief":"Our ledger ends at the edge of the old survey. Walk to the marked ground and return with a report before we settle the boundary."},
-    {"id":"watch-at-the-quiet-verge","title":"Watch at the Quiet Verge","giver":"resident","kind":"hunt","distance":16,"brief":"I spotted a hostile figure beyond the verge and came back before it saw me. Deal with the threat at the mark, then come back to tell me what happened."}
+    {"id":"watch-at-the-quiet-verge","title":"Watch at the Quiet Verge","giver":"resident","kind":"hunt","distance":16,"brief":"I spotted a hostile figure beyond the verge and came back before it saw me. Deal with the threat at the mark, then come back to tell me what happened."},
+    {"id":"cord-for-the-warning-bell","title":"Cord for the Warning Bell","giver":"resident","kind":"supplies","item":"fiber","quantity":4,"brief":"The river is rising, and the cord on our warning bell has frayed. Bring four bundles of fiber so we can braid a new one before the next rain."}
   ]
 }

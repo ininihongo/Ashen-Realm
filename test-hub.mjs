@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {validateHubQuests,hubQuestOffers} from './public/realms/campaign.mjs';
 import {createRealm,enableDirector,applyRealm,advanceRealm} from './public/realms/sim.mjs';
-const pack=JSON.parse(readFileSync('campaign/hub/quests.json','utf8'));
+// The live importer enforces a byte cap before it sees the parsed JSON.
+const hubMaxBytes=65_536;
+const hubFile=readFileSync('campaign/hub/quests.json');
+assert(hubFile.length<=hubMaxBytes,'Hub catalog is '+hubFile.length+' UTF-8 bytes; live clients accept at most '+hubMaxBytes+'.');
+const pack=JSON.parse(hubFile.toString('utf8'));
 assert.equal(validateHubQuests(pack)?.quests.length,pack.quests.length);
 assert(pack.quests.length>=8);
 for(const edit of [
@@ -116,6 +120,16 @@ try {
  const bad=await pull();assert(bad.ok&&bad.error&&bad.revision===pack.revision);
  offset+=180_000;remote={...pack,revision:'second-release',quests:pack.quests.slice(1)};
  assert.equal((await pull()).revision,'second-release');
+ // Valid JSON at the exact live byte boundary should import, but one extra byte
+ // must preserve the last valid pack. Include a multibyte title to distinguish bytes from characters.
+ const atBoundary={...structuredClone(remote),revision:'boundary'};
+ atBoundary.quests[0].title+=' ✦';
+ const encoded=JSON.stringify(atBoundary);
+ const padded=encoded+' '.repeat(hubMaxBytes-Buffer.byteLength(encoded));
+ offset+=180_000;interrupt=()=>Promise.resolve(new Response(padded));
+ const exact=await pull();assert(exact.ok&&!exact.error,'exactly 64 KiB should import');assert.equal(exact.revision,'boundary');
+ offset+=180_000;interrupt=()=>Promise.resolve(new Response(padded+' '));
+ const oversize=await pull();assert(oversize.ok&&oversize.error&&oversize.revision==='boundary');
  offset+=180_000;
  let unlock,pulling;
  const started=new Promise(res=>pulling=res);
@@ -125,7 +139,8 @@ try {
  unlock(Response.json(pack));
  assert(!(await pending).ok);
  const stopped=(await liveAction('status')).world.director.hub;
- assert.equal(stopped.enabled,false);assert.equal(stopped.pack.revision,'second-release');
+ assert.equal(stopped.enabled,false);assert.equal(stopped.pack.revision,'boundary');
  assert(!(await pull()).ok);
 } finally {globalThis.fetch=realFetch;Date.now=realDate;}
+console.log('Hub release: '+pack.quests.length+' quests, '+hubFile.length+'/'+hubMaxBytes+' UTF-8 bytes.');
 console.log('PASS: data-only quest intake, physical progression, one-time rewards, opt-in, authorized host, throttled refresh, broken-payload rollback, updated catalog and safe disable during import, settlement succession and loss.');

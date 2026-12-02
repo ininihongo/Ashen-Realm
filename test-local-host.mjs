@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
 import {syncCampaignSaves} from './worker/github-saves.mjs';
 import {checkTransfer} from './worker/local-transfer.mjs';
 
@@ -91,6 +92,46 @@ try{
  for(const child of [proc,fresh])if(child&&child.exitCode===null&&child.signalCode===null){child.kill();await once(child,'exit');}
  rmSync(dir,{recursive:true,force:true});rmSync(other,{recursive:true,force:true});
 }
+
+// One oversized world must never block another private checkpoint or replace its older archive.
+for(const oversizedFirst of [true,false]){
+ const archive=new DatabaseSync(':memory:');
+ try{
+  archive.exec('CREATE TABLE rooms (id TEXT, revision INTEGER, updated INTEGER, state TEXT)');
+  const big='r'+'c'.repeat(32),small='r'+'a'.repeat(32);
+  const add=archive.prepare('INSERT INTO rooms VALUES (?,1,?,?)');
+  // The limit is encoded bytes, not the number of text characters or bytes on SQLite disk.
+  const bigState='gz:'+gzipSync(JSON.stringify({world:{region:'é'.repeat(4_000_001)}})).toString('base64');
+  add.run(big,oversizedFirst?2:1,bigState);
+  add.run(small,oversizedFirst?1:2,JSON.stringify({world:{seed:941,journal:['founded the village']}}));
+  const query='SELECT state FROM rooms ORDER BY id';
+  const original=archive.prepare(query).all(),paths=[];
+  let stored=null;
+  const fetchFixture=async (url,opts)=>{
+   paths.push([url,opts.method??'GET']);
+   if(!url.includes('/contents/'))return Response.json({private:true});
+   assert(url.endsWith('/'+small+'.json'),'no remote access to the previous checkpoint of the oversized world');
+   if(opts.method==='PUT'){stored=Buffer.from(JSON.parse(opts.body).content,'base64');return Response.json({ok:true});}
+   if(stored)return Response.json({sha:createHash('sha1').update('blob '+stored.length+'\0').update(stored).digest('hex')});
+   return new Response(null,{status:404});
+  };
+  const env={ASHEN_SAVE_REPOSITORY:'fixture/private-save',ASHEN_GITHUB_TOKEN:'fixture-only'};
+  const first=await syncCampaignSaves(archive,'f'.repeat(24),env,fetchFixture);
+  assert.deepEqual([first.ok,first.partial,first.written,first.unchanged,first.skipped],[false,true,1,0,1]);
+  assert.match(first.message,/1 uploaded, 0 unchanged, 1 skipped/);
+  assert.equal(paths[0][0],'https://api.github.com/repos/fixture/private-save');
+  assert.equal(paths.length,3);
+  assert.equal(JSON.parse(stored.toString()).world.seed,941);
+  const again=await syncCampaignSaves(archive,'f'.repeat(24),env,fetchFixture);
+  assert.deepEqual([again.partial,again.written,again.unchanged,again.skipped],[true,0,1,1]);
+  assert.deepEqual(archive.prepare(query).all(),original,'backup does not change either original save');
+  archive.prepare('DELETE FROM rooms WHERE id=?').run(small);
+  const prev=paths.length, skipped=await syncCampaignSaves(archive,'f'.repeat(24),env,fetchFixture);
+  assert.deepEqual([skipped.ok,skipped.partial,skipped.written,skipped.unchanged,skipped.skipped],[false,false,0,0,1]);
+  assert.equal(paths.length,prev+1,'only the destination privacy check when all realms exceed the limit');
+ }finally{archive.close();}
+}
+console.log('PASS: oversized private backups are isolated, earlier archives and local saves are preserved, and counts show partial results in either order.');
 
 // User-editable dialogue is data-only and retains the last known good version.
 process.env.EMBER_SELFTEST='1';
