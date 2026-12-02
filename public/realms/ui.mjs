@@ -1,7 +1,7 @@
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
-import {SIDE,DAY,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,surfaceAt} from './world.mjs';
+import {SIDE,DAY,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
 import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
@@ -324,8 +324,11 @@ function targetAt(pt){
  ];
  for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
- const n=nodeAt(s,x,y),t=surfaceAt(s,x,y);
- if(!houseLevel(eye)&&(n&&n!=='clear'||waterTile(t)))candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(n==='clear'||!n?'water':n),kind:n==='clear'||!n?'water':n,r:.62});
+ const n=nodeAt(s,x,y),t=surfaceAt(s,x,y),wet=looseWaterAt(s,x,y);
+ if(!houseLevel(eye)&&(n&&n!=='clear'||waterTile(t)||wet)){
+  const kind=wet?'water':n==='clear'||!n?'water':n;
+  candidates.push({...tile,id:cellKey(x,y),sel:'node',label:display(kind),kind,r:.62});
+ }
  if(drawingRelief){
   const hits=[];
   for(const raw of candidates){
@@ -737,11 +740,13 @@ function body(){
    people.map(n=>button('Talk to '+n.name,{act:'converse',id:n.id})).join(' ')+'<hr>':'')+buildingPane(b);
  }
  if(which==='terrain'){
-  const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y);
-  out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · available water '+waterAt(s,x,y)+'</p>'+
-    '<p class="dim">Dig yields 1 dirt. If the fresh cut reaches half the height of a higher neighboring tile, dirt from the highest eligible neighbor can slide in and widen the hole. Add dirt uses 1 dirt.</p>'+
+  const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
+  out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+'</p>'+
+    '<p class="dim">Dig or add one layer at a time. Water runs downhill, steep dirt banks slump, and unsupported stone faces can fracture into rubble.</p>'+
     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
-    button('Dig (1 dirt)',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y});
+    button('Dig (1 '+(material==='dirt'?'dirt':'stone')+')',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y})+' '+
+    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+
+    (water?' '+button('Scoop water',{act:'gather',target:cellKey(x,y),mode:'scoop'}):'');
  }
  if(which==='site')out=sitePane(context);
  if(which==='parley'){
@@ -761,6 +766,7 @@ function body(){
    bush:()=>resource('Gather berries')+' '+resource('Cut bush','cut'),
    stone:()=>resource('Mine stone')+' '+resource('Haul away stone','haul'),
    spring:()=>resource('Gather water')+' '+resource('Cap spring','cap'),
+   water:()=>resource('Gather water','scoop'),
   }[context.kind]?.()??resource('Gather'));
  }
  if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});

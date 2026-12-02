@@ -1,13 +1,13 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters']);
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata']);
 const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
  const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
 function worldView(s,g,role){
- const {director:full,treads:internalTracks,...view}=s;
+ const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,...view}=s;
  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
  view.players=partyPublicPlayers(g,role);
  // Enrich only heroes who already passed the party visibility filter.

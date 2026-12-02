@@ -1,5 +1,6 @@
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,nativeWaterAt,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {wakeVoxel,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -386,8 +387,16 @@ function harvest(s,p,k,mode,works=false){
  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
  if(distance(p,pos)>1.7)return 'Walk within reach first.';
  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
- if(!kind&&!waterTile(t))return 'Nothing to gather here.';
- if(n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
+ if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
+ if(mode!=='scoop'&&n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
+ if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&(waterTile(t)||looseWaterAt(s,x,y))){
+  if(!s.directed){if(!waterTile(t)&&kind!=='spring')return 'There is no water here.';add(p.pack,'water',yieldCount(s,3));return null;}
+  const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
+  const loose=Math.min(amount,looseWaterAt(s,x,y));
+  if(loose)placeLooseWater(s,x,y,-loose);
+  if(amount>loose){const body=(s.waters??={})[k]??={used:0};body.used+=amount-loose;}
+  wakeVoxel(s,x,y);bumpMap(s);add(p.pack,'water',amount);return null;
+ }
  if(kind==='tree'){
   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,3+(p.pack.hatchet?2:0)));add(p.pack,'seed',yieldCount(s,1));return null;}
   add(p.pack,'wood',yieldCount(s,1));add(p.pack,'seed',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;
@@ -403,11 +412,6 @@ function harvest(s,p,k,mode,works=false){
   s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;
  }
  if(kind==='bush'){add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));s.nodes[k]={kind,ready:s.time+rate(s,18,'resourceRegrow')/growth.regrow};return null;}
- if(kind==='spring'||waterTile(t)){
-  if(!s.directed){add(p.pack,'water',yieldCount(s,3));return null;}
-  const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
-  const body=(s.waters??={})[k]??={used:0};body.used+=amount;if(!waterAt(s,x,y))bumpMap(s);add(p.pack,'water',amount);return null;
- }
  if(kind==='stone'){add(p.pack,'stone',yieldCount(s,p.pack.pick?4:3));if(hash(s.seed,x,y,Math.floor(s.time/20))>.42)add(p.pack,'ore',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;}
  return 'Nothing to gather here.';
 }
@@ -1865,7 +1869,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
 
   peopleTick(s,dt);foesTick(s,dt);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
-  if(s.directed)directedTick(s,dt,active);
+  if(s.directed){tickVoxelTerrain(s);directedTick(s,dt,active);}
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
   if(duels)battleFields.delete(s);
  }
@@ -2091,7 +2095,7 @@ function provisioner(s,n,b,dt){
  n.task={kind,goal};
  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
  if((n.workAt??0)>s.time)return;
- const fail=harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)));
+ const fail=harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)),kind==='water'?'scoop':undefined);
  n.task=fail&&bag?{kind:'supply-return'}:null;n.workAt=s.time+2.8;
 }
 export function enableDirector(s,{combat=false}={}){
@@ -2423,10 +2427,10 @@ function waterAndPlates(s,d,active=[2]){
   if(rain&&refill>0){
    const n=Math.floor(refill+hash(s.seed,x,y,Math.floor(s.time)));
    if(w.used>=cap&&w.used-n<cap)bumpMap(s);
-   w.used=Math.max(0,w.used-n);continue;
+   w.used=Math.max(0,w.used-n);if(n&&cap>0)wakeVoxel(s,x,y);continue;
   }
   const adjacent=[[1,0],[-1,0],[0,1],[0,-1]].map(([dx,dy])=>[x+dx,y+dy]);
-  const source=adjacent.filter(([a,b])=>groundHeight(s,a,b)>groundHeight(s,x,y)&&waterAt(s,a,b)>2).sort(([a,b],[c,e])=>groundHeight(s,c,e)-groundHeight(s,a,b))[0];
+  const source=adjacent.filter(([a,b])=>groundHeight(s,a,b)>groundHeight(s,x,y)&&nativeWaterAt(s,a,b)>2).sort(([a,b],[c,e])=>groundHeight(s,c,e)-groundHeight(s,a,b))[0];
   if(source&&cap){
    const key=cellKey(...source),from=s.waters[key]??={used:0};
    from.used++;w.used--;
@@ -2876,7 +2880,7 @@ function advanceNpcQuest(s,p,a){
  }
  return 'That quest is not ready for this action.';
 }
-const EARTH_EDIT_LIMIT=32,EARTH_EPSILON=1e-9;
+const EARTH_EPSILON=1e-9;
 function caveInDonor(s,x,y,claim,depth,edits){
  const center={x:x+.5,y:y+.5};
  let best=null;
@@ -2884,7 +2888,7 @@ function caveInDonor(s,x,y,claim,depth,edits){
  for(let ny=y-1;ny<=y+1;ny++)for(let nx=x-1;nx<=x+1;nx++){
   if(nx===x&&ny===y)continue;
   const tile=cellKey(nx,ny),chunk=cellKey(...chunkAt(nx,ny)),owner=s.claims[chunk];
-  if((owner&&(owner!==claim||s.buildings[owner]?.generated))||(edits[tile]??0)<=-EARTH_EDIT_LIMIT)continue;
+  if((owner&&(owner!==claim||s.buildings[owner]?.generated))||(edits[tile]??0)<=-VOXEL_HAND_LIMIT||voxelType(s,nx,ny)!=='dirt')continue;
   const neighbor={x:nx+.5,y:ny+.5};
   if(!sameRealmLand(s,center,neighbor))continue;
   const height=groundHeight(s,neighbor.x,neighbor.y);
@@ -2899,24 +2903,27 @@ function alterGround(s,p,a){
  if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
  const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y),claim=s.claims[chunk];
  if(claim&&s.buildings[claim]?.generated)return 'The local leader protects this ground.';
- const change=a.mode==='dig'?-1:a.mode==='fill'?1:0;
- if(!change)return 'Choose dig or fill.';
- const edits=s.tileEarth??={};
- // Shaping removes existing path wear. Compare the freshly dug surface, not the worn path.
- const depth=change<0?groundHeight(s,x+.5,y+.5)+(s.footpaths?.[tile]??0)/100-.1:null;
- const donor=change<0?caveInDonor(s,x,y,claim,depth,edits):null;
- const net=change+(donor?1:0),amount=(edits[tile]??0)+net;
- if(Math.abs(amount)>EARTH_EDIT_LIMIT)return 'This tile cannot be shaped farther by hand.';
- if(change===1&&!pay(p.pack,{dirt:1}))return 'You need one dirt in your pack.';
- if(change===-1)add(p.pack,'dirt',1);
- const shapeTile=(key,edit)=>{
-  if(edit)edits[key]=edit;else delete edits[key];
-  if(s.footpaths)delete s.footpaths[key];
-  if(s.treads)delete s.treads[key];
- };
- shapeTile(tile,amount);
+ if(a.mode==='pour'){
+  if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
+  if(!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
+  pay(p.pack,{water:1});bumpMap(s);
+  noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
+ }
+ const change=a.mode==='dig'?-1:a.mode==='fill'||a.mode==='stone'?1:0;
+ if(!change)return 'Choose dig, fill, place stone, or pour water.';
+ const edits=s.tileEarth??={},current=edits[tile]??0,top=voxelType(s,x,y);
+ if(Object.keys(edits).length>=VOXEL_EDIT_MAX&&!Object.hasOwn(edits,tile))return 'The realm has reached its terrain edit limit.';
+ // Shaping removes existing path wear. Earth can cave manually; bare stone does not.
+ const depth=change<0?groundHeight(s,x+.5,y+.5)+(s.footpaths?.[tile]??0)/100-VOXEL_HEIGHT:null;
+ const donor=change<0&&top==='dirt'?caveInDonor(s,x,y,claim,depth,edits):null;
+ const net=change+(donor?1:0),amount=current+net,placed=a.mode==='stone'?'stone':'dirt';
+ if(Math.abs(amount)>VOXEL_HAND_LIMIT)return 'This tile cannot be shaped farther by hand.';
+ if(change===1&&!pay(p.pack,{[placed]:1}))return 'You need one '+placed+' in your pack.';
+ if(change===-1)add(p.pack,top==='dirt'?'dirt':'stone',1);
+ writeVoxelSolid(s,x,y,amount,change===1?placed:null);wakeVoxel(s,x,y);
  if(donor){
-  shapeTile(donor.tile,(edits[donor.tile]??0)-1);
+  const [u,v]=donor.tile.split(',').map(Number);
+  writeVoxelSolid(s,u,v,(edits[donor.tile]??0)-1);wakeVoxel(s,u,v);
   log(s,'A bank of dirt caved in, widening the hole.');
  }
  bumpMap(s);

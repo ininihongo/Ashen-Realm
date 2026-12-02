@@ -1,4 +1,4 @@
-import {groundHeight,cellKey,surfaceAt,waterTile,tideLevel,hash} from './world.mjs';
+import {groundHeight,cellKey,surfaceAt,waterTile,tideLevel,hash,mobileWaterDepth} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72;
 const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
@@ -83,8 +83,9 @@ export function emitReliefTile(mesh,s,x,y,color,joined=true){
  return p;
 }
 export function reliefWater(mesh,s,x,y,kind=surfaceAt(s,x,y)){
- if(!waterTile(kind))return;
- const h=kind==='ocean'?tideLevel(s):tileElevation(s,x,y)+.1;
+ const loose=mobileWaterDepth(s,x,y);
+ if(!loose&&!waterTile(kind))return;
+ const h=kind==='ocean'?tideLevel(s):tileElevation(s,x,y)+Math.max(kind==='river'?.1:0,loose);
  const z=h+.015,n=hash(s.seed,x,y,45),color=kind==='ocean'?(n>.58?'#245a71':'#24556d'):(n>.52?'#40838c':'#3a7a85');
  mesh.quad([x,y,z],[x+1,y,z],[x+1,y+1,z],[x,y+1,z],color);
 }

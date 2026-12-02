@@ -1,4 +1,4 @@
-import {cellKey,nodeAt,surfaceAt,waterTile,waterAt,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,hash,distance} from './world.mjs';
+import {cellKey,nodeAt,surfaceAt,waterTile,waterAt,looseWaterAt,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky} from './render.mjs';
 import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
@@ -146,9 +146,11 @@ function paintLand(s,p,cam,climate,region){
  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
   if(!explored(p,x,y))continue;
   const t=surfaceAt(s,x,y),v=hash(s.seed,x,y,82);
-  terrainCells.push({x,y,color:paletteShade[t]?.[Math.floor(v*3)]??'#778367'});
+  const material=voxelType(s,x,y);
+  const use=material==='rubble'?'#92948a':material==='stone'&&!waterTile(t)?'#828883':null;
+  terrainCells.push({x,y,color:use??paletteShade[t]?.[Math.floor(v*3)]??'#778367'});
   model.layer=1;
-  if(waterTile(t))reliefWater(model,s,x,y,t);
+  if(waterTile(t)||looseWaterAt(s,x,y))reliefWater(model,s,x,y,t);
   const tier=roadTier(s,x,y);
   if(tier){
    const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
@@ -161,6 +163,9 @@ function paintLand(s,p,cam,climate,region){
   if(!waterTile(t)&&(!tier||tier==='foot')){
    let n=nodeAt(s,x,y);if(n==='spring'&&!waterAt(s,x,y))n='stone';
    if(n&&n!=='clear')addLandscapeModel(model,n,x+.5,y+.5,reliefHeight(s,x+.5,y+.5),v,climate);
+   if(material==='rubble'&&!looseWaterAt(s,x,y)){
+    const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+   }
   }
  }
  const {vertices,faces}=stitchedRelief(s,terrainCells);

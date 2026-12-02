@@ -1,4 +1,4 @@
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt,realmClimate} from './world.mjs';
+import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,groundHeight,tideLevel,waterAt,looseWaterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 const ground={ocean:'#225068',river:'#397480',sand:'#b5a17a',grass:'#657b53',forest:'#426448',hill:'#77735a',peak:'#8b8d86'};
 const seasonGround=[
@@ -139,7 +139,9 @@ function mapArt(ctx,s,p,cam,c){
     const x=sx+xx,y=sy+yy;
     if(x<x0||x>x1||y<y0||y>y1)continue;
     const tx=X(x),ty=Y(y),t=s.directed?surfaceAt(s,x,y):terrain(s,x,y);
-    ctx.fillStyle=pal[t];ctx.fillRect(tx,ty,z+.50,z+.50);
+    const material=voxelType(s,x,y),loose=looseWaterAt(s,x,y);
+    ctx.fillStyle=material==='rubble'?'#91928a':material==='stone'&&!waterTile(t)?'#7f8684':pal[t];ctx.fillRect(tx,ty,z+.50,z+.50);
+    if(loose&&!waterTile(t)){ctx.fillStyle=loose>2?'#3d8296':'#54939b';ctx.fillRect(tx,ty,z+.50,z+.50);}
     if(z>5){
      ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
      if(s.directed&&!waterTile(t)){const e=groundHeight(s,x,y);ctx.fillStyle=e<.2?'#443d3155':e>1.9?'#d5c6a62c':e>.9?'#d1c5a415':'#142c2530';ctx.fillRect(tx,ty,z,z);}

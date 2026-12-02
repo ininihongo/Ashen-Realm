@@ -85,6 +85,7 @@ const clear=(s)=>{for(let y=-12;y<=12;y++)for(let x=-12;x<=12;x++)s.nodes[cellKe
  assert(!shape(s,'dig',16,8).ok,'town protection applies to direct dig');
  s.buildings.neighbor.generated=false;
  s.tileEarth[tile]=-32;
+ s.voxelStrata={[tile]:{'-32':'dirt'}}; // Verify a capped soft center, not bedrock.
  assert(shape(s,'dig',15,8).ok,'a capped center can still move sideways');
  assert.equal(s.tileEarth[tile],-32);
  assert(!Object.keys(s.tileEarth).some(k=>k.startsWith('16,')),'cave-ins do not spread into another player claim');

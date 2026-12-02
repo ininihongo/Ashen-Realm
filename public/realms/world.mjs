@@ -10,6 +10,7 @@ export const REALM_OPTIONS=Object.freeze({
  seasonalGrowth:scale('Seasonal plant effects','Time and environment','How strongly seasons change berry harvests and plant regrowth. 0 keeps the same growth all year.',0,2),
  hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
  tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
+ voxelDynamics:sandboxRule('Material flow','Time and environment',0,1,1,1,'Let disturbed earth slump, exposed cliffs fracture, and water flow. 0 pauses terrain physics without undoing edits.'),
  rainfall:scale('Rain refill','Time and environment','Water recovered during rainy periods.',0,3),
  fogRadius:sandboxRule('Base sight distance (tiles)','Travel and exploration',4,64,1,22,'Number of tiles a normal hero reveals while walking. Already surveyed map stays visible.'),
  playerSpeed:scale('Hero movement','Travel and exploration','Walking rate for keyboard controls and routes.',.3,3),
@@ -673,9 +674,21 @@ export function surfaceAt(s,x,y){
  if(t==='ocean')return 'sand';
  return t;
 }
-export function waterAt(s,x,y){
+export function nativeWaterAt(s,x,y){
  const capacity=waterCapacity(s,x,y);
  return Math.min(capacity,Math.max(0,capacity-(s.waters?.[cellKey(x,y)]?.used??0)));
+}
+export const VOXEL_HEIGHT=.1;
+export const MOBILE_WATER_LIMIT=100;
+export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*VOXEL_HEIGHT;
+export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+export function waterAt(s,x,y){return nativeWaterAt(s,x,y)+looseWaterAt(s,x,y);}
+export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
+ const edited=s.voxelStrata?.[cellKey(x,y)]?.[level];
+ if(edited)return edited;
+ const kind=terrain(s,x,y);
+ if(kind==='peak'||kind==='hill'&&level<=-3||level<=-13)return 'stone';
+ return 'dirt';
 }
 export function plateField(seed,x,y){
  if(typeof seed==='object'){
@@ -705,7 +718,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata'];
 const atlasChunkMaps=['claims','earth'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
