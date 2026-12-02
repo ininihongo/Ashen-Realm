@@ -1707,8 +1707,8 @@ function foesTick(s,dt){
   const w={damage:5+e.tier*2,line:style,stat:'strength',range:e.tier===1?.85:e.tier===2?4.8:5.5};
   if(distance(e,d)>(d.radius??0)+w.range){walk(s,e,d,dt,2.65);continue;}
   if(e.nextHit>s.time)continue;
-  e.nextHit=s.time+(e.tier===1?1.3:1.6);
-  if(style==='melee'&&d!==target)towerHit(s,d,w.damage+2);else launch(s,e,target,w,'enemy');
+  e.nextHit=s.time+(e.tier===1?1.3:1.6)*option(s,'attackRecovery');
+  if(style==='melee'&&d!==target)towerHit(s,d,(w.damage+2)*damageScale(s,w));else launch(s,e,target,w,'enemy');
 
  }
 }
@@ -1799,8 +1799,8 @@ export function applyRealm(s,role,a){
   if(a.mode==='strike'){
    if(usesDuels(s)){err=playerDuelAttack(s,p,{door:b.id});break;}
    if(p.stamina<4||p.nextHit>s.time){err='Catch your breath before striking again.';break;}
-   p.stamina-=4;p.nextHit=s.time+.45;
-   door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7));
+   p.stamina-=4;p.nextHit=s.time+.45*option(s,'attackRecovery');
+   door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7)*option(s,'meleeDamage'));
    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
   }
