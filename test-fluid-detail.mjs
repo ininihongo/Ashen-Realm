@@ -100,14 +100,19 @@ const bed=(s,x,y)=>groundHeight(s,x+.5,y+.5);
  for(const [a,b] of [[x+1,y-1],[x+1,y+1]])writeVoxelSolid(s,a,b,8);
  writeVoxelSolid(s,x+2,y,-4); // A downhill inland dip must not be pumped by the returning cap.
  assert(waterSurfaceLevel(s,x,y)!==null&&bed(s,x+2,y)<bed(s,x+1,y)-.2);
- let washed=0;
+ // Recover a single legacy run-up unit from an older save, then
+ // verify that later ordinary wave cycles cannot refill the beach.
+ assert(drawOceanWater(s,1));assert(placeLooseWater(s,x+1,y,1,false));
+ s.waterWaves={next:s.time+.18,publishAt:0,windAt:0,tick:0,cells:{},momentum:{
+  [beach]:{dx:-1,dy:0,energy:.08}},runup:{},beach:{
+  [beach]:{x,y,until:s.time+5}}};
  for(let i=0;i<22;i++){
   for(let j=0;j<14;j++)splashWave(s,x,y,4);
-  washed+=wave(s);
+  wave(s);
   for(let j=0;j<4;j++){s.time+=.42;tickVoxelTerrain(s);}
  }
- assert(washed>3&&s.waterCycle.returned>3);
- assert(!s.voxelWater?.[inland],'retreating waves must not fill a lower pocket inland');
+ assert.equal(s.waterCycle.returned,1,'legacy deposit drains down its previous return path');
+ assert(!s.voxelWater?.[inland],'waves do not fill a lower inland pocket without a physical connection');
  assert(!s.voxelWater?.[beach]);assert(!s.voxelWater?.[sea]);conserve(s);
  // A real wall across an open edge must stop surface transfer.
  if((x+1)%2===0){

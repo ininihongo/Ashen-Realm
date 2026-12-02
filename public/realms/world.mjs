@@ -216,9 +216,10 @@ export function terrain(seed,x,y){
    if(w<ATLAS_COAST/2)return 'ocean';
    const q=atlasCell(a,x,y),kind=terrain(q.seed,q.x,q.y);
    if(w<ATLAS_COAST)return kind==='ocean'?'ocean':'sand';
-   return kind;
+   return mountainBiome(seed,x,y,kind);
   }
-  seed=seed.seed;
+  const s=seed;
+  return mountainBiome(s,x,y,terrain(s.seed,x,y));
  }
  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
  const height=noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
@@ -230,6 +231,16 @@ export function terrain(seed,x,y){
  if(h>.78)return 'peak';
  if(h>.68)return 'hill';
  return wet>.55?'forest':'grass';
+}
+function mountainBiome(s,x,y,kind){
+ if(kind==='ocean'||kind==='sand'||kind==='river'||kind==='peak')return kind;
+ const g=geologyAt(s,x,y);
+ if(!g)return kind;
+ const a=atlasHere(s,x,y),wx=Math.floor(x)+.5,wy=Math.floor(y)+.5,u=wx-(a?.dx??0),v=wy-(a?.dy??0);
+ if(Math.hypot(u,v)<68&&!g.faults?.length)return kind;
+ const h=geologyBed(g,a?.seed??s.seed,u,v,wx,wy);
+ if(h>3.18)return 'peak';
+ return h>2.05?'hill':kind;
 }
 export const waterTile=k=>k==='ocean'||k==='river';
 const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
@@ -641,9 +652,12 @@ export function elevation(seed,x,y){
 export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
- // Legacy sitework and natural tectonics remain in the chunk layer. Hand-tool
- // edits are separate integer tenths, so no migration can flatten nearby tiles.
- return elevation(s,x,y)+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ const geo=geologyAt(s,x,y);
+ const a=geo?atlasHere(s,x,y):null;
+ const bed=geo?geologyBed(geo,a?.seed??s.seed,x-(a?.dx??0),y-(a?.dy??0),x,y):elevation(s,x,y);
+ // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+ // and sediment keep their exact independent units on the shaped bed.
+ return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
 }
 // Corners are shared by the four adjacent diamond tiles. Water uses
 // the same sill as the visible mesh rather than flowing through a ridge.
@@ -752,26 +766,116 @@ export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
  if(kind==='peak'||kind==='hill'&&level<=-3||level<=-13)return 'stone';
  return 'dirt';
 }
+const plateCells=new Map();
+function plateCandidates(seed,cx,cy){
+ const key=seed+':'+cellKey(cx,cy);
+ let found=plateCells.get(key);if(found)return found;
+ const list=[],span=12;
+ for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
+  const x=(i+.2+hash(seed,i,j,208)*.6)*span,y=(j+.2+hash(seed,i,j,209)*.6)*span,angle=hash(seed,i,j,210)*Math.PI*2;
+  list.push({id:cellKey(i,j),x,y,vx:Math.cos(angle),vy:Math.sin(angle)});
+ }
+ if(plateCells.size>=160)plateCells.delete(plateCells.keys().next().value);
+ plateCells.set(key,list);return list;
+}
 export function plateField(seed,x,y){
  if(typeof seed==='object'){
   const a=atlasHere(seed,x*SIDE,y*SIDE);
   if(a){
    if(atlasDepth(a,x*SIDE,y*SIDE)<ATLAS_COAST)return {plate:a.id+':sea',border:12,stress:0};
    const q=plateField(a.seed,x-a.dx/SIDE,y-a.dy/SIDE);
-   return {...q,plate:a.id+':'+q.plate};
+   return {...q,plate:a.id+':'+q.plate,neighbor:a.id+':'+q.neighbor};
   }
   seed=seed.seed;
  }
- const span=12,cx=Math.floor(x/span),cy=Math.floor(y/span);
- let first=null,second=null;
- for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++){
-  const px=(i+.2+hash(seed,i,j,208)*.6)*span,py=(j+.2+hash(seed,i,j,209)*.6)*span;
-  const d=Math.hypot(px-x,py-y),angle=hash(seed,i,j,210)*Math.PI*2;
-  const p={id:cellKey(i,j),d,x:px,y:py,vx:Math.cos(angle),vy:Math.sin(angle)};
-  if(!first||p.d<first.d){second=first;first=p;}else if(!second||p.d<second.d)second=p;
+ let first=null,second=null,a=Infinity,b=Infinity;
+ for(const p of plateCandidates(seed,Math.floor(x/12),Math.floor(y/12))){
+  const d=(p.x-x)**2+(p.y-y)**2;
+  if(d<a){second=first;b=a;first=p;a=d;}else if(d<b){second=p;b=d;}
  }
- const sign=(first.vx-second.vx)*(second.x-first.x)+(first.vy-second.vy)*(second.y-first.y);
- return {plate:first.id,border:second.d-first.d,stress:sign/Math.max(.01,Math.hypot(second.x-first.x,second.y-first.y))};
+ const len=Math.max(.01,Math.hypot(second.x-first.x,second.y-first.y));
+ const nx=(second.x-first.x)/len,ny=(second.y-first.y)/len;
+ const vx=first.vx-second.vx,vy=first.vy-second.vy;
+ const stress=vx*nx+vy*ny;
+ return {plate:first.id,neighbor:second.id,border:Math.sqrt(b)-Math.sqrt(a),stress,nx,ny,
+  vx:first.vx,vy:first.vy,peerVX:second.vx,peerVY:second.vy,slip:vx*(-ny)+vy*nx};
+}
+
+// Tectonics sit below buildings, earthworks and soil strata. The atlas remains
+// on stable map coordinates while procedural bed features are advected by the
+// plates' horizontal displacement and their seams rise or sink.
+export const GEOLOGY_FAULT_LIMIT=18;
+export const geologyBase=()=>({version:1,drift:0,faults:[],revision:0});
+export function geologyAt(s,x,y,create=false){
+ const a=atlasHere(s,x,y);
+ if(!a)return s.geology?.version===1?s.geology:null;
+ if(atlasDepth(a,x,y)<ATLAS_COAST)return null;
+ if(create&&s.geology?.version===1)a.geology??=geologyBase();
+ return a.geology?.version===1?a.geology:null;
+}
+const geoHeightMaps=new WeakMap();
+function geoFaultIndex(g,bucket){
+ const grid=new Map();
+ for(const f of g.faults??[]){
+  for(let j=Math.floor((f.y-f.radius)/SIDE);j<=Math.floor((f.y+f.radius)/SIDE);j++)
+   for(let i=Math.floor((f.x-f.radius)/SIDE);i<=Math.floor((f.x+f.radius)/SIDE);i++){
+    const id=cellKey(i,j),prior=grid.get(id);
+    if(prior)prior.push(f);else grid.set(id,[f]);
+   }
+ }
+ bucket.grid=grid;bucket.beds=new Map();
+}
+function geoBucket(g){
+ let b=geoHeightMaps.get(g);
+ if(b?.revision!==g.revision){
+  b={revision:g.revision};geoFaultIndex(g,b);geoHeightMaps.set(g,b);
+ }else if(b.beds.size>24_000)b.beds.clear();
+ return b;
+}
+function geoAffectedFaults(bucket,x,y){
+ return bucket.grid.get(cellKey(...chunkAt(x,y)))??[];
+}
+function geologyBed(g,seed,x,y,worldX,worldY){
+ // Only natural bed sampling is cached: exact hand edits, erosion and roads
+ // are applied afterwards. One revision covers the saved plate pose.
+ const d=Math.hypot(x,y),inland=terrainFade((d-68)/62);
+ if(!inland&&!g.faults?.length)return elevation(seed,x,y);
+ const bucket=geoBucket(g),key=cellKey(worldX,worldY),cached=bucket.beds.get(key);
+ if(cached!==undefined)return cached;
+ let dx=0,dy=0,dh=0;
+ const bed=elevation(seed,x,y);
+ // Existing terrain metadata and settlements are stable, but plate ranges
+ // are real relief in the terrain height function, not decorative models.
+ if(inland&&bed>.29){
+  const p=plateField(seed,x/SIDE,y/SIDE);
+  const age=Math.min(4,Math.max(0,g.drift??0))*inland;
+  const dominance=terrainFade(p.border/.82),vx=blend((p.vx+p.peerVX)/2,p.vx,dominance),vy=blend((p.vy+p.peerVY)/2,p.vy,dominance);
+  dx+=age*vx;dy+=age*vy;
+  const coast=terrainFade((bed-.29)/.74),edge=1-terrainFade(p.border/(2.85+.19*age)),core=1-terrainFade(p.border/(.95+.09*age));
+  const compression=terrainFade((p.stress-.12)/1.34),tension=terrainFade((-p.stress-.20)/1.44);
+  if(compression>0&&edge>0){
+   const rough=noise(seed,x-dx,y-dy,11,234)*.58+noise(seed,x-dx,y-dy,4,235)*.42;
+   const jagged=1-Math.abs(rough*2-1);
+   dh+=coast*inland*compression*(2.25*edge+(2.0+5.7*jagged*jagged)*core);
+  }
+  dh+=coast*inland*edge*(age*p.stress*.17-tension*.42);
+ }
+ for(const f of geoAffectedFaults(bucket,worldX,worldY)){
+  const u=worldX-f.x,v=worldY-f.y,r2=(u*u+v*v)/(f.radius*f.radius);
+  if(r2>=1)continue;
+  const strength=f.pose*(1-r2)**2;
+  const perpendicular=u*f.nx+v*f.ny;
+  const side=Math.tanh(perpendicular*.58);
+  // Two sides slip opposite ways; a smooth seam envelope avoids opening
+  // artificial square holes where chunks happen to meet.
+  dx+=strength*side*(-f.polarity*f.nx-f.shear*f.ny);
+  dy+=strength*side*(-f.polarity*f.ny+f.shear*f.nx);
+  const rough=.80+noise(seed,x,y,5,237)*.38;
+  const ridge=(1-terrainFade(Math.abs(perpendicular)/(5.55+1.14*f.pose)))*rough;
+  dh+=strength*f.polarity*(.15+1.16*ridge);
+ }
+ const z=(dx||dy?elevation(seed,x-dx,y-dy):bed)+dh;
+ bucket.beds.set(key,z);return z;
 }
 
 // Saved realms begin as an unbounded procedural seed. What can be transferred is
@@ -798,6 +902,7 @@ function chartWorld(s){
  };
  const consume=n=>{count+=n;if(count>ATLAS_ENTRIES)throw Error('This save has too many charted or physical records for one transfer.');};
  for(const a of s.atlas??[]){include(a.west??a.l,a.north??a.t);include(a.east??a.r,a.south??a.b);}
+ for(const f of s.geology?.faults??[])include(f.x,f.y,f.radius);
  for(const p of Object.values(s.players??{})){
   if(!p)continue;
   point(p,2);point(p.goal);
@@ -832,8 +937,9 @@ export function annexWorld(host,source){
  if(host.atlas?.some(a=>a.seed===source.seed))return atlasFailure('This realm seed already has an annex in the campaign.');
  if(Object.values(source.markets??{}).some(o=>!['done','cancelled'].includes(o.phase))||
     Object.values(source.director?.events??{}).some(o=>!o.finished)||Object.values(source.director?.wars??{}).some(o=>o.state==='active')||
-    Object.values(source.director?.messengers??{}).some(o=>!['done','lost'].includes(o.phase))||source.director?.wave)
-   return atlasFailure('Finish active expeditions, market orders, messenger journeys or waves in the source realm before transferring.');
+    Object.values(source.director?.messengers??{}).some(o=>!['done','lost'].includes(o.phase))||source.director?.wave||
+    source.geology?.faults?.some(f=>f.event))
+   return atlasFailure('Finish active expeditions, market orders, messenger journeys, quakes or waves in the source realm before transferring.');
  // Never copy another participant's fog map, account, private journals, or inventory.
  // Residents who were in a party stay at home in the new realm; the source is untouched.
  const chart={...source,players:{2:source.players[2]}};
@@ -847,6 +953,15 @@ export function annexWorld(host,source){
  const dx=l-left,dy=0,r=right+dx,t=top+dy,b=bottom+dy;
  if(r+seam>800_000||Math.max(Math.abs(t-seam),Math.abs(b+seam))>800_000)return atlasFailure('There is not enough safe atlas space east of the current campaign.');
  const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1};
+
+ if(source.geology?.version===1){
+  const g=source.geology,drift=g.drift;
+  if(!Number.isFinite(drift)||drift<0||drift>4||!Array.isArray(g.faults)||g.faults.length>GEOLOGY_FAULT_LIMIT||
+     g.faults.some(f=>![f.x,f.y,f.nx,f.ny,f.shear,f.pose,f.radius].every(Number.isFinite)||
+       Math.abs(f.nx)>1||Math.abs(f.ny)>1||Math.abs(f.shear)>.85||f.pose<0||f.pose>3||f.radius<8||f.radius>26||![-1,1].includes(f.polarity)))
+   return atlasFailure('The saved plate motion is invalid.');
+  area.geology={...geologyBase(),drift,faults:g.faults.map(f=>({x:f.x+dx,y:f.y+dy,nx:f.nx,ny:f.ny,shear:f.shear,pose:f.pose,radius:f.radius,polarity:f.polarity}))};
+ }else if(host.geology?.version===1)area.geology=geologyBase();
 
  const staged=Object.fromEntries([...atlasTileMaps,...atlasChunkMaps,...atlasObjectMaps,'walls'].map(k=>[k,{}]));
  const towns={},names=Object.create(null);

@@ -1,5 +1,6 @@
+import {oceanWaveAt} from './ocean-swell.mjs';
 import {tickWaterDetail} from './detail-water.mjs';
-import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,tideLevel,realmOption,sameRealmLand,wallBlocks} from './world.mjs';
 
 const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.38,WAVE_MAX_CREST=.47,WAVE_EPS=1e-7;
 const waveEdges=[[1,0],[0,1]];
@@ -138,35 +139,20 @@ function waveGeometryFor(s){
  };
  prior={rev,tile,sill,tiles};waveTerrainCache.set(s,prior);return prior;
 }
-function waveRunup(s,w,bedAt,closed,writeWater,sill){
- const candidates=Object.values(w.cells).filter(q=>q.h>.068&&q.v>0&&bedAt(q.x,q.y).sea)
-  .sort((a,b)=>b.h-a.h);
- let count=0;
- for(const q of candidates){
-  if(count>=2)break;
-  const a=bedAt(q.x,q.y),top=a.head+q.h;
-  let beach=null;
-  for(const [dx,dy] of waveAxes){
-   const b=bedAt(a.x+dx,a.y+dy),key=cellKey(b.x,b.y);
-   // A crest runs over water already on the beach as well as bare
-   // sand. The existing column contributes to the opposing water head.
-   const head=b.head??b.floor,clearance=b.head===null?.022:VOXEL_HEIGHT*.68;
-   if(b.sea||w.beach?.[key]||(b.head===null&&b.floor<a.head-.045)||head>top-clearance||looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT||
-      w.runup[key]||closed(b.x,b.y,a)||top<=sill(a,b))continue;
-   if(!beach||head<(beach.head??beach.floor))beach=b;
-  }
-  if(!beach||!drawOceanWater(s,1))continue;
-  if(!writeWater(s,beach.x,beach.y,1,false)){returnOceanWater(s,1);continue;}
-  const dx=beach.x-a.x,dy=beach.y-a.y,key=cellKey(beach.x,beach.y);
-  w.runup[key]=s.time+.72;
-  (w.beach??={})[key]={x:a.x,y:a.y,until:s.time+5};
-  // Run-up spends part of the crest; the remaining impulse reflects.
-  q.v=-Math.abs(q.v)*.78;q.h-=.048;q.foam=Math.max(q.foam,.58);q.dx=dx;q.dy=dy;
-  wavePush(w,beach.x,beach.y,.026,dx,dy,.78);
-  if(Object.hasOwn(w.momentum,key)||Object.keys(w.momentum).length<WAVE_MAX_CELLS)w.momentum[key]={dx:-dx,dy:-dy,energy:.08};
-  count++;
+// Open-water swell moves everywhere through one analytical boundary.
+// Breakers mark foam on water already connected to the sea; a normal
+// crest is not a bucket of permanent, collectible water on a dry tile.
+function markCoastBreakers(s,w,bedAt,closed,wind){
+ for(const q of Object.values(w.cells)){
+  const a=bedAt(q.x,q.y);if(!a.sea||a.head-a.floor>.48)continue;
+  const ocean=oceanWaveAt(s.seed,a.x+.5,a.y+.5,s.time,a.head-a.floor,wind);
+  if(ocean.foam<.03&&q.h<.06)continue;
+  const shore=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy))
+   .find(b=>!b.sea&&b.floor<a.head+.28&&!closed(b.x,b.y,a));
+  if(!shore)continue;
+  q.foam=Math.max(q.foam,Math.min(.62,ocean.foam+Math.max(0,q.h-.05)*1.8));
+  q.dx=shore.x-a.x;q.dy=shore.y-a.y;
  }
- return count;
 }
 function publishWaves(s,w,detail){
  const out={},prior=s.waterMotion??{};
@@ -182,7 +168,7 @@ function publishWaves(s,w,detail){
 }
 // Fixed-step shallow pressure lattice. Pairwise pressure gradients exchange
 // momentum. There is no drag term in the wave equation; foam alone decays.
-export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
+export function tickWaterWaves(s,active,climate,{blocked}){
  if(!s.waterCycle)return 0;
  const w=waveState(s);
  if(!realmOption(s,'voxelDynamics')){
@@ -199,7 +185,8 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   const id=cellKey(x,y);let v=cache.get(id);if(v)return v;
   const {floor,kind}=geometry.tile(x,y),sea=marineWaterAt(s,x,y,kind,floor);
   const head=waterSurfaceLevel(s,x,y,floor,kind,sea);
-  v={x,y,id,floor,head,sea};cache.set(id,v);return v;
+  const boundary=sea&&head!==null?oceanWaveAt(s.seed,x+.5,y+.5,s.time,head-floor,climate?.wind??0).height:0;
+  v={x,y,id,floor,head,sea,boundary};cache.set(id,v);return v;
  };
  const closed=(x,y,from)=>{
   const id=cellKey(x,y)+(from?'>'+cellKey(from.x,from.y):'');
@@ -237,7 +224,7 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
    const id=cellKey(q.x+dx,q.y+dy),n=w.cells[id];if(!n)continue;
    const b=bedAt(n.x,n.y);if(!linked(a,b))continue;
    const depth=Math.min(a.head-a.floor,b.head-b.floor);
-   const pressure=(n.h-q.h)*(.10+Math.min(.10,Math.max(0,depth)*.15));
+   const pressure=(n.h-q.h+.14*(b.boundary-a.boundary))*(.10+Math.min(.10,Math.max(0,depth)*.15));
    force[a.id]=(force[a.id]??0)+pressure;force[b.id]=(force[b.id]??0)-pressure;
   }
  }
@@ -256,12 +243,12 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   }
   if(Math.abs(q.h)+Math.abs(q.v)<.0004&&!q.foam)waveForget(w,a.id);
  }
- const runup=waveRunup(s,w,bedAt,closed,writeWater,geometry.sill);
+ markCoastBreakers(s,w,bedAt,closed,climate?.wind??0);
  for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
  const detail=active.length?tickWaterDetail(s,w,active,bedAt,closed):{};
  if(!active.length&&s.waterDetail)delete s.waterDetail;
  for(const k of Object.keys(w.runup))if(w.runup[k]+1<s.time)delete w.runup[k];
  if(w.tick%5===0)for(const id of Object.keys(w.momentum))if(!(s.voxelWater?.[id]>0))delete w.momentum[id];
  if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+.36;publishWaves(s,w,detail);}
- return runup;
+ return 0;
 }

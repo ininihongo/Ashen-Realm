@@ -1,6 +1,7 @@
 import {groundHeight,cellKey,terrain,hash,waterSurfaceLevel} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
+export const reliefVertical=s=>s.geology?.version===1?3.55:RELIEF_VERTICAL;
 const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
@@ -37,17 +38,18 @@ export const waterMix=mix;
 export function reliefHeight(s,x,y){
  const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b;
  const h=tileElevation(s,a,b),dx=u-.5,dy=v-.5;
- if(Math.abs(dx)+Math.abs(dy)<1e-12)return h*RELIEF_VERTICAL;
+ const vertical=reliefVertical(s);
+ if(Math.abs(dx)+Math.abs(dy)<1e-12)return h*vertical;
  if(Math.abs(dx)>=Math.abs(dy)){
   const q=a+(dx>0?1:0),t=.5+dy/(2*Math.abs(dx));
-  return RELIEF_VERTICAL*mix(h,mix(joinedCorner(s,q,b),joinedCorner(s,q,b+1),t),2*Math.abs(dx));
+  return vertical*mix(h,mix(joinedCorner(s,q,b),joinedCorner(s,q,b+1),t),2*Math.abs(dx));
  }
  const q=b+(dy>0?1:0),t=.5+dx/(2*Math.abs(dy));
- return RELIEF_VERTICAL*mix(h,mix(joinedCorner(s,a,q),joinedCorner(s,a+1,q),t),2*Math.abs(dy));
+ return vertical*mix(h,mix(joinedCorner(s,a,q),joinedCorner(s,a+1,q),t),2*Math.abs(dy));
 }
 export function reliefDiamond(s,x,y,joined=true){
- const h=tileElevation(s,x,y),corner=(a,b)=>[a,b,(joined?joinedCorner(s,a,b):h)*RELIEF_VERTICAL];
- return [corner(x,y),corner(x+1,y),corner(x+1,y+1),corner(x,y+1),[x+.5,y+.5,h*RELIEF_VERTICAL]];
+ const h=tileElevation(s,x,y),vertical=reliefVertical(s),corner=(a,b)=>[a,b,(joined?joinedCorner(s,a,b):h)*vertical];
+ return [corner(x,y),corner(x+1,y),corner(x+1,y+1),corner(x,y+1),[x+.5,y+.5,h*vertical]];
 }
 export function reliefProject(cam,x,y,height){
  const a=x-cam.x,b=y-cam.y,h=height-(cam.h3??0),z=cam.scale;
@@ -87,7 +89,8 @@ export function reliefUnproject(s,cam,screenX,screenY,height=null){
  if(height!==null)return at(height);
  // Intersect the projected triangles front-to-back along the orthographic
  // ray. Fixed-height sampling could jump over thin exposed banks.
- const top=(cam.h3??0)+26,bottom=(cam.h3??0)-26;
+ const tall=reliefVertical(s)>RELIEF_VERTICAL;
+ const top=(cam.h3??0)+(tall?58:26),bottom=(cam.h3??0)-(tall?45:26);
  const start=at(top),end=at(bottom),dx=start.x-end.x,dy=start.y-end.y;
  let x=Math.floor(start.x),y=Math.floor(start.y);
  let tx=(start.x-x)/dx,ty=(start.y-y)/dy;
@@ -126,9 +129,9 @@ export function joinedWaterCorner(s,x,y,surface){
  }
  // An isolated water voxel tapers to a point rather than ending in a
  // vertical wall. Connected tiles evaluate the identical shared vertex.
- if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*RELIEF_VERTICAL;
+ if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*reliefVertical(s);
  const ripple=(hash(s.seed,x,y,518)-.5)*.024;
- return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*RELIEF_VERTICAL;
+ return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*reliefVertical(s);
 }
 // Discrete shades keep draw colors cacheable while leaving the edges of a
 // shallow pool substantially lighter than its bed or the open ocean.
@@ -154,7 +157,7 @@ export function waterDiamond(s,x,y,surface=null,corner=null){
  corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
  // Same four corner vertices and raised center as the solid diamond.
  // The tiny crown is visual only; physics always uses the raw water head.
- const mid=(head+.012+hash(s.seed,x,y,519)*.013)*RELIEF_VERTICAL;
+ const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
 }
 export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
@@ -186,9 +189,9 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
  const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
- return waterFacets(mesh,x,y,water,ground,storedDepth,bands);
+ return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
 }
-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[]){
+export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL){
  // Color follows the fluid column, not the height of its crest.
  const shade=[.015,0,.027,-.010];
  let count=0;
@@ -199,7 +202,7 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[]){
   const drape=(a,b,t,depth)=>[mix(a[0],b[0],t),mix(a[1],b[1],t),mix(a[2],b[2],t)+.012,depth];
   for(let j=0;j<3;j++){
    const a=face[j],b=face[(j+1)%3],da=water[a][2]-ground[a][2],db=water[b][2]-ground[b][2];
-   if(da>0)wet.push(drape(water[a],water[a],0,da/RELIEF_VERTICAL));
+   if(da>0)wet.push(drape(water[a],water[a],0,da/vertical));
    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
   for(let j=1;j+1<wet.length;j++){

@@ -4,7 +4,7 @@ import {join} from 'node:path';
 const out=process.argv[2]??'dist/local';
 const directory=new URL('../public/realms/',import.meta.url);
 const read=name=>readFileSync(new URL(name,directory),'utf8');
-const names=['weather','hydrology','detail-water','waves','world','rules','campaign','radio','voxels','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','shop','shop-ui','ui'];
+const names=['weather','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','shop','shop-ui','ui'];
 // Native ESM still resolves dependencies and checks exports. Embed rewritten
 // modules via an import map so opening the result from file: needs no CORS server.
 const imports=Object.fromEntries(names.map(name=>{

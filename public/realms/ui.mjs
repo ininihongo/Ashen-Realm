@@ -13,6 +13,7 @@ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAx
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E interacts. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
 const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
 const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
@@ -112,12 +113,25 @@ function sample(now){
  const [x,y]=keyboardWorldAxes(Number(keys.has('d'))-Number(keys.has('a')),Number(keys.has('s'))-Number(keys.has('w')),drawingRelief);
  if(!x&&!y)return;
  if(mode==='solo'){
-  const p=me();p.goal=null;replayRealmMotion(s,p,[[x,y,ms]]);return;
+  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[x,y,ms]]);
+  snapPanOnMove(ox,oy,p);return;
  }
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
  travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+ const ox=localPose.x,oy=localPose.y;
  replayRealmMotion(s,localPose,[[x,y,ms]]);
+ snapPanOnMove(ox,oy,localPose);
+}
+function snapPanOnMove(ox,oy,pose){
+ if(!pan||Math.hypot(pose.x-ox,pose.y-oy)<1e-6)return;
+ // Reattach to real movement, not a locked key, a server correction or a
+ // bump against an impassable wall. Aim is recalculated on the new view.
+ pan=false;drag=null;cam.x=pose.x;cam.y=pose.y;
+ if(drawingRelief)cam.h3=reliefCenter(s,cam,pose);
+}
+function updateMouseAim(e){
+ if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
 }
 function aimHero(hero,relief=drawingRelief){
  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
@@ -158,7 +172,7 @@ function action(a,quiet=false){
    let res;
    if(mode==='solo'){
     enableDirector(s);
-    aimHero(interpolated.get(me().id)??me());setRealmFacing(me(),localAim);
+    setRealmFacing(me(),a.aim??aimHero(me()));
     if(a.action==='partyStock')res=realmEditStock(s,role,a);
     else if(a.action==='realmOptions')res=setRealmOptions(s,a.settings);
     else if(a.action==='partyGhost'){me().ghost=!me().ghost;res={ok:true,message:me().ghost?'Ghost mode enabled.':'Ghost mode disabled.'};}
@@ -169,7 +183,7 @@ function action(a,quiet=false){
    else{
     const mark=performance.now();
     sample(mark);
-    const aim=aimHero(interpolated.get(me().id)??me());
+    const aim=a.aim??aimHero(localPose??interpolated.get(me().id)??me());
     if(aim)a={...a,aim};
     if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
      if(combatPresentation.busy())return false;
@@ -330,7 +344,7 @@ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.
 $('interact').onclick=()=>interact();
 $('attack').onclick=()=>attack();
 $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
-function zoom(dir){if(keys.size)sample(performance.now());cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));if(cam.f>.52)pan=false;}
+function zoom(dir){if(keys.size)sample(performance.now());cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
 function screen(e){const b=canvas.getBoundingClientRect(),px=e.clientX-b.left,py=e.clientY-b.top;
@@ -403,7 +417,7 @@ function targetAt(pt){
 }
 function mapPress(e,isPointer=false){
  if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
- if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
+ updateMouseAim(e);
  drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false,button:e.button,touch:e.pointerType==='touch'};
  if(e.button===1)e.preventDefault();
  if(isPointer)canvas.setPointerCapture(e.pointerId);
@@ -418,28 +432,83 @@ canvas.addEventListener('mousedown',e=>{
 canvas.addEventListener('contextmenu',e=>{if(mode)e.preventDefault();});
 canvas.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse'){e.preventDefault();mapPress(e,true);}});
 canvas.addEventListener('pointermove',e=>{
- if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
- if(placing)cursor=screen(e);if(!drag)return;
+ updateMouseAim(e);if(placing)cursor=screen(e);
+});
+window.addEventListener('pointermove',e=>{
+ if(!drag)return;
  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.hypot(dx,dy)>7)drag.travel=true;
- if(drag.travel){pan=true;const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;}
+ // A primary mouse drag never pulls the camera. Touch still pans since it
+ // has no middle button; the window listener allows drags outside the map.
+ if(drag.travel&&(drag.button===1||drag.touch)){
+  updateMouseAim(e);pan=true;
+  const v=drawingRelief?screenShift3d(cam,dx,dy):{x:dx/cam.scale,y:dy/cam.scale};
+  cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;
+ }
 });
-async function gatherClick(node){
- if(gatherPending)return;
+canvas.addEventListener('auxclick',e=>{if(e.button===1&&mode)e.preventDefault();});
+function lookingAround(){
+ sample(performance.now());
+ const hero=me(),eye=mode==='live'&&localPose?{...hero,...localPose,vision:hero.vision}:hero;
+ const aim=aimHero(eye)??[eye.aimX??1,eye.aimY??0];
+ return {eye,aim};
+}
+function inFront(eye,aim,x,y,reach){
+ const dx=x-eye.x,dy=y-eye.y,d=Math.hypot(dx,dy);
+ if(d>reach)return Infinity;
+ // The exact tile under the hero has no meaningful bearing. Treat it as
+ // a fallback, never ahead of a reachable object in the facing direction.
+ if(d<.06)return reach+.06;
+ return dx*aim[0]+dy*aim[1]>=d*.57?d:Infinity;
+}
+function nearbyResources(eye,aim,gatherOnly=true){
+ if(eye.inside||houseLevel(eye))return [];
+ const found=[],reach=1.7;
+ for(let y=Math.floor(eye.y-reach);y<=Math.floor(eye.y+reach);y++)for(let x=Math.floor(eye.x-reach);x<=Math.floor(eye.x+reach);x++){
+  const d=inFront(eye,aim,x+.5,y+.5,reach);
+  if(!Number.isFinite(d)||!explored(eye,x,y))continue;
+  const id=cellKey(x,y),node=nodeAt(s,x,y),bare=!node||node==='clear';
+  const kind=bare?(waterAt(s,x,y)>0?'water':null):node;
+  if(!kind||gatherOnly&&(kind==='sapling'||kind==='spring'&&!waterAt(s,x,y)||(['bush','stone'].includes(kind)&&s.nodes[id]?.ready>s.time)))continue;
+  found.push({x:x+.5,y:y+.5,id,sel:'node',kind,label:display(kind),d});
+ }
+ return found;
+}
+function frontActor(eye,aim){
+ const weapon=WEAPONS[me().weapon],reach=(weapon?.range??1.4)+(weapon?.line==='ranged'&&eye.buffs?.eye>s.time?4:0);
+ let best=null;
+ for(const n of Object.values(s.foes)){
+  if(n.dead||n.hp<=0||(eye.inside??null)!==(n.inside??null)||!matchingHouseFloor(eye,n)||!explored(eye,n.x,n.y))continue;
+  const d=inFront(eye,aim,n.x,n.y,reach);
+  if(Number.isFinite(d)&&(!best||d<best.d))best={...n,sel:'enemy',d};
+ }
+ return best;
+}
+async function gatherClick(node,aim){
+ if(gatherPending||guardKey)return;
  gatherPending=true;
  try{
   const mode=node.kind==='tree'?'cut':node.kind==='stump'?'uproot':['water','spring'].includes(node.kind)?'scoop':undefined;
-  if(await action({action:'gather',target:node.id,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
+  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
  }finally{gatherPending=false;}
+}
+function primaryAction(){
+ if(guardKey||me().hp<=0)return;
+ const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
+ const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
+ if(node&&(!foe||node.d<foe.d))return gatherClick(node,aim);
+ if(s.combatRules===2)return action({action:'attack',aim});
+ if(foe)return action({action:'attack',target:foe.id,aim});
 }
 function mapRelease(e){
  if(!drag||!mode||e.button!==drag.button)return;
  const press=drag;drag=null;
  const rect=canvas.getBoundingClientRect();
  if(press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
- if(!press.touch)pointer={x:e.clientX,y:e.clientY};
- const pt=screen(e);canvas.focus({preventScroll:true});
+ if(!press.touch)updateMouseAim(e);
+ canvas.focus({preventScroll:true});
  if(placing){
+  const pt=screen(e);
   const plan=placing;
   if(['road','wall'].includes(plan.type)&&!plan.start){plan.start=pt;hint('Choose the '+plan.type+' endpoint.');hud();return;}
   placing=null;
@@ -447,13 +516,13 @@ function mapRelease(e){
   else action({action:'build',type:plan.type,x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5}).then(ok=>{if(ok)hint(display(plan.type)+' built.');});
   return;
  }
- const tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
- const inspect=e.shiftKey||press.touch;
- selected=inspect&&e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
- hud(true);
- if(inspect)return;
- if(selected.sel==='node'&&selected.kind!=='sapling'){void gatherClick(selected);return;}
- if(selected.sel==='enemy'||selected.sel==='ground'&&s.combatRules===2)void attack();
+ if(e.shiftKey||e.altKey||press.touch){
+  const pt=screen(e),tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
+  selected=e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
+  hud(true);return;
+ }
+ selected=null;hud(true);
+ void primaryAction();
 }
 window.addEventListener('mouseup',e=>{if(e.button===2)blockInput('mouse',false);else mapRelease(e);});
 canvas.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')mapRelease(e);});
@@ -484,12 +553,36 @@ async function attack(){
  if(door)return action({action:'door',id:door.id,mode:'strike'});
  if(a?.sel==='enemy')await action({action:'attack',target:a.id});else hint('Select a hostile creature or door first.');
 }
+function interactionTarget(eye,aim){
+ let best=null;
+ const consider=(o,sel,reach,extra={})=>{
+  if(!o)return;
+  const d=inFront(eye,aim,o.x,o.y,reach);
+  if(Number.isFinite(d)&&(!best||d<best.d))best={...o,sel,...extra,d};
+ };
+ for(const q of Object.values(s.drops))if(!q.reserved&&matchingHouseFloor(eye,q))consider(q,'drop',1.7);
+ for(const n of Object.values(s.people))if(n.hp>0&&!n.bed&&(eye.inside??null)===(n.inside??null)&&matchingHouseFloor(eye,n))consider(n,'person',2.2);
+ for(const q of Object.values(s.players))if(q.role!==role&&matchingHouseFloor(eye,q))consider(q,'partner',1.8);
+ for(const q of Object.values(s.ballistae))if(matchingHouseFloor(eye,q))consider(q,'ballista',1.4);
+ if(!houseLevel(eye)){
+  for(const b of Object.values(s.buildings))if(b.hp>0){
+   if(b.type==='flag')consider(b,'building',2.4);
+   else if(b.door?.hp!==0)consider(doorPoint(b),'door',1.2,{id:b.id});
+  }
+  if(!s.directed){const q=sitesFor(s,...chunkAt(eye.x,eye.y));consider(q,'site',2.4);}
+ }
+ for(const q of nearbyResources(eye,aim,false))if(!best||q.d<best.d)best=q;
+ return best;
+}
 async function interact(){
- const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:nearbyDoor();
- if(a?.forceTerrain)return open('terrain',a);
- if(door&&(a?.sel==='door'||!a||a.sel==='ground'))return action({action:'door',id:door.id});
+ const manual=targetNow();
+ if(manual?.forceTerrain)return open('terrain',manual);
+ const {eye,aim}=lookingAround();
+ const manualRange={door:1.2,building:2.4,drop:1.7,person:2.2,partner:1.8,ballista:1.4,node:1.7,site:2.4,enemy:2};
+ const a=manual&&(manual.sel==='ground'||distance(eye,manual)<=(manualRange[manual.sel]??0))?manual:interactionTarget(eye,aim);
+ if(a?.sel==='door')return action({action:'door',id:a.id});
  if(!a||a.sel==='ground'){const room=visualRoom();if(room)return open('building',room.id);}
- if(!a){hint('Select a building, resource, or character on the map.');return;}
+ if(!a){hint('Face something within reach, then press E.');return;}
  if(a.sel==='building'){
   if(a.generated){await talkTo(a.id,true);return;}
   return open('building',a.id);
@@ -503,7 +596,7 @@ async function interact(){
  if(a.sel==='ballista')open('ballista',a.id);
  if(a.sel==='node'){
   if(['tree','stump','sapling','stone','bush','spring'].includes(a.kind))open('node',a);
-  else if(await action({action:'gather',target:a.id}))hint('Gathered from '+a.label.toLowerCase()+'.');
+  else await gatherClick(a,aim);
  }
 }
 async function talkTo(id,banner=false){
@@ -545,10 +638,10 @@ function hud(force=false){
   '<div class="hero-coordinates"><b>Lv. '+(1+Math.floor(p.xp/50))+'</b><span>'+p.points+' SPECIAL pts</span><span>'+esc(nice(p.x)+', '+nice(p.y))+'</span></div>');
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
  $('zoomLabel').textContent=drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
- $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD moves · Left-click attacks or gathers · Hold right-click to block.';
+ $('focus').textContent=placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+' · Esc cancels':selected?(selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles'):p.hp<=0?'Downed · open Pack to recover':'WASD moves · Left-click attacks or gathers ahead · E interacts · Middle-drag pans.';
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
- $('interact').disabled=!selected&&!nearbyDoor()&&!visualRoom();
+ $('interact').disabled=!mode||p.hp<=0;
  commands();
  if(force&&dialogContext)body();
 }
@@ -804,7 +897,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click attacks a hostile or swings on open ground; click a resource to gather it. Hold right-click to block. Shift-click inspects terrain. Drag to pan. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Select an object, then walk into reach. Press <b>E</b> to use it or open/shut a door. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click to gather a nearby resource or attack a hostile ahead. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero.</p><p>Face an item, person, or door within reach and press <b>E</b> to interact. No tile click needed. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?'<p class="dim">'+esc(backupLine)+'</p>'+button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
@@ -1046,7 +1139,7 @@ function keydown(e){
  const k=e.key.toLowerCase();
  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
- if('wasd'.includes(k)&&k.length===1){if(!keys.size){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);pan=false;}
+ if('wasd'.includes(k)&&k.length===1){if(!keys.size){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);}
  if(e.repeat)return;
  if(k==='e')interact();if(k===' ')attack();if(k==='b')open('build');
  if(s.combatRules===2){

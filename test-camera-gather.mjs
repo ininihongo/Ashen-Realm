@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRealm,enableDirector} from './public/realms/sim.mjs';
+import {drawOceanWater} from './public/realms/world.mjs';
+import {placeLooseWater} from './public/realms/voxels.mjs';
+import {enableOceanCycle} from './public/realms/hydrology.mjs';
+
+class Events {
+ constructor(){this.callbacks=new Map();}
+ addEventListener(name,fn){
+  const handlers=this.callbacks.get(name)??[];handlers.push(fn);this.callbacks.set(name,handlers);
+ }
+ fire(name,init={}){
+  const ev={target:this,button:0,clientX:400,clientY:300,pointerType:'mouse',cancelled:false,
+   preventDefault(){this.cancelled=true;},...init};
+  for(const handler of this.callbacks.get(name)??[])handler(ev);
+  return ev;
+ }
+}
+class Element extends Events {
+ constructor(name,doc){
+  super();this.name=name;this.ownerDocument=doc;this.tagName='CANVAS';this.dataset={};this.style={};
+  this.width=this.clientWidth=800;this.height=this.clientHeight=600;this.attrs={};this.classList={toggle(){},add(){},remove(){}};
+ }
+ getContext(which){return which==='2d'?{setTransform(){}}:null;}
+ getBoundingClientRect(){return {left:0,top:0,right:800,bottom:600,width:800,height:600};}
+ focus(){} setPointerCapture(){} contains(){return false;}
+ setAttribute(k,v){this.attrs[k]=v;}
+ showModal(){this.open=true;}
+ close(){this.open=false;this.fire('close');}
+}
+const win=new Events(),doc=new Events(),byId=new Map();
+doc.documentElement=new Element('documentElement',doc);doc.documentElement.dataset.edition='local';
+doc.getElementById=id=>{
+ if(!byId.has(id)){
+  const e=new Element(id,doc);e.parentElement=new Element('parent',doc);byId.set(id,e);
+ }
+ return byId.get(id);
+};
+doc.querySelectorAll=()=>[];
+doc.createElement=name=>new Element(name,doc);
+Object.assign(globalThis,{document:doc,window:win,location:{hash:''},addEventListener:win.addEventListener.bind(win),requestAnimationFrame:()=>0,
+ ResizeObserver:class{observe(){}},localStorage:{getItem(){return null;},setItem(){}}});
+const filename=new URL('./public/realms/ui.mjs',import.meta.url);
+const code=readFileSync(filename,'utf8').replace(/from '(\.\/[^']+)'/g,(_,ref)=>'from '+JSON.stringify(new URL(ref,filename).href));
+const controls=await import('data:text/javascript;base64,'+Buffer.from(code+`
+export function setFixture(world,kind='solo'){
+ s=world;mode=kind;role=2;drawingRelief=false;cam.x=world.players[2].x;cam.y=world.players[2].y;cam.scale=24;cam.f=.66;
+ localPose={...me()};inputClock=performance.now()-100;keys=new Set();s.players[2].mouseFacing=true;
+ guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
+}
+export const cameraState=()=>({x:cam.x,y:cam.y,pan});
+export const aimState=()=>aimHero(me(),false);
+export const stepKeys=ms=>sample(inputClock+ms);
+export const chooseInteraction=()=>{const {eye,aim}=lookingAround();return interactionTarget(eye,aim);};
+export const setupClient=send=>{net={send};};
+`).toString('base64'));
+const canvas=doc.getElementById('map');
+const key=(name,type='keydown')=>win.fire(type,{key:name});
+const mouse=(name,button,x,y,other={})=>(name==='mouseup'?win:canvas).fire(name,{button,clientX:x,clientY:y,...other});
+const point=(x,y)=>{mouse('pointermove',0,x,y);win.fire('pointermove',{clientX:x,clientY:y});};
+function drag(button,x,y){
+ mouse('mousedown',button,400,300);point(x,y);mouse('mouseup',button,x,y);
+}
+const make=()=>{
+ const s=createRealm(123,3);enableDirector(s,{combat:true});s.localDialogue=true;
+ const p=s.players[2];Object.assign(p,{x:.5,y:.5});
+ for(let y=-8;y<=7;y++)for(let x=-8;x<=7;x++)s.nodes[x+','+y]={kind:'clear',ready:0};
+ for(const k of ['0,0','-1,0','0,-1','-1,-1'])p.vision[k]=Array(16).fill(65535);
+ return {s,p};
+};
+const left=(x,y)=>{mouse('mousedown',0,x,y);mouse('mouseup',0,x,y);};
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+{
+ const {s,p}=make();controls.setFixture(s);
+ assert.deepEqual(controls.cameraState(),{x:.5,y:.5,pan:false});
+ drag(0,470,300);
+ assert.deepEqual(controls.cameraState(),{x:.5,y:.5,pan:false},'primary dragging must not pan or act');
+ assert.equal(p.combatCue,undefined);
+ mouse('mousedown',1,400,300);win.fire('pointermove',{clientX:880,clientY:350});
+ mouse('mouseup',1,880,350);
+ const loose=controls.cameraState();
+ assert(loose.pan&&loose.x< -12,'middle drag pans freely beyond the canvas');
+ canvas.fire('wheel',{deltaY:-1});
+ assert(controls.cameraState().pan,'zooming does not cancel free pan');
+ // Actual movement reattaches the camera; afterward aim is independent of the key.
+ point(500,300);key('a');controls.stepKeys(15);
+ assert(p.x<.5);
+ assert.deepEqual(controls.cameraState(),{x:p.x,y:p.y,pan:false});
+ const a=controls.aimState();assert(a[0]>.99&&Math.abs(a[1])<.02,'backpedal while still facing the mouse');
+ key('a','keyup');
+}
+{
+ const {s,p}=make();
+ s.nodes['1,0']={kind:'tree',ready:0};s.nodes['-1,0']={kind:'tree',ready:0};
+ controls.setFixture(s);
+ // On the test's 800px canvas, the front tree is near x=424. Click far
+ // past its projection on empty map: only the direction matters.
+ left(690,300);await tick();
+ assert.equal(s.nodes['1,0'].kind,'stump');
+ assert.equal(s.nodes['-1,0'].kind,'tree','not the equally close tree behind you');
+ assert(p.pack.wood>0);
+ left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'clear');
+ // Same control respects readiness and falls back to the weapon.
+ s.nodes['1,0']={kind:'bush',ready:s.time+300};p.combatCue=undefined;
+ left(690,300);await tick();assert.equal(p.combatCue.kind,'melee');
+ // A right press and release still guards, instead of gathering.
+ s.nodes['1,0']={kind:'tree',ready:0};s.time+=.30;
+ mouse('mousedown',2,690,300);await tick();assert(p.guardHeld);
+ left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'tree');
+ mouse('mouseup',2,690,300);await tick();assert(!p.guardHeld);
+}
+{
+ const {s,p}=make();
+ enableOceanCycle(s);drawOceanWater(s,3);placeLooseWater(s,1,0,3,false);
+ controls.setFixture(s);const base=p.pack.water??0;
+ left(690,300);await tick();assert.equal(p.pack.water,base+3,'water can be scooped by facing it');
+ s.drops.a={id:'a',x:1.3,y:.5,pack:{wood:2}};s.drops.b={id:'b',x:-.3,y:.5,pack:{stone:2}};
+ const before=p.pack.wood??0;
+ point(690,300);assert.equal(controls.chooseInteraction().id,'a');key('e');await tick();
+ assert.equal(p.pack.wood,before+2);assert(!s.drops.a&&s.drops.b,'E interacts without selecting a tile or picking up behind');
+}
+{
+ const {s}=make();s.nodes['1,0']={kind:'tree',ready:0};
+ controls.setFixture(s,'live');let sent;
+ controls.setupClient(async a=>{sent=a;return {ok:true,result:{ok:true}};});
+ left(690,300);await tick();
+ assert.deepEqual(sent,{action:'gather',target:'1,0',aim:[1,0],mode:'cut'},'co-op computes the same target and sends explicit facing to the host');
+}
+console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, left-click gathers forward without target selection or readiness/guard shortcuts, E picks up ahead, and co-op preserves explicit aim.');

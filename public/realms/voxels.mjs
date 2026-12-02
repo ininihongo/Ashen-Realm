@@ -274,9 +274,13 @@ function vsWaterPass(s,cells){
    for(const [dx,dy] of vsCardinal){
     const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
     if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea||!voxelBorder(s,x,y,b.x,b.y,false))continue;
+    // Neither a rendered crest nor a carry-over impulse may drive a
+    // packet over a higher bed. On nearly level beds a real water-head
+    // difference can spread a connected sheet into an empty neighbor.
+    if(b.bed>a.bed+.006)continue;
     const lift=waterKineticHead(s,x,y,dx,dy),drop=from-(b.head??b.bed)-arriving*VOXEL_HEIGHT;
-    const delta=drop+crest-waveDisplacement(s,b.x,b.y)+lift;
-    if(delta<=VOXEL_HEIGHT+vsEps||from+crest+lift<=sift(a,b)+vsEps)continue;
+    if(drop<=VOXEL_HEIGHT+vsEps||from<=sift(a,b)+vsEps)continue;
+    const delta=drop+Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
     if(!best||delta>best.delta+vsEps)best={b,drop,delta};
    }
    if(!best)break;
@@ -359,6 +363,7 @@ export function tickVoxelTerrain(s){
 }
 
 export function advanceVoxelWaves(s,active,climate){
- return tickWaterWaves(s,active,climate,{writeWater:placeLooseWater,blocked:(x,y,from)=>
-  from?!voxelBorder(s,from.x,from.y,x,y,false):voxelObstruction(s,x,y,null,false)});
+ return tickWaterWaves(s,active,climate,{blocked:(x,y,from)=>
+  from?(voxelObstruction(s,x,y,from,false)||!sameRealmLand(s,vsPoint(from.x,from.y),vsPoint(x,y))&&
+    !(marineWaterAt(s,from.x,from.y)&&marineWaterAt(s,x,y))):voxelObstruction(s,x,y,null,false)});
 }

@@ -2,7 +2,7 @@ import {advanceOceanCycle} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -2193,7 +2193,8 @@ export function enableSlowerClock(s){
 }
 
 export function enableLivingFrontier(s){
- if(s.frontier?.version||s.settlementGen<3)return false;
+ const upgraded=!!s.localDialogue&&s.calendar?.version===1&&enableTectonics(s);
+ if(s.frontier?.version||s.settlementGen<3)return upgraded;
  const d=stewardData(s),occupied=Object.values(s.buildings).filter(b=>b.hp>0);
  const directions=[0,1,2].map(i=>hash(s.seed,i,0,966)*.28+i*Math.PI*2/3+hash(s.seed,0,0,967)*Math.PI*2);
  const sites={},network={version:1,sites,links:[]};const filled=[];
@@ -2485,7 +2486,99 @@ function runCampaignEvent(s,d,e,dt){
   closeCampaign(s,d,e,e.outcome??'returned');
  }
 }
+export function enableTectonics(s){
+ if(s.geology?.version===1||s.settlementGen<3)return false;
+ s.geology={...geologyBase(),nextDrift:s.time+24*realmClockPace(s),nextHazard:s.time+150*realmClockPace(s)};
+ bumpMap(s);markWaterChanged(s);return true;
+}
+function markPlatePose(s,g){
+ g.revision=(g.revision??0)+1;
+ bumpMap(s);markWaterChanged(s);
+}
+// Save an explicit fault pose. The two sides move in opposite directions,
+// guided by the relative motion of the sampled plates at the epicentre.
+function openTectonicFault(s,d,x,y,town=null,manual=false){
+ const g=geologyAt(s,x,y,true);
+ if(!g)return {ok:false,message:'An open-ocean seam cannot start a land quake.'};
+ const near=g.faults.find(f=>distance(f,{x,y})<8);
+ if(near?.event)return {ok:false,message:'This fault is still moving.'};
+ if(!near&&g.faults.length>=GEOLOGY_FAULT_LIMIT)return {ok:false,message:'This region already has the maximum recorded fault lines.'};
+ const q=plateField(s,x/SIDE,y/SIDE);
+ if(!Number.isFinite(q.nx+q.ny))return {ok:false,message:'No stable plate boundary was found here.'};
+ const polarity=q.stress>=0?1:-1,strength=manual?.92:clamp(.58+Math.abs(q.stress)*.32,.66,1.23);
+ const f=near??{x,y,nx:q.nx,ny:q.ny,polarity,shear:clamp(q.slip*.38,-.70,.70),radius:manual?19:23,pose:0};
+ if(f.pose>=2.95)return {ok:false,message:'This fault is already fully displaced.'};
+ const plan={id:'e'+(++d.serial),kind:'earthquake',origin:town?.id??null,destination:{x:f.x,y:f.y},
+  script:['release-plate-strain','deform-fault-over-time','settle-and-record']};
+ if(!near)g.faults.push(f);
+ Object.assign(f,{event:plan.id,started:s.time,next:s.time+.75,seconds:manual?18:22,
+  startPose:f.pose,targetPose:Math.min(3,f.pose+strength),town:town?.name??null});
+ markPlatePose(s,g);
+ noteWorld(s,'event.planned',{plan});
+ noteWorld(s,'geology.shift',{kind:f.polarity>0?'convergence':'extension',plate:q.plate,neighbor:q.neighbor,x:f.x,y:f.y,event:plan.id});
+ pushReport(s,'Geology',f.polarity>0?'A quake began. The plates are moving together.':'A quake began. The plates are pulling apart.','hazard',{x:f.x,y:f.y});
+ return {ok:true,message:f.polarity>0?'The plates began pushing together over the next several seconds.':'The plates began pulling apart over the next several seconds.',event:plan.id};
+}
+function advanceTectonics(s,d,active){
+ const primary=s.geology;if(!primary)return;
+ const groups=[primary,...(s.atlas??[]).map(a=>a.geology).filter(Boolean)];
+ if(s.time+1e-7>=(primary.nextDrift??s.time)){
+  primary.nextDrift=s.time+24*realmClockPace(s);
+  for(const g of groups){
+   const next=Math.min(4,(g.drift??0)+.012);
+   if(next===g.drift)continue;
+   g.drift=next;markPlatePose(s,g);
+  }
+ }
+ for(const g of groups)for(const f of g.faults){
+  if(!f.event||s.time+1e-7<f.next)continue;
+  f.next=s.time+.75;
+  const t=Math.min(1,Math.max(0,(s.time-f.started)/f.seconds));
+  const previous=f.pose;f.pose=f.startPose+(f.targetPose-f.startPose)*t*t*(3-2*t);
+  const shift=f.pose-previous;
+  let structures=f.structures??0;
+  if(shift>1e-9){
+   const fraction=shift/(f.targetPose-f.startPose),a=f.nx,b=f.ny;
+   let affected=0;
+   for(const structure of buildingsOf(s)){
+    const u=structure.x-f.x,v=structure.y-f.y,along=Math.abs(u*a+v*b),r=Math.hypot(u,v)/f.radius;
+    if(r>=.73||along>=5.5)continue;
+    structure.hp=Math.max(0,structure.hp-30*fraction*(1-r)*(1-along/6));affected++;
+   }
+   structures=f.structures=Math.max(structures,affected);
+   // Wake a few points on both sides, not the entire map. The connected
+   // hydraulic pass takes water from the changing real height field.
+   const rupture=!f.ruptured&&t>=.56;
+   for(const [side,along] of [[0,0],[2,0],[-2,0],[0,4],[0,-4],[4,7],[-4,-7]]){
+    const x=Math.floor(f.x+a*side-b*along),y=Math.floor(f.y+b*side+a*along);
+    // Keep sediment/rock fracture local to the main rupture, once per
+    // event. Smaller continuing poses still wake water on both sides.
+    wakeVoxel(s,x,y,rupture&&Math.abs(side)+Math.abs(along)<=2);
+   }
+   if(rupture)f.ruptured=true;
+   markPlatePose(s,g);
+  }
+  if(t>=1){
+   noteWorld(s,'event.resolved',{kind:'earthquake',event:f.event,structures,x:f.x,y:f.y,
+    outcome:f.polarity>0?'A compressional ridge remained.':'An extension trough remained.'});
+   pushReport(s,'Geology',f.polarity>0?'The plates settled into a new ridge.':'The plates settled around a new rift.','hazard',{x:f.x,y:f.y});
+   for(const key of ['event','started','next','seconds','startPose','targetPose','town','structures','ruptured'])delete f[key];
+  }
+ }
+ if(!option(s,'hazards')||s.time<(primary.nextHazard??0))return;
+ primary.nextHazard=s.time+rate(s,180*realmClockPace(s),'hazards');
+ const heroes=active.map(id=>s.players[id]).filter(p=>p?.hp>0&&!p.offline);
+ if(!heroes.length)return;
+ const p=heroes[Math.floor(hash(s.seed,Math.floor(s.time),d.serial,236)*heroes.length)];
+ const [cx,cy]=chunkAt(p.x,p.y);
+ for(const [u,v] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]]){
+  const x=(cx+u+.5)*SIDE,y=(cy+v+.5)*SIDE,q=plateField(s,x/SIDE,y/SIDE);
+  if(q.border>.85||Math.abs(q.stress)<.74)continue;
+  if(openTectonicFault(s,d,x,y).ok)break;
+ }
+}
 function waterAndPlates(s,d,active=[2]){
+ if(s.geology)advanceTectonics(s,d,active);
  const previous=d.hydroTick??0;if(s.time-previous<4*realmClockPace(s))return;d.hydroTick=s.time;
  // Rain replenishes finite stocks; the material solver owns all runoff.
  const rain=s.calendar?.version===1?realmClimate(s).rain:(Math.floor(realmCalendarTime(s)/50)%5===3?1:0),refill=option(s,'rainfall')*rain;
@@ -2495,7 +2588,7 @@ function waterAndPlates(s,d,active=[2]){
   const n=Math.floor(refill+hash(s.seed,x,y,Math.floor(s.time)));
   if(n&&cap>0){w.used=Math.max(0,w.used-n);if(!w.used)delete s.waters[id];wakeVoxel(s,x,y);markWaterChanged(s);}
  }
- if(!option(s,'hazards')||(d.geoAt??0)>s.time)return;
+ if(s.geology||!option(s,'hazards')||(d.geoAt??0)>s.time)return;
  d.geoAt=s.time+rate(s,150*realmClockPace(s),'hazards');
  const roles=active.filter(i=>s.players[i]);
  const p=s.players[roles[Math.floor(s.time/150)%roles.length]??2],[cx,cy]=chunkAt(p.x,p.y);
@@ -3371,6 +3464,12 @@ export function realmEditStock(s,role,a){
 export function realmCustomEvent(s,p,kind,townId,rival){
  const d=enableDirector(s),t=record(d.towns,townId);
  if(kind==='earthquake'){
+  if(s.geology){
+   if((d.manualQuakeAt??0)>s.time)return msg(false,'Let the ground settle before starting another quake.');
+   const out=openTectonicFault(s,d,t?.x??p.x,t?.y??p.y,t,true);
+   if(out.ok)d.manualQuakeAt=s.time+25;
+   return out;
+  }
   const [cx,cy]=chunkAt(t?.x??p.x,t?.y??p.y),dest={x:cx*SIDE+SIDE/2,y:cy*SIDE+SIDE/2};
   const cell=cellKey(cx,cy);if((d.manualQuakeAt??0)>s.time)return msg(false,'Let the ground settle before starting another quake.');
   d.manualQuakeAt=s.time+25;

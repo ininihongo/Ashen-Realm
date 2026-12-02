@@ -77,8 +77,8 @@ function channel(){
  put(s,x+1,y,1);
  for(let i=0;i<14;i++)splashWave(s,x,y,4);
  s.time+=.18;
- assert(advanceVoxelWaves(s,[],{wind:0})>0,'a crest can stack water on an already flooded beach');
- assert.equal(s.voxelWater[k],2);
+ advanceVoxelWaves(s,[],{wind:0});
+ assert.equal(s.voxelWater[k],1,'a crest cannot add collectible water to an isolated wet beach');
  assert(!s.sedimentBed,'a single wave cannot instantly remove soil');wet(s);
 }
 

@@ -50,7 +50,7 @@ const pond=()=>{
  const control=structuredClone(s);flux(control);
  assert.equal(control.voxelWater[start],1,'no momentum cannot climb the small bank');
  carryWaterFlow(s,-1,0,0,0,.6,false);flux(s);
- assert.equal(s.voxelWater['1,0'],1,'carried momentum can lift an actual water unit up a small bank');
+ assert.equal(s.voxelWater['1,0'],undefined,'carried momentum cannot put water onto an uphill bed');
  assert.equal(count(s),1);
 }
 
@@ -72,15 +72,9 @@ const pond=()=>{
  for(const [u,v] of [[x+2,y],[x+1,y-1],[x+1,y+1]])writeVoxelSolid(s,u,v,8);
  assert(marineWaterAt(s,x,y)&&!marineWaterAt(s,x+1,y));
  for(let i=0;i<8;i++)splashWave(s,x,y,4);
- const ran=waves(s),key=Object.keys(s.voxelWater??{})[0];
- assert(ran>0&&s.voxelWater[key]===1,'crest wets a real beach tile');
- assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s),'run-up is paid for by the sea');
- assert(s.waterWaves.cells[key].foam>.5,'breaking water foams on newly wetted shore');
- for(let i=0;i<7;i++){
-  if(s.voxelFlow)flux(s);
-  if(!s.voxelWater[key])break;
- }
- assert(!s.voxelWater[key]&&s.waterCycle.returned>=1,'backwash returns the unit to the sea');
- assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s));
+ for(let i=0;i<18;i++)waves(s);
+ assert(!Object.keys(s.voxelWater??{}).length,'ordinary coastal crests cannot leave unconnected physical water on dry land');
+ assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s),'visual breakers take no extra stored ocean water');
+ assert(Object.keys(s.waterMotion??{}).length,'coastal wave still propagates through connected water');
 }
-console.log('PASS: conserved pond pressure propagation and reflection, no idle movement, physical wall and momentum, funded coastal run-up, foamy backwash and save/reload.');
+console.log('PASS: conserved pond pressure propagation and reflection, no idle movement, physical wall and momentum, wave animation without spawning inland water and save/reload.');
