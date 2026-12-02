@@ -28,6 +28,7 @@ try{
  const cmd=(cookie,body)=>route(b,cookie,body);
  const game=await cmd(host,{action:'create'}),source=await route(b2,foreign,{action:'create'});
  assert(game.ok&&game.world.localDialogue&&game.party.canInvite&&!game.invite);
+ assert(Object.keys(game.world.frontier?.sites??{}).length>=2&&Object.keys(game.world.roads).length>20,'standalone host includes starter communities and roads');
  const hostCmd=(action,more)=>cmd(host,{action,key:game.key,...more});
  const foreignCmd=(action,more)=>route(b2,foreign,{action,key:source.key,...more});
  let r=await hostCmd('chat',{text:'unused'});assert(!r.result.ok);

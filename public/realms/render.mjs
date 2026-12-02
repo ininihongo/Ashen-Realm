@@ -125,6 +125,12 @@ function mapArt(ctx,s,p,cam){
     if(z>5){
      ctx.fillStyle=shades[Math.floor(hash(s.seed,x,y,39)*shades.length)];ctx.fillRect(tx,ty,z,z);
      if(s.directed&&!waterTile(t)){const e=groundHeight(s,x,y);ctx.fillStyle=e<.2?'#443d3155':e>1.9?'#d5c6a62c':e>.9?'#d1c5a415':'#142c2530';ctx.fillRect(tx,ty,z,z);}
+     const shaped=s.tileEarth?.[cellKey(x,y)]??0;
+     if(shaped&&!waterTile(t)){
+      const shadow=Math.min(.5,.13+Math.abs(shaped)*.06);
+      ctx.fillStyle=shaped<0?'rgba(65,37,26,'+shadow+')':'rgba(207,163,107,'+shadow+')';
+      ctx.fillRect(tx,ty,z,z);
+     }
 
      if(waterTile(t)&&hash(s.seed,x,y,31)>.5)stroke(ctx,tx+.18*z,ty+.49*z,tx+.75*z,ty+.49*z,'#b6ddd83b',Math.max(.8,z*.034));
      if(t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');

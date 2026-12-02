@@ -1,5 +1,5 @@
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand} from './world.mjs';
+import {DAY,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,waterCapacity,surfaceAt,plateField,sameRealmLand} from './world.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 
@@ -328,23 +328,30 @@ function buildObstruction(s,x,y,r,except=null){
  }
  return null;
 }
+function foundationAdvice(f){
+ return 'Level the full '+f.tiles.length+'-tile foundation. The height difference is '+f.range.toFixed(2)+'; it must be 0.15 or less.';
+}
 function plot(s,p,type,x,y){
  const def=record(BUILD,type);
  if(!def||!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>7)return 'Choose a building site within seven tiles.';
  if(type!=='flag'&&HOUSING.indexOf(type)>0)return 'Build a tent first and upgrade it in place.';
  const flag=sector(s,x,y);
  if(s.directed&&flag&&s.buildings[flag]?.generated)return 'The local leader owns this land.';
- if(s.directed){
-  const rim=[groundHeight(s,x-def[2],y),groundHeight(s,x+def[2],y),groundHeight(s,x,y-def[2]),groundHeight(s,x,y+def[2])];
-  if(Math.max(...rim)-Math.min(...rim)>.26)return 'Level the terrain before laying this foundation.';
- }
+ const foundation=s.directed?foundationFootprint(s,x,y,def[2]):null;
+ if(foundation&&!foundation.flat)return foundationAdvice(foundation);
  if(type==='flag'?flag||sitesFor(s,...chunkAt(x,y)):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
  if(s.directed&&wallNearLot(s,x,y,def[2]))return 'Keep building foundations clear of wall sections.';
  if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
- for(let j=Math.floor(y-def[2]);j<=Math.floor(y+def[2]);j++)for(let i=Math.floor(x-def[2]);i<=Math.floor(x+def[2]);i++){
-  if(distance({x:i+.5,y:j+.5},{x,y})>def[2]+.3)continue;
+ const checkTile=(i,j)=>{
   if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s,i,j))||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
+  return null;
+ };
+ if(foundation){
+  for(const {x:i,y:j} of foundation.tiles){const reason=checkTile(i,j);if(reason)return reason;}
+ }else for(let j=Math.floor(y-def[2]);j<=Math.floor(y+def[2]);j++)for(let i=Math.floor(x-def[2]);i<=Math.floor(x+def[2]);i++){
+  if(distance({x:i+.5,y:j+.5},{x,y})>def[2]+.3)continue;
+  const reason=checkTile(i,j);if(reason)return reason;
  }
  if(s.directed&&s.settlementGen>=3){const reason=buildObstruction(s,x,y,def[2]*1.09+.85);if(reason)return reason;}
  if(!has(p.pack,def[1]))return 'Not enough materials in your pack.';
@@ -643,6 +650,7 @@ function wallNearLot(s,x,y,r){
  });
 }
 function legalLot(s,x,y,r){
+ if(s.frontier&&!foundationFootprint(s,x,y,r).flat)return false;
  if(buildingAt(s,x,y,r+.35)||wallNearLot(s,x,y,r))return false;
  for(let v=Math.floor(y-r);v<=Math.floor(y+r);v++)for(let u=Math.floor(x-r);u<=Math.floor(x+r);u++){
   if(distance({x,y},{x:u+.5,y:v+.5})>r+.17)continue;
@@ -1552,9 +1560,12 @@ function watchAssignments(s){
  const eligible=Object.values(s.people).filter(n=>n.hp>0&&n.settled&&!n.leader&&!n.party&&!n.unit&&!n.messenger&&!n.event);
  const flags=Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0);
  const refs=Object.values(s.foes).filter(e=>!e.dead);
- const player=s.players[2];
- for(const f of flags){
-  if(player&&distance(f,player)>70&&!refs.some(n=>distance(n,f)<20))continue;
+ const players=Object.values(s.players).filter(p=>!p.offline);
+ const near=flags.filter(f=>players.some(p=>distance(f,p)<=70)||refs.some(n=>distance(n,f)<20));
+ const remote=flags.filter(f=>f.generated&&!near.includes(f));
+ const start=(s.watchCursor??0)%(remote.length||1);s.watchCursor=start+2;
+ const batch=s.frontier?near.concat(remote.slice(start,start+2)):near;
+ for(const f of batch){
   const pop=eligible.filter(n=>n.flag===f.id),active=pop.filter(n=>n.watch).length;
   const standing=Object.values(s.people).filter(n=>n.flag===f.id&&n.hp>0&&n.unit).length;
   const want=f.generated&&pop.length?Math.min(5,Math.max(1,Math.floor((pop.length+2)/5))):Math.min(3,Math.floor(pop.length/4));
@@ -1800,6 +1811,12 @@ export function applyRealm(s,role,a){
   if(!near()||b.generated||!HOUSING.includes(b.type)||b.type==='home'){err='Choose nearby upgradeable housing.';break;}
   const t=HOUSING[HOUSING.indexOf(b.type)+1];
   if(buildingAt(s,b.x,b.y,BUILD[t][2]+.25,b.id)){err='Not enough space to expand.';break;}
+  if(s.directed){
+   const foundation=foundationFootprint(s,b.x,b.y,BUILD[t][2]);
+   if(!foundation.flat){err=foundationAdvice(foundation);break;}
+   const oldTiles=new Set(foundationFootprint(s,b.x,b.y,b.radius).tiles.map(z=>cellKey(z.x,z.y)));
+   if(foundation.tiles.some(z=>!oldTiles.has(cellKey(z.x,z.y))&&waterTile(surfaceAt(s,z.x,z.y)))){err='Drain or fill wet ground before expanding this foundation.';break;}
+  }
   if(s.directed&&s.settlementGen>=3){const reason=buildObstruction(s,b.x,b.y,BUILD[t][2]*1.09+.85,b.id);if(reason){err=reason;break;}}
   if(!pay(p.pack,BUILD[t][1])){err='Bring the upgrade materials in your pack.';break;}
   b.type=t;b.radius=BUILD[t][2];if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(p,10);break;
@@ -1975,6 +1992,76 @@ function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];t.structures.pop();return null;}
  }
  claim(s,b,1);return b;
+}
+// The continental atlas remains untouched. The local frontier adds a compact
+// settled district and actual roads around the starting clearing once per save.
+export function enableLivingFrontier(s){
+ if(s.frontier?.version||s.settlementGen<3)return false;
+ const d=stewardData(s),occupied=Object.values(s.buildings).filter(b=>b.hp>0);
+ const directions=[0,1,2].map(i=>hash(s.seed,i,0,966)*.28+i*Math.PI*2/3+hash(s.seed,0,0,967)*Math.PI*2);
+ const sites={},network={version:1,sites,links:[]};const filled=[];
+ const point=(x,y)=>({x:Math.floor(x)+.5,y:Math.floor(y)+.5});
+ const room=(x,y)=>occupied.some(b=>Math.hypot(b.x-x-.5,b.y-y-.5)<b.radius+.8)||wallBlocks(s,x+.5,y+.5,.44);
+ const viable=u=>!waterTile(terrain(s,u.x,u.y))&&terrain(s,u.x,u.y)!=='peak';
+ const path=(a,b)=>{
+  const dx=b.x-a.x,dy=b.y-a.y,n=distance(a,b);
+  if(n<.6)return null;
+  for(const bend of [0,4,-4,8,-8,13,-13,20,-20,29,-29]){
+   const line=curvingTrail([a,point((a.x+b.x)/2-dy/n*bend,(a.y+b.y)/2+dx/n*bend),b]);
+   if(line.every(u=>terrain(s,u.x,u.y)!=='ocean'&&terrain(s,u.x,u.y)!=='peak'&&!room(u.x,u.y)))return line;
+  }
+  return null;
+ };
+ const put=(line,tier)=>{
+  for(let i=0;i<line.length;i++){
+   const v=line[i],k=cellKey(v.x,v.y);
+   s.roads[k]??=terrain(s,v.x,v.y)==='river'?'wood':tier==='major'?'stone':'dirt';
+   s.roadTypes[k]??=tier;addRoadLink(s,line[i-1],v);
+  }
+ };
+ const anchors=Array.from({length:24},(_,i)=>point(Math.cos(i*Math.PI/12)*15,Math.sin(i*Math.PI/12)*15))
+  .filter(u=>viable(u)&&!room(Math.floor(u.x),Math.floor(u.y)));
+ for(let i=0;i<directions.length;i++)search:{
+  const angle=directions[i];
+  for(const delta of [0,.19,-.19,.37,-.37,.57,-.57,.82,-.82,1.02,-1.02])for(const radius of [42,38,46,35,51,56,61,68]){
+   const a=angle+delta,u=point(Math.cos(a)*radius,Math.sin(a)*radius),[cx,cy]=chunkAt(u.x,u.y),id=cellKey(cx,cy);
+   if(s.claims[id]||d.towns[id]||sites[id]||sitesFor(s,cx,cy,s.settlementGen)||occupied.some(b=>distance(u,b)<b.radius+18)||filled.some(q=>distance(u,q)<32))continue;
+   const dry=[[0,0],[6,0],[-6,0],[0,6],[0,-6],[5,5],[-5,-5]].filter(([x,y])=>viable({x:u.x+x,y:u.y+y})).length;
+   if(dry<6||!viable(u))continue;
+   const prior=filled.slice().sort((a,b)=>distance(a,u)-distance(b,u));
+   let route=null,bridge=null,end=null;
+   for(const peer of prior){const line=path(peer,u);if(line){route=line;end=peer;break;}}
+   if(!route){
+    for(const start of anchors.slice().sort((a,b)=>distance(a,u)-distance(b,u))){
+     const line=path(start,u);if(!line)continue;
+     for(const peer of prior){const join=path(peer,start);if(join){bridge=join;end=peer;break;}}
+     if(!prior.length||bridge){route=line;break;}
+    }
+   }
+   if(!route)continue;
+   const names=['Alderford','Emberwick','Foxbridge'],stage=i===0?'growing':i===1?'established':'flourishing';
+   const q={...u,cx,cy,id,name:names[(i+(s.seed%3))%3],kind:'village',stage,role:'satellite',frontier:true,order:i};
+   sites[id]=q;filled.push(q);if(bridge)put(bridge,'major');put(route,'major');
+   if(end)network.links.push([end.id,q.id]);
+   // A visible lane leads from the starting district to the nearest community.
+   if(end&&!bridge&&i===1){
+    const start=anchors.slice().sort((a,b)=>distance(a,u)-distance(b,u)).find(v=>path(v,u));
+    if(start)put(path(start,u),'town');
+   }
+   break search;
+  }
+ }
+ s.frontier=network;
+ if(filled.length){
+  const nearest=filled[0];
+  // Extend the local road into the old regional network where the coast permits.
+  const connected=nearSites(s,nearest.x,nearest.y,15,s.settlementGen).filter(q=>!q.frontier&&distance(q,nearest)<=175);
+  for(const q of connected.slice(0,5)){
+   const line=path(nearest,q);if(line){put(line,'major');network.links.push([nearest.id,q.id]);break;}
+  }
+  bumpMap(s);log(s,'Travelers mark '+filled.map(q=>q.name).join(', ')+' on your journal. Follow the road out of the clearing.');
+ }
+ return true;
 }
 function materializeTown(s,q){
  const d=stewardData(s);if(d.towns[q.id])return d.towns[q.id];
@@ -2155,6 +2242,14 @@ function runCampaignEvent(s,d,e,dt){
   }else if(plan.kind==='survey'){
    e.outcome='returned with a surveyed frontier';delete e.cargo.food;delete e.cargo.water;
    const k=cellKey(...chunkAt(plan.destination.x,plan.destination.y));d.regional[k]={surveyedBy:t.id,t:s.time};
+   noteWorld(s,'survey.completed',{origin:t.id,event:plan.id,chunk:k});
+  }else if(plan.kind==='envoy'){
+   const peer=knownTerritory(d,plan.destination.town),war=d.wars?.[plan.conflict];
+   const available=peer&&s.people[peer.leader]?.hp>0&&s.buildings[peer.flag]?.hp>0;
+   if(available&&war?.state!=='active'&&t.faction!==peer.faction){
+    e.pact={originFaction:t.faction,targetFaction:peer.faction};
+    delete e.cargo.food;delete e.cargo.water;e.outcome='the leaders agreed to an alliance';
+   }else e.outcome='no treaty could be agreed';
   }else if(plan.kind==='raid'){
    e.outcome=e.outcome??'the band withdrew';
   }
@@ -2178,6 +2273,16 @@ function runCampaignEvent(s,d,e,dt){
  }else if(e.stage==='unload'){
   for(const [k,n] of things(e.cargo))shift(e.cargo,depot.stock,k,n);
   for(const n of roster){n.event=null;if(plan.kind==='raid'){n.x0=n.x;n.y0=n.y;}}
+  if(plan.kind==='survey'&&e.outcome==='returned with a surveyed frontier')log(s,t.name+'’s scouts returned with a new survey.');
+  if(plan.kind==='envoy'&&e.pact){
+   const peer=knownTerritory(d,plan.destination.town);
+   if(peer&&s.people[peer.leader]?.hp>0&&peer.faction===e.pact.targetFaction&&t.faction===e.pact.originFaction&&d.wars?.[plan.conflict]?.state!=='active'){
+    (d.alliances??={})[plan.conflict]={a:t.id,b:peer.id,originFaction:t.faction,targetFaction:peer.faction,since:s.time,until:s.time+DAY*12};
+    const old=d.wars?.[plan.conflict];if(old?.state==='tension')delete d.wars[plan.conflict];
+    noteWorld(s,'alliance.formed',{origin:t.id,target:peer.id,event:plan.id});
+    log(s,t.name+' and '+peer.name+' formed an alliance.');
+   }else e.outcome='the treaty was withdrawn before ratification';
+  }
   closeCampaign(s,d,e,e.outcome??'returned');
  }
 }
@@ -2234,7 +2339,17 @@ function directedTick(s,dt,active=[2]){
  if((d.nextDoorCheck??0)<=s.time){updateDoors(s);d.nextDoorCheck=s.time+.3;}
  if(s.time-d.lastSurvey>=2){
   d.lastSurvey=s.time;
-  for(const p of active.map(i=>s.players[i]).filter(Boolean))for(const q of visibleTownSeeds(s,p))materializeTown(s,q);
+  const players=active.map(i=>s.players[i]).filter(Boolean);
+  for(const p of players)for(const q of visibleTownSeeds(s,p))materializeTown(s,q);
+  if(s.frontier&&(d.nextRegionalSurvey??0)<=s.time){
+   d.nextRegionalSurvey=s.time+7;
+   // Populate at most one unseen neighboring center per pass and limit remote
+   // bootstrap towns; closer settlements can always appear as players travel.
+   const unseen=Object.values(s.frontier.sites).find(q=>!d.towns[q.id])??
+    (Object.values(d.towns).filter(t=>t.generated&&t.kind!=='warcamp').length<14?
+     players.flatMap(p=>nearSites(s,p.x,p.y,9,s.settlementGen).filter(q=>!d.towns[q.id]&&distance(p,q)<115)).at(0):null);
+   if(unseen)materializeTown(s,unseen);
+  }
   for(const b of buildingsOf(s,'flag').filter(b=>!b.generated))participantTown(s,b);
   const old=Object.values(d.towns).find(t=>!t.streetPlan&&t.kind!=='warcamp');
   if(old){
@@ -2243,7 +2358,7 @@ function directedTick(s,dt,active=[2]){
    old.streetPlan=2;
   }
  }
- if(s.settlementGen>=3)evolutionTick(s,d,dt);
+ if(s.frontier||s.settlementGen>=3)evolutionTick(s,d,dt);
  if(s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+70+hash(s.seed,d.serial,0,47)*80;chooseCampaignEvent(s,d);}
  for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
  alliedLetters(s,d);messengerTick(s,d,dt);waterAndPlates(s,d,active);advanceWave(s,d,dt);
@@ -2559,18 +2674,22 @@ function advanceNpcQuest(s,p,a){
 }
 function alterGround(s,p,a){
  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
- const x=Number(a.x),y=Number(a.y);
- if(!Number.isFinite(x+y)||distance(p,{x,y})>3)return 'Choose ground within reach.';
- const [cx,cy]=chunkAt(x,y),k=cellKey(cx,cy);
- if(s.claims[k]&&s.buildings[s.claims[k]]?.generated)return 'The local leader protects this ground.';
+ const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
+ if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
+ const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y);
+ if(s.claims[chunk]&&s.buildings[s.claims[chunk]]?.generated)return 'The local leader protects this ground.';
  const change=a.mode==='dig'?-1:a.mode==='fill'?1:0;
  if(!change)return 'Choose dig or fill.';
- const amount=s.earth[k]??0;
- if(Math.abs(amount+change)>32)return 'This chunk cannot be shaped farther by hand.';
+ const edits=s.tileEarth??={},amount=(edits[tile]??0)+change;
+ if(Math.abs(amount)>32)return 'This tile cannot be shaped farther by hand.';
  if(change===1&&!pay(p.pack,{dirt:1}))return 'You need one dirt in your pack.';
  if(change===-1)add(p.pack,'dirt',1);
- s.earth[k]=amount+change;eraseTracks(s,cx,cy);bumpMap(s);
- noteWorld(s,'terrain.shaped',{chunk:k,delta:change/10});
+ if(amount)edits[tile]=amount;else delete edits[tile];
+ // Reworking a tile removes only its own worn track, not neighboring footpaths.
+ if(s.footpaths)delete s.footpaths[tile];
+ if(s.treads)delete s.treads[tile];
+ bumpMap(s);
+ noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:change/10});
  return null;
 }
 
@@ -2597,8 +2716,51 @@ function armyCensus(s,t){
  if(people.length>=3&&prior<3)noteWorld(s,'army.raised',{town:t.id,strength:people.length});
  return people;
 }
+function alliedTowns(s,d,a,b){
+ if(!a?.flag||!b?.flag)return false;
+ const p=d.alliances?.[warKey(a.flag,b.flag)];if(!p||p.until<=s.time)return false;
+ return d.towns[p.a]?.faction===p.originFaction&&d.towns[p.b]?.faction===p.targetFaction;
+}
+function campaignNeighbors(s,t,towns,max=1180){
+ return towns.filter(n=>n.id!==t.id&&n.flag&&t.flag&&n.faction!==t.faction&&distance(t,n)<=max&&sameRealmLand(s,t,n)&&s.buildings[n.flag]?.hp>0)
+  .sort((a,b)=>distance(t,a)-distance(t,b)||a.id.localeCompare(b.id));
+}
+function diplomacyMission(s,d,t,towns){
+ if((t.nextTreaty??0)>s.time||livingEvent(d,p=>p.origin===t.id)||!s.people[t.leader]||!(s.people[t.leader].hp>0))return false;
+ const store=buildingsOf(s,'store',t.flag)[0];if(!store||!has(store.stock,EVENT_PLANS.envoy.goods))return false;
+ const envoys=Object.values(s.people).filter(n=>n.flag===t.flag&&n.hp>0&&n.settled&&!n.leader&&!n.party&&!n.event&&!n.unit&&!n.watch&&!n.messenger&&
+    !Object.values(s.markets).some(o=>o.runner===n.id||own(o.errands,n.id)));
+ if(!envoys.length)return false;
+ const possible=campaignNeighbors(s,t,towns,220).find(n=>{
+  const key=warKey(t.flag,n.flag),war=d.wars?.[key];
+  if(alliedTowns(s,d,t,n)||war?.state==='active'||(war?.tension??0)>.62||!s.people[n.leader]||s.people[n.leader].hp<=0||
+     livingEvent(d,p=>p.conflict===key))return false;
+  if(t.frontier&&n.frontier)return Math.min(t.order,n.order)===0&&Math.max(t.order,n.order)===1;
+  return hash(s.seed,Math.floor(t.x+n.x),Math.floor(t.y+n.y),991)<.45;
+ });
+ if(!possible)return false;
+ const key=warKey(t.flag,possible.flag);
+ const square=nearestRoad(s,s.buildings[possible.flag],7)??possible;
+ const mission=planEvent(s,t,'envoy',[envoys[0]],{x:square.x,y:square.y,town:possible.id,conflict:key});
+ if(mission){t.nextTreaty=s.time+DAY*2;noteWorld(s,'alliance.envoy_dispatched',{origin:t.id,target:possible.id,event:mission.plan.id});}
+ return !!mission;
+}
+function surveyMission(s,d,t){
+ if((t.nextExpedition??(t.frontier?44:95))>s.time||livingEvent(d,p=>p.origin===t.id))return false;
+ const depot=buildingsOf(s,'store',t.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.survey.goods))return false;
+ const workers=Object.values(s.people).filter(n=>n.flag===t.flag&&n.hp>0&&n.settled&&!n.leader&&!n.party&&!n.event&&!n.unit&&!n.watch&&!n.messenger&&
+   !Object.values(s.markets).some(o=>o.runner===n.id||own(o.errands,n.id))).slice(0,2);
+ if(workers.length<2)return false;
+ const start=hash(s.seed,Math.floor(t.x),Math.floor(t.y)+Math.floor(s.time/80),987)*Math.PI*2;
+ for(let i=0;i<12;i++){
+  const x=Math.floor(t.x+Math.cos(start+i*Math.PI/6)*25)+.5,y=Math.floor(t.y+Math.sin(start+i*Math.PI/6)*25)+.5;
+  if(blocked(s,x,y)||waterTile(surfaceAt(s,x,y))||Object.values(d.towns).some(n=>n.id!==t.id&&distance(n,{x,y})<10))continue;
+  if(planEvent(s,t,'survey',workers,{x,y})){t.nextExpedition=s.time+DAY+35;return true;}
+ }
+ t.nextExpedition=s.time+35;return false;
+}
 function startFactionWar(s,d,origin,target){
- if(!usesDuels(s)||!origin||!target||origin.id===target.id||!origin.flag||!target.flag||!origin.generated||!target.generated||
+ if(!usesDuels(s)||!origin||!target||alliedTowns(s,d,origin,target)||origin.id===target.id||!origin.flag||!target.flag||!origin.generated||!target.generated||
     !sameRealmLand(s,origin,target)||origin.kind==='warcamp'||target.kind==='warcamp'||origin.faction===target.faction||distance(origin,target)>1180)return false;
  const wars=d.wars??={},key=warKey(origin.flag,target.flag),prior=wars[key];
  if(prior?.state==='active'||(prior?.after??0)>s.time||Object.values(wars).some(w=>w.state==='active'&&
@@ -2771,6 +2933,13 @@ function evolutionTick(s,d,dt){
  // The chronicle advances independently of the DM; only a bounded number of physical parties can be active.
  if(active.length>=4)return;
  for(const t of working)armyCensus(s,t);
+ if(s.frontier&&!isNight(s)&&(d.nextStrategy??0)<=s.time){
+  d.nextStrategy=s.time+18;
+  const turn=(d.strategyTurn??0)%2;d.strategyTurn=turn+1;
+  if(turn===0){for(const t of working)if(diplomacyMission(s,d,t,towns))return;}
+  else for(const t of working)if(surveyMission(s,d,t))return;
+ }
+
  for(const t of working){
   if((t.nextGrowth??s.time+150)>s.time||isNight(s))continue;
   t.nextGrowth=s.time+34+hash(s.seed,Math.floor(t.x),Math.floor(s.time),639)*48;
@@ -2802,10 +2971,10 @@ function evolutionTick(s,d,dt){
  const wars=d.wars??={};
  for(const t of working){
   if(t.army?.size<3||!['city','town','village'].includes(t.kind))continue;
-  const rival=nearest(towns.filter(n=>n.id!==t.id&&n.faction!==t.faction&&distance(t,n)<1180),t);if(!rival)continue;
+  const rival=campaignNeighbors(s,t,towns).find(n=>!alliedTowns(s,d,t,n)&&!livingEvent(d,p=>p.kind==='envoy'&&p.conflict===warKey(t.flag,n.flag)));if(!rival)continue;
   const key=warKey(t.flag,rival.flag),standing=wars[key];
   if(standing?.state==='active'||(standing?.after??0)>s.time)continue;
-  const inc=hash(s.seed,Math.floor(t.x),Math.floor(rival.y),641)*.035+.017;
+  const inc=hash(s.seed,Math.floor(t.x),Math.floor(rival.y),641)*.035+(t.frontier&&rival.frontier ? .036 : .017);
   const next=(standing?.tension??0)+inc;
   if(next>=1&&startFactionWar(s,d,t,rival))return;
   wars[key]={origin:t.id,target:rival.id,state:'tension',tension:Math.min(1,next),after:0};

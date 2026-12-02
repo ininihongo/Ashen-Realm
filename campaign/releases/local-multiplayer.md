@@ -26,10 +26,14 @@ Two independent paths: public campaign content is read as data; save checkpoints
 Checkpoints include player stats, world state, campaign events, and recorded preset choices. They omit resume codes, browser identities, invites, and free-text radio logs. They are one-way archives, not active multiplayer storage or automatic cloud restore. Copy the full `local-data` folder when the game is closed to back up a working installation, including existing seats. GitHub failures don’t stop play.
 
 ## Playtest
+- Open **Quests → Travellers’ leads** and walk to a nearby starter community. Follow the roads, then check **Town ledger → World chronicle** as towns build, send scouts and envoys, or go to war.
+- Shift-click one tile, press **E** and choose **Dig**. That tile should lower by 0.1 and its neighbor should not change. Fill it back with the dirt. In **Build**, check the whole highlighted footprint; red indicates it needs leveling.
 - Create a realm, close and relaunch the host, and check that stats and inventory survive.
 - Invite a friend using **Player**, then test **Player + world** with a different guest. Approve the annex and check the ledger.
 - As guest, try a developer action before and after the host grants that power. Test ghost mode and confirm the host can still see you. A developer cannot kick the host or another developer.
 - Click a preset NPC option, then check the private GitHub checkpoint after sync. Live GitHub and your network must be verified on your installation.
+
+For patch details and save compatibility, see [Living Frontier and Tile Foundations](living-frontier-tiles.md).
 
 ## Source builds
 The download includes the official standalone Windows x64 binary. Contributors can reproduce the download with `python scripts/package-windows.py`. For development from source, `npm run start:local` remains available.

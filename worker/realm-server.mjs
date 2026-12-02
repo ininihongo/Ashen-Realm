@@ -1,8 +1,8 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','waters']);
-const realmDirectorFields=['reports','towns','catalog','journal','events','wars','jobs','messengers','disembodied','radioMode'];
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters']);
+const realmDirectorFields=['reports','towns','catalog','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
  const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
@@ -89,9 +89,9 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,3),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
-  if(env?.ASHEN_SELF_HOSTED)g.world.localDialogue=true;
+  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableLivingFrontier(g.world);}
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
-  await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,JSON.stringify(g)).run();
+  await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g)).run();
   return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:radioAvailable(env)},0,null,identity);
  }
  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
@@ -106,6 +106,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const g=await loadRealmState(row.state);
   if(g.localTransfer)return {ok:false,error:'Use this transfer code with the matching invite, not Continue.'};
   Realms.enableDirector(g.world,{combat:true});
+  const patched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableLivingFrontier(g.world);
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
   if(guest){
    if(a.action==='partyJoin'){
@@ -132,13 +133,13 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g),row.id,row.revision).run();
    if(update.meta.changes)return realmView(g,role,now,{result});else continue;
   }
-  const baseline=a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null;
+  const baseline=!patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null;
   const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};g.receipts[role]??=[];
   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
   if(hit)return realmView(g,role,now,{...hit.result,modelReady:radioAvailable(env)},row.revision,baseline,identity);
   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
-  if(!motion&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:radioAvailable(env)},row.revision,baseline,identity);
+  if(!patched&&!motion&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:radioAvailable(env)},row.revision,baseline,identity);
   const active=partyMembers(g,now);
   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
   for(const [id,actor] of Object.entries(g.world.players))if(Number(id)>2){actor.offline=!active.includes(Number(id));if(actor.offline)actor.guardHeld=false;}

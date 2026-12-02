@@ -41,6 +41,7 @@ export const EVENT_PLANS={
  survey:{minimum:2,staging:14,work:16,goods:{food:2,water:2},title:'A frontier expedition'},
  build:{minimum:2,staging:12,work:24,goods:{wood:5,stone:3},title:'A new workshop'},
  raid:{minimum:3,staging:15,work:32,goods:{food:3,water:3},title:'A frontier raid'},
+ envoy:{minimum:1,staging:12,work:9,goods:{food:1,water:1},title:'Envoys seek an alliance'},
  war:{minimum:3,staging:18,work:54,goods:{food:5,water:4},title:'A town war muster'},
  colonize:{minimum:2,staging:13,work:30,goods:{food:6,water:5,wood:5},title:'New goblin outpost'}
 };

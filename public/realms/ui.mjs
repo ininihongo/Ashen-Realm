@@ -1,8 +1,8 @@
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
-import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,waterAt,surfaceAt} from './world.mjs';
+import {SIDE,DAY,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,waterAt,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display,itemPrice} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
+import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,roomAt,doorPoint,realmEditStock,realmCustomEvent,previewCombatCue,combatIsHot} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
@@ -170,7 +170,7 @@ async function fetchCatalog(){
 if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  enableDirector(s,{combat:true});
- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';}
+ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableLivingFrontier(s);}
  $('radio').textContent=scripted()?'Guide':'Radio';
  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
@@ -278,8 +278,8 @@ canvas.addEventListener('pointerup',e=>{
   else action({action:'build',type:plan.type,x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5}).then(ok=>{if(ok)hint(display(plan.type)+' built.');});
   return;
  }
- const target=targetAt(pt);
- selected=target??{sel:'ground',label:'Terrain',x:pt.x,y:pt.y};
+ const tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
+ selected=e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
  hud(true);
 });
 canvas.addEventListener('pointercancel',()=>drag=null);
@@ -303,6 +303,7 @@ async function attack(){
 }
 async function interact(){
  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:nearbyDoor();
+ if(a?.forceTerrain)return open('terrain',a);
  if(door&&(a?.sel==='door'||!a||a.sel==='ground'))return action({action:'door',id:door.id});
  if(!a||a.sel==='ground'){const room=visualRoom();if(room)return open('building',room.id);}
  if(!a){hint('Select a building, resource, or character on the map.');return;}
@@ -486,11 +487,15 @@ function worldLedger(){
  const known=t=>!!t&&(explored(me(),t.x,t.y)||!t.generated);
  const places=towns.filter(known).slice(-24);
  const wars=Object.values(s.director?.wars??{}).filter(w=>w.state==='active'||w.state==='truce').slice(-8);
+ const pacts=Object.values(s.director?.alliances??{}).filter(w=>w.until>s.time&&s.director.towns[w.a]?.faction===w.originFaction&&s.director.towns[w.b]?.faction===w.targetFaction).slice(-8);
+ const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
  if(!places.length&&!wars.length)return '';
  return '<hr><h3>World chronicle</h3>'+
   places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp':display(t.stage??t.kind))+
    (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' goblins':
    (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+  missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage)))+'</p>').join('')+
+  pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
   wars.map(w=>{const a=s.director.towns[w.origin],b=s.director.towns[w.target];return known(a)||known(b)?'<p>'+esc((a?.name??'Unknown')+' / '+(b?.name??'Unknown'))+' · '+(w.state==='active'?'At war':'Truce')+'</p>':'';}).join('');
 }
 function summary(){
@@ -580,16 +585,16 @@ function body(){
   (party.host?dmControls():'')+button(party.host?'Players & developer options':party.permissions?.length?'Developer options':'Party information',{act:'partyOpen'})+'<p>Progress is saved to this room. The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',!!invite,SELF)+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
- if(which==='build')out='<p>Select a structure, then choose a nearby site on the map. Chunks must be unclaimed for flags, or claimed for other buildings. Cut trees and uproot stumps, cut bushes, and haul any surface stone before placing a new foundation.</p>'+
+ if(which==='build')out='<p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt one tile at a time; the highest and lowest tiles must be within 0.15 height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
   Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(v[1]))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state))+'</small></span>'+
   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
- if(which==='quests'&&s.settlementGen>=2){
+ if(which==='quests'&&(s.frontier||s.settlementGen>=2)){
   const leads=nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
-  if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Approximate routes to the nearest settlements. Roads and terrain remain under fog until you get there.</p>'+
+  if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Follow a road out of the starting clearing, or choose Walk there to head toward a settlement. Fog clears as you travel.</p>'+
    leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
  }
  if(which==='ledger')out=summary()+worldLedger()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
@@ -601,7 +606,8 @@ function body(){
  }
  if(which==='terrain'){
   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y);
-  out='<p>Height '+groundHeight(s,x,y).toFixed(2)+' · available water '+waterAt(s,x,y)+'</p>'+
+  out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · available water '+waterAt(s,x,y)+'</p>'+
+    '<p class="dim">Only the selected tile changes. Dig yields 1 dirt; Add dirt uses 1 dirt.</p>'+
     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
     button('Dig (−0.1 height)',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y});
  }
@@ -893,8 +899,13 @@ function frame(t){
      for(const tile of trail(placing.start,cursor))ctx.fillRect(X(tile.x)+1,Y(tile.y)+1,z-1,z-1);
     }else ctx.strokeRect(X(Math.floor(cursor.x)),Y(Math.floor(cursor.y)),z,z);
    }else{
-    const x=X(Math.floor(cursor.x)+.5),y=Y(Math.floor(cursor.y)+.5),r=z*BUILD[placing.type][2];
-    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.stroke();
+    const x=Math.floor(cursor.x)+.5,y=Math.floor(cursor.y)+.5,r=BUILD[placing.type][2];
+    if(s.directed){
+     const {tiles,flat}=foundationFootprint(s,x,y,r);
+     ctx.setLineDash([]);ctx.lineWidth=1;
+     ctx.fillStyle=flat?'#8fcc8550':'#ed6a565a';ctx.strokeStyle=flat?'#b6e6a2':'#ff9e8d';
+     for(const tile of tiles){ctx.fillRect(X(tile.x),Y(tile.y),z,z);ctx.strokeRect(X(tile.x)+.5,Y(tile.y)+.5,z-1,z-1);}
+    }else{ctx.beginPath();ctx.arc(X(x),Y(y),z*r,0,Math.PI*2);ctx.stroke();}
    }
    ctx.setLineDash([]);
   }

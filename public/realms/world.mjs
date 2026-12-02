@@ -139,6 +139,7 @@ export function sitesFor(seed,cx,cy,gen=1){
  if(typeof seed==='object'){
   const a=atlasHere(seed,cx*SIDE,cy*SIDE);
   if(a)return atlasSite(a,sitesFor(a.seed,cx-a.dx/SIDE,cy-a.dy/SIDE,a.gen));
+  const frontier=seed.frontier?.sites?.[cellKey(cx,cy)];if(frontier)return frontier;
   gen=seed.settlementGen;seed=seed.seed;
  }
  if(gen>=2)return regionSites(seed,regionFor(cx,gen),regionFor(cy,gen),gen).find(q=>q.cx===cx&&q.cy===cy)??null;
@@ -195,9 +196,10 @@ export function nodeAt(s,x,y){
 }
 export function nearSites(seed,x,y,r=5,gen=1){
  if(typeof seed==='object'){
-  if(!seed.atlas?.length)return nearSites(seed.seed,x,y,r,seed.settlementGen);
   const host=seed,[cx,cy]=chunkAt(x,y);
-  const out=nearSites(host.seed,x,y,r,host.settlementGen).filter(q=>!atlasHere(host,q.x,q.y));
+  const native=nearSites(host.seed,x,y,r,host.settlementGen),front=host.frontier?.sites??{};
+  const out=native.filter(q=>!Object.hasOwn(front,q.id)&&!atlasHere(host,q.x,q.y));
+  for(const q of Object.values(front))if(Math.abs(q.cx-cx)<=r&&Math.abs(q.cy-cy)<=r&&!atlasHere(host,q.x,q.y))out.push(q);
   for(const a of host.atlas??[]){
    if((cx+1+r)*SIDE<=a.l||(cx-r)*SIDE>=a.r||(cy+1+r)*SIDE<=a.t||(cy-r)*SIDE>=a.b)continue;
    for(const q of nearSites(a.seed,x-a.dx,y-a.dy,r,a.gen)){
@@ -453,7 +455,22 @@ export function elevation(seed,x,y){
 }
 export const tideLevel=time=>.10*Math.sin(time*Math.PI/110);
 export function groundHeight(s,x,y){
- return elevation(s,x,y)+(s.earth?.[cellKey(...chunkAt(x,y))]??0)/10-(s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))]??0)/100;
+ const tile=cellKey(Math.floor(x),Math.floor(y));
+ // Legacy sitework and natural tectonics remain in the chunk layer. Hand-tool
+ // edits are separate integer tenths, so no migration can flatten nearby tiles.
+ return elevation(s,x,y)+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10-(s.footpaths?.[tile]??0)/100;
+}
+export const FOUNDATION_GRADE=.15;
+export function foundationFootprint(s,x,y,r){
+ let low=Infinity,high=-Infinity;
+ const tiles=[],reach=r+.3;
+ for(let j=Math.floor(y-reach);j<=Math.floor(y+reach);j++)for(let i=Math.floor(x-reach);i<=Math.floor(x+reach);i++){
+  if(Math.hypot(i+.5-x,j+.5-y)>reach)continue;
+  const height=groundHeight(s,i+.5,j+.5);
+  tiles.push({x:i,y:j,height});low=Math.min(low,height);high=Math.max(high,height);
+ }
+ const range=tiles.length?high-low:Infinity;
+ return {tiles,range,flat:range<=FOUNDATION_GRADE+1e-9};
 }
 export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),n=baseNode(s,x,y);
@@ -501,7 +518,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth'];
 const atlasChunkMaps=['claims','earth'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
