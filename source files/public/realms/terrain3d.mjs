@@ -1,5 +1,5 @@
 import {BRIDGE_TOP_BIAS} from './assets3d.mjs';
-import {groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH} from './world.mjs';
+import {groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH,bridgeLaneWidth} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
 export const reliefVertical=s=>s.geology?.version===1?3.55:RELIEF_VERTICAL;
@@ -200,9 +200,9 @@ export function pointerWorldAim(cam,hero,height,px,py,relief){
 export function bridgeRenderCell(s,x,y,see=null){
  const b=roadBridgeAt(s,x,y);
  if(!b)return null;
- const tier=roadTier(s,x,y),w=STREET_WIDTH[tier]??STREET_WIDTH.town,vertical=reliefVertical(s);
+ const tier=roadTier(s,x,y),w=b.width,vertical=reliefVertical(s);
  const edges=b.edges.filter(e=>!see||see(x+e.dx,y+e.dy)).map(e=>{
-  const peer=roadTier(s,x+e.dx,y+e.dy),width=Math.min(w,STREET_WIDTH[peer]??w);
+  const peer=roadTier(s,x+e.dx,y+e.dy),width=e.deck?Math.min(w,bridgeLaneWidth(peer)):Math.min(STREET_WIDTH[tier]??.53,STREET_WIDTH[peer]??.53);
   return {x:x+.5+e.dx*.5,y:y+.5+e.dy*.5,height:e.height*vertical,width};
  });
  return {x:x+.5,y:y+.5,height:b.height*vertical,kind:b.kind,deck:b.deck,width:w,edges};

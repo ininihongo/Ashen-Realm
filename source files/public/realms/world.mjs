@@ -820,47 +820,116 @@ export function roadPace(s,x,y){
  const base={stone:1.28,wood:1.17,dirt:1.08}[material]??1.04;
  return base+({major:.22,town:.08,home:.01,foot:0}[tier]??0);
 }
-// Shared bridge deck: each linked half-span uses the same boundary
-// height as its neighbour, so roads have continuous ramps rather than steps.
-const bridgeTilesCache=new WeakMap();
-function bridgeCenter(s,x,y){
- const id=cellKey(x,y),bed=groundHeight(s,x+.5,y+.5),kind=roadAt(s,x,y);
- const t=terrain(s,x,y),clearance=s.roadBridges?.[id],built=Number.isFinite(clearance)&&clearance>0;
+// A crossing is one level walking surface, even where an old save has
+// different pier heights. Only the dry landing tiles carry an incline.
+const bridgeTilesCache=new WeakMap(),BRIDGE_SPAN_LIMIT=512;
+function bridgeCenter(s,m,x,y){
+ const id=cellKey(x,y);
+ if(m.raw.has(id))return m.raw.get(id);
+ const kind=roadAt(s,x,y);
+ if(!kind)return null;
+ const bed=groundHeight(s,x+.5,y+.5),t=terrain(s,x,y),clearance=s.roadBridges?.[id];
+ const built=Number.isFinite(clearance)&&clearance>0;
  const deck=(kind==='wood'||kind==='stone')&&(built||waterTile(t));
- return {kind,deck,height:deck?Math.max(bed+(built?clearance:.39),t==='ocean'?realmOption(s,'tideStrength')*.10+.28:-Infinity):bed+.045};
+ const q={x,y,kind,deck,bed,built,clearance,t};
+ m.raw.set(id,q);return q;
 }
+function bridgeNeighbours(s,m,q){
+ const list=[];
+ for(const [dx,dy] of roadSteps){
+  const a=bridgeCenter(s,m,q.x+dx,q.y+dy);
+  if(a&&roadLinked(s,q.x,q.y,a.x,a.y))list.push({dx,dy,spot:a});
+ }
+ return list;
+}
+function levelBridgeSpan(s,m,start){
+ const key=cellKey(start.x,start.y);
+ if(m.levels.has(key))return m.levels.get(key);
+ const seen=new Set([key]),queue=[start];
+ let floor=-Infinity,bank=Infinity;
+ for(let i=0;i<queue.length;i++){
+  const q=queue[i];
+  // Commissioning recorded the water clearance in the save. Use that
+  // fixed figure, not live water height, so waves cannot move the deck.
+  const sea=tidalCell(s,q.x,q.y,q.t);
+  const z=q.bed+(q.built?Math.max(.19,q.clearance-.04):.30);
+  floor=Math.max(floor,z,sea?realmOption(s,'tideStrength')*.10+.12:-Infinity);
+  for(const {spot:a} of bridgeNeighbours(s,m,q)){
+   if(!a.deck){bank=Math.min(bank,a.bed);continue;}
+   const k=cellKey(a.x,a.y);
+   if(!seen.has(k)&&queue.length<BRIDGE_SPAN_LIMIT){seen.add(k);queue.push(a);}
+  }
+ }
+ const z=Math.max(floor,Number.isFinite(bank)?bank+.035:-Infinity);
+ // Normal routes are much shorter than this budget. For a huge imported
+ // water-road lattice use the local deck fallback without caching a partial level.
+ if(queue.length>=BRIDGE_SPAN_LIMIT){
+  const q=start,sea=tidalCell(s,q.x,q.y,q.t);
+  const local=Math.max(q.bed+.29,sea?realmOption(s,'tideStrength')*.10+.12:-Infinity);
+  m.levels.set(key,local);return local;
+ }
+ for(const k of seen)m.levels.set(k,z);
+ return z;
+}
+export const bridgeLaneWidth=tier=>Math.max(.82,STREET_WIDTH[tier]??.53);
 export function roadBridgeAt(s,x,y){
  x=Math.floor(x);y=Math.floor(y);
  let memo=bridgeTilesCache.get(s);
- if(!memo||memo.rev!==s.mapRevision||memo.geo!==s.geology?.revision||memo.bridges!==s.roadBridges){
-  memo={rev:s.mapRevision,geo:s.geology?.revision,bridges:s.roadBridges,rows:new Map()};bridgeTilesCache.set(s,memo);
+ if(!memo||memo.rev!==s.mapRevision||memo.geo!==s.geology?.revision||memo.bridges!==s.roadBridges||memo.roads!==s.roads){
+  memo={rev:s.mapRevision,geo:s.geology?.revision,bridges:s.roadBridges,roads:s.roads,rows:new Map(),raw:new Map(),levels:new Map()};bridgeTilesCache.set(s,memo);
  }
+ if(memo.rows.size>=8192){memo.rows.clear();memo.raw.clear();memo.levels.clear();}
  const id=cellKey(x,y);
  if(memo.rows.has(id))return memo.rows.get(id);
- const done=q=>{if(memo.rows.size>=8192)memo.rows.clear();memo.rows.set(id,q);return q;};
- if(!roadAt(s,x,y))return done(null);
- const a=bridgeCenter(s,x,y),neighbours=[];
- for(const [dx,dy] of roadSteps){
-  if(!roadLinked(s,x,y,x+dx,y+dy)||!roadAt(s,x+dx,y+dy))continue;
-  neighbours.push({dx,dy,...bridgeCenter(s,x+dx,y+dy)});
- }
- const incoming=neighbours.find(q=>q.deck);
+ const done=q=>{memo.rows.set(id,q);return q;};
+ const a=bridgeCenter(s,memo,x,y);
+ if(!a)return done(null);
+ const neighbours=bridgeNeighbours(s,memo,a),incoming=neighbours.find(q=>q.spot.deck);
  if(!a.deck&&!incoming)return done(null);
- const edges=neighbours.map(q=>({dx:q.dx,dy:q.dy,height:(a.height+q.height)/2}));
- return done({kind:a.deck?a.kind:incoming.kind,height:a.height,deck:a.deck,edges});
+ const height=a.deck?levelBridgeSpan(s,memo,a):a.bed+.026;
+ const edges=neighbours.map(({dx,dy,spot:q})=>({dx,dy,deck:a.deck||q.deck,height:a.deck?(q.deck?(height+levelBridgeSpan(s,memo,q))*.5:height):
+  q.deck?levelBridgeSpan(s,memo,q):gradeGround(s,gradeSampler(s),x+.5+dx*.5,y+.5+dy*.5)+.026}));
+ return done({kind:a.deck?a.kind:incoming.spot.kind,height,deck:a.deck,width:bridgeLaneWidth(roadTier(s,x,y)),edges});
 }
-export function roadSurfaceHeight(s,x,y){
- const i=Math.floor(x),j=Math.floor(y),q=roadBridgeAt(s,i,j);
+function bridgeSurfaceIn(q,i,j,x,y,miter=false){
  if(!q)return null;
- const dx=x-i-.5,dy=y-j-.5,width=(STREET_WIDTH[roadTier(s,i,j)]??.53)*.5;
+ const dx=x-i-.5,dy=y-j-.5,width=q.width*.5;
  let best=null;
  for(const e of q.edges){
-  const ex=e.dx*.5,ey=e.dy*.5,l=ex*ex+ey*ey,t=Math.max(0,Math.min(1,(dx*ex+dy*ey)/l));
-  const gap=(dx-t*ex)**2+(dy-t*ey)**2;
-  if(!best||gap<best.gap)best={gap,height:q.height+t*(e.height-q.height)};
+  if(miter&&(!e.dx||!e.dy))continue;
+  const ex=e.dx*.5,ey=e.dy*.5,l=ex*ex+ey*ey;
+  const phase=(dx*ex+dy*ey)/l;
+  if(miter&&(phase<.57||phase>1.11))continue;
+  const t=Math.max(0,Math.min(1,phase)),gap=(dx-t*ex)**2+(dy-t*ey)**2;
+  const w=e.deck?width:width*.71;
+  if(gap>(w+.025)**2)continue;
+  if(!best||gap<best.gap)best={gap,height:q.height+t*(e.height-q.height),e,t};
  }
- return best&&best.gap<=(width+.055)**2?best.height:dx*dx+dy*dy<=width*width?q.height:null;
+ if(best)return best;
+ return !miter&&q.deck&&dx*dx+dy*dy<=width*width?{gap:dx*dx+dy*dy,height:q.height,e:null,t:0}:null;
 }
+function roadBridgeSurface(s,x,y){
+ const i=Math.floor(x),j=Math.floor(y),q=roadBridgeAt(s,i,j);
+ let best=bridgeSurfaceIn(q,i,j,x,y),land=q;
+ // A diagonal deck is visibly drawn across the corner of the neighboring
+ // squares. Sample that overhang too, instead of making it an invisible gap.
+ if(best===null){
+  const a=x-i,b=y-j,dx=a<.33?-1:a>.67?1:0,dy=b<.33?-1:b>.67?1:0;
+  if(dx&&dy){
+   for(const [u,v] of [[i+dx,j],[i,j+dy],[i+dx,j+dy]]){
+    const candidate=roadBridgeAt(s,u,v),pick=bridgeSurfaceIn(candidate,u,v,x,y,true);
+    if(pick&&(!best||pick.gap<best.gap)){best=pick;land=candidate;}
+   }
+  }
+ }
+ if(!best)return null;
+ if(land.deck||best.e?.deck)return {height:best.height,deck:land.deck};
+ // Match the terrain exactly at the outer end of the dry approach so
+ // entering it from an ordinary road does not become a blocked step.
+ const z=gradeGround(s,gradeSampler(s),x,y);
+ return {height:gradeLerp(best.height,z,best.t),deck:false};
+}
+export const roadSurfaceHeight=(s,x,y)=>roadBridgeSurface(s,x,y)?.height??null;
 export const WALL_STEP=2;
 export const wallKey=(a,b)=>a.x===b.x?'v:'+a.x+','+Math.min(a.y,b.y):'h:'+Math.min(a.x,b.x)+','+a.y;
 export function wallRun(a,b){
@@ -995,11 +1064,16 @@ export function gradeAllows(s,x,y,u,v){
  const dx=u-x,dy=v-y,l=Math.hypot(dx,dy);if(l<1e-7)return true;
  if(l>2.5)return false;
  const memo=gradeSampler(s),n=Math.ceil(l/.13);
- const deck=(a,b)=>roadSurfaceHeight(s,a,b);
- let prior=deck(x,y),h=prior??gradeGround(s,memo,x,y);
+ let prior=roadBridgeSurface(s,x,y),h=prior?.height??gradeGround(s,memo,x,y);
  for(let i=1;i<=n;i++){
-  const a=x+dx*i/n,b=y+dy*i/n,bridge=deck(a,b),z=bridge??gradeGround(s,memo,a,b);
-  if((bridge===null||prior===null)&&Math.abs(z-h)>GRADE_LIMIT*l/n+1e-6)return false;
+  const a=x+dx*i/n,b=y+dy*i/n,bridge=roadBridgeSurface(s,a,b),z=bridge?.height??gradeGround(s,memo,a,b);
+  if((bridge===null||prior===null)&&Math.abs(z-h)>GRADE_LIMIT*l/n+1e-6){
+   const aa=x+dx*(i-1)/n,bb=y+dy*(i-1)/n;
+   const on=bridge??prior;
+   // Approaching a road deck on an ordinary bank uses the bank's real
+   // grade. Do not grant a slope exemption to entering from open water.
+   if(!on||on.deck||Math.abs(gradeGround(s,memo,a,b)-gradeGround(s,memo,aa,bb))>GRADE_LIMIT*l/n+1e-6)return false;
+  }
   prior=bridge;h=z;
  }
  return true;
