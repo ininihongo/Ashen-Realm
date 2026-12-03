@@ -43,6 +43,10 @@ export const EVENT_PLANS={
  raid:{minimum:3,staging:15,work:32,goods:{food:3,water:3},title:'A frontier raid'},
  envoy:{minimum:1,staging:12,work:9,goods:{food:1,water:1},title:'Envoys seek an alliance'},
  war:{minimum:3,staging:18,work:54,goods:{food:5,water:4},title:'A town war muster'},
+ patrol:{minimum:2,staging:12,work:32,goods:{food:2,water:2},title:'A territorial patrol'},
+ adventure:{minimum:2,staging:14,work:45,goods:{food:3,water:2},title:'An adventuring company'},
+ relief:{minimum:2,staging:14,work:50,goods:{food:3,water:3},title:'Reinforcements march'},
+ trade:{minimum:1,staging:12,work:3,goods:{},title:'An overland trading party'},
  colonize:{minimum:2,staging:13,work:30,goods:{food:6,water:5,wood:5},title:'New goblin outpost'}
 };
 export function planEvent(s,town,kind,workers,target){
@@ -53,8 +57,8 @@ export function planEvent(s,town,kind,workers,target){
  const themes=d.catalog?.hooks?.filter(h=>h.kind===kind)??[];
  const theme=themes[Math.floor(hash(s.seed,d.serial,workers.length,287)*themes.length)];
  const plan={id,version:1,kind,title:theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
-  destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{})},
-  ...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:{...p.goods},
+  destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{}),...(target.foe?{foe:target.foe}:{})},
+  ...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:target.exactCargo?{...target.cargo}:{...p.goods,...target.cargo},...(target.exchange?{exchange:{...target.exchange}}:{}),
   script:['assemble','load','outbound','resolve','return','unload'],...(kind==='raid'?{alternate:{capture:['occupy']}}:{}),plannedAt:s.time};
  d.events[id]={plan,stage:'assemble',cargo:{},finished:false,at:s.time,phaseHistory:['assemble'],arrived:[],outcome:null};
  for(const n of workers)n.event=id;

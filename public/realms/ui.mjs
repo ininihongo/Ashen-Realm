@@ -589,7 +589,7 @@ async function interact(){
  if(!a||a.sel==='ground'){const room=visualRoom();if(room)return open('building',room.id);}
  if(!a){hint('Face something within reach, then press E.');return;}
  if(a.sel==='building'){
-  if(a.generated){await talkTo(a.id,true);return;}
+  if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
   return open('building',a.id);
  }
  if(a.sel==='ground')return open('terrain',a);
@@ -718,6 +718,14 @@ function buildingPane(b){
  const n=Object.values(s.people).filter(n=>n.job===b.id||n.home===b.id||n.unit?.base===b.id);
  let top='<p class="dim">Health '+Math.ceil(b.hp)+' · '+n.length+' assigned or resident</p>';
  if(b.type==='flag'){
+  const camp=Object.values(s.director?.towns??{}).find(t=>t.kind==='warcamp'&&t.flag===b.id);
+  if(camp){
+   const guards=Object.values(s.foes).filter(n=>n.hp>0&&!n.dead&&
+    (s.claims[cellKey(...chunkAt(n.x,n.y))]===b.id||distance(n,b)<6)).length;
+   return top+'<p><b>'+esc(camp.name)+'</b> · '+esc(camp.faction)+'</p><p>'+
+    (guards?guards+' hostile '+(guards===1?'defender remains.':'defenders remain.'):'The banner is undefended. Claim it to retain the surviving buildings and stock.')+'</p>'+
+    (!guards?button('Claim camp',{act:'captureCamp',id:b.id}):'');
+  }
   const f=Object.values(s.formations).filter(f=>f.flag===b.id);
   return top+'<p>'+Object.values(s.claims).filter(x=>x===b.id).length+' chunks claimed.</p>'+button('Muster army',{act:'muster',id:b.id})+
    '<p class="dim">'+f.length+' formations. 1 / 2 / 3 select companies; C / G / F give orders.</p><h3>Road orders</h3>'+
@@ -776,7 +784,7 @@ function worldLedger(){
  const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
  if(!places.length&&!wars.length)return '';
  return '<hr><h3>World chronicle</h3>'+
-  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp':display(t.stage??t.kind))+
+  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
    (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' goblins':
    (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
   missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage)))+'</p>').join('')+
@@ -799,7 +807,9 @@ function localTown(id,t){
  const n=s.people[t.leader], opts={banner:'yes'};
  return '<p><b>'+esc(t.name)+'</b> · '+esc(n?.name??'The leader')+' · Relations '+(t.relation??0)+(t.pact?' · Allied':'')+'</p>'+
   choice('Tell me about this settlement',id,'town',opts)+' '+choice('Where can I trade?',id,'trade',opts)+' '+
-  choice('Offer 3 food as a gift',id,'gift',opts)+' '+choice(t.pact?'Ask about our alliance':'Propose an alliance',id,'pact',opts);
+  choice('Offer 3 food as a gift',id,'gift',opts)+' '+choice(t.pact?'Ask about our alliance':'Propose an alliance',id,'pact',opts)+' '+choice('Ask for reinforcements',id,'reinforcements',opts)+
+  (Object.values(s.director.towns).some(v=>v.faction==='hero:'+role)?
+    ' '+choice('Declare war',id,'declareWar',opts)+' '+choice('Offer a truce',id,'offerTruce',opts):'');
 }
 function hubResidentChoices(n,p,scope){
  const offers=hubQuestOffers(s,p,n);if(!offers.length)return '';
@@ -992,7 +1002,7 @@ $('body').addEventListener('click',async e=>{
   if(await action({action:'hubOffer',id:a.id,quest:a.quest})&&dialogContext===previous){previous.line='Quest added as an offer. Accept it below to begin.';previous.error=false;body();}
   return;
  }
- if(act==='localReply'){await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
+ if(act==='localReply'){if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
  if(act==='talkPage'){dialogContext.page=a.kind;dialogContext.line='';body();return;}
  if(act==='residentService'){
   const n=s.people[a.person],work=s.buildings[a.id];

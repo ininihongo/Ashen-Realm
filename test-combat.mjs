@@ -149,10 +149,12 @@ const swing={action:'attack'};
 
 {
  const {s}=arena();s.buildings.watchFlag={id:'watchFlag',type:'flag',x:7,y:2,hp:100,flag:'watchFlag',generated:true,radius:.7};
+ s.buildings.watchStore={id:'watchStore',type:'store',x:7,y:5,hp:100,flag:'watchFlag',generated:true,radius:1,stock:{food:5,water:5,wood:3}};
  for(let i=0;i<6;i++){
   const id='Resident'+i;s.people[id]={id,x:7,y:2,hp:100,pack:{},buffs:{},flag:'watchFlag',settled:true,mealUntil:100,leader:i===0};
  }
  advanceRealm(s,.5,[]);assert.ok(Object.values(s.people).some(n=>n.watch),'towns can staff a watch before any attack');
+ assert.equal(s.buildings.watchStore.stock.food,3,'one recruit consumes rations rather than appearing as a free garrison');
  const raider=foe(s,'raid-goblin',8.9,2,150,true);advanceRealm(s,7.0,[]);
  assert.ok(raider.hp<150,'the standing watch engages a hostile in town');
 }
