@@ -4,11 +4,11 @@ import {createRealm,enableDirector} from './public/realms/sim.mjs';
 const realm=(seed,time=0)=>{const s=createRealm(seed,3);enableDirector(s);s.time=time;return s;};
 const types=['tree','bush','stone'];
 for(const seed of [123,456,789]){
- const s=realm(seed),counts={},near={},seam={},caps={};
+ const s=realm(seed),counts={},near={},seam={},caps={},nodes=new Map();
  for(let y=-48;y<48;y++)for(let x=-48;x<48;x++){
   const kind=baseNode(s,x,y);
   if(!types.includes(kind))continue;
-  counts[kind]=(counts[kind]??0)+1;
+  counts[kind]=(counts[kind]??0)+1;nodes.set(cellKey(x,y),kind);
   const n=resourceNodeAt(s,x,y,{raw:true});
   assert.equal(n.kind,kind);
   (caps[kind]??=new Set()).add(n.cap);
@@ -18,10 +18,35 @@ for(const seed of [123,456,789]){
   }
  }
  for(const kind of types){
-  assert(near[kind]>=counts[kind]*.85,`most ${kind} appears in substantial bunches`);
+  assert(near[kind]>=counts[kind]*.6,`${kind} remains visibly clustered`);
   assert(seam[kind]>5,`${kind} does not get cut off by chunk borders`);
   assert(caps[kind].size>=4,`${kind} has varied capacity`);
  }
+ const offsets=[[1,0],[0,1],[-1,0],[0,-1]];
+ let bushesNearTrees=0;
+ for(const [key,kind] of nodes)if(kind==='bush'){
+  const [x,y]=key.split(',').map(Number);
+  nearby:for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+   if(dx*dx+dy*dy<=25&&baseNode(s,x+dx,y+dy)==='tree'){bushesNearTrees++;break nearby;}
+  }
+ }
+ assert(bushesNearTrees>=counts.bush*.7,'most bushes grow in or near stands of trees');
+ const sizes={tree:[],bush:[],stone:[]};
+ for(const [key,kind] of nodes){
+  const open=[key];nodes.delete(key);
+  for(const tile of open){
+   const [x,y]=tile.split(',').map(Number);
+   for(const [dx,dy] of offsets){
+    const next=cellKey(x+dx,y+dy);
+    if(nodes.get(next)===kind){nodes.delete(next);open.push(next);}
+   }
+  }
+  sizes[kind].push(open.length);
+ }
+ assert(counts.tree+counts.bush+counts.stone<2600,'forests and outcrops leave substantial open ground');
+ assert(sizes.tree.filter(n=>n>=2&&n<=16).length>=15,'trees form many small stands');
+ assert(sizes.bush.filter(n=>n>=2&&n<=6).length>=20,'bushes appear in many distinct little groups');
+ assert(sizes.bush.filter(n=>n<=6).length>=sizes.bush.length*.7,'most bush groups are at most six tiles');
  assert(!Object.keys(s.nodes).length,'generation and passive growth allocate no save records');
 }
 {
@@ -81,4 +106,4 @@ for(const seed of [123,456,789]){
  assert.equal(read(4,-1).kind,'tree','already mature stump stays mature after atlas transfer');
  assert.equal(read(4,-1).cap,6);
 }
-console.log('PASS: seeded resource patches cross chunk borders, capacity varies, growth survives harvesting and save reload, stone/static depletion and stump regrowth are respected, and atlas clocks stay aligned.');
+console.log('PASS: sparse tree stands, many small woodland bush groups and compact outcrops cross chunk borders, capacity varies, growth survives harvesting and save reload, stone/static depletion and stump regrowth are respected, and atlas clocks stay aligned.');

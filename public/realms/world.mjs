@@ -344,12 +344,19 @@ function resourcePatch(seed,x,y,t,r){
  const woods=t==='forest'||t==='grass';
  if((t==='hill'||t==='forest')&&r>.997)node='spring';
  else if((t==='hill'||t==='sand'||t==='grass'||t==='peak')&&
-  noise(seed,x,y,6,456)+(r-.5)*.18>(t==='hill'||t==='peak'?.69:.77))node='stone';
+  noise(seed,x,y,4,456)+(r-.5)*.08>(t==='hill'||t==='peak'?.76:.83))node='stone';
  else if(woods){
-  const grove=noise(seed,x,y,9,452)+(r-.5)*.24;
-  const thicket=noise(seed,x,y,5,454)+(r-.5)*.19;
-  if(grove>(t==='forest'?.49:.72))node='tree';
-  else if(thicket>(t==='forest'?.68:.69))node='bush';
+  // The broad woodland field groups stands into forests; the smaller
+  // field breaks up the canopy into distinct groves and clearings.
+  const canopy=noise(seed,x,y,20,452);
+  const stand=noise(seed,x,y,3.6,453)+(r-.5)*.10;
+  if(stand>(t==='forest'?.74:.85)-.26*(canopy-.5))node='tree';
+  else if(t==='forest'||canopy>.49){
+   // Independent small pockets give groves understory without creating
+   // large continuous shrub fields. Favor forest and tree-cluster edges.
+   const understory=noise(seed,x,y,2.25,454)+(r-.5)*.05;
+   if(understory>(t==='forest'?.72:.80)-.12*(stand-.5))node='bush';
+  }
  }
  return node;
 }
