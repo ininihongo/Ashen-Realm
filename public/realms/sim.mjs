@@ -7,7 +7,7 @@ import {advanceWeatherEvents} from './weather.mjs';
 import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -239,11 +239,26 @@ function updateDoors(s){
 
 function depositDrop(s,p,pack,flag,offset=0){
  if(!count(pack))return null;
- const d={id:next(s,'d'),x:p.x+(houseLevel(p)?0:offset),y:p.y,pack:bags(pack),flag:flag??null,reserved:null,
+ let x=p.x+(houseLevel(p)?0:offset),y=p.y;
+ if(!houseLevel(p)&&wetPlacementTile(s,x,y)){
+  // An automatic spill or delivery can strand cargo on the closest
+  // dry tile, but never create a pile underneath a body of water.
+  let dry=null,best=Infinity;
+  for(let v=Math.floor(y)-4;v<=Math.floor(y)+4;v++)for(let u=Math.floor(x)-4;u<=Math.floor(x)+4;u++){
+   const q={x:u+.5,y:v+.5},d=distance(q,{x,y});
+   if(d>4||d>=best||wetPlacementTile(s,u,v)||blocked(s,q.x,q.y)||!sameRealmLand(s,p,q))continue;
+   if(trail({x,y},q).some(t=>wallBlocks(s,t.x+.5,t.y+.5,.46)))continue;
+   dry=q;best=d;
+  }
+  if(!dry)return null;
+  ({x,y}=dry);
+ }
+ const d={id:next(s,'d'),x,y,pack:bags(pack),flag:flag??null,reserved:null,
   ...(houseLevel(p)?{inside:p.inside,houseHeight:houseLevel(p)}:{})};
  s.drops[d.id]=d;return d;
 }
-function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d)d.qualities={...p.quality};p.pack={};p.quality={};return d;}
+function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d){d.qualities={...p.quality};p.pack={};p.quality={};}return d;}
+const wagonWaterBarrier=(s,x,y)=>(waterTile(terrain(s,x,y))||looseWaterAt(s,x,y)>=4)&&!roadBridgeAt(s,x,y)?.deck;
 const waypointCache=new WeakMap();
 class PathQueue {
  constructor(){this.a=[];}
@@ -269,7 +284,7 @@ function legPath(s,start,target,wagon){
    if(!tile){
     const rd=roadAt(s,x,y),tier=s.directed?roadTier(s,x,y):null;
     tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),
-     stop:wagon&&!rd&&waterTile(terrain(s,x,y))||!(x===tx&&y===ty)&&blocked(s,x+.5,y+.5)};
+     stop:wagon&&wagonWaterBarrier(s,x,y)||!(x===tx&&y===ty)&&blocked(s,x+.5,y+.5)};
     tiles.set(k,tile);
    }
    if(tile.stop)continue;
@@ -320,7 +335,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
   if(p.stats?.agility>=4)rate*=1.10;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
-  if(!(wagon&&waterTile(terrain(s,Math.floor(nx),Math.floor(ny)))&&!roadAt(s,Math.floor(nx),Math.floor(ny)))&&
+  if(!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
@@ -339,7 +354,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   const checks=Math.ceil(distance(p,end)*5);
   for(let q=1;q<checks;q++){
    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
-   if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&waterTile(terrain(s,Math.floor(x),Math.floor(y)))&&!roadAt(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+   if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
   }
   if(wagon&&remaining>3)straight=false;
   plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
@@ -351,7 +366,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
    const aim=plan.path[0],angle=Math.atan2(aim.y-y,aim.x-x);
    for(const offset of [1,-1,1.6,-1.6,2.2,-2.2]){
     const avoid={x:x+Math.cos(angle+offset)*.95,y:y+Math.sin(angle+offset)*.95};
-    if(blocked(s,avoid.x,avoid.y)||wagon&&waterTile(terrain(s,Math.floor(avoid.x),Math.floor(avoid.y)))&&!roadAt(s,Math.floor(avoid.x),Math.floor(avoid.y)))continue;
+    if(blocked(s,avoid.x,avoid.y)||wagon&&wagonWaterBarrier(s,Math.floor(avoid.x),Math.floor(avoid.y)))continue;
     step(avoid,dt);
     if(x!==p.x||y!==p.y){plan.path.unshift(avoid);break;}
    }
@@ -513,7 +528,7 @@ function harvest(s,p,k,mode,works=false){
  return 'Nothing to gather here.';
 }
 function plant(s,p,x,y){
- if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
+ if(!p.pack.seed||wetPlacementTile(s,x,y)||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
  const n=nodeAt(s,x,y);if(n&&n!=='clear'&&(s.settlementGen>=3||n!=='stump'))return false;
  add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow};bumpMap(s);return true;
 }
@@ -533,6 +548,7 @@ function foundationAdvice(f){
  return 'Level the full '+f.tiles.length+'-tile foundation. The height difference is '+f.range.toFixed(2)+'; it must be '+f.tolerance.toFixed(2)+' or less.';
 }
 export const usesConstruction=s=>s.directed&&s.settlementGen>=3&&!!s.localDialogue;
+const wetBuildingFootprint=(s,x,y,r)=>wetPlacementFootprint(s,x,y,r*1.09+.05);
 function plotSiteError(s,p,type,x,y,project=null){
  const def=record(BUILD,type);
  if(!def||!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||!project&&distance(p,{x,y})>7)return 'Choose a building site within seven tiles.';
@@ -540,6 +556,7 @@ function plotSiteError(s,p,type,x,y,project=null){
  const flag=sector(s,x,y);
  if(project&&(flag??null)!==project.flag)return 'The lot changed ownership before the work finished.';
  if(s.directed&&flag&&(s.buildings[flag]?.generated||s.buildings[flag]?.owner&&s.buildings[flag].owner!==p.role))return 'Another faction owns this land.';
+ if(wetBuildingFootprint(s,x,y,def[2]))return 'The entire building footprint must be on dry land.';
  const foundation=s.directed?foundationFootprint(s,x,y,def[2]):null;
  if(foundation&&!foundation.flat)return foundationAdvice(foundation);
  if(type==='flag'?flag||sitesFor(s,...chunkAt(x,y)):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
@@ -547,7 +564,7 @@ function plotSiteError(s,p,type,x,y,project=null){
  if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
  if(Object.values(s.construction??{}).some(q=>q!==project&&distance(q,{x,y})<def[2]+q.radius+.35))return 'Leave more room between construction sites.';
  const checkTile=(i,j)=>{
-  if(waterTile(s.directed?surfaceAt(s,i,j):terrain(s,i,j))||s.directed&&looseWaterAt(s,i,j)||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
+  if(wetPlacementTile(s,i,j)||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
   return null;
  };
@@ -779,7 +796,7 @@ function setStreet(s,x,y,kind,tier,force=false){
  bumpMap(s);
 }
 function roadClear(s,x,y,except=null){
- return !buildingAt(s,x+.5,y+.5,.08,except)&&!wallBlocks(s,x+.5,y+.5,.68)&&!waterTile(surfaceAt(s,x,y));
+ return !buildingAt(s,x+.5,y+.5,.08,except)&&!wallBlocks(s,x+.5,y+.5,.68)&&!wetPlacementTile(s,x,y);
 }
 function localStreet(s,path,kind='dirt',tier='town'){
  if(!path.length||path.some(t=>!roadClear(s,t.x,t.y)))return false;
@@ -923,8 +940,7 @@ function upgradeStructure(s,p,b,project=null){
  if(s.directed){
   const foundation=foundationFootprint(s,b.x,b.y,def[2]);
   if(!foundation.flat)return foundationAdvice(foundation);
-  const oldTiles=new Set(foundationFootprint(s,b.x,b.y,b.radius).tiles.map(z=>cellKey(z.x,z.y)));
-  if(foundation.tiles.some(z=>!oldTiles.has(cellKey(z.x,z.y))&&waterTile(surfaceAt(s,z.x,z.y))))return 'Drain or fill wet ground before expanding this foundation.';
+  if(wetBuildingFootprint(s,b.x,b.y,def[2]))return 'Drain or fill wet ground before expanding this foundation.';
  }
  if(s.directed&&s.settlementGen>=3){const reason=buildObstruction(s,b.x,b.y,def[2]*1.09+.85,b.id);if(reason)return reason;}
  const cost=realmCost(s,def[1],'constructionCost');
@@ -1002,11 +1018,11 @@ function wallNearLot(s,x,y,r){
 }
 function legalLot(s,x,y,r,prepare=false,flag=null){
  if(!prepare&&s.frontier&&!foundationFootprint(s,x,y,r).flat)return false;
- if(buildingAt(s,x,y,r+.35)||wallNearLot(s,x,y,r))return false;
+ if(buildingAt(s,x,y,r+.35)||wallNearLot(s,x,y,r)||wetBuildingFootprint(s,x,y,r))return false;
  for(let v=Math.floor(y-r);v<=Math.floor(y+r);v++)for(let u=Math.floor(x-r);u<=Math.floor(x+r);u++){
   if(distance({x,y},{x:u+.5,y:v+.5})>r+.17)continue;
   if(prepare&&sector(s,u+.5,v+.5)&&sector(s,u+.5,v+.5)!==flag)return false;
-  if(waterTile(surfaceAt(s,u,v))||terrain(s,u,v)==='peak'||['major','town','home'].includes(roadTier(s,u,v)))return false;
+  if(terrain(s,u,v)==='peak'||['major','town','home'].includes(roadTier(s,u,v)))return false;
  }
  return true;
 }
@@ -1135,7 +1151,7 @@ function ringWalls(s,t){
 function clearWall(s,w){
  return [0,.25,.5,.75,1].every(k=>{
   const x=w.a.x+(w.b.x-w.a.x)*k,y=w.a.y+(w.b.y-w.a.y)*k;
-  return !buildingAt(s,x,y,.20)&&!waterTile(surfaceAt(s,Math.floor(x),Math.floor(y)));
+  return !buildingAt(s,x,y,.20)&&!wetPlacementFootprint(s,x,y,.17);
  });
 }
 function planWall(s,p,a){
@@ -1153,8 +1169,7 @@ function planWall(s,p,a){
 }
 function roadSiteError(s,x,y,material){
  if(buildingAt(s,x+.5,y+.5)||s.directed&&wallBlocks(s,x+.5,y+.5,.63))return 'Route around buildings and walls; use a gap at the gate.';
- const t=terrain(s,x,y);
- if(t==='ocean'||t==='river'&&material!=='wood')return 'Choose an open route. Use timber across rivers; roads cannot cross the ocean.';
+ if(wetPlacementTile(s,x,y)&&material==='dirt')return 'Use wood or stone to bridge water. Dirt roads need dry ground.';
  return null;
 }
 function roadTargetError(s,p,a,end,start=null){
@@ -1174,6 +1189,15 @@ export function inspectRoadPlacement(s,p,a){
  if(problem)return {ok:false,reason:problem,route:[],tiles:[]};
  const tier=s.directed&&['major','town','home'].includes(a.tier)?a.tier:'town';
  const route=trail(start,end),tiles=[];
+ if(route.some(q=>wetPlacementTile(s,q.x,q.y))){
+  if(wetPlacementTile(s,route[0].x,route[0].y)||wetPlacementTile(s,route.at(-1).x,route.at(-1).y))
+   return {ok:false,reason:'A bridge needs a dry landing at both ends.',route,tiles:[]};
+  let span=0;
+  for(const q of route){
+   span=wetPlacementTile(s,q.x,q.y)?span+1:0;
+   if(span>(a.kind==='stone'?24:16))return {ok:false,reason:'That crossing is too wide. Find closer banks for this bridge.',route,tiles:[]};
+  }
+ }
  const cells=route.map(t=>{
   const {x,y}=t,obstacle=buildingAt(s,x+.5,y+.5)||s.directed&&wallBlocks(s,x+.5,y+.5,.63);
   const current=roadTier(s,x,y),qualifies=!obstacle&&(!s.directed||streetRank(current)<=streetRank(tier))&&(roadAt(s,x,y)!==a.kind||s.directed&&current!==tier);
@@ -1188,13 +1212,26 @@ function planRoad(s,p,a){
  const {ok,reason,route,tiles,tier}=inspectRoadPlacement(s,p,a);
  if(!ok)return reason;
  const b=s.buildings[a.flag];
- const id=next(s,'r');s.roadJobs[id]={id,flag:b.id,tiles,route:s.directed?route:null,kind:a.kind,tier,i:0,worker:null,phase:'waiting',material:{},due:null};return null;
+ const stands=new Map();
+ if(a.kind==='wood'||a.kind==='stone')for(let i=1;i<route.length-1;i++){
+  if(!wetPlacementTile(s,route[i].x,route[i].y))continue;
+  const start=i,bed=q=>groundHeight(s,q.x+.5,q.y+.5);
+  let top=bed(route[i-1])+.12;
+  while(i<route.length-1&&wetPlacementTile(s,route[i].x,route[i].y)){
+   const q=route[i++],h=bed(q);
+   top=Math.max(top,h+.39,(waterSurfaceLevel(s,q.x,q.y,h)??h)+.18);
+  }
+  top=Math.max(top,bed(route[i])+.12);
+  for(let j=start;j<i;j++)stands.set(cellKey(route[j].x,route[j].y),top);
+ }
+ const jobTiles=tiles.map(t=>stands.has(cellKey(t.x,t.y))?{...t,bridgeZ:stands.get(cellKey(t.x,t.y))}:t);
+ const id=next(s,'r');s.roadJobs[id]={id,flag:b.id,tiles:jobTiles,route:s.directed?route:null,kind:a.kind,tier,i:0,worker:null,phase:'waiting',material:{},due:null};return null;
 }
 function roadWork(s,n,r,dt){
  const tile=r.tiles[r.i];if(!tile){n.task=null;r.worker=null;return;}
  const isWall=r.project==='wall',tx=Math.floor(tile.x),ty=Math.floor(tile.y);
  const k=cellKey(tx,ty),point=isWall?{x:tile.x,y:tile.y}:{x:tx+.5,y:ty+.5},req=r.kind==='dirt'?null:r.kind;
- if(isWall?!clearWall(s,tile):buildingAt(s,point.x,point.y)||s.directed&&wallBlocks(s,point.x,point.y,.63)){r.phase='blocked';return;}
+ if(isWall?!clearWall(s,tile):!!roadSiteError(s,tx,ty,r.kind)){r.phase='blocked';return;}
  if(req&&!r.material[req]){
   const b=s.buildings[r.flag],source=findStock(s,b,req);
   if(!source){r.phase='awaiting '+req;return;}
@@ -1229,6 +1266,10 @@ function roadWork(s,n,r,dt){
  if(req)add(r.material,req,-1);
  if(isWall){s.walls[tile.id]={...tile,kind:r.kind,flag:r.flag};if(tile.shifted)s.movedWalls=true;bumpMap(s);}
  else if(s.directed){
+  if((Number.isFinite(tile.bridgeZ)||wetPlacementTile(s,tx,ty))&&(r.kind==='wood'||r.kind==='stone')){
+   const h=groundHeight(s,point.x,point.y),surface=waterSurfaceLevel(s,tx,ty,h);
+   (s.roadBridges??={})[k]=Math.min(64,Math.max(.39,(tile.bridgeZ??h)-h,(surface??h)-h+.18));
+  }
   setStreet(s,tx,ty,r.kind,r.tier??'town');
   const route=r.route??r.tiles,i=route.findIndex(t=>t.x===tx&&t.y===ty);
   for(const adj of [route[i-1],route[i+1]])if(adj&&roadAt(s,adj.x,adj.y))addRoadLink(s,tile,adj);
@@ -1389,7 +1430,7 @@ function smithWork(s,n,b,dt){
  if(o.role){addProduct(b.stock,b.qualities,o.item,5);}
  else{
   const d=depositDrop(s,n,{[o.item]:1},b.flag);
-  d.qualities={[o.item]:5};
+  if(!d){addProduct(b.stock,b.qualities,o.item,5);}else d.qualities={[o.item]:5};
  }
  b.queue.shift();civicWork(s,n,1);log(s,'Legendary '+display(o.item)+' finished at the forge.');
 }
@@ -2365,7 +2406,7 @@ export function applyRealm(s,role,a){
   const job=record(s.construction??{},a.id);
   if(!job||job.role!==role||p.ghost){err='Only the builder who placed this site can cancel it.';break;}
   if(distance(p,job)>3||p.inside&&p.inside!==job.target){err='Stand next to the construction site to cancel it.';break;}
-  depositDrop(s,job,job.materials,job.flag);clearConstruction(s,job);
+  if(!depositDrop(s,job,job.materials,job.flag)&&count(job.materials)){err='The site is flooded. Drain it or clear nearby dry ground before recovering its materials.';break;}clearConstruction(s,job);
   dialogue=msg(true,'Construction cancelled. Recover the reserved materials at the site.');break;
  }
  case 'gather':err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,String(a.target),a.mode);if(!err)grant(s,p,2);break;
@@ -2385,6 +2426,7 @@ export function applyRealm(s,role,a){
   delete s.drops[d.id];break;
  }
  case 'drop':{
+  if(!houseLevel(p)&&wetPlacementTile(s,Math.floor(p.x+.27),Math.floor(p.y))){err='Move onto dry ground before dropping supplies.';break;}
   const bag={};
   if(!item||!shift(p.pack,bag,item,qty)){err='Nothing to drop.';break;}
   const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);if(p.quality[item])d.qualities={[item]:p.quality[item]};
@@ -2434,7 +2476,7 @@ export function applyRealm(s,role,a){
  case 'deploy':{
   const modular=a.gear?record(p.gearItems??{},a.gear):null;
   if(a.gear&&(!modular||modular.kind!=='ballista'||!modular.durability)){err='Choose a working mini-ballista from your pack.';break;}
-  if(houseLevel(p)||!modular&&!p.pack.ballista||blocked(s,p.x+.75,p.y)||waterTile(terrain(s,Math.floor(p.x),Math.floor(p.y)))){err='You need a mini-ballista and clear dry ground.';break;}
+  if(houseLevel(p)||!modular&&!p.pack.ballista||blocked(s,p.x+.75,p.y)||wetPlacementFootprint(s,p.x+.75,p.y,.4)){err='You need a mini-ballista and clear dry ground.';break;}
   if(modular)delete p.gearItems[modular.id];else add(p.pack,'ballista',-1);
   if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
   const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0,...(modular?{gearItem:modular}:{})};break;
@@ -2574,7 +2616,8 @@ export function enableDirector(s,{combat=false}={}){
 }
 const townBody=(s,k)=>k==='flag'?1:k==='tent'?1.28:k==='tower'?1.42:s.settlementGen>=3?(k==='market'||k==='barracks'?2.55:2.25):2.05;
 function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
- const id='g'+t.id+':'+(++t.count),r=townBody(s,kind);
+ const r=townBody(s,kind);if(wetBuildingFootprint(s,x,y,r))return null;
+ const id='g'+t.id+':'+(++t.count);
  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
  s.buildings[id]=b;resetBuildingQueries(s);t.structures.push(id);if(kind==='flag'){t.flag=id;b.flag=id;b.nextVisitor=Infinity;}
  if(s.directed&&kind!=='flag'){
@@ -2661,9 +2704,17 @@ export function enableLivingFrontier(s){
 }
 function materializeTown(s,q,regional=false){
  const d=stewardData(s);if(d.towns[q.id])return d.towns[q.id];
- const t=d.towns[q.id]={...q,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,...(regional?{regional:true}:{}),nextGrowth:s.time+rate(s,150*strategicPace(s),'townGrowth')};
- // The central flag, indoor shops and homes occupy actual footprints and have actual residents.
- const flag=townHouse(s,t,'flag',q.x,q.y);
+ const clear=(x,y)=>!wetBuildingFootprint(s,x,y,townBody(s,'flag'))&&!buildingAt(s,x,y,.8)&&!wallNearLot(s,x,y,1)&&!sector(s,x,y)&&sameRealmLand(s,q,{x,y});
+ let origin=clear(q.x,q.y)?q:null;
+ search:for(let r=1;!origin&&r<=16;r++)for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+  if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
+  const x=Math.floor(q.x)+dx+.5,y=Math.floor(q.y)+dy+.5;
+  if(clear(x,y)){origin={x,y};break search;}
+ }
+ if(!origin)return null;
+ const t=d.towns[q.id]={...q,x:origin.x,y:origin.y,count:0,structures:[],roster:[],flag:null,leader:null,faction:q.name,generated:true,...(regional?{regional:true}:{}),nextGrowth:s.time+rate(s,150*strategicPace(s),'townGrowth')};
+ // If the charted site starts wet, move the new foundation to the nearest bank.
+ const flag=townHouse(s,t,'flag',t.x,t.y);
  if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);townLanes(s,flag,t.kind);t.streetPlan=2;
  const types=q.kind==='camp'?['tent','gatherer','tent','store']:
   q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
@@ -3007,7 +3058,7 @@ function carryPlateSurface(s,d,g,mutate,f=null){
   }
   return r;
  };
- const tilesFields=['nodes','roads','roadTypes','roadLinks','footpaths'];
+ const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths'];
  const solidFields=['tileEarth','voxelStrata','sedimentBed'];
  const offsets=s.plateTileOffsets??{},roadPoints=[];
  for(const k of new Set([...tilesFields,...solidFields].flatMap(field=>Object.keys(s[field]??{})))){
@@ -3768,7 +3819,7 @@ function plantingWork(s,n,dt){
   find:for(let r=1;r<=5;r++)for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
    if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
    const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
-   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||waterTile(surfaceAt(s,u,v)))continue;
+   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
    if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
    dest={x:u+.5,y:v+.5};break find;
   }
@@ -3777,7 +3828,7 @@ function plantingWork(s,n,dt){
  }
  if(walk(s,n,dest,dt,2.9)){
   const k=cellKey(Math.floor(dest.x),Math.floor(dest.y)),node=nodeAt(s,Math.floor(dest.x),Math.floor(dest.y));
-  if(!node||node==='clear'){add(n.pack,'seed',-1);s.nodes[k]={kind:'sapling',ready:s.time+65};bumpMap(s);}
+  if((!node||node==='clear')&&!wetPlacementTile(s,dest.x,dest.y)){add(n.pack,'seed',-1);s.nodes[k]={kind:'sapling',ready:s.time+65};bumpMap(s);}
   n.task=null;n.workAt=s.time+.8;
  }
 }
@@ -4228,11 +4279,11 @@ function takeCamp(s,d,t,winner,role=null,army=[]){
 }
 function prepareLot(s,t,n,b,dt,seconds){
  const r=townBody(s,b.type),flag=b.type==='flag';
- if(flag?sector(s,b.x,b.y)||waterTile(surfaceAt(s,b.x,b.y)):!legalLot(s,b.x,b.y,r,true,t.flag))return -1;
+ if(flag?sector(s,b.x,b.y)||wetPlacementTile(s,b.x,b.y):!legalLot(s,b.x,b.y,r,true,t.flag))return -1;
  if((b.nextWork??0)>s.time)return 0;
  const get=(x,y)=>b.type==='flag'?nodeAt(s,x,y):resourceAt(s,x,y);
  const fp=foundationFootprint(s,b.x,b.y,r),reach=r*1.09+.85;
- if(fp.tiles.some(p=>waterTile(surfaceAt(s,p.x,p.y))||looseWaterAt(s,p.x,p.y)))return -1;
+ if(wetBuildingFootprint(s,b.x,b.y,r))return -1;
  let first=null,closest=Infinity;
  for(let y=Math.floor(b.y-reach);y<=Math.floor(b.y+reach);y++)for(let x=Math.floor(b.x-reach);x<=Math.floor(b.x+reach);x++){
   const q={x:x+.5,y:y+.5};if(distance(q,b)>reach)continue;

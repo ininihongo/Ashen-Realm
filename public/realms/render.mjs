@@ -1,9 +1,9 @@
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque,bridgeInk,bridgeHasCorner} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -199,7 +199,7 @@ function building(ctx,b,x,y,z){
  ctx.fillStyle='#e1bd70';ctx.fillRect(x+r*.39,y+r*.10,r*.14,r*.13);
  if(z>16)label(ctx,br[b.type]??'⌂',x,y+r*.19,Math.max(10,Math.min(r*.52,24)),'#ebddbc');
 }
-let atlas=null;
+const mapAtlases=new WeakMap();
 // One shared color surface in the Classic map. Raster samples are barycentric
 // weights of the actual diamond vertices, not a blur of colored tile blocks.
 // The hard mask preserves fog boundaries, even when a display scales pixels.
@@ -242,7 +242,7 @@ function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
  return true;
 }
-function mapArt(ctx,s,p,cam,c,owner,falls){
+function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
@@ -284,7 +284,9 @@ function mapArt(ctx,s,p,cam,c,owner,falls){
      if(z>6&&(!xx||!yy||xx===15||yy===15))stroke(ctx,tx,ty,tx+z,ty,'#e3bb6a4a',.7);
     }
     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
-    if(tier){
+    const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
+    if(bridge)bridges.push(bridge);
+    else if(tier){
      const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
      const neighbors=[];
      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]){
@@ -335,6 +337,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls){
 }
 const mapRegionStamps=new WeakMap();
 function drawCachedMap(canvas,ctx,s,p,cam,c){
+ let atlas=mapAtlases.get(canvas);
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
  let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
@@ -352,11 +355,12 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  const falls=[];
-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls);
-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls};
+  const falls=[],bridges=[];
+  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges);
+  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges};mapAtlases.set(canvas,atlas);
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
+ return atlas;
 }
 const waters2d=new WeakMap();
 const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
@@ -564,6 +568,35 @@ export function drawSky(ctx,s,c,cam,time,sheltered){
   ctx.stroke();
  }
 }
+export function drawClassicBridge(ctx,bridge,X,Y,z){
+ const {x,y,kind,deck,width,edges}=bridge,ink=bridgeInk(kind),stone=kind==='stone';
+ const cx=X(x),cy=Y(y);
+ // In Classic the deck stays a distinct overpass even when moving water
+ // paints over the ordinary terrain and roads earlier in the frame.
+ for(const edge of edges){
+  const u=X(edge.x),v=Y(edge.y),w=edge.width*z,d=Math.hypot(u-cx,v-cy);
+  if(d<.1)continue;
+  stroke(ctx,cx,cy,u,v,ink.edge,Math.max(1,w+z*.11));
+  stroke(ctx,cx,cy,u,v,ink.top,Math.max(.7,w));
+  if(z<12)continue;
+  const dx=(u-cx)/d,dy=(v-cy)/d,r=w*.43;
+  if(!stone){
+   for(let i=1;i<4;i++){
+    const a=cx+(u-cx)*i/4,b=cy+(v-cy)*i/4;
+    stroke(ctx,a-dy*r,b+dx*r,a+dy*r,b-dx*r,ink.joint,Math.max(.65,z*.026));
+   }
+  }else if(deck){
+   const a=cx+(u-cx)*.66,b=cy+(v-cy)*.66;
+   stroke(ctx,a-dy*r*.73,b+dx*r*.73,a+dy*r*.73,b-dx*r*.73,ink.joint,Math.max(.55,z*.019));
+  }
+  for(const side of [-1,1]){
+   const a=dy*r*side,b=-dx*r*side;
+   stroke(ctx,cx+a,cy+b,u+a,v+b,ink.rail,Math.max(1,z*(stone?.067:.053)));
+   if(deck)dot(ctx,cx+a,cy+b,Math.max(.72,z*.074),ink.bearing);
+  }
+ }
+ if(bridgeHasCorner(bridge)||deck&&!edges.length){dot(ctx,cx,cy,Math.max(.62,width*z*.45),ink.top);}
+}
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
 
@@ -571,8 +604,10 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
- drawCachedMap(canvas,ctx,s,p,cam,c);
+ const atlas=drawCachedMap(canvas,ctx,s,p,cam,c);
  drawMovingWater(canvas,ctx,s,p,cam,time);
+ for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1)
+  drawClassicBridge(ctx,bridge,X,Y,z);
  if(atlas?.falls.length){
   const plants=leafColors[c.index].map((a,i)=>seasonColor(a,leafColors[c.blendTo][i],c.blend));
   atlas.falls=atlas.falls.filter(({node,x,y})=>{

@@ -1,4 +1,5 @@
-import {groundHeight,cellKey,terrain,hash,waterSurfaceLevel} from './world.mjs';
+import {BRIDGE_TOP_BIAS} from './assets3d.mjs';
+import {groundHeight,cellKey,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
 export const reliefVertical=s=>s.geology?.version===1?3.55:RELIEF_VERTICAL;
@@ -16,7 +17,7 @@ function sampleCache(bank,s){
 }
 // Map drawing only needs the land and fog in its buffered view. A tree
 // falling in another district must not re-upload the visible terrain or water.
-const stampCellFields=['nodes','roads','roadTypes','roadLinks','footpaths','tileEarth','voxelStrata','sedimentBed'];
+const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','tileEarth','voxelStrata','sedimentBed'];
 const stampChunkFields=['earth','claims'];
 export function regionMapStamp(cache,s,p,l,t,r,b){
  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
@@ -113,8 +114,24 @@ export function pointerWorldAim(cam,hero,height,px,py,relief){
  const l=Math.hypot(delta.x,delta.y);
  return [delta.x/l,delta.y/l];
 }
+// A common render adapter for static 3D meshes, Classic overhead and
+// orthographic picking; both half-spans use the same widths and elevations.
+export function bridgeRenderCell(s,x,y,see=null){
+ const b=roadBridgeAt(s,x,y);
+ if(!b)return null;
+ const tier=roadTier(s,x,y),w=STREET_WIDTH[tier]??STREET_WIDTH.town,vertical=reliefVertical(s);
+ const edges=b.edges.filter(e=>!see||see(x+e.dx,y+e.dy)).map(e=>{
+  const peer=roadTier(s,x+e.dx,y+e.dy),width=Math.min(w,STREET_WIDTH[peer]??w);
+  return {x:x+.5+e.dx*.5,y:y+.5+e.dy*.5,height:e.height*vertical,width};
+ });
+ return {x:x+.5,y:y+.5,height:b.height*vertical,kind:b.kind,deck:b.deck,width:w,edges};
+}
+export function reliefTravelHeight(s,x,y){
+ const h=roadSurfaceHeight(s,x,y);
+ return h===null||h===undefined?reliefHeight(s,x,y):h*reliefVertical(s)+BRIDGE_TOP_BIAS;
+}
 export function reliefCenter(s,cam,eye){
- return reliefHeight(s,cam.x,cam.y)+(eye?.inside?(eye.houseHeight??0)*ROOM_HEIGHT:0);
+ return reliefTravelHeight(s,cam.x,cam.y)+(eye?.inside?(eye.houseHeight??0)*ROOM_HEIGHT:0);
 }
 export function reliefUnproject(s,cam,screenX,screenY,height=null){
  const u=(screenX-cam.w*.5)/cam.scale, v=(screenY-cam.h*.5)/cam.scale;
@@ -134,14 +151,27 @@ export function reliefUnproject(s,cam,screenX,screenY,height=null){
  for(let t=0;t<=1;){
   const next=Math.min(tx,ty,1),pts=reliefDiamond(s,x,y),flat=pts.map(v=>reliefProject(cam,...v));
   let hit=Infinity;
-  for(let i=0;i<4;i++){
-   const a=flat[i],b=flat[(i+1)%4],c=flat[4];
+  const triangle=(p,q,k,a,b,c)=>{
    const ux=b.x-a.x,uy=b.y-a.y,vx=c.x-a.x,vy=c.y-a.y,px=screenX-a.x,py=screenY-a.y;
-   const det=ux*vy-uy*vx;if(Math.abs(det)<1e-8)continue;
+   const det=ux*vy-uy*vx;
+   if(Math.abs(det)<1e-8)return;
    const m=(px*vy-py*vx)/det,n=(ux*py-uy*px)/det;
-   if(m< -1e-8||n< -1e-8||m+n>1+1e-8)continue;
-   const z=pts[i][2]+(pts[(i+1)%4][2]-pts[i][2])*m+(pts[4][2]-pts[i][2])*n;
-   const q=(top-z)/depth;if(q>=t-1e-8&&q<=next+1e-8)hit=Math.min(hit,q);
+   if(m< -1e-8||n< -1e-8||m+n>1+1e-8)return;
+   const z=p[2]+(q[2]-p[2])*m+(k[2]-p[2])*n,d=(top-z)/depth;
+   if(d>=t-1e-8&&d<=next+1e-8)hit=Math.min(hit,d);
+  };
+  for(let i=0;i<4;i++)triangle(pts[i],pts[(i+1)%4],pts[4],flat[i],flat[(i+1)%4],flat[4]);
+  const deck=bridgeRenderCell(s,x,y);
+  if(deck){
+   for(const edge of deck.edges){
+    const dx=edge.x-deck.x,dy=edge.y-deck.y,r=edge.width*.5/Math.hypot(dx,dy);
+    if(!Number.isFinite(r))continue;
+    const q=[[-dy*r,dx*r], [dy*r,-dx*r]].map(([x,y])=>[deck.x+x,deck.y+y,deck.height+BRIDGE_TOP_BIAS]);
+    const e=[[dy*r,-dx*r],[-dy*r,dx*r]].map(([x,y])=>[edge.x+x,edge.y+y,edge.height+BRIDGE_TOP_BIAS]);
+    const points=[...q,...e],pane=points.map(v=>reliefProject(cam,...v));
+    triangle(...points.slice(0,3),...pane.slice(0,3));
+    triangle(points[0],points[2],points[3],pane[0],pane[2],pane[3]);
+   }
   }
   if(Number.isFinite(hit))return at(top-hit*depth);
   if(next===1)break;

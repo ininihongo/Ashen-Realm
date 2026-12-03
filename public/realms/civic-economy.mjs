@@ -1,5 +1,5 @@
 import {INDUSTRY_ITEMS} from './industry.mjs';
-import {DAY,realmCalendarTime,realmDayLength,cellKey,chunkAt,hash,surfaceAt,waterTile,looseWaterAt,nodeAt,roadTier,wallBlocks} from './world.mjs';
+import {DAY,realmCalendarTime,realmDayLength,cellKey,chunkAt,hash,wetPlacementTile,wetPlacementFootprint,nodeAt,roadTier,wallBlocks} from './world.mjs';
 import {GEAR,display,itemPrice} from './rules.mjs';
 import {GEAR_BLUEPRINTS,gearBuild,gearCommissionCost,generateGearPart,gearEquippedItem} from './gear.mjs';
 
@@ -61,7 +61,7 @@ export function insideMarketZone(points,x,y){
 const civOwns=(s,f,x,y)=>s.claims[cellKey(...chunkAt(x,y))]===f.id;
 function civStallGround(s,x,y,places){
  const i=Math.floor(x),j=Math.floor(y);
- return !waterTile(surfaceAt(s,i,j))&&!looseWaterAt(s,i,j)&&[null,undefined,'clear'].includes(nodeAt(s,i,j))&&!roadTier(s,i,j)&&!wallBlocks(s,x,y,.8)&&
+ return !wetPlacementFootprint(s,x,y,.75)&&[null,undefined,'clear'].includes(nodeAt(s,i,j))&&!roadTier(s,i,j)&&!wallBlocks(s,x,y,.8)&&
   !places.some(b=>civGap({x,y},b)<b.radius+.95);
 }
 export function defineMarketZone(s,p,id,input){
@@ -73,7 +73,7 @@ export function defineMarketZone(s,p,id,input){
  for(const o of input){
   if(!o||typeof o.x!=='number'||typeof o.y!=='number'||!Number.isFinite(o.x+o.y))return civicNo('Choose valid flag positions.');
   const q={x:Math.floor(o.x)+.5,y:Math.floor(o.y)+.5};
-  if(!civOwns(s,f,q.x,q.y)||civGap(q,f)>18||points.some(a=>civGap(q,a)<.9))
+  if(wetPlacementTile(s,q.x,q.y)||!civOwns(s,f,q.x,q.y)||civGap(q,f)>18||points.some(a=>civGap(q,a)<.9))
    return civicNo('Use separate flags on claimed tiles within 18 tiles of the banner.');
   points.push(q);
  }
@@ -271,6 +271,7 @@ function civicVendor(s,n,f,b,dt,h,m){
   q.phase='pitch';q.ready=null;
  }
  if(q.phase==='pitch'){
+  if(wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
   if(!h.walk(s,n,anchor,dt,2.8))return true;
   q.ready??=s.time+1.9;
   if(s.time>=q.ready){q.phase='open';q.ready=null;q.next=s.time+4;}
@@ -278,7 +279,7 @@ function civicVendor(s,n,f,b,dt,h,m){
  }
  if(q.phase==='open'){
   const x=Math.floor(q.x),y=Math.floor(q.y);
-  if(!working||waterTile(surfaceAt(s,x,y))||looseWaterAt(s,x,y)){q.phase='pack';return true;}
+  if(!working||wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
   if(civGap(n,q)>.22)h.walk(s,n,anchor,dt,2.8);
   if(s.time>=q.next){
    q.next=s.time+8;

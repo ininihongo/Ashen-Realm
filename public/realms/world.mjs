@@ -685,7 +685,7 @@ function regionalRoads(seed,cx,cy,gen=2){
   const line=regionalLine(seed,a,b,gen).get(cellKey(cx,cy))??[];
   for(const {u,before,after} of line){
    const id=cellKey(u.x,u.y);noteLinkBits(links,id,u,before,after);if(tiers.get(id)==='major')continue;
-   tiers.set(id,isHighway?'major':'town');points.set(id,waterTile(terrain(seed,u.x,u.y,gen))?'wood':isHighway?'stone':'dirt');
+   tiers.set(id,isHighway?'major':'town');points.set(id,waterTile(terrain(seed,u.x,u.y,gen))?(isHighway&&gen>=3&&terrain(seed,u.x,u.y,gen)==='river'?'stone':'wood'):isHighway?'stone':'dirt');
   }
  };
  for(let y=ry-2;y<=ry+2;y++)for(let x=rx-2;x<=rx+2;x++){
@@ -812,6 +812,47 @@ export function roadPace(s,x,y){
  if(!tier)return 0;
  const base={stone:1.28,wood:1.17,dirt:1.08}[material]??1.04;
  return base+({major:.22,town:.08,home:.01,foot:0}[tier]??0);
+}
+// Shared bridge deck: each linked half-span uses the same boundary
+// height as its neighbour, so roads have continuous ramps rather than steps.
+const bridgeTilesCache=new WeakMap();
+function bridgeCenter(s,x,y){
+ const id=cellKey(x,y),bed=groundHeight(s,x+.5,y+.5),kind=roadAt(s,x,y);
+ const t=terrain(s,x,y),clearance=s.roadBridges?.[id],built=Number.isFinite(clearance)&&clearance>0;
+ const deck=(kind==='wood'||kind==='stone')&&(built||waterTile(t));
+ return {kind,deck,height:deck?Math.max(bed+(built?clearance:.39),t==='ocean'?realmOption(s,'tideStrength')*.10+.28:-Infinity):bed+.045};
+}
+export function roadBridgeAt(s,x,y){
+ x=Math.floor(x);y=Math.floor(y);
+ let memo=bridgeTilesCache.get(s);
+ if(!memo||memo.rev!==s.mapRevision||memo.geo!==s.geology?.revision||memo.bridges!==s.roadBridges){
+  memo={rev:s.mapRevision,geo:s.geology?.revision,bridges:s.roadBridges,rows:new Map()};bridgeTilesCache.set(s,memo);
+ }
+ const id=cellKey(x,y);
+ if(memo.rows.has(id))return memo.rows.get(id);
+ const done=q=>{if(memo.rows.size>=8192)memo.rows.clear();memo.rows.set(id,q);return q;};
+ if(!roadAt(s,x,y))return done(null);
+ const a=bridgeCenter(s,x,y),neighbours=[];
+ for(const [dx,dy] of roadSteps){
+  if(!roadLinked(s,x,y,x+dx,y+dy)||!roadAt(s,x+dx,y+dy))continue;
+  neighbours.push({dx,dy,...bridgeCenter(s,x+dx,y+dy)});
+ }
+ const incoming=neighbours.find(q=>q.deck);
+ if(!a.deck&&!incoming)return done(null);
+ const edges=neighbours.map(q=>({dx:q.dx,dy:q.dy,height:(a.height+q.height)/2}));
+ return done({kind:a.deck?a.kind:incoming.kind,height:a.height,deck:a.deck,edges});
+}
+export function roadSurfaceHeight(s,x,y){
+ const i=Math.floor(x),j=Math.floor(y),q=roadBridgeAt(s,i,j);
+ if(!q)return null;
+ const dx=x-i-.5,dy=y-j-.5,width=(STREET_WIDTH[roadTier(s,i,j)]??.53)*.5;
+ let best=null;
+ for(const e of q.edges){
+  const ex=e.dx*.5,ey=e.dy*.5,l=ex*ex+ey*ey,t=Math.max(0,Math.min(1,(dx*ex+dy*ey)/l));
+  const gap=(dx-t*ex)**2+(dy-t*ey)**2;
+  if(!best||gap<best.gap)best={gap,height:q.height+t*(e.height-q.height)};
+ }
+ return best&&best.gap<=(width+.055)**2?best.height:dx*dx+dy*dy<=width*width?q.height:null;
 }
 export const WALL_STEP=2;
 export const wallKey=(a,b)=>a.x===b.x?'v:'+a.x+','+Math.min(a.y,b.y):'h:'+Math.min(a.x,b.x)+','+a.y;
@@ -942,6 +983,21 @@ export function waterCapacity(s,x,y){
  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))return 21;
  return t==='river'?35:0;
+}
+// A mapped channel is protected even before its river water is surveyed.
+// Freshwater pools and low coastal shore also exclude ordinary placement.
+export function wetPlacementTile(s,x,y){
+ x=Math.floor(x);y=Math.floor(y);
+ const t=terrain(s,x,y);
+ if(waterTile(t)||looseWaterAt(s,x,y)>0||(s.waterFeeds?.[cellKey(x,y)]??0)>0)return true;
+ return t==='sand'&&tidalCell(s,x,y,t)&&groundHeight(s,x+.5,y+.5)<.10*realmOption(s,'tideStrength');
+}
+export function wetPlacementFootprint(s,x,y,r){
+ for(let v=Math.floor(y-r);v<=Math.floor(y+r);v++)for(let u=Math.floor(x-r);u<=Math.floor(x+r);u++){
+  const a=x-Math.max(u,Math.min(u+1,x)),b=y-Math.max(v,Math.min(v+1,y));
+  if(a*a+b*b<r*r+1e-9&&wetPlacementTile(s,u,v))return true;
+ }
+ return false;
 }
 export function surfaceAt(s,x,y){
  const t=terrain(s,x,y);
@@ -1188,7 +1244,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth','riverChart'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -1300,6 +1356,7 @@ export function annexWorld(host,source){
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(raw);
    if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
+   if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
