@@ -267,7 +267,7 @@ try{
  const cached=await req('/api/campaign-source',{key:start.key});assert(cached.ok&&cached.cached);
 }finally{globalThis.fetch=fetchBefore;}
 const html=await handler.fetch(new Request('https://ember.example/'),{DB});
-assert.match(await html.text(),/Ashen Realms/);
+assert.match(await html.text(),/New Age Nights: Death of Retribution/);
 console.log('PASS: new private Worker realm, read-only DM status and disabled direct control, once-only radio reply, validated fixed GitHub catalog, and original expedition isolation.');
 
 {

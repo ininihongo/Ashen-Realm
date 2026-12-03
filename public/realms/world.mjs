@@ -68,6 +68,13 @@ export function realmCost(s,cost,key){
 export const realmClockPace=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?(s.calendar.pace??5):1;
 export const realmCalendarTime=s=>Number.isFinite(s.calendar?.anchor)&&s.calendar.version===1?
  (s.calendar.calendarAt??s.calendar.anchor)+(s.time-s.calendar.anchor)/realmClockPace(s):s.time;
+export function realmNightShade(s,time=s.time){
+ const pace=realmClockPace(s),q=((realmCalendarTime(s)+(time-s.time)/pace)%DAY+DAY)%DAY;
+ const smooth=x=>{
+  const t=Math.max(0,Math.min(1,x));return t*t*(3-2*t);
+ };
+ return Math.max(smooth((q-131)/21),1-smooth(q/21));
+}
 export const realmDayLength=s=>DAY*realmClockPace(s);
 export function retimeRealmCalendar(s,pace){
  const old=realmClockPace(s),at=s.time,d=s.director,legacy=s.calendar?.version!==1,ratio=pace/old;
@@ -945,6 +952,58 @@ export function groundHeight(s,x,y){
 export function groundCornerHeight(s,x,y){
  return (groundHeight(s,x-.5,y-.5)+groundHeight(s,x+.5,y-.5)+groundHeight(s,x-.5,y+.5)+groundHeight(s,x+.5,y+.5))*.25;
 }
+// Use the same planar faces as stitched relief. Grade is symmetric so a
+// canyon face is not a shortcut downhill. Bridges supply their own deck.
+const gradeMemos=new WeakMap(),GRADE_LIMIT=.52;
+function gradeSampler(s){
+ let m=gradeMemos.get(s);
+ const rev=s.mapRevision??0;
+ if(!m||m.rev!==rev||m.geology!==s.geology||m.geologyRevision!==s.geology?.revision||m.atlas!==s.atlas){
+  m={rev,geology:s.geology,geologyRevision:s.geology?.revision,atlas:s.atlas,centers:new Map(),corners:new Map()};
+  gradeMemos.set(s,m);
+ }
+ if(m.centers.size>8192){m.centers.clear();m.corners.clear();}
+ return m;
+}
+function gradeCenter(s,m,x,y){
+ const k=cellKey(x,y);let z=m.centers.get(k);
+ if(z===undefined){z=groundHeight(s,x+.5,y+.5);m.centers.set(k,z);}
+ return z;
+}
+function gradeCorner(s,m,x,y){
+ const k=cellKey(x,y);let z=m.corners.get(k);
+ if(z===undefined){
+  z=(gradeCenter(s,m,x-1,y-1)+gradeCenter(s,m,x,y-1)+gradeCenter(s,m,x-1,y)+gradeCenter(s,m,x,y))/4;
+  m.corners.set(k,z);
+ }
+ return z;
+}
+const gradeLerp=(a,b,f)=>a+(b-a)*f;
+function gradeGround(s,m,x,y){
+ const a=Math.floor(x),b=Math.floor(y),u=x-a-.5,v=y-b-.5;
+ const center=gradeCenter(s,m,a,b);
+ if(Math.abs(u)+Math.abs(v)<1e-8)return center;
+ if(Math.abs(u)>=Math.abs(v)){
+  const edge=a+Number(u>0);
+  return gradeLerp(center,gradeLerp(gradeCorner(s,m,edge,b),gradeCorner(s,m,edge,b+1),.5+v/(2*Math.abs(u))),2*Math.abs(u));
+ }
+ const edge=b+Number(v>0);
+ return gradeLerp(center,gradeLerp(gradeCorner(s,m,a,edge),gradeCorner(s,m,a+1,edge),.5+u/(2*Math.abs(v))),2*Math.abs(v));
+}
+export function gradeAllows(s,x,y,u,v){
+ if(!s.retribution)return true;
+ const dx=u-x,dy=v-y,l=Math.hypot(dx,dy);if(l<1e-7)return true;
+ if(l>2.5)return false;
+ const memo=gradeSampler(s),n=Math.ceil(l/.13);
+ const deck=(a,b)=>roadSurfaceHeight(s,a,b);
+ let prior=deck(x,y),h=prior??gradeGround(s,memo,x,y);
+ for(let i=1;i<=n;i++){
+  const a=x+dx*i/n,b=y+dy*i/n,bridge=deck(a,b),z=bridge??gradeGround(s,memo,a,b);
+  if((bridge===null||prior===null)&&Math.abs(z-h)>GRADE_LIMIT*l/n+1e-6)return false;
+  prior=bridge;h=z;
+ }
+ return true;
+}
 export const FOUNDATION_GRADE=.15;
 export function foundationFootprint(s,x,y,r){
  let low=Infinity,high=-Infinity;
@@ -1395,7 +1454,9 @@ export function annexWorld(host,source){
     for(const q of v.queue??[])q.role=null;
    }
    if(field==='roadJobs'){
-    idFields(v,['worker']);clock(v,['due']);
+    idFields(v,['worker','source']);clock(v,['due']);
+    if(v.haul){idFields(v.haul,['courier']);if(!v.haul.courier){for(const [item,n] of Object.entries(v.haul.bag??{}))(v.material??={})[item]=(v.material[item]??0)+n;delete v.haul;}}
+
     for(const row of new Set([...(v.route??[]),...(v.tiles??[])])){
      at(row);move(row,'a');move(row,'b');if(row.id)row.id=wallId(row.id);
     }
@@ -1433,6 +1494,11 @@ export function annexWorld(host,source){
  // Their paid materials stay recoverable at the original site in the chart.
  for(const [k,raw] of mapRows(source,'construction')){
   const v=at(structuredClone(raw)),pack={};
+  const courier=source.people?.[raw.haul?.courier]??source.foes?.[raw.haul?.courier];
+  if(courier&&Object.keys(raw.haul?.bag??{}).length){
+   const k2=id+':loaded:'+k,q=at({x:courier.x,y:courier.y});
+   stow('drops',k2,{id:k2,...q,pack:{...raw.haul.bag},flag:name(raw.flag),reserved:null});
+  }
   for(const item of ['wood','stone','fiber','dirt','ore','crystal'])if(Number.isInteger(v.materials?.[item])&&v.materials[item]>0)pack[item]=v.materials[item];
   if(Object.keys(pack).length){
    if(!Number.isFinite(v.x+v.y))throw Error('A construction site is missing its position.');
@@ -1444,6 +1510,11 @@ export function annexWorld(host,source){
    if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
    idFields(v,['flag','leader','origin','target','parent']);v.structures=idList(v.structures);v.roster=idList(v.roster);
    if(Array.isArray(v.scoutStops))for(const point of v.scoutStops)at(point);
+   if(v.project){
+    move(v,'project');idFields(v.project,['flag','source']);
+    if(v.project.haul)idFields(v.project.haul,['courier']);
+    clock(v.project,['started','nextWork','sourceAt']);
+   }
    clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt']);
    // Separate campaigns cannot carry an existing diplomatic promise or hostile command into each other.
    v.relation=0;

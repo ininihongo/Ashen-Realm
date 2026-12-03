@@ -14,13 +14,13 @@ const imports=Object.fromEntries(names.map(name=>{
  return ['ashen-'+name,'data:text/javascript;base64,'+Buffer.from(code).toString('base64')];
 }));
 const guard='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' data:; style-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'">';
-const title='<span class="brand"><span class="sigil">✶</span> EMBER <em>&amp;</em> TIDE</span>';
+const title='<span class="brand"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></span>';
 const page=read('index.html')
  .replace('<html lang="en">','<html lang="en" data-edition="local">')
  .replace('<meta charset="utf-8">','<meta charset="utf-8">'+guard)
  .replace('lead your company in live co-op.','lead your company offline.')
  .replace('<link rel="stylesheet" href="/realms/view.css">','<style>'+read('view.css')+'</style>')
- .replace('<a href="/"><span class="sigil">✶</span> EMBER <em>&</em> TIDE</a>',title)
+ .replace('<a href="/"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></a>',title)
  .replace('FRONTIER CAMPAIGN','OFFLINE CAMPAIGN')
  .replace('id="live" class="prim"','id="live" hidden')
  .replace('id="solo">Start solo realm','id="solo" class="prim">Start local realm')

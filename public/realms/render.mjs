@@ -2,8 +2,8 @@ import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque,bridgeInk,bridgeHasCorner} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
-import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
@@ -80,7 +80,7 @@ function seasonColor(a,b,t){
  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
 }
 const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
-const br={gatherer:'❋',flag:'⚑',tent:'⌂',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
 const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
 function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
 function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
@@ -123,6 +123,7 @@ function person(ctx,o,x,y,z,color,combatTime){
  }
  ellipse(ctx,x,y+r*.48,r*1.15,r*.55,'#13212288');
  if(o.hp<=0){ellipse(ctx,x,y,r*1.2,r*.55,'#723b39');return;}
+ if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,'#cda37b');return;}
  const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33;
  stroke(ctx,x-r*.38,y+r*.28,x-r*.56+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
  stroke(ctx,x+r*.35,y+r*.27,x+r*.52-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
@@ -643,13 +644,15 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    return true;
   });
  }
- if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
+ const darkness=realmNightShade(s,combatTime);
+ if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
  if(z>7){
   ctx.fillStyle='#ddab6a87';
   for(const job of Object.values(s.roadJobs))if(job.phase!=='complete'){
    for(const tile of job.tiles.slice(job.i))if(explored(p,tile.x,tile.y)){
     if(job.project==='wall'){ctx.setLineDash([z*.18,z*.12]);stroke(ctx,X(tile.a.x),Y(tile.a.y),X(tile.b.x),Y(tile.b.y),'#f0c48ba6',Math.max(1,z*.10));ctx.setLineDash([]);}
+    else if(s.retribution&&tile===job.tiles[job.i])dot(ctx,X(tile.x+.5),Y(tile.y+.5),Math.max(2,z*.16),'#ffe3a8');
     else ctx.fillRect(X(tile.x+.42),Y(tile.y+.42),z*.16,z*.16);
    }
   }
@@ -728,12 +731,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  for(const g of Object.values(s.ballistae))if(visible(g)){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
+ const carriers=constructionCarriers(s);
  const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
  .filter(o=>visible(o)&&(o.id===p.id||visibleActor(o))).sort((a,b)=>a.y-b.y);
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
   if(o.ghost)ctx.globalAlpha=.42;
   if(z>=10)person(ctx,o,x,y,z,color,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),color);
+  if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
   if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
   if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);

@@ -1,7 +1,7 @@
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
-import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque,addBridgeModel} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight} from './terrain3d.mjs';
@@ -144,7 +144,7 @@ function makeGPU(canvas){
    if(gl.isContextLost())return false;
    gl.viewport(0,0,canvas.width,canvas.height);
    gl.clearColor(.072,.114,.145,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-   const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(night?.63:1),lum*(night?.72:1),lum*(night?.87:1)];
+   const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(1-.37*night),lum*(1-.28*night),lum*(1-.13*night)];
    gl.useProgram(program);
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(ambient,...rgb);
    draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
@@ -279,9 +279,9 @@ function makeSoftware(owner){
   const dx=w*.5-(cam.x-cam.y)*S*scale,dy=h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
   // Quantizing light for cached terrain avoids rerasterizing an entire sky
   // transition. Active items use the same light so occlusion has no seams.
-  const dim=1-Math.round(Math.min(.16,c.cloud*.12)*40)/40,red=dim*(night?.63:1),green=dim*(night?.72:1),blue=dim*(night?.87:1);
+  const dim=1-Math.round(Math.min(.16,c.cloud*.12)*40)/40,red=dim,green=dim,blue=dim;
   const view={dx,dy,scale,w,h,red,green,blue};
-  const stamp=[scale,w,h,dim,night].join('/');
+  const stamp=[scale,w,h,dim].join('/');
   if(layer===null){
    try{layer=owner?.createElement('canvas');layerCtx=layer?.getContext('2d',{alpha:false});}catch{}
    if(!layerCtx)layer=false;
@@ -596,7 +596,7 @@ export function createRealm3d(canvas){
    waterCache.seed=s.seed;waterCache.hero=p.id;version=key;
   }
   waterCache.update(s,p,t);
-  const scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.scale;
+  const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
@@ -636,6 +636,7 @@ export function createRealm3d(canvas){
    const o={...item,...units.get(item.id)};
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
     const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t,combatTime);
+    if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
     if(o.wardHP>0)wards.push({o,h});
     if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
     if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
@@ -645,14 +646,16 @@ export function createRealm3d(canvas){
   for(const job of Object.values(s.roadJobs??{})){
    if(job.phase==='complete')continue;
    for(const tile of job.tiles.slice(job.i,job.i+100)){
-    const x=tile.x+.5,y=tile.y+.5;
-    if(visible({x,y}))addWorldProp(scene,'stakes',{x,y},reliefHeight(s,x,y));
+    const x=tile.x+(job.project==='wall'?0:.5),y=tile.y+(job.project==='wall'?0:.5);
+    if(visible({x,y}))addWorldProp(scene,s.retribution&&tile===job.tiles[job.i]?'construction':'stakes',{x,y,radius:.43},reliefHeight(s,x,y));
    }
   }
-  if(!backend.render(cam,scene,c,isNight(s),ctx,t))return false;
+  const darkness=realmNightShade(s,combatTime);
+  if(!backend.render(cam,scene,c,darkness,ctx,t))return false;
   canvas.dataset.backend=backend.kind;
   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
 
+  if(backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
   drawSky(ctx,s,c,cam,t,!!eye.inside);
   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
   for(const {sign,h} of entranceLabels){

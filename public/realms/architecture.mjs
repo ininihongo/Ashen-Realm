@@ -14,6 +14,7 @@ const architectureStyles=Object.freeze({
  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
+ builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
  range:['Archery range','lean',0,'#ae9869','#777d55'],
  university:['University','clerestory',.29,'#b3a9a1','#755d83'],
@@ -76,4 +77,24 @@ export function entranceSign(b){
  const {w,h,cut}=architectureBounds(b),u=w+.12,v=Math.min(h*(1-cut)-.095,.51);
  return {label,u,v,x:b.x+u*Math.cos(a)-v*Math.sin(a),y:b.y+u*Math.sin(a)+v*Math.cos(a),
   z:b.type==='tent'?.84:1.28,width:Math.max(.38,Math.min(.66,label.length*.053))};
+}
+
+const residenceFurniture=[
+ [[['hearth',-.55,-.17],['table',-.03,.27],['basket',.48,-.54],['cot',-.49,.55]], [['cot',-.56,.02],['chest',.23,.04]], [['books',-.54,-.06],['table',.27,.08]]],
+ [[['hearth',-.55,.30],['counter',.05,.40],['sack',-.54,-.55],['cot',.31,-.60]], [['cot',.28,.00],['chest',-.56,.05]], [['loom',-.55,.06],['stool',.22,-.07]]],
+ [[['hearth',-.60,-.49],['table',.09,-.31],['logs',.28,.60],['cot',-.56,.50]], [['cot',-.53,.02],['table',.31,.04],['bowl',.31,.04,.36]], [['shelf',-.60,-.03],['counter',.24,.07]]],
+ [[['hearth',-.57,.47],['bench',-.49,-.20],['chest',.42,.56],['cot',.39,-.57]], [['cot',.33,-.01],['books',-.57,.00]], [['lectern',-.54,.08],['chest',.35,-.05]]]
+];
+const campFurnishings=[['cot',-.47,.38],['sack',-.45,-.47],['chest',-.18,-.45]];
+
+export function residenceLayout(b,story,plan){
+ if(b.type==='tent')return campFurnishings;
+ if(!plan)return null;
+ const variant=plan.variant??0,layout=(residenceFurniture[variant]??residenceFurniture[0])[Math.min(2,story)];
+ return plan.stories>1&&story===0?layout.filter(a=>a[0]!=='cot'):layout;
+}
+export function architectureBed(b,story,plan){
+ const layout=residenceLayout(b,story,plan),cot=layout?.find(row=>row[0]==='cot');if(!cot)return null;
+ const {w,h}=architectureBounds(b),x=cot[1]*w,y=cot[2]*h,half=.15*Math.max(.44,Math.min(1.35,w,h*1.24));
+ return plan?.ramps?.some(r=>(r.lower===story||r.lower+1===story)&&Math.abs(y-r.v)<r.half+half+.06)?null:{x,y};
 }

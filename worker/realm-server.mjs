@@ -109,7 +109,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
-  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);}
+  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
    const adjusted=Realms.setRealmOptions(g.world,a.options);
@@ -138,7 +138,8 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const hydroPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableOceanCycle(g.world);
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
   const hostilePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableHostileFrontier(g.world);
-  const basePatched=pacePatched||frontierPatched||hydroPatched||hostilePatched;
+  const buildingPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableRetribution(g.world);
+  const basePatched=pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
   if(guest){
    if(a.action==='partyJoin'){
     const result=await partyJoin(db,g,row,a,identity,now,env);
@@ -176,13 +177,14 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity);
   Realms.setRealmFacing(g.world.players[role],a.aim);
   const active=partyMembers(g,now);
+  if(g.world.players[role].rest&&(motion?.path.length||['wake','leave'].includes(a.action)))delete g.world.players[role].rest;
   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
   for(const [id,actor] of Object.entries(g.world.players))if(Number(id)>2){actor.offline=!active.includes(Number(id));if(actor.offline)actor.guardHeld=false;}
   if(g.world.players[role])g.world.players[role].offline=false;
   const ticking=active.length&&now-g.at<6000;
   if(hot&&ticking&&motion?.path.length)applyRealmMotion(g,role,motion,now,{elapsed,active});
   else{
-   if(ticking)Realms.advanceRealm(g.world,elapsed,active);
+   if(ticking)Realms.advanceRestingRealm(g.world,elapsed,active);
    applyRealmMotion(g,role,motion,now);
   }
   // A quiet resume may skip all simulation ticks. Standalone movement

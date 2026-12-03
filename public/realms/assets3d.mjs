@@ -1,5 +1,5 @@
 import {wildType} from './wildlife.mjs';
-import {architectureStyle,architectureBounds,architectureOutline,entranceSign} from './architecture.mjs';
+import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
 // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
 const tau=Math.PI*2;
 const rings=Array.from({length:13},(_,n)=>Array.from({length:n},(_,i)=>[Math.cos(tau*i/n),Math.sin(tau*i/n)]));
@@ -217,6 +217,11 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];
  const box=(a,b,z,w,d,t,color,turn=0)=>mesh.box(sx(a,b),sy(a,b),h+z*scale,d,w*build,t*scale,color,yaw+turn);
  const joint=(a,b,z,rx,ry,rx2,ry2,t,color,n=6)=>prism(mesh,sx(a,b),sy(a,b),h+z*scale,rx,ry*build,rx2,ry2*build,t*scale,color,n,yaw);
+ if(o.rest?.settled&&o.hp>0){
+  box(0,0,.21,.30,.59,.105,'#866f65');
+  jewel(mesh,sx(0,-.30),sy(0,-.30),h+.24,.093,.093,.13,skinColor,6,yaw);
+  return;
+ }
  if(o.hp<=0||o.dead){
   box(0,0,.025,.37,.68,.115,shade(hue,-.16),.56);
   jewel(mesh,sx(0,.34),sy(0,.34),h+.01,.10,.095,.18,monster?'#8b8c62':skinColor,6,yaw);
@@ -360,6 +365,7 @@ const furnishingSets=Object.freeze({
  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
+ builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
  barracks:[['cot',-.55,-.52],['cot',-.55,.55],['rack',.38,-.67],['chest',-.56,.03],['table',.18,.55]],
  range:[['target',-.74,-.35],['target',-.74,.35],['rack',.05,-.67],['bench',.30,.58],['crate',-.22,.59]],
  university:[['books',-.57,-.50],['books',-.57,.53],['lectern',-.55,0],['table',.30,-.49],['ledger',.30,-.49,.36],['stool',.32,.55]],
@@ -387,22 +393,9 @@ const catalog={
  vat:[.41,.32,.30,'#83705d','#798b6e'],loom:[.33,.24,.64,'#79573d','#ac8895'],wheel:[.29,.26,.33,'#8f7457','#b19a87'],
  jar:[.17,.16,.30,'#a88876','#c5a49b'],millstone:[.43,.38,.26,'#888785','#aba9a3'],loaf:[.15,.09,.09,'#c09555','#d9b277']
 };
-const residenceFurniture=[
- [[['hearth',-.55,-.17],['table',-.03,.27],['basket',.48,-.54],['cot',-.49,.55]], [['cot',-.56,.02],['chest',.23,.04]], [['books',-.54,-.06],['table',.27,.08]]],
- [[['hearth',-.55,.30],['counter',.05,.40],['sack',-.54,-.55],['cot',.31,-.60]], [['cot',.28,.00],['chest',-.56,.05]], [['loom',-.55,.06],['stool',.22,-.07]]],
- [[['hearth',-.60,-.49],['table',.09,-.31],['logs',.28,.60],['cot',-.56,.50]], [['cot',-.53,.02],['table',.31,.04],['bowl',.31,.04,.36]], [['shelf',-.60,-.03],['counter',.24,.07]]],
- [[['hearth',-.57,.47],['bench',-.49,-.20],['chest',.42,.56],['cot',.39,-.57]], [['cot',.33,-.01],['books',-.57,.00]], [['lectern',-.54,.08],['chest',.35,-.05]]]
-];
 catalog.hearth=[.29,.24,.42,'#605457','#db8862'];
-const campFurnishings=[['cot',-.47,.38],['sack',-.45,-.47],['chest',-.18,-.45]];
 export function architectureFurnishings(b,story=0,plan=null){
- const {w,h}=architectureBounds(b),v=plan?.variant??0;
- let layout;
- if(b.type==='tent')layout=campFurnishings;
- else if(plan){
-  layout=(residenceFurniture[v]??residenceFurniture[0])[Math.min(2,story)];
-  if(plan.stories>1&&story===0)layout=layout.filter(a=>a[0]!=='cot');
- }else layout=furnishingSets[b.type]??[];
+ const {w,h}=architectureBounds(b),layout=residenceLayout(b,story,plan)??furnishingSets[b.type]??[];
  const scale=Math.max(.44,Math.min(1.35,w,h*1.24));
  const flight=plan?.ramps?.filter(r=>r.lower===story||r.lower+1===story)??[];
  return layout.flatMap(([kind,x,y,z=0])=>{

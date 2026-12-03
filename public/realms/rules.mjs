@@ -41,6 +41,7 @@ export const BUILD={
  lumber:['Lumberyard',{wood:8,stone:3},1.25],
  mine:['Mineshaft',{wood:8,stone:5},1.15],
  store:['Storehouse',{wood:7,stone:4},1.2],
+ builder:['Construction Hut',{wood:6,stone:3,fiber:2},1.18],
  market:['Market',{wood:10,stone:6},1.2],
  bank:['Bank',{wood:7,stone:12},1.12],
  smith:['Blacksmith',{wood:8,stone:12},1.2],
@@ -60,10 +61,10 @@ export const BUILD={
  farmstead:['Farmstead',{wood:10,stone:6},1.40]
 };
 // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
 export const structureLabor=type=>BUILD_LABOR[type]??16;
 export const HOUSING=['tent','hovel','house','home'];
-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',market:'Merchant',bank:'Banker',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
 export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
