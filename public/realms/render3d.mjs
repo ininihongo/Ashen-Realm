@@ -1,3 +1,4 @@
+import {drawMarchPennant,marchBanners} from './march.mjs';
 import {cellKey,nodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
@@ -575,7 +576,7 @@ export function createRealm3d(canvas){
    waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region,waterCache);version=key;
   }
   waterCache.update(s,p,t);
-  const scene=new RealmMesh(),floors=new Map(),labels=[],wards=[],z=cam.scale;
+  const scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
@@ -598,6 +599,11 @@ export function createRealm3d(canvas){
    if(visible({x,y}))addWorldProp(scene,'wall',o,reliefHeight(s,x,y));
   }
   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
+  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&visible(n.civicStall)){
+   const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
+   addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0},h);
+   scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
+  }
   for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,'drop',o,realmVisualHeight(s,o));
   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
@@ -605,6 +611,7 @@ export function createRealm3d(canvas){
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
     const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t,combatTime);
     if(o.wardHP>0)wards.push({o,h});
+    if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
     if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
     if(o.task?.kind==='caravan')addWorldProp(scene,'caravan',{...o,x:o.x+.42,y:o.y+.28},h);
    }
@@ -626,6 +633,21 @@ export function createRealm3d(canvas){
    const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):o.creature;
    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
+  }
+  for(const {o,h} of advisors){
+   const a=reliefProject(cam,o.x,o.y,h+1.53);
+   ctx.save();ctx.font='700 '+Math.max(11,Math.min(z*.56,19))+'px system-ui';ctx.strokeStyle='#163334';
+   ctx.lineWidth=3;ctx.strokeText('◆',a.x,a.y);ctx.fillStyle='#83e8e6';ctx.fillText('◆',a.x,a.y);ctx.restore();
+  }
+  if(!eye.inside&&z>=7){
+   const pixel=o=>reliefProject(cam,o.x,o.y,reliefHeight(s,o.x,o.y)+.03);
+   for(const b of Object.values(s.buildings))if(b.hp>0)for(const [i,o] of (b.marketZone?.points??[]).entries()){
+    if(!visible(o))continue;
+    const a=pixel(o),next=b.marketZone.points[(i+1)%b.marketZone.points.length];
+    if(visible(next)){const q=pixel(next);ctx.strokeStyle='#e9b46b65';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
+    drawMarchPennant(ctx,a.x,a.y,z*.65);
+   }
+   for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);drawMarchPennant(ctx,a.x,a.y,z);}
   }
   if(selection?.x!=null)ring(ctx,reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04)),Math.max(6,z*.39),'#f6d49b');
   for(const {o,h} of wards)ring(ctx,reliefProject(cam,o.x,o.y,h+.52),Math.max(5,z*.46),'#b5a5fcb8');

@@ -1015,6 +1015,8 @@ function chartWorld(s){
   const rows=mapRows(s,field);consume(rows.length);
   for(const [,v] of rows){
    point(v,Number.isFinite(v.radius)?v.radius:0);point(v.a);point(v.b);
+   if(field==='buildings')for(const q of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])point(q);
+   if(field==='people')point(v.civicStall);
    if(field==='foes'){point({x:v.x0,y:v.y0});point(v.campDuty?.target);}
    if(field==='formations'){point(v.base);for(const o of Object.values(v.anchored??{}))point(o);}
    if(field==='roadJobs'){
@@ -1114,8 +1116,10 @@ export function annexWorld(host,source){
    if(field==='known'){[v.cx,v.cy]=chunkAt(v.x,v.y);clock(v,['last']);}
    if(field==='buildings'){
     if(v.access)v.access=v.access.map(k=>coord(k));
+    idFields(v,['advisor']);
+    for(const p of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])at(p);
     if(v.door)clock(v.door,['closeAt']);
-    clock(v,['nextVisitor','closesAt']);
+    clock(v,['nextVisitor','closesAt']);delete v.nextRoyalFavor;
     // Existing paid orders finish into local cargo, never into a host player's pack.
     for(const q of v.queue??[])q.role=null;
    }
@@ -1132,7 +1136,11 @@ export function annexWorld(host,source){
     move(v,'base');v.anchored=Object.fromEntries(Object.entries(v.anchored??{}).flatMap(([key,pt])=>name(key)?[[name(key),at(pt)]]:[]));
    }
    if(field==='people'||field==='foes'){
-    idFields(v,['home','job','town','inside']);
+    idFields(v,['home','job','town','inside','formerCivicJob']);
+    if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
+    delete v.counsel;delete v.royalFavor;
+    if(v.civicStall){at(v.civicStall);idFields(v.civicStall,['source']);clock(v.civicStall,['next','ready']);}
+    if(v.civic){idFields(v.civic,['bankBank']);clock(v.civic,['buyAt','payRetry']);}
     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
     if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
     if(v.camp)v.camp=name(v.camp);

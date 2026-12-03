@@ -15,13 +15,15 @@ function worldView(s,g,role){
    const [x,y]=id.split(',').map(Number);return visible(x,y);
   }));
  }
- if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k)).map(k=>[k,full[k]]));
+ if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k))
+  .map(k=>[k,k==='reports'?full.reports.filter(r=>r.privateTo==null||r.privateTo===role):full[k]]));
  view.players=partyPublicPlayers(g,role);
  // Enrich only heroes who already passed the party visibility filter.
  for(const [key,visible] of Object.entries(view.players)){
   if(Number(key)===role)continue;
   const peer=s.players[key];
   if(peer?.inside)Object.assign(visible,{inside:peer.inside,houseHeight:peer.houseHeight??0});
+  if(Number.isFinite(peer?.marchX+peer?.marchY))Object.assign(visible,{marchX:peer.marchX,marchY:peer.marchY});
  }
  for(const k of ['people','foes'])view[k]=omitNpcState(k,s[k]);
  return view;

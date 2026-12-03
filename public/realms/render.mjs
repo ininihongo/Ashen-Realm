@@ -1,3 +1,4 @@
+import {drawMarchPennant,marchBanners} from './march.mjs';
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp} from './terrain3d.mjs';
@@ -606,6 +607,20 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);
   else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time,c.snowCover);else building(ctx,b,x,y,z);
  }
+ if(z>=7){
+  ctx.save();
+  for(const b of Object.values(s.buildings))if(b.hp>0)for(const [i,a] of (b.marketZone?.points??[]).entries()){
+   if(!visible(a))continue;
+   const next=b.marketZone.points[(i+1)%b.marketZone.points.length];
+   if(visible(next))stroke(ctx,X(a.x),Y(a.y),X(next.x),Y(next.y),'#e9b46b65',1);
+   drawMarchPennant(ctx,X(a.x),Y(a.y),z*.65);
+  }
+  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&visible(n.civicStall)){
+   const a=n.civicStall;building(ctx,{type:'tent',radius:.65,hp:1},X(a.x),Y(a.y),z);
+   dot(ctx,X(a.x)+z*.37,Y(a.y)+z*.19,Math.max(2,z*.14),'#dba86b');
+  }
+  ctx.restore();
+ }
  for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
  for(const g of Object.values(s.ballistae))if(visible(g)){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
@@ -617,12 +632,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   if(o.ghost)ctx.globalAlpha=.42;
   if(z>=10)person(ctx,o,x,y,z,color,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),color);
   if(o.ghost)ctx.globalAlpha=1;
+  if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
   if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
   if(o.task?.kind==='caravan'&&z>6){
    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
   }
  }
  drawSky(ctx,s,c,cam,time,!!eye.inside);
+ if(!eye.inside)for(const a of marchBanners(s,units))if(visible(a))drawMarchPennant(ctx,X(a.x),Y(a.y),z);
  if(selection?.x!=null){
   const x=X(selection.x),y=Y(selection.y);
   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
