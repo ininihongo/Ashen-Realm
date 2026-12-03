@@ -2,7 +2,7 @@ import {advanceOceanCycle} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -1078,7 +1078,7 @@ function roadWork(s,n,r,dt){
   return horizontal?Math.abs(o.y-tile.y)<.24&&Math.abs(o.x-tile.x)<1.15:Math.abs(o.x-tile.x)<.24&&Math.abs(o.y-tile.y)<1.15;
  })){r.phase='waiting for a clear work area';return;}
  if(req)add(r.material,req,-1);
- if(isWall){s.walls[tile.id]={...tile,kind:r.kind,flag:r.flag};bumpMap(s);}
+ if(isWall){s.walls[tile.id]={...tile,kind:r.kind,flag:r.flag};if(tile.shifted)s.movedWalls=true;bumpMap(s);}
  else if(s.directed){
   setStreet(s,tx,ty,r.kind,r.tier??'town');
   const route=r.route??r.tiles,i=route.findIndex(t=>t.x===tx&&t.y===ty);
@@ -2245,10 +2245,10 @@ export function applyRealm(s,role,a){
  case 'revive':
   if(p.hp>0){err='You are already standing.';break;}
   if(!pay(p.pack,{food:1,water:1})){err='Recover with one food and one water in your pack.';break;}
-  p.hp=Math.min(maxHealth(s,p),36);break;
+  p.hp=Math.min(maxHealth(s,p),36);delete p.plateStrain;break;
  case 'aid':{
   const q=Object.values(s.players).find(v=>v!==p&&!v.offline&&v.hp<=0&&matchingHouseFloor(p,v)&&distance(p,v)<=1.5);if(!q||q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
-  q.hp=Math.min(maxHealth(s,q),36);break;
+  q.hp=Math.min(maxHealth(s,q),36);delete q.plateStrain;break;
  }
  case 'road':err=planRoad(s,p,a);break;
  case 'wall':err=planWall(s,p,a);break;
@@ -2733,6 +2733,211 @@ function openTectonicFault(s,d,x,y,town=null,manual=false){
  pushReport(s,'Geology',f.polarity>0?'A quake began. The plates are moving together.':'A quake began. The plates are pulling apart.','hazard',{x:f.x,y:f.y});
  return {ok:true,message:f.polarity>0?'The plates began pushing together over the next several seconds.':'The plates began pulling apart over the next several seconds.',event:plan.id};
 }
+// A plate pose is applied as one transaction. Snapshot the riding surface
+// first, move all attachments together, then resolve collisions in the new
+// pose. Water and missiles are not bolted to the ground.
+function carryPlateSurface(s,d,g,mutate,f=null){
+ const rows=[],seen=new WeakMap(),tiles=[],oldPose=f?.pose??0;
+ const scoped=(x,y)=>Number.isFinite(x+y)&&(!f||(x-f.x)**2+(y-f.y)**2<(f.radius+2)**2)&&geologyAt(s,x,y)===g;
+ const elevationAt=(x,y)=>{
+  const i=Math.floor(x-.5),j=Math.floor(y-.5),u=x-i-.5,v=y-j-.5;
+  const a=groundHeight(s,i+.5,j+.5),b=groundHeight(s,i+1.5,j+.5);
+  const c=groundHeight(s,i+.5,j+1.5),e=groundHeight(s,i+1.5,j+1.5);
+  return (a+(b-a)*u)*(1-v)+(c+(e-c)*u)*v;
+ };
+ const point=(o,kind='point',parent=null,use=false)=>{
+  if(!o||!Number.isFinite(o.x+o.y)||seen.has(o))return seen.get(o);
+  if(!parent&&!scoped(o.x,o.y))return;
+  const r={o,kind,parent,x:o.x,y:o.y,old:parent?parent.old:plateDisplacement(s,g,o.x,o.y)};
+  seen.set(o,r);rows.push(r);
+  if(use&&(f||Math.abs(o.x)+Math.abs(o.y)>67||s.atlas?.length)){
+   const span=kind==='building'?Math.max(.6,o.radius*.72):kind==='wall'?.65:.30;
+   const v=f?(o.x-f.x)*f.nx+(o.y-f.y)*f.ny:0,side=v<0?-1:1;
+   r.samples=[[0,0],[-span,0],[span,0],[0,-span],[0,span]].map(([u,v])=>({u,v,h:elevationAt(o.x+u,o.y+v)}));
+   if(f){
+    const step=Math.max(7.5,span+2.25)*side;
+    r.ref={x:o.x+f.nx*step,y:o.y+f.ny*step};
+    r.ref.h=elevationAt(r.ref.x,r.ref.y);
+    r.cross=Math.abs(v)<8;
+   }
+  }
+  return r;
+ };
+ const tilesFields=['nodes','roads','roadTypes','roadLinks','footpaths','tileEarth'];
+ const offsets=s.plateTileOffsets??{};
+ for(const k of new Set(tilesFields.flatMap(field=>Object.keys(s[field]??{})))){
+  const [i,j]=k.split(',').map(Number),o=offsets[k],x=i+.5+(o?.x??0),y=j+.5+(o?.y??0);
+  if(scoped(x,y)){
+   const row={k,x,y,old:plateDisplacement(s,g,x,y),h:elevationAt(x,y),road:s.roads[k]};
+   tiles.push(row);
+  }
+ }
+ for(const b of buildingsOf(s))point(b,'building',null,true);
+ for(const w of Object.values(s.walls??{})){
+  const r=point(w,'wall',null,true);
+  if(r){point(w.a);point(w.b);}
+ }
+ for(const o of Object.values(s.construction??{}))point(o,'site',seen.get(s.buildings[o.target]),true);
+ const riders=[['actor',s.players],['actor',s.people],['actor',s.foes],['drop',s.drops],['ballista',s.ballistae]];
+ for(const [kind,bank] of riders)for(const o of Object.values(bank??{})){
+  const b=s.buildings[o.inside],parent=b?.hp>0?seen.get(b):null;
+  point(o,kind,parent,!o.dead&&!o.ghost&&o.hp!==0);
+  if(kind==='actor'){
+   const old=point({x:o.x0,y:o.y0});
+   if(old)old.write=r=>{o.x0=r.x+r.dx;o.y0=r.y+r.dy;};
+   point(o.goal);point(o.dest);point(o.campDuty?.target);
+   for(const q of Object.values(o.quests??{}))if(q.state==='active')point(q.target);
+  }
+ }
+ for(const t of Object.values(d.towns??{})){
+  point(t,'point',seen.get(s.buildings[t.flag]));
+  point(t.project);
+ }
+ for(const k of [s.known,s.frontier?.sites])for(const o of Object.values(k??{}))point(o);
+ for(const e of Object.values(d.events??{}))if(!e.finished){point(e.site);point(e.plan?.destination);}
+ for(const job of Object.values(s.roadJobs??{}))if(job.phase!=='complete'){
+  for(const o of new Set([...(job.route??[]),...(job.tiles??[])])){
+   if(job.project==='wall'){
+    const r=point(o);if(r){point(o.a);point(o.b);}
+   }
+  }
+ }
+ for(const o of Object.values(s.formations??{})){point(o.base);for(const p of Object.values(o.anchored??{}))point(p);}
+ const delta=(x,y,old)=>{
+  const [u,v]=plateDisplacement(s,g,x,y);return [u-old[0],v-old[1]];
+ };
+ mutate();markPlatePose(s,g);
+ const moved=rows.filter(r=>{
+  const [dx,dy]=r.parent?[r.parent.dx,r.parent.dy]:delta(r.x,r.y,r.old);
+  r.dx=dx;r.dy=dy;
+  r.o.x=r.x+dx;r.o.y=r.y+dy;r.write?.(r);
+  if(r.kind==='actor'&&(dx||dy)){delete r.o.nav;waypointCache.delete(r.o);}
+  return !!(dx||dy);
+ });
+ for(const job of Object.values(s.roadJobs??{}))if(job.project==='wall'&&job.phase!=='complete'){
+  for(const o of job.tiles){
+   if(!seen.has(o)||!seen.get(o.a)&&!seen.get(o.b))continue;
+   o.x=(o.a.x+o.b.x)/2;o.y=(o.a.y+o.b.y)/2;
+   o.shifted=true;
+  }
+ }
+ resetBuildingQueries(s);
+ let broken=0;
+ const lost=new Set();
+ const inspect=r=>{
+  if(!r.samples)return {impact:0,fold:0,rift:0};
+  const lift=r.samples.map(({u,v,h})=>elevationAt(r.o.x+u,r.o.y+v)-h);
+  const local=lift[0],flanks=lift.slice(1);
+  // Remove the rigid band's own lift before evaluating mountain growth.
+  const outer=r.ref?elevationAt(r.ref.x+r.dx,r.ref.y+r.dy)-r.ref.h:local;
+  const fold=f?.polarity>0&&r.cross?Math.max(0,local-outer):0;
+  return {impact:Math.max(0,...flanks.map(h=>h-local)),fold,rift:f?.polarity<0&&r.cross?Math.max(0,outer-local):0};
+ };
+ const fall=r=>{
+  const o=r.o;
+  if(r.kind==='building'){
+   if(!o.hp)return;
+   o.hp=0;o.buried=true;lost.add(o.id);
+   if(o.type==='flag')for(const [key,flag] of Object.entries(s.claims))if(flag===o.id)delete s.claims[key];
+  }else if(r.kind==='wall')delete s.walls[o.id];
+  else if(r.kind==='site'){if(!s.construction[o.id])return;clearConstruction(s,o);}
+  else if(r.kind==='drop')delete s.drops[o.id];
+  else if(r.kind==='ballista')delete s.ballistae[o.id];
+  else if(r.kind==='actor'){
+   if(!o.hp||o.ghost)return;
+   o.hp=0;if(!o.role)o.dead=true;
+   o.goal=null;o.combat=null;o.guardHeld=false;o.inside=null;delete o.houseHeight;delete o.houseRamp;
+   if(o.role)log(s,'The shifting ground crushed an adventurer.');
+  }else return;
+  broken++;
+ };
+ for(const r of rows){
+  if(!r.samples||r.parent&&!['building','wall'].includes(r.kind))continue;
+  const o=r.o,{impact,fold,rift}=inspect(r);
+  const points=[[o.x,o.y],...r.samples.slice(1).map(q=>[o.x+q.u,o.y+q.v])];
+  const imp=Math.max(0,impact-.022)+fold*.95;
+  if(r.kind==='building'||r.kind==='wall'){
+   if(r.kind==='wall'){
+    const movedEnds=seen.get(o.a)?.dx||seen.get(o.a)?.dy||seen.get(o.b)?.dx||seen.get(o.b)?.dy;
+    if(movedEnds){o.shifted=true;s.movedWalls=true;o.x=(o.a.x+o.b.x)/2;o.y=(o.a.y+o.b.y)/2;}
+    if(distance(o.a,o.b)>2.42||distance(o.a,o.b)<1.58){fall(r);continue;}
+   }
+   const limit=r.kind==='building'?(o.type==='flag'?.42:.53):.42;
+   if(imp>.023||fold>.025||rift>.005){
+    o.plateStrain=(o.plateStrain??0)+Math.max(0,imp-.022);
+    if(o.plateStrain>=limit){fall(r);continue;}
+    if(o.hp>0)o.hp=Math.max(1,o.hp-imp*28-rift*13);
+   }
+  }else{
+   const limit=r.kind==='site'?.57:r.kind==='ballista'?.30:.28;
+   if(f&&o.plateEvent!==f.event){o.plateEvent=f.event;delete o.plateStrain;}
+   if(imp>.065){
+    o.plateStrain=(o.plateStrain??0)+Math.max(0,imp-.035);
+    if(o.plateStrain>=limit){fall(r);continue;}
+   }
+  }
+  // Lateral collision with already solid ground is possible even without
+  // fresh uplift (e.g. a band slides straight into the flank of a ridge).
+  if((f?.pose??0)>oldPose&&Math.hypot(r.dx,r.dy)>.015&&points.some(([x,y],i)=>elevationAt(x,y)>Math.max(r.samples[i].h,r.samples[0].h)+.64&&impact>.28))fall(r);
+ }
+ for(const r of rows)if(r.parent&&lost.has(r.parent.o.id)&&['actor','drop','ballista','site'].includes(r.kind))fall(r);
+ for(const o of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes),...Object.values(s.drops),...Object.values(s.ballistae)])
+  if(lost.has(o.inside)){o.inside=null;delete o.houseHeight;delete o.houseRamp;}
+ // Shift categorical tiles only after clearing their old cells, never
+ // overwriting a neighbour in iteration order. Residuals permit tiny drift
+ // to accumulate; surface water is left for the hydraulic solver.
+ const shifted=new Map(),carried=s.plateTileOffsets??={};
+ for(const r of tiles){
+  const [dx,dy]=delta(r.x,r.y,r.old);
+  if(!dx&&!dy)continue;
+  const x=r.x+dx,y=r.y+dy,i=Math.floor(x),j=Math.floor(y),k=cellKey(i,j);
+  const fold=f?.polarity>0&&Math.abs((x-f.x)*f.nx+(y-f.y)*f.ny)<6&&elevationAt(x,y)-r.h>.115;
+  carried[r.k]={x:x-i-.5,y:y-j-.5};
+  if(k===r.k&&!fold)continue;
+  shifted.set(r.k,{k,i,j,fold,offset:carried[r.k],data:tilesFields.map(field=>s[field]?.[r.k])});
+ }
+ if(shifted.size){
+  const links=[];
+  for(const [k,r] of shifted)if(s.roads[k]){
+   const [x,y]=k.split(',').map(Number);
+   for(const [dx,dy] of NAV_EDGES){
+    const u=x+dx,v=y+dy,other=cellKey(u,v);
+    if(s.roads[other]&&roadLinked(s,x,y,u,v))links.push([r,shifted.get(other)??{i:u,j:v,k:other}]);
+   }
+  }
+  for(const k of shifted.keys()){
+   delete carried[k];
+   for(const field of tilesFields)if(s[field])delete s[field][k];
+  }
+  const placed=new Set();
+  for(const r of [...shifted.values()].sort((a,b)=>Number(b.data[1]!=null)-Number(a.data[1]!=null))){
+   if(r.fold||placed.has(r.k)||tilesFields.some(field=>s[field]?.[r.k]!=null)){if(r.data[0]||r.data[1])broken++;continue;}
+   placed.add(r.k);carried[r.k]=r.offset;
+   for(let j=0;j<tilesFields.length;j++)if(j!==3&&r.data[j]!=null)(s[tilesFields[j]]??={})[r.k]=r.data[j];
+  }
+  for(const [a,b] of links)if(placed.has(a.k)&&s.roads[a.k]&&s.roads[b.k])addRoadLink(s,{x:a.i,y:a.j},{x:b.i,y:b.j});
+  // Active road orders re-read their warped route; already-paid supplies
+  // stay at the job. Keep the track snapped to one simulation tile.
+  for(const job of Object.values(s.roadJobs??{}))if(job.project!=='wall'&&job.phase!=='complete')
+   for(const o of new Set([...(job.route??[]),...(job.tiles??[])])){
+    const moved=shifted.get(cellKey(o.x,o.y));if(moved){o.x=moved.i;o.y=moved.j;}
+   }
+ }
+ for(const r of moved)if(r.kind==='building'&&r.o.hp>0){
+  if(r.o.access)r.o.access=r.o.access.map(k=>shifted.has(k)?shifted.get(k).k:k).filter(k=>s.roads[k]);
+  if(r.o.type!=='flag')continue;
+  const [cx,cy]=chunkAt(r.x,r.y),[nx,ny]=chunkAt(r.o.x,r.o.y);
+  const dx=nx-cx,dy=ny-cy;
+  if(!dx&&!dy)continue;
+  const claims=Object.keys(s.claims).filter(k=>s.claims[k]===r.o.id);
+  for(const k of claims)delete s.claims[k];
+  for(const k of claims){
+   const [x,y]=k.split(',').map(Number),id=cellKey(x+dx,y+dy);
+   s.claims[id]??=r.o.id;
+  }
+ }
+ return broken;
+}
 function advanceTectonics(s,d,active){
  const primary=s.geology;if(!primary)return;
  const groups=[primary,...(s.atlas??[]).map(a=>a.geology).filter(Boolean)];
@@ -2741,25 +2946,17 @@ function advanceTectonics(s,d,active){
   for(const g of groups){
    const next=Math.min(4,(g.drift??0)+.012);
    if(next===g.drift)continue;
-   g.drift=next;markPlatePose(s,g);
+   carryPlateSurface(s,d,g,()=>{g.drift=next;});
   }
  }
  for(const g of groups)for(const f of g.faults){
   if(!f.event||s.time+1e-7<f.next)continue;
   f.next=s.time+.75;
   const t=Math.min(1,Math.max(0,(s.time-f.started)/f.seconds));
-  const previous=f.pose;f.pose=f.startPose+(f.targetPose-f.startPose)*t*t*(3-2*t);
-  const shift=f.pose-previous;
-  let structures=f.structures??0;
-  if(shift>1e-9){
-   const fraction=shift/(f.targetPose-f.startPose),a=f.nx,b=f.ny;
-   let affected=0;
-   for(const structure of buildingsOf(s)){
-    const u=structure.x-f.x,v=structure.y-f.y,along=Math.abs(u*a+v*b),r=Math.hypot(u,v)/f.radius;
-    if(r>=.73||along>=5.5)continue;
-    structure.hp=Math.max(0,structure.hp-30*fraction*(1-r)*(1-along/6));affected++;
-   }
-   structures=f.structures=Math.max(structures,affected);
+  const pose=f.startPose+(f.targetPose-f.startPose)*t*t*(3-2*t);
+  if(pose-f.pose>1e-9){
+   f.crushed=(f.crushed??0)+carryPlateSurface(s,d,g,()=>{f.pose=pose;},f);
+   const a=f.nx,b=f.ny;
    // Wake a few points on both sides, not the entire map. The connected
    // hydraulic pass takes water from the changing real height field.
    const rupture=!f.ruptured&&t>=.56;
@@ -2770,13 +2967,13 @@ function advanceTectonics(s,d,active){
     wakeVoxel(s,x,y,rupture&&Math.abs(side)+Math.abs(along)<=2);
    }
    if(rupture)f.ruptured=true;
-   markPlatePose(s,g);
   }
   if(t>=1){
-   noteWorld(s,'event.resolved',{kind:'earthquake',event:f.event,structures,x:f.x,y:f.y,
+   noteWorld(s,'event.resolved',{kind:'earthquake',event:f.event,crushed:f.crushed??0,x:f.x,y:f.y,
     outcome:f.polarity>0?'A compressional ridge remained.':'An extension trough remained.'});
    pushReport(s,'Geology',f.polarity>0?'The plates settled into a new ridge.':'The plates settled around a new rift.','hazard',{x:f.x,y:f.y});
-   for(const key of ['event','started','next','seconds','startPose','targetPose','town','structures','ruptured'])delete f[key];
+   if(f.crushed)log(s,f.crushed+' objects were crushed or lost as the plates shifted.');
+   for(const key of ['event','started','next','seconds','startPose','targetPose','town','structures','crushed','ruptured'])delete f[key];
   }
  }
  if(!option(s,'hazards')||s.time<(primary.nextHazard??0))return;

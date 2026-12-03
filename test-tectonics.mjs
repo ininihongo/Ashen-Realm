@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector,enableLivingFrontier,enableSlowerClock,enableTectonics,advanceRealm,realmCustomEvent} from './public/realms/sim.mjs';
-import {SIDE,annexWorld,cellKey,terrain,plateField,groundHeight,setRealmOptions,waterAt,marineWaterAt,drawOceanWater} from './public/realms/world.mjs';
+import {SIDE,annexWorld,cellKey,terrain,plateField,groundHeight,setRealmOptions,waterAt,marineWaterAt,drawOceanWater,wallBlocks,wallRun,roadAt,resourceAt} from './public/realms/world.mjs';
 import {tickVoxelTerrain,placeLooseWater} from './public/realms/voxels.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
 import * as relief from './public/realms/terrain3d.mjs';
@@ -100,4 +100,66 @@ const ht=(s,x,y)=>groundHeight(s,x+.5,y+.5);
  assert(enableLivingFrontier(s)&&s.geology?.version===1);
  assert(!enableLivingFrontier(s),'save migration is idempotent');
 }
-console.log('PASS: towering seeded ranges, 3.55× local relief and tall picking rays, gradual compressive and extensional quakes, slow ambient drift, one-time settlement/damage, save/annex integrity, real rerouted runoff and no phantom rift water.');
+{
+ const s=make(),p=s.players[2];enableTectonics(s);
+ assert(setRealmOptions(s,{voxelDynamics:0}).ok);
+ Object.assign(p,{x:.5,y:.5});
+ const result=realmCustomEvent(s,p,'earthquake');assert(result.ok);
+ const nearest={},distant={},region=(cache,x)=>relief.regionMapStamp(cache,s,p,x-10,-11,x+10,11);
+ const originRegion=region(nearest,0),awayRegion=region(distant,170);
+ const f=s.geology.faults[0],side=o=>(o.x-f.x)*f.nx+(o.y-f.y)*f.ny;
+ const spot=n=>({x:f.x+n*f.nx,y:f.y+n*f.ny});
+ const b=s.buildings.hut={id:'hut',...spot(7),type:'tent',radius:1,hp:100};
+ const rider=s.players[1]={...p,id:'p1',role:1};Object.assign(rider,{x:b.x+.1,y:b.y,inside:b.id});
+ const a=s.drops.west={id:'west',...spot(-6),pack:{wood:1}};
+ const c=s.drops.east={id:'east',...spot(6),pack:{stone:2}};
+ const npc=s.people.bystander={id:'bystander',...spot(24),hp:100,bed:true,pack:{},food:90,water:90,mana:0,stamina:90};
+ const w=wallRun({x:2,y:6},{x:2,y:8})[0];s.walls[w.id]=w;
+ s.roads['6,0']='dirt';s.roadTypes['6,0']='home';
+ s.nodes['-5,2']={kind:'stump',ready:s.time+250};
+ const initial=[side(a),side(c),side(b)],edge={x:w.x,y:w.y};
+ advanceRealm(s,5,[]);
+ assert(region(nearest,0)>originRegion);assert.equal(region(distant,170),awayRegion,'a distant quake does not rebake this view');
+ assert(side(a)<initial[0]-.20&&side(c)>initial[1]+.20&&side(b)>initial[2]);
+ near(rider.x-b.x,.1);near(rider.y,b.y);
+ const save=JSON.parse(JSON.stringify(s));
+ advanceRealm(s,14,[]);advanceRealm(save,14,[]);
+ assert.deepEqual(s.buildings,save.buildings);assert.deepEqual(s.walls,save.walls);
+ assert.deepEqual(s.drops,save.drops);assert.deepEqual(s.nodes,save.nodes);
+ assert.deepEqual(s.roads,save.roads);assert.deepEqual(s.plateTileOffsets,save.plateTileOffsets);
+ assert(side(a)<initial[0]-1&&side(c)>initial[1]+1&&side(b)>initial[2]+1);
+ assert(b.hp>95);assert.equal(npc.hp,100);near(side(npc),24);
+ assert(w.shifted&&wallBlocks(s,w.x,w.y,.15)&&!wallBlocks(s,edge.x,edge.y,.15));
+ const road=Object.keys(s.roads)[0].split(',').map(Number);assert.notDeepEqual(road,[6,0]);assert.equal(roadAt(s,...road),'dirt');
+ const [node]=Object.entries(s.nodes).filter(([,v])=>v.kind==='stump');
+ assert(node&&node[0]!=='-5,2'&&resourceAt(s,...node[0].split(',').map(Number))==='stump');
+ near(rider.x-b.x,.1);near(rider.y,b.y);
+ const host=make(456);enableTectonics(host);
+ const moved=annexWorld(host,s);assert(moved.ok,moved.message);
+ assert(wallBlocks(host,w.x+moved.offset.x,w.y+moved.offset.y,.15),'annexed wall keeps its displaced collision');
+}
+{
+ const s=make(),p=s.players[2];enableTectonics(s);Object.assign(p,{x:124.5,y:4.5});
+ assert(setRealmOptions(s,{voxelDynamics:0}).ok);
+ const event=realmCustomEvent(s,p,'earthquake');assert(event.ok);
+ const f=s.geology.faults[0],spot=n=>({x:f.x+n*f.nx,y:f.y+n*f.ny});
+ const b=s.buildings.hut={id:'hut',...spot(-3),type:'tent',radius:1,hp:100};
+ s.players[1]={...p,...spot(-3),inside:'hut',id:'p1',role:1};
+ const supplies=s.drops.crate={id:'crate',...spot(-6),pack:{wood:4}};
+ const ballista=s.ballistae.mount={id:'mount',...spot(6),role:2};
+ const safe=s.drops.safe={id:'safe',...spot(14),pack:{stone:1}};
+ const normal=o=>(o.x-f.x)*f.nx+(o.y-f.y)*f.ny;
+ advanceRealm(s,5,[]);
+ assert(b.hp>0&&normal(b)>-3&&normal(supplies)>-6&&normal(ballista)<6,'convergence is movement, not an instant damage toggle');
+ advanceRealm(s,15,[]);
+ assert(b.buried&&b.hp===0&&s.players[1].hp===0&&s.players[1].inside==null);
+ assert(!s.drops.crate&&!s.ballistae.mount&&s.drops.safe===safe&&normal(safe)<14,'the fold crushes exposed objects, not everything in range');
+ assert(s.director.journal.some(v=>v.type==='event.resolved'&&v.event===event.event&&v.crushed>=4));
+}
+{
+ const s=make(),p=s.players[2];enableTectonics(s);
+ Object.assign(p,{x:172.5,y:13.5});const a=s.drops.watch={id:'watch',x:p.x,y:p.y,pack:{wood:1}};
+ const before={x:a.x,y:a.y};advanceRealm(s,24.5,[]);
+ assert(Math.hypot(a.x-before.x,a.y-before.y)>.00001,'ordinary slow drift also carries objects away from the starter island');
+}
+console.log('PASS: plate carriage, safe riders and distant residents, moved walls/roads/resources, compressive burial, slow drift, deterministic saves/annexes, mountain relief and conserved runoff.');

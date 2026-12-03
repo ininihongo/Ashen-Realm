@@ -581,7 +581,7 @@ export function createRealm3d(canvas){
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
   };
   for(const job of Object.values(s.construction??{}))if(visible(job))addWorldProp(scene,'construction',job,reliefHeight(s,job.x,job.y));
-  for(const b of Object.values(s.buildings))if(visible(b)){
+  for(const b of Object.values(s.buildings))if(!b.buried&&visible(b)){
    const spec=houseSpec(s,b),story=spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;
    floors.set(b.id,story);
    const h=reliefHeight(s,b.x,b.y),snow=Math.round(c.snowCover*10)/10;

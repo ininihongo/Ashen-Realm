@@ -35,8 +35,13 @@ export function regionMapStamp(cache,s,p,l,t,r,b){
  for(const field of stampCellFields)section(s[field],1);
  for(const field of stampChunkFields)section(s[field],16);
  section(p.vision,16);
- for(const a of s.atlas??[])if(a.l<=ex&&a.r>=ox&&a.t<=ey&&a.b>=oy)details.push(a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.geology?.revision??0);
- details.push(s.geology?.revision??0,s.geology?.version??0);
+ const geo=g=>{
+  details.push(g?.version??0,g?.drift??0);
+  for(const f of g?.faults??[])if(f.x+f.radius+2>=ox&&f.x-f.radius-2<=ex&&f.y+f.radius+2>=oy&&f.y-f.radius-2<=ey)
+   details.push(f.x,f.y,f.pose,f.radius,f.nx,f.ny,f.polarity,f.shear);
+ };
+ for(const a of s.atlas??[])if(a.l<=ex&&a.r>=ox&&a.t<=ey&&a.b>=oy){details.push(a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b);geo(a.geology);}
+ geo(s.geology);
  // A revealed natural node may be hidden by a new building's buffer.
  for(const x of Object.values(s.buildings??{}))if(x.x>=ox&&x.x<=ex&&x.y>=oy&&x.y<=ey&&x.hp>0)
   details.push(x.id,x.x,x.y,x.radius,Number.isFinite(x.angle));

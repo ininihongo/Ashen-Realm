@@ -7,7 +7,7 @@ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntr
  const {nav,tread,...publicActor}=n;return [k,publicActor];
 })):row;
 function worldView(s,g,role){
- const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,waterCycle:internalWaterCycle,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
+ const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
  if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
  if(view.waterMotion){
   const eye=s.players[role],visible=(x,y)=>eye&&Math.abs(x-eye.x)<46&&Math.abs(y-eye.y)<46;

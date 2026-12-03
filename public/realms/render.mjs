@@ -589,7 +589,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
  }
- for(const b of Object.values(s.buildings).filter(visible).sort((a,b)=>a.y-b.y)){
+ for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){
   const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
   const open=b.door?.open||b.door?.hp===0;
   const show=z>13&&(open&&distance(a,b)<7||inRoom(b,a.x,a.y));

@@ -359,7 +359,10 @@ export function baseNode(seed,x,y,gen=1){
  return null;
 }
 export function resourceAt(s,x,y){
- return s.nodes[cellKey(x,y)]?.kind??baseNode(s,x,y);
+ const changed=s.nodes[cellKey(x,y)];
+ if(changed)return changed.kind;
+ const source=plateSource(s,x,y);
+ return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
 }
 export const RESOURCE_VERGE=[[0,0],[1,0],[0,1],[-1,0],[0,-1]];
 // A simulation slice reuses a geometric index instead of scanning the entire
@@ -591,15 +594,22 @@ export function existingRoads(seed,cx,cy,gen=1){
  if(roadsCache.size>512)roadsCache.delete(roadsCache.keys().next().value);
  roadsCache.set(id,pts);roadTierCache.set(pts,tiers);roadLinkCache.set(pts,links);return pts;
 }
+function nativeRoad(s,x,y){
+ const source=plateSource(s,x,y);
+ if(source){[x,y]=source;if(!Number.isFinite(x))return null;}
+ const roads=existingRoads(s,...chunkAt(x,y));
+ return roads.size?{roads,key:cellKey(x,y),x,y}:null;
+}
 export function roadAt(s,x,y){
- const k=cellKey(x,y);return s.roads[k]??existingRoads(s,...chunkAt(x,y)).get(k)??null;
+ const k=cellKey(x,y),built=s.roads[k];if(built)return built;
+ const row=nativeRoad(s,x,y);return row?.roads.get(row.key)??null;
 }
 export const STREET_WIDTH=Object.freeze({major:.82,town:.53,home:.28,foot:.12});
 export function roadTier(s,x,y){
  const k=cellKey(x,y),own=s.roadTypes?.[k];if(own)return own;
  if(s.roads[k])return 'town';
- const source=existingRoads(s,...chunkAt(x,y));
- return roadTierCache.get(source)?.get(k)??(s.footpaths?.[k]?'foot':null);
+ const row=nativeRoad(s,x,y);
+ return (row&&roadTierCache.get(row.roads)?.get(row.key))??(s.footpaths?.[k]?'foot':null);
 }
 const roadSteps=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
 const linkBit=(dx,dy)=>{const i=roadSteps.findIndex(p=>p[0]===dx&&p[1]===dy);return i<0?0:1<<i;};
@@ -619,8 +629,10 @@ export function roadLinked(s,x,y,u,v){
  if((s.roadLinks?.[a]??0)&bit||(s.roadLinks?.[b]??0)&opp)return true;
  // Support player-laid dirt from older saves without accidentally connecting parallel, planned streets.
  if(s.roads[a]&&!s.roadTypes?.[a]||s.roads[b]&&!s.roadTypes?.[b])return true;
- const source=existingRoads(s,...chunkAt(x,y));
- return !!((roadLinkCache.get(source)?.get(a)??0)&bit);
+ const row=nativeRoad(s,x,y);
+ if(!row)return false;
+ const target=plateSource(s,u,v)??[u,v];
+ return !!((roadLinkCache.get(row.roads)?.get(row.key)??0)&linkBit(target[0]-row.x,target[1]-row.y));
 }
 export function roadPace(s,x,y){
  const material=roadAt(s,x,y),tier=roadTier(s,x,y);
@@ -641,16 +653,38 @@ export function wallRun(a,b){
  }
  return out;
 }
+const offsetWallMaps=new WeakMap();
+function wallOffsets(s){
+ if(!s.movedWalls)return null;
+ let cache=offsetWallMaps.get(s);
+ if(cache?.revision===s.mapRevision)return cache.grid;
+ const grid=new Map();
+ for(const w of Object.values(s.walls??{}))if(w.shifted){
+  for(let x=Math.floor((Math.min(w.a.x,w.b.x)-1)/4);x<=Math.floor((Math.max(w.a.x,w.b.x)+1)/4);x++)
+   for(let y=Math.floor((Math.min(w.a.y,w.b.y)-1)/4);y<=Math.floor((Math.max(w.a.y,w.b.y)+1)/4);y++){
+    const k=cellKey(x,y);let row=grid.get(k);if(!row)grid.set(k,row=[]);row.push(w);
+   }
+ }
+ offsetWallMaps.set(s,{revision:s.mapRevision,grid});return grid;
+}
 export function wallBlocks(s,x,y,tolerance=.20){
  if(!s.walls)return false;
+ // A displaced segment keeps its ID but uses its real endpoints for cover.
+ const index=wallOffsets(s);
+ for(const w of index?.get(cellKey(Math.floor(x/4),Math.floor(y/4)))??[]){
+  const dx=w.b.x-w.a.x,dy=w.b.y-w.a.y;
+  const t=Math.max(0,Math.min(1,((x-w.a.x)*dx+(y-w.a.y)*dy)/Math.max(.0001,dx*dx+dy*dy)));
+  if(Math.hypot(x-w.a.x-dx*t,y-w.a.y-dy*t)<=tolerance)return true;
+ }
+ const staticWall=id=>{const w=s.walls[id];return w&&!w.shifted;};
  let gx=Math.round(x/WALL_STEP)*WALL_STEP,gy=Math.round(y/WALL_STEP)*WALL_STEP;
  if(Math.abs(y-gy)<=tolerance){
   const u=Math.floor(x/WALL_STEP)*WALL_STEP;
-  if(s.walls['h:'+u+','+gy]||x-u<tolerance&&s.walls['h:'+(u-WALL_STEP)+','+gy]||u+WALL_STEP-x<tolerance&&s.walls['h:'+(u+WALL_STEP)+','+gy])return true;
+  if(staticWall('h:'+u+','+gy)||x-u<tolerance&&staticWall('h:'+(u-WALL_STEP)+','+gy)||u+WALL_STEP-x<tolerance&&staticWall('h:'+(u+WALL_STEP)+','+gy))return true;
  }
  if(Math.abs(x-gx)<=tolerance){
   const v=Math.floor(y/WALL_STEP)*WALL_STEP;
-  if(s.walls['v:'+gx+','+v]||y-v<tolerance&&s.walls['v:'+gx+','+(v-WALL_STEP)]||v+WALL_STEP-y<tolerance&&s.walls['v:'+gx+','+(v+WALL_STEP)])return true;
+  if(staticWall('v:'+gx+','+v)||y-v<tolerance&&staticWall('v:'+gx+','+(v-WALL_STEP))||v+WALL_STEP-y<tolerance&&staticWall('v:'+gx+','+(v+WALL_STEP)))return true;
  }
  return false;
 }
@@ -687,7 +721,7 @@ export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
  const geo=geologyAt(s,x,y);
  const a=geo?atlasHere(s,x,y):null;
- const bed=geo?geologyBed(geo,a?.seed??s.seed,x-(a?.dx??0),y-(a?.dy??0),x,y):elevation(s,x,y);
+ const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5):elevation(s,x,y);
  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
  // and sediment keep their exact independent units on the shaped bed.
  return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
@@ -856,7 +890,7 @@ function geoFaultIndex(g,bucket){
     if(prior)prior.push(f);else grid.set(id,[f]);
    }
  }
- bucket.grid=grid;bucket.beds=new Map();
+ bucket.grid=grid;bucket.beds=new Map();bucket.sources=new Map();
 }
 function geoBucket(g){
  let b=geoHeightMaps.get(g);
@@ -868,15 +902,9 @@ function geoBucket(g){
 function geoAffectedFaults(bucket,x,y){
  return bucket.grid.get(cellKey(...chunkAt(x,y)))??[];
 }
-function geologyBed(g,seed,x,y,worldX,worldY){
- // Only natural bed sampling is cached: exact hand edits, erosion and roads
- // are applied afterwards. One revision covers the saved plate pose.
- const d=Math.hypot(x,y),inland=terrainFade((d-68)/62);
- if(!inland&&!g.faults?.length)return elevation(seed,x,y);
- const bucket=geoBucket(g),key=cellKey(worldX,worldY),cached=bucket.beds.get(key);
- if(cached!==undefined)return cached;
+function plateOffset(g,seed,x,y,worldX,worldY,bucket,bed,inland){
  let dx=0,dy=0,dh=0;
- const bed=elevation(seed,x,y);
+
  // Existing terrain metadata and settlements are stable, but plate ranges
  // are real relief in the terrain height function, not decorative models.
  if(inland&&bed>.29){
@@ -901,12 +929,48 @@ function geologyBed(g,seed,x,y,worldX,worldY){
   const side=Math.tanh(perpendicular*.58);
   // Two sides slip opposite ways; a smooth seam envelope avoids opening
   // artificial square holes where chunks happen to meet.
-  dx+=strength*side*(-f.polarity*f.nx-f.shear*f.ny);
-  dy+=strength*side*(-f.polarity*f.ny+f.shear*f.nx);
+  const travel=strength*(f.polarity<0?2.5:1.55);
+  dx+=travel*side*(-f.polarity*f.nx-f.shear*f.ny);
+  dy+=travel*side*(-f.polarity*f.ny+f.shear*f.nx);
   const rough=.80+noise(seed,x,y,5,237)*.38;
   const ridge=(1-terrainFade(Math.abs(perpendicular)/(5.55+1.14*f.pose)))*rough;
   dh+=strength*f.polarity*(.15+1.16*ridge);
  }
+ return [dx,dy,dh];
+}
+function plateLocation(s,g,x,y){
+ const a=atlasHere(s,x,y),lx=x-(a?.dx??0),ly=y-(a?.dy??0),seed=a?.seed??s.seed;
+ const inland=terrainFade((Math.hypot(lx,ly)-68)/62);
+ if(!inland&&!g.faults?.length)return [0,0,0];
+ return plateOffset(g,seed,lx,ly,x,y,geoBucket(g),inland?elevation(seed,lx,ly):0,inland);
+}
+export function plateDisplacement(s,g,x,y){
+ if(geologyAt(s,x,y)!==g)return [0,0];
+ return plateLocation(s,g,x,y);
+}
+// Natural vegetation and stone originate on the same source terrain as the
+// advected bed. A stretched tile must not clone the resource at its source.
+function plateSource(s,x,y){
+ if(!s.geology||!s.atlas?.length&&!s.geology.faults?.length&&x*x+y*y<66**2)return null;
+ const g=geologyAt(s,x+.5,y+.5);if(!g)return null;
+ const bucket=geoBucket(g),key=cellKey(x,y);
+ if(bucket.sources.has(key))return bucket.sources.get(key);
+ const [u,v]=plateLocation(s,g,x+.5,y+.5),i=Math.floor(x+.5-u),j=Math.floor(y+.5-v);
+ let source=null;
+ if(i!==x||j!==y||Math.abs(u)+Math.abs(v)>.08){
+  const [dx,dy]=geologyAt(s,i+.5,j+.5)===g?plateLocation(s,g,i+.5,j+.5):[0,0];
+  source=Math.floor(i+.5+dx)===x&&Math.floor(j+.5+dy)===y?[i,j]:[NaN,NaN];
+ }
+ if(bucket.sources.size>=24_000)bucket.sources.clear();
+ bucket.sources.set(key,source);return source;
+}
+function geologyBed(g,seed,x,y,worldX,worldY){
+ const inland=terrainFade((Math.hypot(x,y)-68)/62);
+ if(!inland&&!g.faults?.length)return elevation(seed,x,y);
+ const bucket=geoBucket(g),key=cellKey(worldX,worldY),cached=bucket.beds.get(key);
+ if(cached!==undefined)return cached;
+ const bed=elevation(seed,x,y);
+ const [dx,dy,dh]=plateOffset(g,seed,x,y,worldX,worldY,bucket,bed,inland);
  const z=(dx||dy?elevation(seed,x-dx,y-dy):bed)+dh;
  bucket.beds.set(key,z);return z;
 }
@@ -917,7 +981,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -1112,6 +1176,7 @@ export function annexWorld(host,source){
  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']
   .reduce((total,field)=>total+Object.values(staged[field]).reduce((n,v)=>n+(Number.isFinite(v)?v:0),0),0);
  if(Object.keys(towns).length){host.director??={reports:[],serial:0,events:{},journal:[],towns:{}};host.director.towns={...host.director.towns,...towns};}
+ if(Object.values(staged.walls).some(w=>w.shifted))host.movedWalls=true;
  (host.atlas??=[]).push(area);
  host.mapRevision=(host.mapRevision??0)+1;
  const p=source.players[2];
