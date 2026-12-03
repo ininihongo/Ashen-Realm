@@ -122,7 +122,11 @@ try{
  },body:JSON.stringify(body)}),{DB,ASHEN_SELF_HOSTED:true}).then(r=>r.json());
  const first=await send({action:'create',options:{weatherIntensity:0,rainfall:0,thirst:0,hazards:0,worldEvents:0}});
  assert(first.ok,first.error);
- assert.equal(first.world.oceanStock,OCEAN_REFERENCE_UNITS);assert(!first.world.waterCycle);
+ assert.equal(first.world.oceanStock+sum(first.world.voxelWater),OCEAN_REFERENCE_UNITS);
+ assert(!first.world.waterCycle);
+ const hero=first.world.players[2],r=first.world.options?.fogRadius??22;
+ for(let y=Math.floor(hero.y-r);y<=Math.ceil(hero.y+r);y++)for(let x=Math.floor(hero.x-r);x<=Math.ceil(hero.x+r);x++)
+  if(explored(hero,x,y)&&terrain(first.world,x,y)==='river')assert(waterAt(first.world,x,y)>0,'the first host response includes explored channels');
  for(let i=0;i<5;i++){
   now+=2200;
   const state=await send({key:first.key,action:'status'});
