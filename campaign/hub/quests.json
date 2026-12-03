@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "cellar-1",
+  "revision": "shale-1",
   "quests": [
     {"id":"stones-for-the-crossing","title":"Stones for the Crossing","giver":"leader","kind":"supplies","item":"stone","quantity":5,"brief":"Wheel ruts are opening by the ford. Bring five stones so the road gang can shore up the crossing."},
     {"id":"lantern-mile","title":"The Lantern Mile","giver":"leader","kind":"scout","distance":23,"brief":"A lantern was set beyond the last milepost. Walk to the marked spot, then come back and tell us whether the route is clear."},
@@ -20,6 +20,7 @@
     {"id":"shadows-at-the-salt-kiln","title":"Shadows at the Salt Kiln","giver":"leader","kind":"hunt","distance":24,"brief":"The salt burners abandoned their kiln when an armed intruder took the overlook. Clear the marked site, then report back so I can send the burners home."},
     {"id":"find-the-old-millrace","title":"Find the Old Millrace","giver":"resident","kind":"scout","distance":31,"brief":"The millers want to reopen an abandoned branch of the stream. Reach the marked headgate and come back to tell us whether the survey stakes still stand."},
     {"id":"the-silent-apiary","title":"The Silent Apiary","giver":"resident","kind":"hunt","distance":12,"brief":"We kept the hives smoking when a raider drove us off. Clear the marked track and report back so the beekeepers can return before the smokers go cold."},
-    {"id":"the-root-cellar","title":"The Root Cellar","giver":"resident","kind":"supplies","item":"stone","quantity":3,"brief":"Our winter roots spoiled when the cellar floor flooded. Bring three stones so we can raise the storage shelves before the next rain."}
+    {"id":"the-root-cellar","title":"The Root Cellar","giver":"resident","kind":"supplies","item":"stone","quantity":3,"brief":"Our winter roots spoiled when the cellar floor flooded. Bring three stones so we can raise the storage shelves before the next rain."},
+    {"id":"the-shale-stair","title":"The Shale Stair","giver":"leader","kind":"scout","distance":26,"brief":"A rockslide buried the steps to our old signal post. Reach the survey mark and report back so the watch can choose a safer ascent."}
   ]
 }
