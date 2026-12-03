@@ -1,0 +1,929 @@
+diff --git a/source files/package.json b/source files/package.json
+index 57c07c8..ac817b5 100644
+--- a/source files/package.json	
++++ b/source files/package.json	
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "node worker/preview.mjs",
+     "build": "node worker/build.mjs",
+-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs",
++    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs",
+     "build:local": "node worker/build-local.mjs",
+     "start:local": "node worker/local-host.mjs",
+     "sync:local": "node worker/local-host.mjs --sync-now"
+diff --git a/source files/public/realms/assets3d.mjs b/source files/public/realms/assets3d.mjs
+index db80e63..fbf8b45 100644
+--- a/source files/public/realms/assets3d.mjs	
++++ b/source files/public/realms/assets3d.mjs	
+@@ -1,3 +1,4 @@
++import {REALM_FLORA} from './world.mjs';
+ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
+ // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
+@@ -80,9 +81,9 @@ export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
+   tri(a,b,d,color){mesh.tri(swivel(a),swivel(b),swivel(d),color,opacity);},
+   quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
+  };
+- addLandscapeModel(tree,'tree',0,0,0,variation,climate,k);
++ addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
+ }
+-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1){
++export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
+  if(!kind||kind==='clear')return;
+  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
+  if(kind==='spring'){
+@@ -104,11 +105,13 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
+   return;
+  }
+  if(kind==='bush'){
++  const bushHeight=plant?.form==='low'?.64:plant?.form==='upright'?1.48:plant?.form==='canes'?1.25:1;
+   for(let i=0;i<3;i++){
+-   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale;
++   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale*bushHeight;
++   if(bushHeight>1.15)prism(mesh,x+dx*.6,y+dy*.6,h,.019,.017,.013,.013,z*.67,'#766744',5,a);
+    jewel(mesh,x+dx,y+dy,h,.22*sizeScale,.18*sizeScale,z,mixColor(i%2?q[1]:q[0],'#dce9e4',snow*.33),6,a);
+    const berries=climate?.index===3&&snow>.38?1:2;
+-   for(let b=0;b<berries;b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,q[3],5,a+b);
++   for(let b=0;b<(hasFruit?berries:0);b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,plant?.berry??q[3],5,a+b);
+   }
+   return;
+  }
+@@ -118,24 +121,26 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
+   return;
+  }
+  if(kind==='tree'){
+-  const size=(.82+r*.32)*sizeScale;
++  const size=(.82+r*.32)*sizeScale*(plant?.scale??1);
+   // Three recognizable silhouettes: spruce, round oak, and narrow birch.
+-  if(r<.34){
++  if(plant?plant.shape==='cone':r<.34){
+    prism(mesh,x,y,h,.105,.10,.067,.063,1.33*size,'#71545e',6,angle);
++   const evergreen=plant?['#365947','#476c51','#547f60']:q;
+    for(let n=0;n<3;n++){
+     const a=h+size*(.56+n*.39),radius=size*(.56-.13*n);
+-    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(q[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
+-    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(q[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
++    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(evergreen[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
++    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(evergreen[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
+    }
+-  }else if(r<.76){
+-   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,'#6d4e37',7,angle,'#9e7653',.045,-.035);
+-   const a=[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
++  }else if(plant?['round','droop'].includes(plant.shape):r<.76){
++   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,plant?.bark??'#6d4e37',7,angle,'#9e7653',.045,-.035);
++   const droop=plant?.shape==='droop';
++   const a=droop?[[0,0,.48,.98],[.36,.08,.27,.85],[-.34,-.13,.28,.83],[.02,.30,.29,.85]]:[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
+    for(let i=0;i<a.length;i++){
+     const [dx,dy,rad,tall]=a[i],cx=x+dx*size,cy=y+dy*size;
+-    jewel(mesh,cx,cy,h+size*(.61+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
++    jewel(mesh,cx,cy,h+size*((droop&&i ? .22 : .61)+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
+    }
+   }else{
+-   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,'#c6b292',6,angle,'#e0cfad',-.075,.019);
++   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,plant?.bark??'#c6b292',6,angle,'#e0cfad',-.075,.019);
+    for(let i=0;i<3;i++)prism(mesh,x-i*.017,y+.017,h+.24+i*.26,.077-i*.009,.07-i*.007,.074-i*.009,.067-i*.007,.033,'#6d5d4b',6,angle);
+    for(let i=0;i<3;i++)jewel(mesh,x+Math.cos(angle+i*2.1)*size*.21,y+Math.sin(angle+i*2.1)*size*.15,h+size*(.68+i*.26),size*(.29-i*.026),size*.24,size*.67,mixColor(q[(i+1)%3],'#e7efed',snow*.49),6,angle+i);
+   }
+diff --git a/source files/public/realms/index.html b/source files/public/realms/index.html
+index 770f333..452d682 100644
+--- a/source files/public/realms/index.html	
++++ b/source files/public/realms/index.html	
+@@ -14,7 +14,7 @@
+ </section>
+ <aside aria-label="Campaign panel">
+ <section class="panel character"><p class="caps">YOUR HERO</p><div class="herohead"><h2 id="heroTitle">Wayfarer</h2><span id="connection">LOBBY</span></div><div id="meters"></div><div class="equip" id="gear"></div><p id="nextStep" class="frontier-step"></p></section>
+-<div class="tabs"><button id="pack">Pack</button><button id="special">SPECIAL</button><button id="quests">Quests</button><button id="ledger">Town ledger</button><button id="radio">Radio</button></div>
++<div class="tabs"><button id="pack">Pack</button><button id="spellbook">Spellbook</button><button id="special">SPECIAL</button><button id="quests">Quests</button><button id="ledger">Town ledger</button><button id="radio">Radio</button></div>
+ <section class="panel log"><p class="caps">REALM CHRONICLE</p><ol id="events"></ol></section>
+ </aside></main>
+ <footer><span>NEW AGE NIGHTS: DEATH OF RETRIBUTION</span><a href="/expedition">Original island campaign</a><span>WASD · LEFT ATTACK / GATHER · HOLD RIGHT TO BLOCK</span></footer>
+diff --git a/source files/public/realms/industry.mjs b/source files/public/realms/industry.mjs
+index 23ea932..45db724 100644
+--- a/source files/public/realms/industry.mjs	
++++ b/source files/public/realms/industry.mjs	
+@@ -1,5 +1,10 @@
+ // Stock components shared by factories, stores, market baskets and wagon trade.
++export const REALM_FORAGE={
++ blackberry:['Blackberries',3,35],salmonberry:['Salmonberries',3,34],
++ huckleberry:['Huckleberries',4,38],serviceberry:['Serviceberries',3,36]
++};
+ export const INDUSTRY_RAW={
++ ...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[name,price]])=>[k,[name,price]])),
+  sand:['Sand',1],clay:['Clay',2],hide:['Raw hide',4],grain:['Grain',2],bark:['Tannin bark',2],ash:['Wood ash',1]
+ };
+ export const INDUSTRY_STATIONS={
+@@ -48,7 +53,7 @@ const industrialCanPay=(pack,cost)=>Object.entries(cost).every(([k,n])=>industri
+ const industrialCanAdd=(pack,k,n)=>Number.isSafeInteger(industrialQty(pack,k)+n);
+ const industrialPay=(pack,cost)=>{for(const [k,n] of Object.entries(cost))industrialSet(pack,k,industrialQty(pack,k)-n);};
+ 
+-export const INDUSTRY_FOOD={bread:46,stew:52};
++export const INDUSTRY_FOOD={bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
+ export const activeIndustryBatch=p=>p.industryBatch??null;
+ const industryByStation=new Map();
+ for(const r of Object.values(INDUSTRY_RECIPES)){
+diff --git a/source files/public/realms/render.mjs b/source files/public/realms/render.mjs
+index e092213..aaca7fd 100644
+--- a/source files/public/realms/render.mjs	
++++ b/source files/public/realms/render.mjs	
+@@ -2,7 +2,7 @@ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -33,7 +33,7 @@ export function makeGroundShading(s,climate,snow=Math.round(climate.snowCover*12
+   const id=cellKey(x,y);let q=cells.get(id);
+   if(!q){
+    const kind=terrain(s,x,y),material=voxelType(s,x,y),d=s.tileEarth?.[id]??0;
+-   q={kind,material,depth:d,height:tileElevation(s,x,y)};cells.set(id,q);
++   q={kind,material,depth:d,height:tileElevation(s,x,y),ecology:realmBiomeAt(s,x,y,kind)};cells.set(id,q);
+   }
+   return q;
+  };
+@@ -58,6 +58,14 @@ export function makeGroundShading(s,climate,snow=Math.round(climate.snowCover*12
+   const high=smooth(.95,2.16,h),alpine=smooth(1.59,2.78,h);
+   const rock=Math.max(.78*avg('material','stone'),.68*alpine+.26*smooth(.18,1.15,slope));
+   let rgb=blendVector(p.grass,p.forest,moisture);
++ if(s.biomeEcology===1){
++  const tint=[0,0,0];let weight=0;
++  for(const q of t){
++   const v=REALM_BIOMES[q.ecology]?.ground;
++   if(v){weight++;for(let k=0;k<3;k++)tint[k]+=v[k];}
++  }
++  if(weight)rgb=blendVector(rgb,tint.map(v=>v/weight),.38*weight/t.length);
++ }
+   rgb=blendVector(rgb,p.hill,high*.84);
+   rgb=blendVector(rgb,p.peak,alpine*.90);
+   rgb=blendVector(rgb,p.sand,coast*.97);
+@@ -189,16 +197,25 @@ function drawFallingTree(ctx,node,x,y,z,plants,snow,time,variation){
+  if(snow>.18)shape(ctx,[pt(-.15,.69),pt(0,1.08),pt(.13,.65)],'rgba(237,248,250,'+snow*.88+')');
+  ctx.restore();
+ }
+-function nodeDraw(ctx,n,x,y,z,t,plants,snow){
++function nodeDraw(ctx,n,x,y,z,t,plants,snow,plant=null,hasFruit=true){
+  if(n==='tree'){
++  z*=plant?.scale??1;
+   ellipse(ctx,x,y+z*.14,z*.29,z*.15,'#16251f88');
+-  stroke(ctx,x,y+z*.2,x,y-z*.18,'#71513a',z*.095);
++  stroke(ctx,x,y+z*.2,x,y-z*.18,plant?.bark??(plant?.shape==='narrow'?'#b3a68a':'#71513a'),z*.095);
++  if(plant&&plant.shape!=='cone'){
++   const narrow=plant.shape==='narrow',droop=plant.shape==='droop';
++   ellipse(ctx,x,y-z*.30,z*(narrow?.18:.34),z*(narrow?.42:.28),plants[0]);
++   ellipse(ctx,x-z*(narrow?.04:.11),y-z*.38,z*(narrow?.12:.23),z*(narrow?.31:.21),plants[1]);
++   if(droop){ellipse(ctx,x-z*.26,y-z*.11,z*.14,z*.29,plants[0]);ellipse(ctx,x+z*.24,y-z*.10,z*.13,z*.31,plants[0]);}
++   if(snow>.25)ellipse(ctx,x-z*.05,y-z*(narrow?.61:.48),z*(narrow?.10:.18),z*.08,'rgba(237,248,250,'+snow*.74+')');
++   return;
++  }
+   shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
+   shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
+   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
+  }else if(n==='bush'){
+   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+-  for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plants[3]);
++  if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
+  }else if(n==='stone')shape(ctx,[[x-z*.27,y+z*.14],[x-z*.17,y-z*.12],[x+z*.10,y-z*.18],[x+z*.25,y+z*.10]],'#a1a39c');
+  else if(n==='spring'){ellipse(ctx,x,y,z*.35,z*.23,'#224a58');ellipse(ctx,x,y-z*.015,z*.28,z*.18,'#73b1bf');}
+  else if(n==='stump')ellipse(ctx,x,y,z*.19,z*.135,'#c99764');
+@@ -336,7 +353,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
+     }
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind;
+-     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow);
++     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0);
+      if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:x+.5,y:y+.5,node});
+     }
+    }
+diff --git a/source files/public/realms/render3d.mjs b/source files/public/realms/render3d.mjs
+index 45b1351..dc32e5e 100644
+--- a/source files/public/realms/render3d.mjs	
++++ b/source files/public/realms/render3d.mjs	
+@@ -1,6 +1,6 @@
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+@@ -405,7 +405,7 @@ function paintLand(s,p,cam,climate,region){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
+    if(n&&n!=='clear'&&n!=='spring'){
+     const h=reliefHeight(s,x+.5,y+.5);
+-    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node));
++    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0);
+     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
+    }
+    if(material==='rubble'){
+diff --git a/source files/public/realms/rules.mjs b/source files/public/realms/rules.mjs
+index 61c7948..fed6e39 100644
+--- a/source files/public/realms/rules.mjs	
++++ b/source files/public/realms/rules.mjs	
+@@ -29,7 +29,11 @@ export const GEAR={
+  pick:{name:'Miner’s pick',slot:'tool',stat:'strength',cost:{wood:2,ore:2}},
+  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
+ };
+-export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS)];
++export const REALM_SPELLS={
++ ember:{name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
++ lance:{name:'Aether Lance',scroll:'scrollLance',price:16,mana:16,range:12,damage:23,time:1.10,blast:0,speed:12,description:'A precise bolt with no splash damage.'}
++};
++export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS),...Object.values(REALM_SPELLS).map(v=>v.scroll)];
+ export const COMMODITIES=[...MATERIALS,...Object.keys(GEAR)];
+ export const BUILD={
+  flag:['Claim flag',{wood:8,stone:4},.72],
+@@ -68,6 +72,6 @@ export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Por
+ export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
+  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
+  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
+-export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
+-export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
++export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??Object.values(REALM_SPELLS).find(v=>v.scroll===k)?.name?.concat(' scroll')??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
++export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.values(REALM_SPELLS).map(v=>[v.scroll,v.price])),...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
+ export function itemPrice(k){return PRICE[k]??Object.entries(GEAR[k].cost).reduce((n,[t,c])=>n+PRICE[t]*c,6);}
+diff --git a/source files/public/realms/sim.mjs b/source files/public/realms/sim.mjs
+index af2ed69..c0cbc7c 100644
+--- a/source files/public/realms/sim.mjs	
++++ b/source files/public/realms/sim.mjs	
+@@ -5,13 +5,13 @@ import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,
+ import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
+ import {advanceOceanCycle,prepareRiverChunk,riverStreaming} from './hydrology.mjs';
+ import {advanceWeatherEvents} from './weather.mjs';
+-import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
++import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+-import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
++import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+ 
+ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+@@ -531,7 +531,10 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
+   if(mode==='seed')return 'Bushes yield food first, then fiber.';
+   if(mode==='food'&&!q.food)return 'This bush has no fruit left.';
+  }
+- const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?'food':'fiber';
++ // Workers still deliver normal food; players can eat or trade named fruit
++ // or pack it as pantry rations for the same town and cooking loops.
++ const fruit=p.role&&s.biomeEcology===1?REALM_FLORA[q.species]?.fruit:null;
++ const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?(fruit??'food'):'fiber';
+  const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
+  if(tool)gearWear(gearEquippedItem(p,tool));
+  add(p.pack,item,1);
+@@ -539,11 +542,11 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
+   const {food,fiber,...record}=q;
+   const saved={...record,amount:amount-1};
+   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
+-  s.nodes[k]=saved;return null;
++  s.nodes[k]=saved;if(q.species&&kind==='bush'&&q.food===1)bumpMap(s);return null;
+  }
+  if(kind==='tree'){
+   const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
+-  s.nodes[k]={kind:'stump',cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
++  s.nodes[k]={kind:'stump',...(q.species?{species:q.species}:{}),cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
+    regrows:true,fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
+  }else s.nodes[k]={kind:'clear',ready:0};
+  bumpMap(s);return null;
+@@ -687,10 +690,12 @@ function touchSite(s,q){
+    const qty=profiles[q.kind]??profiles.farm;
+   s.known[q.id]={...q,stock:{...qty,...(s.settlementGen>=3?industryRawStock(q.kind):{})},last:s.time};
+  }
+- const out=s.known[q.id], days=Math.floor((s.time-out.last)/realmDayLength(s));
++ const out=s.known[q.id],scrolls=q.kind==='farm'?{}:{scrollEmber:3,scrollLance:q.kind==='village'?1:3};
++ if(!out.spellShelf){for(const [k,n] of Object.entries(scrolls))if(out.stock[k]===undefined)out.stock[k]=n;out.spellShelf=true;}
++ const days=Math.floor((s.time-out.last)/realmDayLength(s));
+  if(days>0){
+   const rateScale=option(s,'marketRestock');
+-  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{})};
++  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{}),...scrolls};
+   for(const [k,baseline] of Object.entries(base)){
+    const rate=Math.round(Math.max(1,Math.floor(baseline*.12))*rateScale);
+    if((out.stock[k]??0)<baseline)add(out.stock,k,Math.min(days*rate,baseline-(out.stock[k]??0)));
+@@ -1975,19 +1980,34 @@ function shieldSpell(s,n){
+  n.mana-=cost;n.wardHP=(28+(n.stats?.intelligence??1)*3)*option(s,'healingPower');
+  eventPoint(s,'ward',n.x,n.y);return null;
+ }
++function learnedRealmSpells(raw){
++ return Array.isArray(raw)?Object.keys(REALM_SPELLS).filter(k=>raw.includes(k)):[];
++}
++function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
++function projectileSpell(w,spec){
++ // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
++ return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed};
++}
+ function playerSpell(s,n,spell,target){
+  const {w,modular}=heroWeapon(n,n.weapon);
+  if(!w)return 'Repair your weapon at a forge.';
+  if(w.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
+  if(attackInProgress(n,s.time)||(n.nextHit??0)>s.time)return 'Your magic is recovering.';
+  if(n.guardHeld)return 'Lower your guard first.';
++ const spec=record(REALM_SPELLS,spell);
++ if(spec){
++  if(!learnsRealmSpell(n,spell))return 'Learn this spell from a scroll first.';
++  const err=startDuelAttack(s,n,n.weapon,projectileSpell(w,spec));
++  if(!err)gearWear(modular);
++  return err;
++ }
+  let err;
+  if(spell==='heal'){
+   const a=target?(record(s.people,target)??Object.values(s.players).find(x=>x.id===target)):n;
+   if(!a||isEnemyOf(s,n,a)||distance(n,a)>6||!inSameSpace(s,n,a))return 'Healing needs a living ally within six tiles.';
+   err=healSpell(s,n,a);
+  }else if(spell==='shield')err=shieldSpell(s,n);
+- else return 'Choose Heal or Shield.';
++ else return 'Choose a spell from your spellbook.';
+  if(!err){
+   gearWear(modular);supportTurn(s,n,spell);
+  }
+@@ -2027,7 +2047,10 @@ export function previewCombatCue(s,p,a,at=s.time){
+  if(a.action!=='attack'&&!meleeAbility&&!spell)return null;
+  const {x,y}=aimVector(p);
+  if(spell){
+-  if(!['heal','shield'].includes(spell)||heroWeapon(p,p.weapon).w?.line!=='magic')return null;
++  const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
++  if(w?.line!=='magic')return null;
++  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
++  if(!['heal','shield'].includes(spell))return null;
+   if(spell==='shield'?(p.mana??0)<manaCost(s,21)||p.wardHP>0:(p.mana??0)<manaCost(s,17))return null;
+   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
+  }
+@@ -2159,7 +2182,7 @@ function finishDuelAttacks(s,actors){
+   n.combat=null;
+   const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
+   if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
+-  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
++  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:(a.w.speed??7.5),room=s.buildings[n.inside];
+   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
+    speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
+  }
+@@ -2202,11 +2225,12 @@ function freeShot(s,shot,dt){
+   endShot(s,shot,shot.x,shot.y);return false;
+  }
+  endShot(s,shot,center.x,center.y);
+- if(shot.w.line==='magic'){
++ const blast=shot.w.blast??1.10;
++ if(shot.w.line==='magic'&&blast>0){
+   eventPoint(s,'burst',center.x,center.y);
+-  for(const other of nearCombat(s,center.x,center.y,1.10))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
++  for(const other of nearCombat(s,center.x,center.y,blast))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
+    const gap=distance(other,center);
+-   if(gap>1.10)continue;
++   if(gap>blast)continue;
+    if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
+    if(other.wardHP>0)other.wardHP=Math.max(0,other.wardHP-shot.w.damage*.42*damageScale(s,shot.w));
+    else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y});
+@@ -2242,6 +2266,12 @@ function aimNPC(s,n,target,w,k,bonus=1){
+  if(!target||distance(n,target)>w.range*bonus+.15||!inSameSpace(s,n,target))return false;
+  aimToward(n,target.x-n.x,target.y-n.y);const v=aimVector(n);
+  if(w.line!=='melee'&&allies.some(o=>rayCircle(n.x,n.y,v.x,v.y,Math.min(w.range*bonus,distance(n,target)),o,.43)<Infinity))return false;
++ if(w.line==='magic'){
++  const crowded=allies.some(o=>distance(o,target)<1.8);
++  const spec=crowded||distance(n,target)>REALM_SPELLS.ember.range*bonus?REALM_SPELLS.lance:REALM_SPELLS.ember;
++  if(distance(n,target)<=spec.range*bonus+.15&&(n.mana??0)>=manaCost(s,spec.mana))
++   return !startDuelAttack(s,n,k,projectileSpell(w,spec),{reach:bonus});
++ }
+  return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
+ }
+ function combatStamina(s,dt,actors){
+@@ -2714,6 +2744,10 @@ export function applyRealm(s,role,a){
+   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
+   break;
+  }
++ case 'packForage':{
++  if(!item||!own(REALM_FORAGE,item)||!pay(p.pack,{[item]:1}))return msg(false,'Gather fruit before packing provisions.');
++  add(p.pack,'food',1);return msg(true,'Packed one ration for cooking, trade or town stores.');
++ }
+  case 'eat':{
+   const meal=Object.hasOwn(INDUSTRY_FOOD,item)?INDUSTRY_FOOD[item]:null;
+   const need=item==='water'?'water':'food';
+@@ -2772,6 +2806,18 @@ export function applyRealm(s,role,a){
+  }
+  case 'attack':err=usesDuels(s)?playerDuelAttack(s,p,a):playerAttack(s,p,a.target);break;
+  case 'guard':err=usesDuels(s)&&typeof a.held==='boolean'?setGuard(s,p,a.held):'Guard is not available.';break;
++ case 'learnSpell':{
++  const spec=record(REALM_SPELLS,a.spell),known=learnedRealmSpells(p.learnedSpells);
++  if(!spec)return msg(false,'This scroll does not describe a known spell.');
++  if(known.includes(a.spell))return msg(false,'You already know '+spec.name+'.');
++  if(!pay(p.pack,{[spec.scroll]:1}))return msg(false,'Keep a '+spec.name+' scroll in your pack.');
++  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press C to open your spellbook.');
++ }
++ case 'readySpell':{
++  if(a.spell!==null&&!learnsRealmSpell(p,a.spell))return msg(false,'Learn this spell first.');
++  if(a.spell===null)delete p.readySpell;else p.readySpell=a.spell;
++  return msg(true,a.spell===null?'Primary attack restored.':REALM_SPELLS[a.spell].name+' ready on left click.');
++ }
+  case 'spell':err=usesDuels(s)?playerSpell(s,p,a.spell,a.target):'Combat spells are not available.';break;
+  case 'revive':
+   if(p.hp>0){err='You are already standing.';break;}
+@@ -5147,7 +5193,12 @@ export function realmGuest(s,role,profile){
+  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
+   if(profile[k]!==undefined)p[k]=structuredClone(profile[k]);
+  }
+- if(profile)restoreModularGear(p,profile);
++ if(profile){
++  restoreModularGear(p,profile);
++  const spells=learnedRealmSpells(profile.learnedSpells);
++  if(spells.length)p.learnedSpells=spells;
++  if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
++ }
+  p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ }
+ 
+diff --git a/source files/public/realms/ui.mjs b/source files/public/realms/ui.mjs
+index c501589..074b3b1 100644
+--- a/source files/public/realms/ui.mjs	
++++ b/source files/public/realms/ui.mjs	
+@@ -1,13 +1,13 @@
+ import {industryPane} from './industry-ui.mjs';
+-import {industryStation,INDUSTRY_FOOD} from './industry.mjs';
++import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
+ import {enableOceanCycle} from './hydrology.mjs';
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+ import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+-import {STATS,GEAR,WEAPONS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
++import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+ import {createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+@@ -397,7 +397,7 @@ function removePartyFragment(){if(readPartyInvite(location.hash))window.history.
+ $('live').onclick=()=>live(null,true);
+ $('solo').onclick=()=>{
+  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
+- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);enableDirector(s).radioMode='local';
++ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
+  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
+  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
+ };
+@@ -429,7 +429,7 @@ function chooseArmy(k){if(mode){army=k===army?null:k;commands();}}
+ async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+-for(const id of ['help','pack','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
++for(const id of ['help','pack','spellbook','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
+ if($('options'))$('options').onclick=()=>open('gameOptions');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+ $('interact').onclick=()=>useSelected();
+@@ -659,6 +659,11 @@ async function gatherClick(node,aim){
+   if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
+  }finally{gatherPending=false;}
+ }
++function primaryCombat(aim){
++ const spell=me().readySpell;
++ const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
++ return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
++}
+ function primaryAction(picked){
+  if(guardKey||me().hp<=0)return;
+  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
+@@ -671,10 +676,10 @@ function primaryAction(picked){
+    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
+   }
+  }
+- if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return action({action:'attack',aim});
++ if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim);
+  const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
+  if(node&&(!foe||node.d<foe.d))return gatherClick(node,aim);
+- if(s.combatRules===2)return action({action:'attack',aim});
++ if(s.combatRules===2)return primaryCombat(aim);
+  if(foe)return action({action:'attack',target:foe.id,aim});
+ }
+ function mapRelease(e){
+@@ -841,7 +846,8 @@ function hud(force=false){
+  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(time/DAY)+1)+' · '+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+  const climate=realmClimate(s);
+  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
+- const front=climate.front,climateElement=$('climate');
++ const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
++ if(biome)climateElement.textContent+=' · '+biome.name;
+  climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
+  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
+@@ -879,15 +885,25 @@ function inventory(p){
+  const t=dialogContext?.packTab??'supplies';
+  const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
+   '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
++ const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([id,v])=>[v.scroll,id]));
+  const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
+   (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
+   (['food','water'].includes(k)||Object.hasOwn(INDUSTRY_FOOD,k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
++  (Object.hasOwn(REALM_FORAGE,k)?button('Pack as provisions',{act:'packForage',item:k}):'')+
++  (Object.hasOwn(scrolls,k)&&!p.learnedSpells?.includes(scrolls[k])?button('Learn spell',{act:'learnSpell',spell:scrolls[k]}):'')+
+   button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
+  return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
+   (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
+   (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
+   (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
+ }
++function realmSpellbook(p){
++ const known=Object.entries(REALM_SPELLS).filter(([k])=>p.learnedSpells?.includes(k));
++ return '<p>Mana: '+Math.floor(p.mana??0)+' · Use a wand, runed staff or grimoire. A readied spell replaces the normal left-click attack, not gathering. Space still strikes or uses your equipped weapon.</p>'+
++ (known.length?known.map(([k,v])=>'<div class="row"><span><b>'+esc(v.name)+'</b><small>'+Math.round(v.mana*realmOption(s,'spellCost'))+' mana · '+esc(v.description)+'</small></span>'+
++ (p.readySpell===k?'<strong>Readied</strong>':button('Ready for left click',{act:'readySpell',spell:k}))+'</div>').join('')+
++ (p.readySpell?button('Restore normal left-click attack',{act:'clearSpell'}):''):'<p>No learned spells. Buy a scroll at a village, town or city market, then use Learn spell from your pack.</p>');
++}
+ function special(p){
+  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Each stat unlocks its named ability at 4 and caps at 7.</p>'+
+  Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
+@@ -1158,7 +1174,7 @@ async function saveGameOptions(settings){
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=title;
+  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+@@ -1175,7 +1191,7 @@ function body(){
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
++ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. <b>C</b> opens the spellbook to set a learned spell on left click. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>Shift+C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
+@@ -1209,6 +1225,7 @@ function body(){
+  }
+  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
+  if(which==='pack')out=inventory(p);
++ if(which==='spellbook')out=realmSpellbook(p);
+  if(which==='special')out=special(p);
+  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state)+(q.hubWaiting?' · Awaiting a successor at the original settlement.':q.hubOutcome?' · '+q.hubOutcome:''))+'</small></span>'+
+   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
+@@ -1250,11 +1267,13 @@ function body(){
+   const quantity=stagedBush?' · '+stock.food+' food / '+stock.fiber+' fiber':
+    ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+' available':'';
+-  out='<p>'+esc(display(name)+quantity)+'. '+(kind==='stump'?
++  const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
++  out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
+    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
++   (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
+    (!stagedBush&&kind==='bush'&&stock?.amount>0?button('Gather 1 fiber',{act:'gather',target:context.id,mode:'fiber'})+' '+
+     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
+  }
+@@ -1349,6 +1368,7 @@ $('body').addEventListener('click',async e=>{
+  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
+  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
+  if(act==='view')return open('building',a.id);
++ if(act==='clearSpell'){if(await action({action:'readySpell',spell:null}))body();return;}
+  if(act==='marchAll'){
+   if(await action({action:'order',kind:'all',order:'follow'})){$('dialog').close();hint('Your companies are forming up behind the banner.');}
+   return;
+@@ -1491,7 +1511,8 @@ function keydown(e){
+  }
+  if(k==='escape'){if(me().rest){void action({action:'wake'},true);return;}if(placing?.type==='marketZone'&&placing.pending)return;placing=null;army=null;selected=null;pan=false;}
+  if(/^[123]$/.test(k))chooseArmy({1:'melee',2:'ranged',3:'magic'}[k]);
+- if('cgf'.includes(k)&&k.length===1)order({c:'charge',g:'hold',f:'follow'}[k]);
++ if(k==='c'){if(e.shiftKey)order('charge');else if(!placing)open('spellbook');return;}
++ if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ window.addEventListener('keydown',keydown);
+ window.addEventListener('keyup',e=>{
+diff --git a/source files/public/realms/world.mjs b/source files/public/realms/world.mjs
+index e493de7..b4d2d9a 100644
+--- a/source files/public/realms/world.mjs	
++++ b/source files/public/realms/world.mjs	
+@@ -324,6 +324,49 @@ function mountainBiome(s,x,y,kind){
+  if(h>3.18)return 'peak';
+  return h>2.05?'hill':kind;
+ }
++// A read-only ecological layer: existing maps and resource coordinates do not move.
++export const REALM_BIOMES={
++ meadow:{name:'Open meadow',ground:[.66,.58,.32],trees:['oak','aspen'],shrub:'serviceberry'},
++ woodland:{name:'Mixed woodland',ground:[.36,.43,.27],trees:['oak','birch'],shrub:'blackberry'},
++ riparian:{name:'Riverbank woodland',ground:[.27,.44,.33],trees:['alder','willow'],shrub:'salmonberry'},
++ montane:{name:'Montane forest',ground:[.37,.45,.42],trees:['spruce','aspen'],shrub:'huckleberry'},
++ alpine:{name:'Alpine rock',ground:[.49,.51,.49],trees:['spruce','aspen'],shrub:'huckleberry'},
++ coast:{name:'Coastal strand',ground:[.73,.64,.45],trees:['willow','alder'],shrub:'salmonberry'},
++ water:{name:'Open water',ground:null,trees:[],shrub:null}
++};
++export const REALM_FLORA={
++ oak:{name:'Oak',shape:'round',scale:1.10},birch:{name:'Birch',shape:'narrow',scale:1.03},aspen:{name:'Aspen',shape:'narrow',scale:.87,bark:'#d0c7ab'},
++ alder:{name:'Alder',shape:'round',scale:.86,bark:'#696659'},willow:{name:'Willow',shape:'droop',scale:1.04},spruce:{name:'Spruce',shape:'cone',scale:1.11},
++ blackberry:{name:'Blackberry bramble',fruit:'blackberry',berry:'#3d294a',form:'bramble'},
++ salmonberry:{name:'Salmonberry shrub',fruit:'salmonberry',berry:'#f1a451',form:'canes'},
++ huckleberry:{name:'Huckleberry shrub',fruit:'huckleberry',berry:'#525b9b',form:'low'},
++ serviceberry:{name:'Serviceberry shrub',fruit:'serviceberry',berry:'#703d66',form:'upright'}
++};
++function ecologicalBed(seed,x,y,gen,kind){
++ if(kind==='ocean'||kind==='river')return kind==='ocean'?'water':'riparian';
++ if(kind==='sand')return 'coast';
++ if(kind==='peak')return 'alpine';
++ const wet=worldWetness(seed,x,y,gen);
++ const chill=.67*perlinField(seed,x,y,620,832)+.33*perlinField(seed,x,y,190,834);
++ if(kind==='hill'||(kind==='forest'&&chill>.512))return 'montane';
++ if(wet>.48&&Math.abs(worldStream(seed,x,y,gen)-.49)<.040)return 'riparian';
++ return kind==='forest'||wet>.53?'woodland':'meadow';
++}
++export function realmBiomeAt(s,x,y,kind=null){
++ if(s.biomeEcology!==1)return null;
++ const a=atlasHere(s,x,y),q=a?atlasCell(a,x,y):{seed:s.seed,x,y},gen=(a?.gen??s.settlementGen)??1;
++ return ecologicalBed(q.seed,q.x,q.y,gen,kind??terrain(s,x,y));
++}
++function floraFor(s,x,y,kind,saved){
++ if(s.biomeEcology!==1||!['bush','tree','sapling','stump'].includes(kind))return null;
++ const existing=saved?.species;
++ if(typeof existing==='string'&&Object.hasOwn(REALM_FLORA,existing))return existing;
++ const region=realmBiomeAt(s,x,y),q=REALM_BIOMES[region];
++ if(kind==='bush')return q.shrub;
++ if(!q.trees.length)return null;
++ const loc=realmLocalCoordinates(s,x,y);
++ return q.trees[Number(hash(loc.seed,loc.x,loc.y,831)>(region==='montane'?.77:.63))];
++}
+ export const waterTile=k=>k==='ocean'||k==='river';
+ const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
+ const adj=['Ash','Willow','Briar','Fox','Iron','Moon','Thorn','Alder'];
+@@ -515,11 +558,12 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
+  if(!kind||kind==='clear')return null;
+  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
++ const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+  const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+   kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
+  if(!resourceRenewable(kind)){
+   const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+-  return {...saved,kind,cap,amount,ready:saved?.ready??0};
++  return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
+  }
+  const grewFromStump=resourceMature(s,saved);
+  const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
+@@ -529,8 +573,8 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
+   Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
+  const reserve=kind==='bush'&&Number.isSafeInteger(saved?.fiberReserve)&&saved.fiberReserve>0?
+   Math.min(cap,saved.fiberReserve):null;
+- const stock=(ready=0)=>kind==='bush'?bushStock({kind,cap,amount,ready,growAt,growEvery},reserve):
+-  {kind,cap,amount,ready,growAt,growEvery};
++ const stock=(ready=0)=>kind==='bush'?bushStock({...plant,kind,cap,amount,ready,growAt,growEvery},reserve):
++  {...plant,kind,cap,amount,ready,growAt,growEvery};
+  if(saved?.ready>s.time&&!grewFromStump){amount=0;return stock(saved.ready);}
+  // Once stripped of fruit, the stems remain available but cannot regrow fruit.
+  // Reserve is fixed on the first pick, so the stage survives reload and annexes.
+diff --git a/source files/test-biomes.mjs b/source files/test-biomes.mjs
+new file mode 100644
+index 0000000..cd6bbd9
+--- /dev/null
++++ b/source files/test-biomes.mjs	
+@@ -0,0 +1,70 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,applyRealm} from './public/realms/sim.mjs';
++import {terrain,groundHeight,resourceAt,resourceNodeAt,realmBiomeAt,REALM_BIOMES,REALM_FLORA,realmClimate} from './public/realms/world.mjs';
++import {REALM_FORAGE} from './public/realms/industry.mjs';
++import {addLandscapeModel} from './public/realms/assets3d.mjs';
++import {makeGroundShading} from './public/realms/render.mjs';
++const legacy=createRealm(1234,5),s=structuredClone(legacy);
++s.biomeEcology=1;const p=s.players[2];const herbs={},regions=new Set();
++for(let y=-1600;y<=1600;y+=11)for(let x=-1600;x<=1600;x+=11){
++ const geo=terrain(s,x,y),biome=realmBiomeAt(s,x,y,geo);
++ assert.equal(geo,terrain(legacy,x,y));
++ if((x+y)%160===0)assert.equal(groundHeight(s,x,y),groundHeight(legacy,x,y));
++ const type=resourceAt(s,x,y);assert.equal(type,resourceAt(legacy,x,y));
++ regions.add(biome);
++ if(type==='bush'||type==='tree'){
++  const node=resourceNodeAt(s,x,y,{raw:true}),raw=resourceNodeAt(legacy,x,y,{raw:true});
++  const {species,...same}=node;assert.deepEqual(same,raw);
++  const profile=REALM_BIOMES[biome];
++  if(type==='tree')assert.ok(profile.trees.includes(species));
++  if(type==='bush'){assert.equal(species,profile.shrub);herbs[species]??={x,y};}
++ }
++}
++assert.deepEqual(Object.keys(herbs).sort(),Object.keys(REALM_FORAGE).sort());
++assert.ok(regions.has('meadow')&&regions.has('montane')&&regions.has('riparian')&&regions.has('woodland'));
++assert.equal(realmBiomeAt(legacy,1,1),null);
++function setPatch(species,x=3,y=2){
++ s.nodes[x+','+y]={kind:'bush',amount:3,cap:4,fiberReserve:1,growAt:s.time+70,species};
++ Object.assign(p,{x:x-.2,y:y+.5,aimX:1,aimY:0});
++}
++const gather={action:'gather',target:'3,2'};
++setPatch('huckleberry');
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.huckleberry,1);
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.huckleberry,2);
++assert.equal(resourceNodeAt(s,3,2).food,0);
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.fiber,4);
++assert.equal(resourceAt(s,3,2),'clear');
++p.food=35;
++assert(applyRealm(s,2,{action:'eat',item:'huckleberry'}).ok);assert(p.food>35);
++assert.equal(p.pack.huckleberry,1);
++assert(applyRealm(s,2,{action:'packForage',item:'huckleberry'}).ok);
++assert.equal(p.pack.huckleberry,undefined);assert.equal(p.pack.food,6);
++assert(!applyRealm(s,2,{action:'packForage',item:'huckleberry'}).ok);
++setPatch('blackberry');
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.blackberry,1);
++enableDirector(s);
++s.known.trade={stock:{gold:25}};s.director.towns.trade={flag:'v'};
++s.buildings.market={id:'market',type:'market',hp:100,flag:'v'};
++p.inside='market';const gold=p.pack.gold;
++const trade=applyRealm(s,2,{action:'shopCheckout',id:'trade',draft:{buy:{},sell:{blackberry:1}},quote:{buy:{},sell:{blackberry:2}}});
++assert(trade.ok,trade.message);assert.equal(s.known.trade.stock.blackberry,1);assert.equal(p.pack.gold,gold+2);
++delete p.inside;
++s.nodes['3,2']={kind:'tree',species:'spruce',amount:1,cap:5,growAt:s.time+70};
++assert(applyRealm(s,2,{...gather,mode:'cut'}).ok);
++const load=JSON.parse(JSON.stringify(s));
++assert.equal(load.nodes['3,2'].species,'spruce');
++load.time=load.nodes['3,2'].ready+.1;
++assert.equal(resourceNodeAt(load,3,2).species,'spruce');
++assert.equal(resourceNodeAt(load,3,2).kind,'tree');
++const shade=makeGroundShading(s,realmClimate(s)),oldShade=makeGroundShading(legacy,realmClimate(legacy));
++assert.notDeepEqual(shade(2,2),oldShade(2,2));
++function mesh(k,plant,fruit=true){
++ const rows=[],sink={tri(...a){rows.push(a);},quad(...a){rows.push(a);}};
++ addLandscapeModel(sink,k,0,0,0,.5,{index:1},1,REALM_FLORA[plant],fruit);
++ return rows;
++}
++assert.notDeepEqual(mesh('tree','spruce'),mesh('tree','willow'));
++assert.notDeepEqual(mesh('tree','oak'),mesh('tree','birch'));
++assert.notDeepEqual(mesh('bush','blackberry'),mesh('bush','huckleberry'));
++assert(mesh('bush','salmonberry',false).length<mesh('bush','salmonberry').length);
++console.log('PASS: deterministic regional plants and forage, stationary legacy geography, conserving harvest/eat/pantry/trade, save-stable stump species, and distinct terrain/plant rendering.');
+diff --git a/source files/test-camera-gather.mjs b/source files/test-camera-gather.mjs
+index d27f902..3aae357 100644
+--- a/source files/test-camera-gather.mjs	
++++ b/source files/test-camera-gather.mjs	
+@@ -53,6 +53,7 @@ export function setFixture(world,kind='solo'){
+  guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
+ }
+ export const generation=()=>s.settlementGen;
++export const selectedCompany=()=>army;
+ export const perspectiveState=()=>cam.fp&&{...cam.fp};
+ export const cameraState=()=>({x:cam.x,y:cam.y,pan});
+ export const aimState=()=>aimHero(me(),false);
+@@ -267,3 +268,14 @@ console.log('PASS: middle-only free pan, snap on real backpedaling with independ
+  controls.renderZoom(.72,'flat');assert(!controls.perspectiveState());assert.equal(doc.pointerLockElement,null);
+ }
+ console.log('PASS: hidden right-Ctrl keypad release sequence, mouse lock and freelook, facing-relative WASD, Escape unlock without exiting, V switching and Classic exclusion through actual UI listeners.');
++
++{
++ const {s,p}=make();controls.setFixture(s);p.learnedSpells=['lance'];
++ key('1');assert.equal(controls.selectedCompany(),'melee');
++ key('c');assert.match(doc.getElementById('body').innerHTML,/Aether Lance/);
++ assert.equal(controls.selectedCompany(),'melee','plain C never orders a charge');
++ doc.getElementById('dialog').close();
++ win.fire('keydown',{key:'C',shiftKey:true});
++ await tick();
++ assert.equal(controls.selectedCompany(),null,'Shift+C routes to the existing command');
++}
+diff --git a/source files/test-local-host.mjs b/source files/test-local-host.mjs
+index a83890c..f07c80a 100644
+--- a/source files/test-local-host.mjs	
++++ b/source files/test-local-host.mjs	
+@@ -29,6 +29,7 @@ try{
+  const cmd=(cookie,body)=>route(b,cookie,body);
+  const game=await cmd(host,{action:'create'}),source=await route(b2,foreign,{action:'create'});
+  assert(game.ok&&game.world.localDialogue&&game.party.canInvite&&!game.invite);
++ assert.equal(game.world.biomeEcology,1,'new hosted worlds enable the ecology layer');
+  assert(Object.keys(game.world.frontier?.sites??{}).length>=2&&Object.keys(game.world.roads).length>20,'standalone host includes starter communities and roads');
+  const settings=(cookie,body,origin=b)=>route(b,cookie,body,'/api/local-settings',origin);
+  const backupStatus=()=>fetch(b+'/api/local-settings',{headers:{cookie:host}}).then(r=>r.json());
+@@ -56,12 +57,31 @@ try{
+   assert.match(result.code,/^[a-f0-9]{32}$/);assert.equal((await stage(x.sender)).code,result.code);
+   return result.code;
+  }
++ assert((await foreignCmd('partyStock',{targetRole:2,item:'scrollLance',amount:1})).result.ok);
++ assert((await foreignCmd('partyStock',{targetRole:2,item:'wand',amount:1})).result.ok);
++ assert((await foreignCmd('learnSpell',{spell:'lance'})).result.ok);
++ assert((await foreignCmd('readySpell',{spell:'lance'})).result.ok);
++ assert((await foreignCmd('equip',{item:'wand'})).result.ok);
+  const pal=await transfer('player');
+  let invite=(await hostCmd('partyInvite',{kind:'player'})).result;
+  const inviteRequest={action:'partyJoin',room,token:invite.token,home:pal,name:'Friend'};
+  const joined=await cmd(guest,inviteRequest);assert(joined.ok,joined.error);
+  assert.equal(joined.world.players[joined.role].pack.wood,source.world.players[2].pack.wood+20);
+  assert(!(await cmd(stranger,inviteRequest)).ok);
++ assert.deepEqual(joined.world.players[joined.role].learnedSpells,['lance']);
++ assert.equal(joined.world.players[joined.role].readySpell,'lance');
++ const cast=await cmd(guest,{action:'spell',room,spell:'lance',aim:[0,1]});
++ assert(cast.ok&&cast.result.ok,cast.result?.message??cast.error);
++ assert.equal(cast.world.players[joined.role].combatCue.range,12);
++ assert(cast.world.players[joined.role].mana<90);
++ const watch=await hostCmd('status');
++ assert.equal(watch.world.players[joined.role].combatCue.range,12);
++ assert((await hostCmd('partyStock',{targetRole:joined.role,item:'salmonberry',amount:1})).result.ok);
++ const provisions=await cmd(guest,{action:'packForage',room,item:'salmonberry'});
++ assert(provisions.result.ok,provisions.result.message);
++ assert.equal(provisions.world.players[joined.role].pack.salmonberry,undefined);
++ assert.equal((await cmd(guest,{action:'status',room})).world.players[joined.role].pack.food,joined.world.players[joined.role].pack.food+1);
++
+  const look=await cmd(guest,{action:'status',room,aim:[-.6,.8]});
+  assert.equal(look.world.players[joined.role].aimX,-.6);
+  const remote=(await hostCmd('status')).world.players[joined.role];
+diff --git a/source files/test-spellbook.mjs b/source files/test-spellbook.mjs
+new file mode 100644
+index 0000000..0433eb7
+--- /dev/null
++++ b/source files/test-spellbook.mjs	
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,advanceRealm,applyRealm,previewCombatCue,realmGuest} from './public/realms/sim.mjs';
++import {REALM_SPELLS} from './public/realms/rules.mjs';
++const s=createRealm(1234,2);enableDirector(s,{combat:true});
++const p=s.players[2];
++Object.assign(p,{x:0,y:0,aimX:1,aimY:0});
++s.buildings.vendor={id:'vendor',type:'market',hp:100,flag:'v'};
++s.director.towns.v={flag:'v'};
++s.known.v={stock:{scrollEmber:2,scrollLance:1,gold:20}};
++p.inside='vendor';p.pack.gold=30;p.pack.wand=1;
++const act=(a,expect=true)=>{
++ const res=applyRealm(s,2,a);assert.equal(res.ok,expect,res.message);return res;
++};
++const draft={buy:{scrollEmber:2,scrollLance:1},sell:{}},quote={buy:{scrollEmber:9,scrollLance:16},sell:{}};
++act({action:'shopCheckout',id:'v',draft,quote},false);
++assert.equal(p.pack.gold,30);assert.equal(s.known.v.stock.scrollEmber,2);
++p.pack.gold=34;
++act({action:'shopCheckout',id:'v',draft,quote});
++assert.equal(p.pack.gold,undefined);assert.equal(s.known.v.stock.gold,54);
++act({action:'readySpell',spell:'ember'},false);
++act({action:'learnSpell',spell:'ember'});
++act({action:'learnSpell',spell:'ember'},false);
++assert.equal(p.pack.scrollEmber,1);
++act({action:'learnSpell',spell:'lance'});
++assert.equal(p.pack.scrollLance,undefined);
++act({action:'readySpell',spell:'lance'});
++const resumed=JSON.parse(JSON.stringify(s));
++assert.equal(resumed.players[2].readySpell,'lance');
++const join=realmGuest(s,3,{...p,learnedSpells:['lance','lance','__proto__','bad']});
++assert.deepEqual(join.learnedSpells,['lance']);assert.equal(join.readySpell,'lance');
++assert.equal(realmGuest(s,4,{...p,learnedSpells:['invalid']}).readySpell,undefined);
++delete p.inside;delete s.buildings.vendor;delete s.director.towns.v;
++act({action:'equip',item:'wand'});
++for(let y=-3;y<=3;y++)for(let x=-4;x<=13;x++)s.nodes[x+','+y]={kind:'clear'};
++function foe(id,x,y){
++ return s.foes[id]={id,x,y,x0:x,y0:y,hp:120,maxHp:120,creature:'Training foe',tier:1,dead:false,stats:{},mana:100,stamina:100,buffs:{},pack:{},quality:{},nextHit:0,event:'test-freeze'};
++}
++const main=foe('target',3,0),near=foe('near',3,.65);
++p.mana=15;
++const lance={action:'spell',spell:'lance'};
++assert.equal(previewCombatCue(s,p,lance),null);
++act(lance,false);assert.equal(p.mana,15);
++p.mana=100;
++assert.equal(previewCombatCue(s,p,lance).range,12);
++act(lance);assert.equal(p.mana,100-REALM_SPELLS.lance.mana);
++act(lance,false);assert.equal(p.mana,84);
++advanceRealm(s,1.35,[]);
++assert.ok(main.hp<120);assert.equal(near.hp,120,'lance never splashes');
++advanceRealm(s,.4,[]);act({action:'spell',spell:'ember'});
++advanceRealm(s,1.4,[]);
++assert.ok(near.hp<120,'ember splashes near an actual impact');
++act({action:'readySpell',spell:null});assert.equal(p.readySpell,undefined);
++
++function npcFixture(hostile){
++ const w=createRealm(1234,2);enableDirector(w,{combat:true});
++ for(let y=-5;y<=5;y++)for(let x=-5;x<=8;x++)w.nodes[x+','+y]={kind:'clear'};
++ const hero=w.players[2];Object.assign(hero,{x:0,y:0});
++ const hexer={id:'magic-foe',x:4,y:0,x0:4,y0:0,hp:120,maxHp:120,creature:'Ogre hexer',tier:3,dead:false,stats:{},mana:100,stamina:100,buffs:{},pack:{},quality:{},nextHit:0};
++ w.foes[hexer.id]=hexer;
++ if(hostile){
++  advanceRealm(w,.15,[]);
++  assert.equal(hexer.combat?.w?.mana,13,'enemy chooses a real mana spell');
++  assert.ok(hexer.mana<90);
++ }else{
++  hexer.nextHit=200;
++  w.buildings.flag={id:'flag',type:'flag',x:0,y:2,hp:100,flag:'flag',generated:true,radius:.7};
++  const npc={id:'mage',x:0,y:1,hp:100,stamina:100,mana:100,pack:{},buffs:{},flag:'flag',settled:true,mealUntil:100,watch:{issued:'wand'}};
++  w.people[npc.id]=npc;
++  advanceRealm(w,.15,[]);
++  assert.equal(npc.combat?.w?.mana,13,'settlement mage chooses a real mana spell');
++  assert.ok(npc.mana<90);
++ }
++}
++npcFixture(true);npcFixture(false);
++console.log('PASS: merchant purchase, one-time scroll learning, readiness, reload and guest copy, validated mana and cooldown, impact/splash, allied and hostile spellcasting.');
+diff --git a/source files/worker/local-transfer.mjs b/source files/worker/local-transfer.mjs
+index 3794b9b..8c1c045 100644
+--- a/source files/worker/local-transfer.mjs	
++++ b/source files/worker/local-transfer.mjs	
+@@ -16,7 +16,7 @@ export const fingerprint=k=>sha(createPublicKey(k).export({type:'spki',format:'d
+ export function makeTransfer(world,kind,key){
+  if(!['player','world'].includes(kind)||!world?.players?.[2])throw Error('Choose a valid owned profile and transfer type.');
+  const {director={},...main}=world, {reports,...campaign}=director, hero=world.players[2];
+- const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped'].includes(k))),vision:{}}}};
++ const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped','learnedSpells','readySpell'].includes(k))),vision:{}}}};
+  const encoded=gzipSync(JSON.stringify({schema:1,kind,data})).toString('base64');
+  if(encoded.length>2_000_000)throw Error('The charted world exceeds the transfer limit.');
+  const pub=createPublicKey(key).export({type:'spki',format:'der'});
+diff --git a/source files/worker/realm-server.mjs b/source files/worker/realm-server.mjs
+index 5eaeabb..d071278 100644
+--- a/source files/worker/realm-server.mjs	
++++ b/source files/worker/realm-server.mjs	
+@@ -147,7 +147,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
