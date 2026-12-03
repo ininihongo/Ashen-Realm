@@ -1,3 +1,4 @@
+import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque,bridgeInk,bridgeHasCorner} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
@@ -90,6 +91,27 @@ function label(ctx,msg,x,y,font=12,col='#eee3c9',alignment='center'){
  ctx.strokeText(msg,x,y);ctx.fillStyle=col;ctx.fillText(msg,x,y);
 }
 function person(ctx,o,x,y,z,color,combatTime){
+ const beast=wildType(o);
+ if(beast){
+  const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29;
+  ctx.save();ctx.translate(x,y);ctx.rotate(a);
+  const size=beast.shape==='stinger'||beast.shape==='shell'?1.23:1;
+  const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.19;
+  const cue=o.combatCue,leap=cue&&combatTime>=cue.impact&&combatTime<(cue.contactEnd??0)?r*.24:0;
+  ellipse(ctx,0,0,r*1.35*size,r*.77,'#13212288');
+  if(beast.shape==='spider'||beast.shape==='shell'){
+   for(const side of [-1,1])for(let i=0;i<(beast.shape==='spider'?4:3);i++){
+    const u=(i-1.4)*r*.43;
+    stroke(ctx,u,side*r*.22,u+stride*(i%2?1:-1),side*r*.98,beast.color,Math.max(.7,r*.18));
+   }
+  }else if(beast.shape!=='ooze'){
+   for(const side of [-1,1])for(const fore of [-.54,.22])dot(ctx,(fore*r)+side*stride,side*r*.50,r*.19,beast.accent);
+  }
+  ellipse(ctx,-r*.16,0,r*.89*size,r*.59*size,beast.color);
+  dot(ctx,r*.67+leap,0,r*.38,beast.shape==='ooze'?beast.color:beast.accent);
+  if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
+  ctx.restore();return;
+ }
  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
  const forward=Math.atan2(o.aimY??0,o.aimX??d);

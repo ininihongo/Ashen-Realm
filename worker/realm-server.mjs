@@ -109,7 +109,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
-  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);}
+  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);}
   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
    const adjusted=Realms.setRealmOptions(g.world,a.options);
@@ -136,8 +136,9 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const pacePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSlowerClock(g.world);
   const frontierPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableLivingFrontier(g.world);
   const hydroPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableOceanCycle(g.world);
-  const basePatched=pacePatched||frontierPatched||hydroPatched;
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
+  const hostilePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableHostileFrontier(g.world);
+  const basePatched=pacePatched||frontierPatched||hydroPatched||hostilePatched;
   if(guest){
    if(a.action==='partyJoin'){
     const result=await partyJoin(db,g,row,a,identity,now,env);

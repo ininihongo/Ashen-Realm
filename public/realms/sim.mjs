@@ -1,3 +1,4 @@
+import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt} from './architecture.mjs';
 import {sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,civicEat,assignCivicMerchant} from './civic-economy.mjs';
 import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
@@ -1340,6 +1341,11 @@ function marketWorker(s,n,b,dt){
  const o=s.markets[b.id], door=atBuilding(b);
  if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,s.directed?{x:b.x-.4,y:b.y-.35}:door,dt);return;}
  if(o.runner===n.id){
+  // A market runner stays on the road under pressure, never completes a sale
+  // while the cart is contested. A surviving runner heads back afterward.
+  const band=s.director?.events[o.ambushedBy];
+  if(band&&!band.finished&&band.intercept?.market===b.id)return;
+  if(o.ambushedBy){delete o.ambushedBy;o.abort=true;if(o.phase==='outbound')o.phase='returning';}
   const q=touchSite(s,sitesFor(s,...o.target.split(',').map(Number),s.settlementGen));
   if(o.abort&&o.phase==='outbound')o.phase='returning';
   if(o.phase==='outbound'){
@@ -1542,10 +1548,10 @@ function muster(s,p,b){
 }
 
 function enemy(s,key,x,y,tier=1){
- if(s.foes[key])return;
+ if(s.foes[key])return s.foes[key];
  const e=actor(key,x,y,null);
  Object.assign(e,{x0:x,y0:y,hp:27+tier*15,maxHp:27+tier*15,tier,creature:tier===1?'Briar goblin':tier===2?'Wight bowman':'Ogre hexer',dead:false});
- s.foes[key]=e;
+ s.foes[key]=e;return e;
 }
 function quest(s,p,q,a){
  const rng=hash(s.seed,Math.floor(q.x),Math.floor(q.y),57);
@@ -1577,9 +1583,12 @@ function hit(s,attacker,target,w,k,mult=1){
  target.hp=Math.max(0,target.hp-force);if(force>0)gearWear(armorItem);
  if(target.hp===0&&s.foes[target.id]){
   if(target.dead)return;target.dead=true;
-  let loot={gold:4+target.tier*2,food:1};
-  if(target.tier>1)loot.crystal=1;
+  const beast=wildType(target);
+  const loot=beast?{...beast.loot}:{gold:4+target.tier*2,food:1};
+  if(!beast&&target.tier>1)loot.crystal=1;
   if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
+  if(target.warKind)for(const [key,n] of things(target.pack??{}))add(loot,key,n);
+  if(target.warKind)target.pack={};
   depositDrop(s,target,realmCost(s,loot,'lootYield'),sector(s,target.x,target.y));
   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
@@ -1685,6 +1694,17 @@ function aimVector(n){
 }
 function isEnemyOf(s,a,b){
  if(a===b||a.id===b.id)return false;
+ if(wildType(a)||wildType(b))return wildFoes(a,b);
+ if(a.creature||b.creature){
+  const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
+  if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
+  if(a.warKind||b.warKind){
+   const raider=a.warKind?a:b,other=raider===a?b:a,origin=d?.towns[raider.camp];
+   const peer=d?.towns[other.camp??other.town]??(other.flag?knownBannerTown(s,other.flag):null);
+   if(origin&&peer&&alliedTowns(s,d,origin,peer))return false;
+   if(from&&to&&from.faction!==to.faction)return true;
+  }
+ }
  if(a.event||b.event){
   const missions=s.director?.events;
   for(const [unit,target] of [[a,b],[b,a]]){
@@ -1894,7 +1914,7 @@ function finishDuelAttacks(s,actors){
    }
    // During contact any body at this floor in the arc can be struck, once per turn.
    for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
-    if(target===n||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
+    if(target===n||(wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
     hitIds.push(target.id);
     const tower=s.buildings[target.inside];
     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
@@ -1922,7 +1942,7 @@ function freeShot(s,shot,dt){
  const run=Math.min(shot.left,shot.speed*dt),{x,y,vx,vy}=shot;
  let target=null,range=run;
  for(const o of nearCombat(s,x+vx*run*.5,y+vy*run*.5,run*.5+1)){
-  if(o.hp<=0||o.dead||o.id===n.id||!matchingHouseFloor(shot,o)||shot.skip&&o.inside===shot.skip)continue;
+  if(o.hp<=0||o.dead||o.id===n.id||n.warKind&&!isEnemyOf(s,n,o)||!matchingHouseFloor(shot,o)||shot.skip&&o.inside===shot.skip)continue;
   const building=s.buildings[o.inside];
   if(building?.type==='tower'&&building.hp>0)continue;
   const d=rayCircle(x,y,vx,vy,run,o,(o.wardHP??0)>0?.61:.35);
@@ -1951,7 +1971,7 @@ function freeShot(s,shot,dt){
  endShot(s,shot,center.x,center.y);
  if(shot.w.line==='magic'){
   eventPoint(s,'burst',center.x,center.y);
-  for(const other of nearCombat(s,center.x,center.y,1.10))if(other!==target&&other!==n&&other.hp>0&&inSameSpace(s,target??n,other)){
+  for(const other of nearCombat(s,center.x,center.y,1.10))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
    const gap=distance(other,center);
    if(gap>1.10)continue;
    if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
@@ -1976,7 +1996,7 @@ function perhapsGuard(s,n,w){
 }
 function aimNPC(s,n,target,w,k,bonus=1){
  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return false;
- if(perhapsGuard(s,n,w))return true;
+ if(!wildType(n)&&perhapsGuard(s,n,w))return true;
  if((n.nextHit??0)>s.time)return false;
  const allies=w.line==='melee'?[]:nearCombat(s,n.x,n.y,Math.max(6,w.range*bonus)).filter(o=>o!==n&&!isEnemyOf(s,n,o)&&inSameSpace(s,n,o));
  if(w.line==='magic'){
@@ -2056,21 +2076,25 @@ function ability(s,p,a){
  else if(k==='luck')p.buffs.fortune=s.time+35;
  (p.cooldowns??={})[k]=s.time+35;return null;
 }
-const enemyStyle=e=>e.tier===1?{damage:9,time:1.03,line:'melee',stat:'strength',range:1.2}
+const enemyStyle=e=>wildType(e)?wildWeapon(wildType(e)):e.tier===1?{damage:9,time:1.03,line:'melee',stat:'strength',range:1.2}
  :e.tier===2?{damage:13,time:1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
  :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13};
 function duelFoes(s,dt){
  for(const e of Object.values(s.foes)){
   if(e.dead||e.hp<=0||e.event&&stewardData(s).events[e.event]?.stage!=='resolve')continue;
   e.mana=Math.min(100,(e.mana??100)+2.7*dt*option(s,'manaRegen'));
-  const w=enemyStyle(e);
-  const danger=nearest(nearCombat(s,e.x,e.y,10).filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<(e.event?10:7.4)&&!p.bed&&inSameSpace(s,e,p)),e);
-  if(!danger){if(distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);continue;}
-  if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||perhapsGuard(s,e,w))continue;
+  const beast=wildType(e),w=enemyStyle(e),reach=beast?.sight??(e.event?10:7.4);
+  const danger=nearest(nearCombat(s,e.x,e.y,Math.max(10,reach)).filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+  if(!danger){
+   if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
+   if(distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);
+   continue;
+  }
+  if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||!beast&&perhapsGuard(s,e,w))continue;
   const tower=s.buildings[danger.inside];
   const stage=tower?.type==='tower'&&tower.hp>0?tower:danger;
-  if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,2.65);continue;}
-  aimNPC(s,e,danger,w,'enemy');
+  if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,beast?.speed??2.65);continue;}
+  aimNPC(s,e,danger,w,beast?'bite':'enemy');
  }
 }
 function watchAssignments(s){
@@ -2237,8 +2261,9 @@ function refreshEntities(s,p){
  for(let y=cy-1;y<=cy+1;y++)for(let x=cx-1;x<=cx+1;x++){
   const q=sitesFor(s,x,y,s.settlementGen);if(q&&distance(p,q)<14)touchSite(s,q);
   const roll=hash(s.seed,x,y,75),id='w'+cellKey(x,y),ex=x*SIDE+8.5,ey=y*SIDE+8.5,t=terrain(s,Math.floor(ex),Math.floor(ey));
-  if(Math.abs(x)+Math.abs(y)>1&&!q&&roll>.52&&t!=='ocean'&&!sector(s,ex,ey)&&distance(p,{x:ex,y:ey})<23)enemy(s,id,ex,ey,roll>.93?3:roll>.72?2:1);
+  if(!realmWildHostiles(s)&&Math.abs(x)+Math.abs(y)>1&&!q&&roll>.52&&t!=='ocean'&&!sector(s,ex,ey)&&distance(p,{x:ex,y:ey})<23)enemy(s,id,ex,ey,roll>.93?3:roll>.72?2:1);
  }
+ if(realmWildHostiles(s))scoutWildPacks(s,p,blocked,(id,q)=>enemy(s,id,q.x,q.y,1));
  const quests=Object.values(p.quests);
  let successors;
  for(const q of quests){
@@ -2858,8 +2883,21 @@ function runCampaignEvent(s,d,e,dt){
  const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
  const phase=EVENT_PLANS[plan.kind],depot=t&&buildingsOf(s,'store',t.flag)[0];
  if(!t||!roster.length||!depot){
+  const band=d.events[e.ambushedBy];
+  if(!roster.length&&band&&!band.finished&&band.intercept?.event===plan.id&&s.time<band.intercept.until)return;
   leaveCampaignCargo(s,e,depot??s.buildings[t?.flag]??t);
   closeCampaign(s,d,e,plan.kind==='raid'?'the raiders were defeated':plan.kind==='war'?'the army was defeated':['adventure','patrol','relief'].includes(plan.kind)&&!roster.length?'the expedition did not survive':'abandoned');return;
+ }
+ if(realmWildHostiles(s)&&usesDuels(s)&&['outbound','resolve','return'].includes(e.stage)){
+  // Engagement pauses travel for both sides and keeps the expedition's
+  // original destination intact. Only actual contact can take cargo.
+  const attackers=d.events[e.ambushedBy];
+  if(attackers&&!attackers.finished&&attackers.intercept?.event===plan.id){
+   engage(s,roster,attackers.plan.participants.map(id=>s.foes[id]).filter(alive),roster[0],dt);
+   e.at+=dt;return;
+  }
+  if(e.ambushedBy)delete e.ambushedBy;
+  if(resolveWarbandInterception(s,d,e,t,roster,dt)){e.at+=dt;return;}
  }
  function group(point,rate=3.2,cart=plan.kind==='trade'){
 
@@ -2892,6 +2930,12 @@ function runCampaignEvent(s,d,e,dt){
    if(plan.kind==='raid')fightRaid(s,d,e,roster,dt);else territorialClash(s,d,e,roster,dt);
    if(e.outcome||deadline>phase.work+15){e.outcome??='the attackers withdrew';stepTo(e.occupied?'occupy':'return');}
    return;
+  }
+  if(plan.kind==='warband'){
+   if(deadline<phase.work)return;
+   pay(e.cargo,{food:1,water:1});e.outcome='the warband scouted the road and returned';
+   noteWorld(s,'warband.scouted',{town:t.id,event:plan.id,x:plan.destination.x,y:plan.destination.y});
+   stepTo('return');return;
   }
   if(plan.kind==='build'){
    const type=plan.project??(t.stage==='founding'&&!buildingsOf(s,'market',t.flag).length?'market':'lumber');
@@ -2972,7 +3016,13 @@ function runCampaignEvent(s,d,e,dt){
  }else if(e.stage==='unload'){
   for(const [k,n] of things(e.cargo))shift(e.cargo,depot.stock,k,n);
   if(plan.kind==='trade'&&plan.exchange&&e.outcome?.startsWith('goods exchanged'))noteWorld(s,'trade.delivered',{origin:t.id,target:plan.destination.town,event:plan.id,item:plan.exchange.take,qty:plan.exchange.in});
-  for(const n of roster){n.event=null;if(plan.kind==='raid'){n.x0=n.x;n.y0=n.y;}}
+  for(const n of roster){
+   n.event=null;if(plan.kind==='raid'||plan.kind==='warband'){n.x0=n.x;n.y0=n.y;}
+   if(n.raidLoot){
+    for(const [k,qty] of things(n.raidLoot))shift(n.pack,depot.stock,k,qty);
+    delete n.raidLoot;
+   }
+  }
   if(plan.kind==='survey'&&e.outcome==='returned with a surveyed frontier')log(s,t.name+'’s scouts returned with a new survey.');
   if(plan.kind==='envoy'&&e.pact){
    const peer=knownTerritory(d,plan.destination.town);
@@ -3094,13 +3144,13 @@ function carryPlateSurface(s,d,g,mutate,f=null){
    if(o.civicStall)point(o.civicStall);
    const old=point({x:o.x0,y:o.y0});
    if(old)old.write=r=>{o.x0=r.x+r.dx;o.y0=r.y+r.dy;};
-   point(o.goal);point(o.dest);point(o.campDuty?.target);
+   point(o.goal);point(o.dest);point(o.campDuty?.target);point(o.den);point(o.wanderGoal);
    for(const q of Object.values(o.quests??{}))if(q.state==='active')point(q.target);
   }
  }
  for(const t of Object.values(d.towns??{})){
   point(t,'point',seen.get(s.buildings[t.flag]));
-  point(t.project);
+  point(t.project);for(const waypoint of t.scoutStops??[])point(waypoint);
  }
  for(const k of [s.known,s.frontier?.sites])for(const o of Object.values(k??{}))point(o);
  for(const e of Object.values(d.events??{}))if(!e.finished){point(e.site);point(e.plan?.destination);}
@@ -3522,6 +3572,14 @@ function directedTick(s,dt,active=[2]){
    const flag=s.buildings[old.flag];
    if(flag){const town=buildingsOf(s,null,flag.id);townLanes(s,flag,old.kind);for(const b of town)if(b.type!=='flag'&&!b.access)attachStreet(s,b,{keep:true});}
    old.streetPlan=2;
+  }
+ }
+ if(realmWildHostiles(s)&&(d.nextWildSurvey??0)<=s.time){
+  d.nextWildSurvey=s.time+9;
+  const towns=Object.values(d.towns).filter(t=>t.flag&&t.stage!=='cleared'&&s.buildings[t.flag]?.hp>0);
+  if(towns.length){
+   const i=(d.wildSurveyCursor??0)%towns.length;d.wildSurveyCursor=i+1;
+   scoutWildPacks(s,towns[i],blocked,(id,q)=>enemy(s,id,q.x,q.y,1));
   }
  }
  if(s.frontier||s.settlementGen>=3)evolutionTick(s,d,dt);
@@ -4200,6 +4258,14 @@ function goblinLoc(s,d,center,min,max){
  return null;
 }
 const hostileClans=['Mossfang','Broken Tusk','Red Briar'];
+const clanKin={'Mossfang':'Goblin','Broken Tusk':'Orc','Red Briar':'Hobgoblin'};
+export function enableHostileFrontier(s){
+ if(s.hostileFrontier===1||!s.localDialogue||s.settlementGen<3)return false;
+ s.hostileFrontier=1;return true;
+}
+const realmWildHostiles=s=>s.hostileFrontier===1&&usesDuels(s);
+function knownBannerTown(s,flag){return Object.values(s.director?.towns??{}).find(t=>t.flag===flag);}
+const smartCampLabel=t=>t.warKind??'Goblin';
 const alive=n=>!!n&&n.hp>0&&!n.dead;
 function outskirts(s,center,min,max,salt){
  for(let i=0;i<20;i++){
@@ -4214,7 +4280,16 @@ function newWanderer(s,t,order,loc,hostile){
  const id=next(s,hostile?'gob':'pioneer');
  if(hostile)enemy(s,id,loc.x,loc.y,1);
  const n=hostile?s.foes[id]:s.people[id]=actor(id,loc.x,loc.y,null);
- if(hostile)n.creature=order===0?'Goblin trail-chief':'Goblin forager';
+ if(hostile){
+  const kind=smartCampLabel(t),role=order===0?'trail-chief':order===1&&t.warKind?'scout':'forager';
+  n.creature=kind+' '+role;
+  if(t.warKind){
+   n.warKind=t.warKind;
+   n.hp=n.maxHp=kind==='Orc'?56:kind==='Hobgoblin'?49:42;
+   if(role==='scout'){n.tier=2;n.weapon='bow';}
+   else n.weapon=kind==='Orc'?'greatclub':'axe';
+  }
+ }
  else n.name=noms[s.serial%noms.length]+' the Pioneer';
  Object.assign(n,{flag:t.flag,camp:hostile?t.id:null,town:hostile?null:t.id,settled:!hostile,mode:'resident',leader:order===0,mealUntil:s.time+realmDayLength(s),campDuty:'founding'});
  t.roster.push(id);t.leader??=id;
@@ -4228,8 +4303,21 @@ function startFounding(s,d,loc,hostile=true){
  const name=names[roll]+(hostile?' camp':'');
  const t={...loc,id,kind:hostile?'warcamp':'camp',faction:hostile?hostileClans[roll%hostileClans.length]:name,name,flag:null,
   stage:'gathering',generated:true,roster:[],structures:[],streetPlan:2,count:0,basket:{},setupAt:s.time+5,started:s.time};
+ if(hostile&&realmWildHostiles(s))t.warKind=clanKin[t.faction];
+ const start=t.warKind?outskirts(s,loc,17,25,39+roll):null;
+ if(start){
+  t.stage='scouting';
+  // A homeland-less party first crosses two layovers, then builds its camp.
+  const trailheads=[.26,.61].map((q,i)=>{
+   const point={x:loc.x+(start.x-loc.x)*q,y:loc.y+(start.y-loc.y)*q};
+   return outskirts(s,point,1,4,17+i)??point;
+  }).filter(q=>!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y));
+  t.scoutStops=[...trailheads.reverse(),loc];t.scoutIndex=0;t.scoutDeadline=s.time+130;
+ }
  for(let i=0;i<(hostile?3:4);i++){
-  const spot=outskirts(s,loc,7,13,i+Math.floor(s.time));
+  const positions=[{x:start?.x??0,y:start?.y??0},{x:(start?.x??0)+.8,y:(start?.y??0)+.3},{x:(start?.x??0)-.3,y:(start?.y??0)+.8}];
+  const pos=positions[i];
+  const spot=t.scoutStops?(pos&&!blocked(s,pos.x,pos.y)&&!wetPlacementTile(s,pos.x,pos.y)?pos:outskirts(s,start,.8,2,16+i)):outskirts(s,loc,7,13,i+Math.floor(s.time));
   if(spot)newWanderer(s,t,i,spot,hostile);
  }
  if(t.roster.length<2){for(const k of t.roster){delete s.foes[k];delete s.people[k];}return null;}
@@ -4239,7 +4327,7 @@ function settleGoblinCamp(s,d,loc,parent,arrivals){
  if(!parent||arrivals.length<2||sector(s,loc.x,loc.y))return null;
  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));if(d.towns[id])return null;
  const t=d.towns[id]={...loc,id,name:parent.name.replace(/ camp.*$/,'')+' outpost',parent:parent.id,
-  faction:parent.faction,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
+  faction:parent.faction,warKind:parent.warKind,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
   structures:[],roster:arrivals.map(n=>n.id),leader:arrivals[0].id,basket:{},started:s.time,setupAt:s.time+5};
  parent.roster=parent.roster.filter(id=>!t.roster.includes(id));
  for(const n of arrivals)Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,x0:n.x,y0:n.y});
@@ -4247,7 +4335,7 @@ function settleGoblinCamp(s,d,loc,parent,arrivals){
 }
 function campDefenders(s,t,winner=null){
  const banner=s.buildings[t.flag]??t;
- return Object.values(s.foes).filter(n=>alive(n)&&(!winner||!alliedTowns(s,stewardData(s),winner,s.director.towns[n.camp]))&&
+ return Object.values(s.foes).filter(n=>alive(n)&&!wildType(n)&&(!winner||!alliedTowns(s,stewardData(s),winner,s.director.towns[n.camp]))&&
    (t.flag&&sector(s,n.x,n.y)===t.flag||distance(banner,n)<6));
 }
 function takeCamp(s,d,t,winner,role=null,army=[]){
@@ -4370,6 +4458,7 @@ function livingFactionWork(s,d,dt){
    continue;
   }
   if(!live.length||t.stage==='cleared')continue;
+  if(hostile&&realmWildHostiles(s))t.warKind??=clanKin[t.faction];
   if(hostile&&flag&&t.started==null){t.started=s.time;t.basket??={};live.forEach((n,i)=>{n.militia??=i%2===1;if(!n.militia)n.campDuty='labor';});}
   if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
   // Arrivals walk in; neither founding nor reinforcement appears at the banner.
@@ -4386,6 +4475,22 @@ function livingFactionWork(s,d,dt){
   if(!flag){
    if(sector(s,t.x,t.y)||s.time>(t.started??s.time)+350){
     t.stage='cleared';for(const n of hands){n.campDuty=null;n.camp=null;n.flag=null;}continue;
+   }
+   if(t.scoutStops){
+    const waypoint=t.scoutStops[t.scoutIndex];
+    if(waypoint&&s.time<t.scoutDeadline){
+     let arrived=0;
+     for(const n of hands){
+      if(attackInProgress(n,s.time)||nearCombat(s,n.x,n.y,7).some(o=>isEnemyOf(s,n,o)&&!o.bed&&inSameSpace(s,n,o)&&distance(n,o)<6))continue;
+      if(distance(n,waypoint)<1.5||walk(s,n,waypoint,dt,2.65))arrived++;
+     }
+     if(arrived<Math.min(2,hands.length))continue;
+     t.scoutIndex++;
+     noteWorld(s,'warband.scouted',{town:t.id,x:waypoint.x,y:waypoint.y,members:arrived});
+     if(t.scoutIndex<t.scoutStops.length)continue;
+    }
+    delete t.scoutStops;delete t.scoutIndex;delete t.scoutDeadline;
+    t.stage='gathering';
    }
    if(!t.met){
     for(const n of hands)if(distance(n,t)>1.45)walk(s,n,t,dt,2.7);
@@ -4462,8 +4567,10 @@ function livingFactionWork(s,d,dt){
    const military=live.filter(n=>n.militia).length;
    if(hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
      !hands[0].event&&!hands[0].task&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
-    const n=hands[0];n.militia=true;n.campDuty=null;n.tier=military%3===1?2:1;
-    n.creature=n.tier===2?'Goblin bowkeeper':'Goblin raider';n.weapon=n.tier===2?'bow':'axe';n.x0=n.x;n.y0=n.y;
+    const n=hands[0];n.militia=true;n.campDuty=null;
+    n.tier=t.warKind&&military%4===2?3:military%3===1?2:1;
+    n.creature=smartCampLabel(t)+(n.tier===3?' hexspeaker':n.tier===2?' bowkeeper':' raider');
+    n.weapon=n.tier===3?'wand':n.tier===2?'bow':t.warKind==='Orc'?'greatclub':'axe';n.x0=n.x;n.y0=n.y;
     t.trainAt=s.time+39;noteWorld(s,'army.recruited',{town:t.id,member:n.id});
    }
    if((t.roadAt??0)<s.time){t.roadAt=s.time+65;campRoad(s,d,t);}
@@ -4523,6 +4630,85 @@ function engage(s,army,targets,fallback,dt){
   if(distance(n,rival)<=w.range*.92&&inSameSpace(s,n,rival))aimNPC(s,n,rival,w,n.creature?'enemy':k);
   else walk(s,n,rival,dt,3.04);
  }
+}
+const roamingEvents=new Set(['raid','warband','colonize']);
+const roadsideTargets=new Set(['trade','adventure','patrol','survey','relief','warband','colonize','raid']);
+function resolveWarbandInterception(s,d,e,t,roster,dt){
+ if(t.kind!=='warcamp'||!roamingEvents.has(e.plan.kind)||e.stage==='resolve'&&e.plan.kind==='raid')return false;
+ if(!e.intercept){
+  if((e.nextIntercept??0)>s.time)return false;
+  e.nextIntercept=s.time+.75;
+  const candidate=id=>s.people[id]??s.foes[id],lead=roster[0];
+  const near=n=>alive(n)&&!n.inside&&!n.ghost&&!n.offline&&!n.bed&&roster.some(o=>!o.inside&&distance(o,n)<=8.5&&sameRealmLand(s,o,n)&&isEnemyOf(s,o,n));
+  const victims=[];
+  for(const target of Object.values(d.events)){
+   if(target===e||target.finished||target.ambushedBy||target.intercept||!roadsideTargets.has(target.plan.kind)||
+    !['outbound','return','resolve'].includes(target.stage))continue;
+   const other=d.towns[target.plan.origin];if(other===t||alliedTowns(s,d,t,other))continue;
+   const actor=target.plan.participants.map(candidate).find(near);
+   if(actor)victims.push({actor,event:target.plan.id,flag:other?.flag});
+  }
+  for(const [market,o] of Object.entries(s.markets)){
+   if(o.ambushedBy||!['outbound','returning'].includes(o.phase)||!count(o.cargo??{}))continue;
+   const actor=s.people[o.runner];if(!near(actor))continue;
+   if(alliedTowns(s,d,t,knownBannerTown(s,o.flag)))continue;
+   victims.push({actor,market,flag:o.flag});
+  }
+  // Player-led adventurers are also fair game, even without a journaled mission.
+  const followers=nearCombat(s,lead.x,lead.y,10).filter(n=>n.party&&!n.event&&near(n)&&isEnemyOf(s,lead,n));
+  for(const actor of followers)victims.push({actor,party:actor.party});
+  const selected=nearest(victims.map(x=>({...x,x:x.actor.x,y:x.actor.y})),lead);
+  if(!selected)return false;
+  const {actor,event,market,party,flag}=selected;
+  const target=event?d.events[event]:market?s.markets[market]:null;
+  if(target)target.ambushedBy=e.plan.id;
+  e.intercept={event,market,party,flag,actor:actor.id,until:s.time+21};
+  noteWorld(s,'warband.intercepted',{event:e.plan.id,town:t.id,target:event??market??actor.id,
+   kind:event?d.events[event].plan.kind:market?'trade':'player party',x:actor.x,y:actor.y});
+ }
+ const encounter=e.intercept,victim=d.events[encounter.event],market=s.markets[encounter.market];
+ const n=s.people[encounter.actor]??s.foes[encounter.actor];
+ const targets=(victim?victim.plan.participants.map(id=>s.people[id]??s.foes[id]):
+    encounter.party?nearCombat(s,roster[0].x,roster[0].y,12).filter(o=>o.role===encounter.party||o.party===encounter.party):[n])
+    .filter(o=>alive(o)&&!o.ghost&&!o.bed&&!o.offline&&isEnemyOf(s,roster[0],o));
+ if(targets.length&&s.time<encounter.until&&targets.some(n=>roster.some(o=>distance(n,o)<13))){
+  engage(s,roster,targets,roster[0],dt);return true;
+ }
+ if(!targets.length){
+  const cargo=victim?.cargo??market?.cargo;
+  const carrier=roster.find(o=>n&&distance(o,n)<2.25);
+  let taken=0;if(cargo&&carrier){
+   for(const [k] of things(cargo)){
+    const qty=shift(cargo,carrier.pack,k,6-taken);
+    add(carrier.raidLoot??={},k,qty);taken+=qty;if(taken>=6)break;
+   }
+  }
+  if(market&&n){
+   if(count(market.cargo??{}))depositDrop(s,n,market.cargo,market.flag);
+   for(const [k,c] of things(market.staged??{}))depositDrop(s,s.buildings[encounter.market]??n,{[k]:c},market.flag);
+   market.cargo={};market.staged={};market.runner=null;market.reserves={};market.phase='cancelled';
+  }
+  noteWorld(s,'warband.ambush_resolved',{event:e.plan.id,target:encounter.event??encounter.market??encounter.actor,captured:taken});
+ }
+ if(victim?.ambushedBy===e.plan.id)delete victim.ambushedBy;
+ if(market?.ambushedBy===e.plan.id){delete market.ambushedBy;if(market.runner){market.abort=true;market.phase='returning';}}
+ delete e.intercept;e.nextIntercept=s.time+24;
+ return false;
+}
+function sendRoadWarband(s,d,t,army,depot){
+ if((t.roadPatrolAt??0)>s.time||army.length<2||!has(depot.stock,EVENT_PLANS.warband.goods)||livingEvent(d,p=>p.origin===t.id))return false;
+ t.roadPatrolAt=s.time+rate(s,85*strategicPace(s),'raidFrequency');
+ const near=Object.values(d.towns).filter(other=>other!==t&&other.flag&&distance(t,other)<185&&sameRealmLand(s,t,other)&&!alliedTowns(s,d,t,other));
+ const rival=nearest(near,t),idle=army.filter(n=>!n.event&&!n.arriving).slice(0,Math.min(4,army.length-1));
+ if(idle.length<2)return false;
+ let point=rival?{x:t.x+(rival.x-t.x)*.58,y:t.y+(rival.y-t.y)*.58}:outskirts(s,t,21,39,18+Math.floor(s.time/80));
+ if(!point)return false;
+ const road=nearestRoad(s,point,7);
+ point=road??outskirts(s,point,.4,5,45);
+ if(!point||wetPlacementTile(s,point.x,point.y))return false;
+ const event=planEvent(s,t,'warband',idle,point);
+ if(event)noteWorld(s,'warband.departure_planned',{town:t.id,event:event.plan.id,members:idle.length,x:point.x,y:point.y});
+ return !!event;
 }
 function defenseMission(s,d,t,camps){
  if(!usesDuels(s)||(t.defenseAt??0)>s.time||livingEvent(d,p=>p.origin===t.id))return false;
@@ -4602,6 +4788,7 @@ function evolutionTick(s,d,dt){
   }
   const targets=[...towns,...camps].filter(t=>t!==c&&t.flag&&!alliedTowns(s,d,t,c)&&distance(t,c)<88).sort((a,b)=>distance(a,c)-distance(b,c));
   for(const target of targets.slice(0,3))if(startRaid(s,target,.76,c))return;
+  if(realmWildHostiles(s)&&sendRoadWarband(s,d,c,armedResidents(s,c),depot))return;
  }
  if(option(s,'raidFrequency')&&(d.nextCampSeed??115)<=s.time&&camps.length<9){
   d.nextCampSeed=s.time+rate(s,135*strategicPace(s),'raidFrequency');

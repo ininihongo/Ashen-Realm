@@ -1,3 +1,4 @@
+import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureBounds,architectureOutline,entranceSign} from './architecture.mjs';
 // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
 const tau=Math.PI*2;
@@ -146,14 +147,72 @@ function idNumber(v){
  return n>>>0;
 }
 function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o.aimX||o.aimY))return Math.atan2(o.aimY,o.aimX);return o.face<0?Math.PI:0;}
+function addBeastModel(mesh,o,h,spec,time,combatTime){
+ const x=o.x,y=o.y,yaw=actorForward(o),c=Math.cos(yaw),s=Math.sin(yaw);
+ const at=(a,b)=>[x+c*a-s*b,y+s*a+c*b];
+ const box=(a,b,z,w,d,t,color)=>{const q=at(a,b);mesh.box(...q,h+z,w,d,t,color,yaw);};
+ const gem=(a,b,z,w,d,t,color,n=7)=>{const q=at(a,b);jewel(mesh,...q,h+z,w,d,t,color,n,yaw);};
+ const limb=(a,b,z,w,d,t,color)=>{const q=at(a,b);prism(mesh,...q,h+z,w,d,w*.63,d*.70,t,color,5,yaw);};
+ const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
+ if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
+ const cue=o.combatCue,clock=o.presentation?.time??combatTime;
+ const snap=cue&&clock>=cue.start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.contactEnd-cue.start),0,1)):0;
+ const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
+ if(spec.shape==='ooze'){
+  const wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
+  gem(.12+snap,0,0,.31,.32,.31+wobble,color,7);gem(-.21,0,0,.30,.25,.15-wobble,shadow,6);
+  for(const d of [-1,1])eye(.26,d*.099,.149);
+  gem(-.05,0,.17,.075,.09,.10,light,5);return;
+ }
+ if(spec.shape==='spider'){
+  gem(-.144,0,.16,.31,.29,.39,color);gem(.195+snap,0,.14,.17,.16,.22,shadow);
+  for(const d of [-1,1])for(let i=0;i<4;i++){
+   const b=d*(.39+.045*(i===1||i===2)),u=(i-1.6)*.18+gait*(i%2?1:-1);
+   limb(u,b,.017,.032,.036,.22,shadow);
+   box(u,d*.26,.205,.059,.26,.05,color);
+   eye(.315,d*(.046+i*.027),.257);
+  }
+  gem(-.2,0,.45,.076,.13,.05,light,5);return;
+ }
+ if(spec.shape==='shell'){
+  gem(-.046,0,.07,.43,.34,.50,color,8);gem(.19,0,.19,.32,.27,.31,shadow,7);
+  for(const d of [-1,1])for(let i=0;i<3;i++)limb((i-1)*.18+gait*(i%2?1:-1),d*.29,0,.057,.05,.145,shadow);
+  box(.39+snap,0,.11,.21,.24,.10,light);
+  for(const d of [-1,1]){gem(.52+snap,d*.18,.10,.13,.095,.12,color,5);eye(.40,d*.084,.204);}
+  return;
+ }
+ const tusk=spec.shape==='tusk',stinger=spec.shape==='stinger',raptor=spec.shape==='raptor';
+ const tall=raptor?.67:tusk?.50:stinger?.63:.48,span=stinger?.56:tusk?.46:raptor?.30:.40;
+ gem(-.07,0,tall*.46,span,tusk?.28:.22,tall*.64,color,7);
+ const feet=raptor?[-.12]:[-.28,.18];
+ for(const d of [-1,1])for(const fore of feet){
+  limb(fore+d*gait*(fore<0?-1:1),d*(tusk?.17:.14),0,.054,.061,tall*.64,shadow);
+  box(fore+.038+d*gait*(fore<0?-1:1),d*.15,0,.12,.11,.047,shadow);
+ }
+ const z=tall*.91+(raptor?.05:0);
+ if(raptor){gem(.17,0,tall*.63,.16,.12,.38,color,6);gem(-.50,0,tall*.54,.34,.061,.13,shadow,5);}
+ gem(.30+snap,0,z-.15,raptor?.16:.21,tusk?.16:.145,.28,light,6);
+ box(.47+snap,0,z-.075,.18,.15,.098,tusk?color:shadow);
+ for(const d of [-1,1]){
+  eye(.423+snap,d*.097,z+.02);
+  if(tusk)gem(.52+snap,d*.107,z-.12,.09,.034,.13,'#ead3a1',4);
+  else if(!raptor)gem(.235,d*.108,z+.075,.047,.059,.142,color,4);
+ }
+ if(stinger){
+  for(let i=0;i<5;i++)gem(-.41-.13*Math.sin(i*.51),0,.33+i*.105,.115-i*.01,.085-i*.009,.19,color,5);
+  gem(-.48,0,.84,.106,.052,.105,light,5);
+ }else if(!raptor)gem(-.48,0,tall*.68,.18,.05,.16,shadow,5);
+}
 export function addActorModel(mesh,o,h,time=0,combatTime=time){
+ const beast=wildType(o);if(beast){addBeastModel(mesh,o,h,beast,time,combatTime);return;}
  const x=o.x,y=o.y,num=idNumber(o.id??o.name),yaw=actorForward(o),skinColor=skin[num%skin.length];
  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
- const ogre=monster&&(o.tier>=3||/ogre/i.test(o.creature??'')),wight=monster&&!ogre&&(o.tier===2||/wight/i.test(o.creature??''));
- const goblin=monster&&!ogre&&!wight,scale=ogre?1.37:goblin?.79:1;
- const build=ogre?1.23:goblin?.94:.89+(num%7)*.035;
- const hue=o.ghost?'#91c2cf':monster?(ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length],hairColor=hair[(num>>>5)%hair.length];
+ const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';
+ const ogre=monster&&(orc||!o.warKind&&(o.tier>=3||/ogre/i.test(o.creature??''))),wight=monster&&!ogre&&!o.warKind&&(o.tier===2||/wight/i.test(o.creature??''));
+ const goblin=monster&&!ogre&&!wight,scale=orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
+ const build=ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
+ const hue=o.ghost?'#91c2cf':monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length],hairColor=hair[(num>>>5)%hair.length];
  const sx=(a,b)=>x+sideX*a*build+faceX*b,sy=(a,b)=>y+sideY*a*build+faceY*b;
  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];
  const box=(a,b,z,w,d,t,color,turn=0)=>mesh.box(sx(a,b),sy(a,b),h+z*scale,d,w*build,t*scale,color,yaw+turn);
@@ -165,7 +224,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  }
  const gait=(o.stride??0)*.048*Math.sin(o.gait??time*12),steps=[-.105,.105];
  const boot=monster?'#4c442f':'#494242',pants=o.armor==='armor'?'#78838e':shade(hue,-.36);
- const face=ogre?'#9a9463':wight?'#c0c5bc':goblin?'#849d4f':skinColor;
+ const face=orc?'#78904e':hob?'#ae7758':ogre?'#9a9463':wight?'#c0c5bc':goblin?'#849d4f':skinColor;
  for(let i=0;i<2;i++){
   const a=steps[i],travel=i?-gait:gait;
   box(a,travel+.017,0,.119,.17,.105,boot);

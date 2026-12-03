@@ -1280,7 +1280,7 @@ function chartWorld(s){
    point(v,Number.isFinite(v.radius)?v.radius:0);point(v.a);point(v.b);
    if(field==='buildings')for(const q of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])point(q);
    if(field==='people')point(v.civicStall);
-   if(field==='foes'){point({x:v.x0,y:v.y0});point(v.campDuty?.target);}
+   if(field==='foes'){point({x:v.x0,y:v.y0});point(v.campDuty?.target);point(v.den);point(v.wanderGoal);}
    if(field==='formations'){point(v.base);for(const o of Object.values(v.anchored??{}))point(o);}
    if(field==='roadJobs'){
     for(const o of [...(v.route??[]),...(v.tiles??[])]){point(o);point(o.a);point(o.b);}
@@ -1288,7 +1288,7 @@ function chartWorld(s){
   }
  }
  for(const [,v] of mapRows(s,'construction')){consume(1);point(v,Number.isFinite(v.radius)?v.radius:0);}
- for(const t of Object.values(s.director?.towns??{}))point(t);
+ for(const t of Object.values(s.director?.towns??{})){point(t);for(const q of t.scoutStops??[])point(q);}
  for(const e of Object.values(s.director?.events??{}))if(!e.finished)point(e.plan?.destination);
  for(const m of Object.values(s.markets??{}))if(!['done','cancelled'].includes(m.phase)&&atlasCoords.test(m.target))grid(m.target,SIDE);
  return bounds;
@@ -1415,6 +1415,8 @@ export function annexWorld(host,source){
     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
     if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
     if(v.camp)v.camp=name(v.camp);
+    if(v.packSite&&atlasCoords.test(v.packSite))v.packSite=coord(v.packSite,SIDE);
+    move(v,'den');move(v,'wanderGoal');clock(v,['wanderAt','wanderLimit']);
     if(v.campDuty){move(v.campDuty,'target');clock(v.campDuty,['after']);}
     if(Number.isFinite(v.x0)&&Number.isFinite(v.y0)){v.x0+=dx;v.y0+=dy;}
     clock(v,['mealUntil','workAt','socialAt','nextHit','lastVisit','nextRefresh','guardUntil','wardUntil']);
@@ -1441,7 +1443,8 @@ export function annexWorld(host,source){
    const v=at(structuredClone(raw));v.id=name(k);if(Object.hasOwn(host.director?.towns??{},v.id))throw Error('This town would overlap an existing town.');
    if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
    idFields(v,['flag','leader','origin','target','parent']);v.structures=idList(v.structures);v.roster=idList(v.roster);
-   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt']);
+   if(Array.isArray(v.scoutStops))for(const point of v.scoutStops)at(point);
+   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt']);
    // Separate campaigns cannot carry an existing diplomatic promise or hostile command into each other.
    v.relation=0;
    towns[v.id]=v;
