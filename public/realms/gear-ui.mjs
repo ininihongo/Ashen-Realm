@@ -1,6 +1,6 @@
 import {GEAR,display} from './rules.mjs';
 import {realmCost} from './world.mjs';
-import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearStats,gearCraftRank,gearRepairCost,gearCommissionCost} from './gear.mjs';
+import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearStats,gearCraftRank,gearRepairCost,gearCommissionCost,gearRefinedPartCost} from './gear.mjs';
 
 const forgeEscape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const forgeButton=(label,act,props={},klass='')=>'<button type="button"'+(klass?' class="'+klass+'"':'')+' data-act="'+act+'"'+Object.entries(props).map(([k,v])=>' data-'+k+'="'+forgeEscape(v)+'"').join('')+'>'+forgeEscape(label)+'</button>';
@@ -62,7 +62,8 @@ export function renderRealmForge(s,p,b,state){
    Object.keys(GEAR_BLUEPRINTS).map(k=>'<option value="'+k+'"'+(filter===k?' selected':'')+'>'+forgeEscape(GEAR[k]?.name??display(k))+'</option>').join('')+'</select></label>'+
    '<div class="loot-grid">'+rows.map(([key,part])=>'<article class="loot-card"><strong>'+forgeEscape(part.name)+'</strong><small>'+forgeEscape(forgeCost(s,part.cost))+'</small>'+
      '<small>Rank '+gearCraftRank(p,key)+'/10 · Practice '+fmt(p.gearSkills?.[key]??0)+(part.stat?' · '+forgeEscape(display(part.stat)):'')+'</small>'+
-     forgeButton('Craft '+part.name,'gearPart',{id:b.id,part:key})+'</article>').join('')+'</div>';
+     forgeButton('Craft '+part.name,'gearPart',{id:b.id,part:key})+
+     (gearRefinedPartCost(key)?'<small>Refined option: '+forgeEscape(forgeCost(s,gearRefinedPartCost(key)))+'</small>'+forgeButton('Use refined goods','gearPart',{id:b.id,part:key,material:'refined'}):'')+'</article>').join('')+'</div>';
  }
  const first=Object.keys(GEAR_BLUEPRINTS)[0];
  const kind=GEAR_BLUEPRINTS[state.gearKind]?state.gearKind:first;

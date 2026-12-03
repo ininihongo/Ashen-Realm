@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {terrain,nodeAt,nearSites,sitesFor,existingRoads,chunkAt,groundHeight,waterAt,cellKey,roadTier,wallRun,wallBlocks} from './public/realms/world.mjs';
+import {CURRENT_REALM_GEN,terrain,nodeAt,nearSites,sitesFor,existingRoads,chunkAt,groundHeight,waterAt,cellKey,roadTier,wallRun,wallBlocks} from './public/realms/world.mjs';
 import {BUILD,WEAPONS} from './public/realms/rules.mjs';
 import {createRealm,applyRealm,advanceRealm,explored,formationLayout,enableDirector,applyDirector,stewardView,doorPoint,replayRealmMotion,roomAt,blocked} from './public/realms/sim.mjs';
 const at=(a,x,y)=>Object.assign(a,{x,y});
@@ -230,7 +230,7 @@ async function req(path,body,ctx){
  assert.equal(r.status,200,await r.clone().text());return r.json();
 }
 const start=await req('/api/realms',{action:'create'});
-assert(start.invite&&start.key&&start.role===2&&start.world.settlementGen===3);
+assert(start.invite&&start.key&&start.role===2&&start.world.settlementGen===CURRENT_REALM_GEN);
 const rpc=async args=>JSON.parse((await req('/mcp',{id:7,jsonrpc:'2.0',method:'tools/call',params:{name:'play_ember_realms',arguments:args}})).result.content[0].text);
 const agent=await rpc({action:'status',key:start.invite});
 assert(agent.ok&&agent.result.ok&&agent.mode==='dungeon-master');

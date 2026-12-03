@@ -1,4 +1,5 @@
-import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS} from './assets3d.mjs';
+import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
@@ -196,7 +197,7 @@ function building(ctx,b,x,y,z){
  shape(ctx,[[x-r*.9,y-r*.05],[x-r*.56,y-r*.58],[x+r*.56,y-r*.58],[x+r*.9,y-r*.05]],hue);
  stroke(ctx,x-r*.30,y-r*.51,x+r*.31,y-r*.51,'#f3dca77b',Math.max(1,r*.05));
  ctx.fillStyle='#e1bd70';ctx.fillRect(x+r*.39,y+r*.10,r*.14,r*.13);
- if(z>16)label(ctx,br[b.type],x,y+r*.19,Math.max(10,Math.min(r*.52,24)),'#ebddbc');
+ if(z>16)label(ctx,br[b.type]??'⌂',x,y+r*.19,Math.max(10,Math.min(r*.52,24)),'#ebddbc');
 }
 let atlas=null;
 // One shared color surface in the Classic map. Raster samples are barycentric
@@ -422,49 +423,56 @@ export function houseView(b,eye,zoom){
 }
 function houseRoof(ctx,b,x,y,z,snow,spec){
  ctx.save();ctx.translate(x,y);ctx.rotate(buildingAngle(b));
- const box=roomBounds(b),w=(box.w+.21)*z,h=(box.h+.16)*z,main=roofs[b.type]??'#a57655';
- const upper=seasonColor(main,'#f1dbb4',.19+snow*.46),lower=seasonColor(main,'#2e251f',.25-snow*.12);
- ellipse(ctx,0,h*.56,w*1.10,h*.80,'#171e23ba');
- const ridge=spec.variant&2?h*.11:0;
- shape(ctx,[[-w,-h],[w,-h],[w*.86,ridge],[-w*.86,ridge]],upper);
- shape(ctx,[[-w*.86,ridge],[w*.86,ridge],[w,h],[-w,h]],seasonColor(lower,'#dce9ec',snow*.53));
- stroke(ctx,-w*.86,ridge,w*.86,ridge,seasonColor(main,'#f5dca7',.33+snow*.30),Math.max(.65,z*.06));
- if(z>=11&&b.type!=='tent'){
-  const chimney=(spec.variant&1?.47:-.47)*w;
-  ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48,z*.30,z*.39);
-  ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.03,-h*.51,z*.36,z*.11);
-  if(z>16)for(let j=1;j<=3;j++){
-   stroke(ctx,-w,h*j*.25,w,h*j*.25,'#1b171620',Math.max(1,z*.022));
+ const {w,h}=roomBounds(b),style=architectureStyle(b,spec),p=architectureOutline(b,.14),main=style.tiles;
+ const upper=seasonColor(main,'#f1dbb4',.22+snow*.46),lower=seasonColor(main,'#2e251f',.25-snow*.12);
+ const path=(poly,c)=>shape(ctx,poly.map(([u,v])=>[u*z,v*z]),c);
+ const ridge=(spec?.variant??0)&2?h*.11:0;
+ ellipse(ctx,0,h*.52*z,w*z*1.2,h*z*.86,'#171e23ba');
+ path(p,lower);
+ if(['crenel','pavilion','mill','kiln','buttress','turf'].includes(style.roof)){
+  for(let i=0;i<p.length;i++){
+   const a=p[i],d=p[(i+1)%p.length],m=[(a[0]+d[0])*.5,(a[1]+d[1])*.5];
+   if(style.roof==='crenel'){
+    if(i%2===0)stroke(ctx,a[0]*z,a[1]*z,d[0]*z,d[1]*z,upper,z*.12);
+    dot(ctx,m[0]*z,m[1]*z,z*.075,upper);
+   }else path([[0,ridge],a,d],i%3===1?upper:i%3===2?main:lower);
   }
+ }else{
+  const over=.14;
+  path([[-w-over,-h-over],[w+over,-h-over],[w*.91,ridge],[-w*.91,ridge]],upper);
+  path([[-w*.91,ridge],[w*.91,ridge],[w+over,h+over],[-w-over,h+over]],seasonColor(lower,'#dce9ec',snow*.53));
+  stroke(ctx,-w*.91*z,ridge*z,w*.91*z,ridge*z,seasonColor(main,'#f5dca7',.33+snow*.30),Math.max(.65,z*.05));
+  if(z>16&&style.roof!=='lean'&&style.roof!=='shed')for(let j=1;j<=3;j++)
+   stroke(ctx,-w*z,h*z*j*.25,w*z,h*z*j*.25,'#1b171625',Math.max(1,z*.022));
+ }
+ if(z>=11&&(['forge','kiln'].includes(style.roof)||spec)){
+  const chimney=((spec?.variant??0)&1?.47:-.47)*w*z;
+  ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48*z,z*.23,z*.29);
+  ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.025,-h*.51*z,z*.28,z*.078);
+ }
+ if(z>=9&&style.roof==='hayloft')
+  path([[-w*.92,h*.91],[w*.92,h*.91],[w*1.06,h*1.48],[-w*1.06,h*1.48]],lower);
+ if(z>=9&&style.roof==='mill'){
+  for(const j of [-1,1])stroke(ctx,(-w-.18)*z,0,(-w-.18+j*.26)*z,j*.54*z,'#e0c7a7',z*.085);
+  for(const j of [-1,1])stroke(ctx,(-w-.18)*z,0,(-w-.18-j*.26)*z,j*.54*z,'#e5cca3',z*.085);
  }
  ctx.restore();
 }
-function floorPlan(ctx,b,x,y,z,show,tm,snowCover,spec=null,story=0){
- const gx=x,gy=y;ctx.save();ctx.translate(x,y);ctx.rotate(buildingAngle(b));x=y=0;
- const {w,h,gap}=roomBounds(b),l=x-w*z,r=x+w*z,t=y-h*z,d=y+h*z,dy=y+gap*z;
+function floorPlan(ctx,b,x,y,z,tm,spec=null,story=0){
+ ctx.save();ctx.translate(x,y);ctx.rotate(buildingAngle(b));
+ const {w,gap}=roomBounds(b),r=w*z,poly=architectureOutline(b);
  const door=b.door??{},groundFloor=story===0;
- ctx.fillStyle=show?(story===2?'#5d5544':story===1?'#7e624b':'#715941'):seasonColor(roofs[b.type]??'#887459','#e4eff0',snowCover*.68);
- ctx.fillRect(l,t,r-l,d-t);
- if(show){
-  for(let y=t+z*.2;y<d;y+=z*.19)stroke(ctx,l,y,r,y,'#d3ae7133',Math.max(1,z*.018));
-  const furniture=(u,v,w,h,color,trim)=>{const a=x+u*z,c=y+v*z;ctx.fillStyle=color;ctx.fillRect(a,c,w*z,h*z);if(trim){ctx.fillStyle=trim;ctx.fillRect(a+z*.035,c+z*.035,(w-.07)*z,h*z*.24);}};
-  if(spec){
-   // Four footprints vary their hearth, storage, bench and dividers; the upper
-   // landings leave both stair paths readable in the cutaway.
-   const flip=spec.variant&1?-1:1,flop=spec.variant&2?-1:1;
-   const fit=(u,v,a,c,color,trim)=>furniture(flip===1?u:-u-a,flop===1?v:-v-c,a,c,color,trim);
-   if(story===0){
-    fit(-w*.86,-h*.30,w*.28,h*.47,'#474247','#e88959');
-    fit(-w*.48,-h*.16,w*.30,h*.34,'#8a593a','#d3a473');
-    fit(w*.45,h*.13,w*.28,h*.22,'#695142','#9e775d');
-    if(spec.stories===1)fit(w*.12,-h*.79,w*.39,h*.33,'#596c77','#e6dab1');
-   }else if(story===1){
-    fit(-w*.84,-h*.31,w*.33,h*.48,'#54677b','#dfd2b5');
-    fit(w*.39,-h*.06,w*.36,h*.32,'#667258','#a7b08b');
-   }else{
-    fit(-w*.82,-h*.25,w*.31,h*.45,'#534636','#ad8764');
-    fit(w*.26,-h*.27,w*.45,h*.44,'#6d523c','#b58156');
-   }
+ shape(ctx,poly.map(([u,v])=>[u*z,v*z]),story===2?'#5d5544':story===1?'#7e624b':'#715941');
+ for(const entry of architectureFurnishings(b,story,spec)){
+  const {kind,x,y,w,d,ink,trim}=entry,a=x*z,c=y*z;
+  if(['vat','millstone','jar','wheel','barrel','basket','sack','bowl','brazier','kiln','target'].includes(kind)){
+   ellipse(ctx,a,c,w*z*.53,d*z*.53,ink);ellipse(ctx,a,c-z*.025,w*z*.36,d*z*.35,trim);
+  }else{
+   ctx.fillStyle=ink;ctx.fillRect(a-w*z*.5,c-d*z*.5,w*z,d*z);
+   ctx.fillStyle=trim;ctx.fillRect(a-w*z*.42,c-d*z*.38,w*z*.84,Math.max(1,d*z*.24));
+  }
+ }
+ if(spec){
    if(spec.screen){
     const v=spec.screen;stroke(ctx,v.u*z,v.v0*z,v.u*z,v.v1*z,'#382d28',Math.max(1.2,z*.13));
     stroke(ctx,v.u*z,v.v0*z,v.u*z,v.v1*z,'#a37e5d',Math.max(1,z*.045));
@@ -480,25 +488,23 @@ function floorPlan(ctx,b,x,y,z,show,tm,snowCover,spec=null,story=0){
     shape(ctx,[[center+.21*z*dir,mid],[center-.13*z*dir,mid-z*.13],[center-.13*z*dir,mid+z*.13]],up?'#f6d29a':'#cbd5ed');
     if(z>19)label(ctx,up?'UP':'DOWN',center,mid+2*half*z,Math.min(14,z*.45),up?'#f5dbad':'#d3e5ff');
    }
-  }else if(b.type==='smith'){
-   furniture(-w*.83,-h*.84,w*.72,h*.52,'#433f42','#f28b52');furniture(-w*.70,h*.32,w*.63,h*.42,'#434d54','#999fa2');
-  }else if(b.type==='market'){
-   furniture(-w*.88,-h*.80,w*1.32,h*.30,'#4a3427','#be8d55');furniture(-w*.83,h*.44,w*.48,h*.36,'#745641','#afa16d');furniture(w*.16,h*.54,w*.50,h*.25,'#694934','#cabe75');
-  }else{
-   furniture(-w*.83,-h*.78,w*.66,h*.37,'#4b382c','#ab8058');furniture(-w*.84,h*.35,w*.58,h*.41,'#4e422c','#938d60');
-  }
  }
- const wall=Math.max(2,z*.16),c=show?'#41362c':'#382f2a';
- stroke(ctx,l,t,r,t,c,wall);stroke(ctx,l,d,r,d,c,wall);stroke(ctx,l,t,l,d,c,wall);
- if(!groundFloor)stroke(ctx,r,t,r,d,c,wall);else{stroke(ctx,r,t,r,y-gap*z,c,wall);stroke(ctx,r,dy,r,d,c,wall);}
+ const wall=Math.max(2,z*.16),c='#41362c';
+ const wing=Math.min(gap,Math.max(.10,poly[1][1]-.025)),dy=wing*z;
+ for(let i=0;i<poly.length;i++){
+  const [x,y]=poly[i],[u,v]=poly[(i+1)%poly.length];
+  if(i===0&&groundFloor){
+   if(y< -wing)stroke(ctx,x*z,y*z,u*z,-dy,c,wall);
+   if(v>wing)stroke(ctx,x*z,dy,u*z,v*z,c,wall);
+  }else stroke(ctx,x*z,y*z,u*z,v*z,c,wall);
+ }
  if(groundFloor&&door.hp!==0){
   const prev=hinges.get(b.id)??{angle:door.open?1:0,t:tm};
   prev.angle+=(Number(!!door.open)-prev.angle)*Math.min(1,Math.max(0,(tm-prev.t)*14));prev.t=tm;hinges.set(b.id,prev);
-  const q=prev.angle*Math.PI*.5,len=2*gap*z;
+  const q=prev.angle*Math.PI*.5,len=2*dy;
   stroke(ctx,r,dy,r+Math.sin(q)*len,dy-Math.cos(q)*len,door.locked?'#d47b5d':'#edba75',Math.max(2,z*.12));
  }else if(groundFloor)stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
  ctx.restore();
- if(!show&&z>12)label(ctx,br[b.type]??'⌂',gx,gy+z*.15,Math.min(26,z*.60));
 }
 export function drawSky(ctx,s,c,cam,time,sheltered){
  const w=cam.w,h=cam.h,z=cam.scale;
@@ -620,6 +626,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
  }
+ const entranceLabels=[];
  for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){
   const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
   const open=b.door?.open||b.door?.hp===0;
@@ -630,13 +637,17 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    stroke(ctx,X(d.x),Y(d.y),X(i+.5),Y(j+.5),material,Math.max(1,z*.26));
   }
   const spec=s.directed&&b.hp>0?houseSpec(s,b):null;
+  if(z>=16&&distance(a,b)<20){const sign=entranceSign(b);if(sign)entranceLabels.push(sign);}
   if(spec){
    const story=houseView(b,eye,z);stories.set(b.id,story);
    if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
-   else floorPlan(ctx,b,x,y,z,true,time,c.snowCover,spec,story);
-  }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);
-  else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time,c.snowCover);else building(ctx,b,x,y,z);
+   else floorPlan(ctx,b,x,y,z,time,spec,story);
+  }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]??architectureStyle(b).tiles);
+  else if(s.directed&&b.type!=='flag'&&b.hp>0){
+   if(show)floorPlan(ctx,b,x,y,z,time);else houseRoof(ctx,b,x,y,z,c.snowCover,null);
+  }else building(ctx,b,x,y,z);
  }
+ for(const sign of entranceLabels)drawEntrancePlaque(ctx,sign,X(sign.x),Y(sign.y),z,-z*.20);
  if(z>=7){
   ctx.save();
   for(const b of Object.values(s.buildings))if(b.hp>0)for(const [i,a] of (b.marketZone?.points??[]).entries()){

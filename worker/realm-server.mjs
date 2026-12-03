@@ -105,7 +105,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
  if(a.action==='create'&&!requiredRole){
   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
-  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,3),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
   Realms.enableDirector(g.world).radioMode='local';
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);}
   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){

@@ -76,7 +76,7 @@ for(const story of [0,1,2]){
  assert(p.boxes.some(b=>Math.abs(b[2]-(1+story*2))<1e-8),'selected story includes its floor slab at the right elevation');
  assert(p.axis(2)[1]<exterior.axis(2)[1],'cutaway omits roof');
 }
-const tent=probe(),side={id:'tent-a',type:'tent',x:2,y:2,radius:.95,hp:100,angle:.3};
+const tent=probe(),side={id:'tent-a',noSign:true,type:'tent',x:2,y:2,radius:.95,hp:100,angle:.3};
 addBuildingModel(tent,side,0);
 assert(tent.axis(2)[1]<1.5,'canvas tents have a low ridge instead of a rigid two-cube house');
 assert(tent.boxes.every(b=>b[5]<=.05||b[3]<.10&&b[4]<.10),'the tent exterior is fabric, stakes and poles, not stacked walls');

@@ -1,8 +1,9 @@
+import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp} from './terrain3d.mjs';
 
 const rgbCache=new Map();
@@ -580,7 +581,7 @@ export function createRealm3d(canvas){
    waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region,waterCache);version=key;
   }
   waterCache.update(s,p,t);
-  const scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],z=cam.scale;
+  const scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
@@ -602,6 +603,7 @@ export function createRealm3d(canvas){
     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
    }
    scene.append(prior.model);
+   if(z>=16&&distance(eye,b)<20){const sign=entranceSign(b);if(sign)entranceLabels.push({sign,h});}
   }
   for(const o of Object.values(s.walls??{})){
    const d=Math.hypot(o.b.x-o.a.x,o.b.y-o.a.y),x=(o.a.x+o.b.x)*.5,y=(o.a.y+o.b.y)*.5;
@@ -610,7 +612,7 @@ export function createRealm3d(canvas){
   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&visible(n.civicStall)){
    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
-   addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0},h);
+   addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
   }
   for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,'drop',o,realmVisualHeight(s,o));
@@ -638,6 +640,10 @@ export function createRealm3d(canvas){
 
   drawSky(ctx,s,c,cam,t,!!eye.inside);
   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
+  for(const {sign,h} of entranceLabels){
+   const a=reliefProject(cam,sign.x,sign.y,h+sign.z);
+   drawEntrancePlaque(ctx,sign,a.x,a.y,z);
+  }
   for(const {o,h} of labels){
    const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):o.creature;
    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);

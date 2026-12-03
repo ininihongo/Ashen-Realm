@@ -1,10 +1,11 @@
+import {INDUSTRY_ITEMS} from './industry.mjs';
 import {DAY,realmCalendarTime,realmDayLength,cellKey,chunkAt,hash,surfaceAt,waterTile,looseWaterAt,nodeAt,roadTier,wallBlocks} from './world.mjs';
 import {GEAR,display,itemPrice} from './rules.mjs';
 import {GEAR_BLUEPRINTS,gearBuild,gearCommissionCost,generateGearPart,gearEquippedItem} from './gear.mjs';
 
 const civicOk=message=>({ok:true,message});
 const civicNo=message=>({ok:false,message});
-const civicItems=['food','water','wood','fiber','stone','ore','crystal','seed','dirt'];
+const civicItems=['food','water','wood','fiber','stone','ore','crystal','seed','dirt',...Object.keys(INDUSTRY_ITEMS)];
 const civForSale=new Set(civicItems);
 const civGap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const civCoins=(o,k='gold')=>Number.isSafeInteger(o?.[k])&&o[k]>0?o[k]:0;

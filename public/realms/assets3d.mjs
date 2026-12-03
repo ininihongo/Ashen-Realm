@@ -1,3 +1,4 @@
+import {architectureStyle,architectureBounds,architectureOutline,entranceSign} from './architecture.mjs';
 // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
 const tau=Math.PI*2;
 const rings=Array.from({length:13},(_,n)=>Array.from({length:n},(_,i)=>[Math.cos(tau*i/n),Math.sin(tau*i/n)]));
@@ -14,8 +15,6 @@ const linen=['#b69a76','#d8b67d','#d5c5a1','#b98e77','#a5af92'];
 const skin=['#d3a277','#8b593b','#e3b78d','#ab7954','#bb8463'];
 const hair=['#433025','#6a4637','#a87b49','#322c2a','#c6b899'];
 const rockColors=['#707771','#838780','#9b9c89'];
-const plaster=['#c9ab7e','#b29271','#c3b498','#ac936f'];
-const roofColors={tent:'#aa835e',hovel:'#916542',house:'#aa5844',home:'#8c4b47',lumber:'#866347',mine:'#60677a',store:'#827853',market:'#b87954',bank:'#a29470',smith:'#576173',barracks:'#964d47',range:'#6d7345',university:'#645679',tower:'#807f72',gatherer:'#807550'};
 const colorInt=s=>parseInt(s.slice(1),16);
 const mixColor=(a,b,t)=>{
  const c=colorInt(a),d=colorInt(b);let out='#';
@@ -278,48 +277,116 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  }
 }
 
-function tierWall(box,w,d,z,tall,color,variant=0){
- const wide=Math.max(.32,w*2-.06),deep=Math.max(.30,d*2-.10),brick=.125;
- const n=Math.max(2,Math.min(7,Math.ceil(wide/.5))),m=Math.max(2,Math.min(5,Math.ceil(deep/.45)));
- const q=z+.015;
- for(let i=0;i<n;i++){
-  const value=(i+.5)/n,pos=(value-.5)*wide,t=shade(color,((i+variant)%3-1)*.065);
-  box(pos,-d,q,wide/n-.019,brick,tall,t);
-  box(pos,d,q,wide/n-.019,brick,tall,shade(t,-.04));
+export function drawEntrancePlaque(ctx,sign,x,y,zoom,offset=0){
+ const font=Math.max(9,Math.min(14,zoom*.31)),text=sign.label;
+ ctx.save();ctx.font='700 '+font+'px system-ui';ctx.textAlign='center';
+ const width=Math.max(text.length*font*.54,ctx.measureText?.(text)?.width??0)+9,height=font+5;
+ const yy=y+offset;
+ if(offset){
+  ctx.strokeStyle='#c9a77a';ctx.lineWidth=1.35;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,yy);ctx.stroke();
  }
- for(let i=0;i<m;i++){
-  const value=(i+.5)/m,pos=(value-.5)*deep,t=shade(color,((i+1+variant)%4-1)*.05);
-  box(-w,pos,q,brick,deep/m-.020,tall,shade(t,-.08));
-  box(w,pos,q,brick,deep/m-.020,tall,t);
+ ctx.fillStyle='#34251d';ctx.fillRect(x-width*.5,yy-height*.5,width,height);
+ ctx.strokeStyle='#b38e58';ctx.lineWidth=1;ctx.strokeRect(x-width*.5+.5,yy-height*.5+.5,width-1,height-1);
+ ctx.textBaseline='middle';ctx.fillStyle='#f8e6be';ctx.fillText(text,x,yy+.25);ctx.restore();
+}
+
+// Furnishing locations, proportions, and height are shared between Classic and
+// Relief. The door and center axis stay clear. Housing stairs have reserved
+// landing strips and a separate room plan.
+const furnishingSets=Object.freeze({
+ gatherer:[['basket',-.67,-.48],['basket',-.40,-.55],['barrel',-.11,-.65],['shelf',-.58,.60],['bowl',.43,.66]],
+ lumber:[['bench',-.52,-.57],['logs',-.58,.55],['rack',.16,-.68],['log',.41,.63]],
+ mine:[['mine',-.58,.02],['cart',-.05,-.47],['ore',.42,-.58],['rack',.20,.53]],
+ store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
+ market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
+ bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
+ smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
+ barracks:[['cot',-.55,-.52],['cot',-.55,.55],['rack',.38,-.67],['chest',-.56,.03],['table',.18,.55]],
+ range:[['target',-.74,-.35],['target',-.74,.35],['rack',.05,-.67],['bench',.30,.58],['crate',-.22,.59]],
+ university:[['books',-.57,-.50],['books',-.57,.53],['lectern',-.55,0],['table',.30,-.49],['ledger',.30,-.49,.36],['stool',.32,.55]],
+ tower:[['chest',-.44,-.42],['rack',-.36,.50],['brazier',.21,-.47]],
+ bloomery:[['kiln',-.56,-.47],['ore',-.27,.54],['brazier',.18,-.62],['barrel',.45,.52],['anvil',-.53,.52]],
+ joinery:[['bench',-.55,-.56],['logs',-.61,.48],['rack',.15,-.65],['crate',.40,.50],['stool',-.06,-.49]],
+ tannery:[['vat',-.52,-.41],['vat',-.50,.44],['rack',.20,.65],['bench',.19,-.53],['barrel',.50,-.49]],
+ dyehouse:[['vat',-.56,-.47],['vat',-.56,.47],['loom',.07,-.59],['rack',.33,.57],['bowl',.40,-.50]],
+ pottery:[['kiln',-.55,-.47],['wheel',-.34,.48],['shelf',.22,-.61],['jar',.28,.55],['jar',.50,.46]],
+ glassworks:[['kiln',-.55,-.43],['bench',-.31,.53],['shelf',.25,-.57],['jar',.29,.56],['brazier',-.13,-.51]],
+ gristmill:[['millstone',-.47,.03],['sack',-.11,-.54],['sack',-.17,.57],['chest',.20,-.46]],
+ bakehouse:[['kiln',-.55,-.49],['table',-.27,.50],['sack',.24,-.57],['loaf',-.29,.51,.36],['shelf',.40,.58]],
+ farmstead:[['crib',-.59,-.44],['sack',-.58,.56],['barrel',-.19,.53],['rack',.03,-.65],['basket',.24,.64],['bench',.36,-.50]],
+ loomhouse:[['loom',-.53,-.45],['loom',-.56,.53],['sack',.17,-.59],['rack',.32,.64],['stool',.48,-.53]]
+});
+const catalog={
+ basket:[.24,.22,.18,'#ad8b53','#c5a668'],barrel:[.25,.25,.32,'#826144','#b4966f'],shelf:[.49,.19,.55,'#6c513b','#c49e71'],bowl:[.22,.20,.12,'#886c5b','#ab8847'],
+ bench:[.54,.24,.34,'#886046','#c29a70'],logs:[.50,.32,.23,'#936643','#caab70'],log:[.34,.18,.15,'#7c5b43','#b78e64'],rack:[.40,.17,.58,'#775644','#aaa095'],
+ mine:[.52,.50,.11,'#2f2826','#9a8068'],cart:[.34,.21,.28,'#805e3f','#ac8863'],ore:[.24,.22,.21,'#706e75','#9f9397'],
+ crate:[.30,.28,.27,'#95704d','#bd976d'],sack:[.21,.20,.27,'#b59d7b','#d6bf98'],counter:[.56,.30,.48,'#845b42','#be9163'],
+ scales:[.22,.14,.22,'#716450','#d1b575'],chest:[.34,.25,.26,'#795642','#a5a09f'],table:[.43,.32,.36,'#896548','#b58d63'],ledger:[.17,.11,.032,'#e0caae','#b58568'],
+ forge:[.48,.33,.55,'#66616a','#e2855d'],anvil:[.24,.22,.31,'#775940','#989ba5'],cot:[.51,.30,.21,'#84624c','#7f8574'],
+ target:[.18,.21,.55,'#8b705b','#d7b471'],books:[.40,.20,.76,'#694a3e','#9c7270'],lectern:[.27,.25,.56,'#815940','#b58c62'],
+ crib:[.48,.28,.43,'#90724a','#c2aa68'],stool:[.20,.18,.23,'#876448','#a88b63'],brazier:[.22,.21,.24,'#666162','#e59459'],kiln:[.43,.38,.66,'#886b60','#e18a60'],
+ vat:[.41,.32,.30,'#83705d','#798b6e'],loom:[.33,.24,.64,'#79573d','#ac8895'],wheel:[.29,.26,.33,'#8f7457','#b19a87'],
+ jar:[.17,.16,.30,'#a88876','#c5a49b'],millstone:[.43,.38,.26,'#888785','#aba9a3'],loaf:[.15,.09,.09,'#c09555','#d9b277']
+};
+const residenceFurniture=[
+ [[['hearth',-.55,-.17],['table',-.03,.27],['basket',.48,-.54],['cot',-.49,.55]], [['cot',-.56,.02],['chest',.23,.04]], [['books',-.54,-.06],['table',.27,.08]]],
+ [[['hearth',-.55,.30],['counter',.05,.40],['sack',-.54,-.55],['cot',.31,-.60]], [['cot',.28,.00],['chest',-.56,.05]], [['loom',-.55,.06],['stool',.22,-.07]]],
+ [[['hearth',-.60,-.49],['table',.09,-.31],['logs',.28,.60],['cot',-.56,.50]], [['cot',-.53,.02],['table',.31,.04],['bowl',.31,.04,.36]], [['shelf',-.60,-.03],['counter',.24,.07]]],
+ [[['hearth',-.57,.47],['bench',-.49,-.20],['chest',.42,.56],['cot',.39,-.57]], [['cot',.33,-.01],['books',-.57,.00]], [['lectern',-.54,.08],['chest',.35,-.05]]]
+];
+catalog.hearth=[.29,.24,.42,'#605457','#db8862'];
+const campFurnishings=[['cot',-.47,.38],['sack',-.45,-.47],['chest',-.18,-.45]];
+export function architectureFurnishings(b,story=0,plan=null){
+ const {w,h}=architectureBounds(b),v=plan?.variant??0;
+ let layout;
+ if(b.type==='tent')layout=campFurnishings;
+ else if(plan){
+  layout=(residenceFurniture[v]??residenceFurniture[0])[Math.min(2,story)];
+  if(plan.stories>1&&story===0)layout=layout.filter(a=>a[0]!=='cot');
+ }else layout=furnishingSets[b.type]??[];
+ const scale=Math.max(.44,Math.min(1.35,w,h*1.24));
+ const flight=plan?.ramps?.filter(r=>r.lower===story||r.lower+1===story)??[];
+ return layout.flatMap(([kind,x,y,z=0])=>{
+  const [a,c,t,ink,trim]=catalog[kind];
+  const item={kind,x:x*w,y:y*h,z,w:a*scale,d:c*scale,t,ink,trim};
+  if(flight.some(r=>Math.abs(item.y-r.v)<r.half+item.d*.5+.06))return [];
+  return [item];
+ });
+}
+function drawFixture(box,o){
+ const {x,y,z,w,d,t,ink,trim,kind}=o;
+ if(['vat','millstone','jar','wheel','barrel','basket','sack','bowl','brazier','kiln'].includes(kind)){
+  // Build faceted contents in the building's local frame; the darker mouth
+  // of a vat and the rim of a millstone are visible from either camera.
+  const top=t*(kind==='sack'?.78:kind==='kiln'?.73:1);
+  box(x,y,z,w*.68,d,t*.65,ink);box(x,y,z,w,d*.68,t*.65,ink);
+  box(x,y,z+t*.61,w*.77,d*.77,Math.max(.028,top-t*.60),shade(ink,.08),Math.PI/4);
+  box(x,y,z+top*.90,w*.64,d*.64,.033,trim,Math.PI/4);
+  if(kind==='kiln')box(x+w*.14,y,z+.085,w*.80,d*.41,.14,'#3a2d2c');
+ }else if(['table','bench','counter','cot','anvil','lectern'].includes(kind)){
+  const foot=Math.min(.075,w*.22,d*.24);
+  for(const a of [-1,1])for(const b of [-1,1])box(x+a*w*.32,y+b*d*.32,z,foot,foot,t*.78,ink);
+  box(x,y,z+t*.72,w,d,t*.22,ink);
+  box(x,y,z+t*.94,w*.94,d*.91,Math.max(.028,t*.12),trim);
+  if(kind==='cot')box(x-w*.29,y,z+t,Math.max(.04,w*.24),d*.68,.067,'#d9c9aa');
+  if(kind==='counter')box(x+w*.13,y,z,w*.69,d*.82,t*.67,shade(ink,-.15));
+  if(kind==='anvil')box(x,y,z+t*1.03,w*1.11,d*.56,.088,'#828b91');
+ }else if(kind==='rack'||kind==='loom'||kind==='shelf'||kind==='books'){
+  for(const a of [-1,1])box(x+a*w*.41,y,z,.036,d*.70,t,ink);
+  for(let i=0;i<3;i++)box(x,y,z+.08+i*(t*.36),w,d*.95,.046,trim);
+  for(let i=0;i<3;i++)box(x+(i-1)*w*.23,y,z+.128,w*.13,d*.61,t*.18,shade(ink,(i-1)*.32));
+ }else{
+  box(x,y,z,w,d,t,ink);
+  box(x,y,z+t*.77,w*.90,d*.91,Math.max(.025,t*.23),trim);
+  if(kind==='hearth'||kind==='forge'||kind==='mine'){
+   box(x+w*.32,y,z+.035,w*.42,d*.73,Math.max(.041,t*.35),'#453739');
+   for(const i of [-1,1])box(x-w*.09,y+i*d*.44,z,w*.78,d*.14,t*.82,shade(ink,.15));
+  }
  }
 }
-function interiorStuff(box,b,story,plan,w,d){
- const v=plan?.variant??idNumber(b.type)%4,flip=v&1?-1:1,flop=v&2?-1:1;
- const item=(x,y,z,a,c,t,color)=>box(x*w*flip,y*d*flop,z,a*Math.min(1,w),c*Math.min(1,d),t,color);
+function interiorStuff(box,b,story,plan){
+ for(const prop of architectureFurnishings(b,story,plan))drawFixture(box,prop);
  if(plan){
-  if(story===0){
-   item(-.65,-.21,0,.28,.42,.58,'#595055');
-   item(-.61,-.21,.48,.27,.38,.06,'#c69364');
-   item(.42,-.12,0,.43,.31,.35,'#8e623f');
-   item(.43,-.12,.34,.47,.35,.053,'#bd946e');
-   item(.43,-.12,.394,.11,.13,.026,'#ad876c');
-   if(plan.stories===1){
-    item(-.32,.47,0,.50,.32,.25,'#7b5e43');
-    item(-.32,.47,.24,.47,.29,.095,'#788993');
-    item(-.49,.47,.32,.13,.23,.055,'#e1d0ac');
-   }
-  }else if(story===1){
-   item(-.64,.09,0,.63,.41,.24,'#785f4d');
-   item(-.64,.09,.23,.58,.36,.09,'#7e8996');
-   item(-.79,.092,.32,.17,.27,.047,'#e4d2ae');
-   item(.48,-.08,0,.32,.31,.58,'#86785a');
-   item(.48,-.08,.48,.35,.34,.075,'#b19367');
-  }else{
-   item(-.58,-.06,0,.37,.29,.57,'#68513f');
-   item(-.58,-.06,.56,.40,.30,.074,'#9a694a');
-   item(.37,.10,0,.32,.33,.30,'#846544');
-   item(.65,.26,0,.25,.29,.52,'#75563c');
-  }
   if(plan.screen){const q=plan.screen;box(q.u,(q.v0+q.v1)/2,0,.09,q.v1-q.v0,.72,'#936b50');}
   for(const r of plan.ramps){
    if(r.lower!==story&&r.lower+1!==story)continue;
@@ -333,27 +400,111 @@ function interiorStuff(box,b,story,plan,w,d){
     for(let i=up?0:6;i<8;i+=2)box(r.from+step*(i+.45),y+q*(r.half+.019),base+i*.245+first,.060,.055,.35,'#8e684a');
    }
   }
- }else if(b.type==='smith'){
-  item(-.46,-.43,0,.61,.31,.64,'#575968');
-  item(-.46,-.43,.56,.51,.28,.089,'#ac6860');
-  item(.35,-.27,0,.31,.30,.40,'#795941');
-  item(.35,-.27,.40,.44,.29,.132,'#777d88');
- }else if(b.type==='market'||b.type==='store'||b.type==='bank'){
-  item(-.47,-.43,0,.72,.31,.48,'#8a6148');
-  item(-.47,-.43,.47,.77,.34,.106,'#ac8761');
-  for(let j=0;j<3;j++)item(.59-j*.26,.34,0,.22,.25,.24+j*.05,j%2?'#a07b55':'#826247');
- }else{
-  item(-.52,-.44,0,.57,.29,.56,'#73634c');
-  item(.38,-.29,0,.44,.33,.33,'#af855a');
-  item(.41,.27,0,.18,.20,.24,'#89845e');
+
+ }
+}
+function localFaces(mesh,b,h,a){
+ const cos=Math.cos(a),sin=Math.sin(a);
+ return ([x,y,z])=>[b.x+x*cos-y*sin,b.y+x*sin+y*cos,h+z];
+}
+function addSignHardware(box,b){
+ const sign=entranceSign(b);
+ if(!sign)return;
+ const {u,v,z,width}=sign,metal='#655347';
+ // A short wrought bracket attached to the entrance post, with a painted
+ // double-sided plank hanging below the arm.
+ box(u-.07,v,z+.16,.25,.055,.060,metal);
+ for(const d of [-1,1])box(u+.035,v+d*width*.32,z+.084,.025,.029,.107,metal);
+ box(u+.035,v,z-.074,.065,width,.168,'#533b2b');
+}
+function deck(mesh,at,poly,h,t,c){
+ for(let i=0;i<poly.length;i++){
+  const [x,y]=poly[i],[u,v]=poly[(i+1)%poly.length],top=h+t;
+  mesh.tri(at([0,0,top]),at([x,y,top]),at([u,v,top]),shade(c,.08));
+  mesh.quad(at([x,y,h]),at([u,v,h]),at([u,v,top]),at([x,y,top]),shade(c,-.08));
+ }
+}
+function edgeBox(box,x,y,u,v,h,t,color,width=.12){
+ const length=Math.hypot(u-x,v-y);
+ if(length<=.025)return;
+ box((x+u)/2,(y+v)/2,h,length+.012,width,t,color,Math.atan2(v-y,u-x));
+}
+function shell(box,poly,story,h,t,wall,timber,v,cutaway=false){
+ for(let i=0;i<poly.length;i++){
+  const [x,y]=poly[i],[u,k]=poly[(i+1)%poly.length];
+  const front=i===0,back=x<-.001&&u<-.001;
+  const short=cutaway&&!back,high=short?(front?.18:.22):t,color=shade(wall,((i+v)%3-1)*.046);
+  if(front&&story===0){
+   const side=Math.min(.47,Math.max(0,k-.032));
+   edgeBox(box,x,y,u,-side,h,high,color);
+   edgeBox(box,x,side,u,k,h,high,color);
+   if(!cutaway)edgeBox(box,x,-side,u,side,h+.89,.16,timber);
+  }else edgeBox(box,x,y,u,k,h,high,color);
+  if(!cutaway&&(i%2===0||poly.length===4)){
+   box(x,y,h,.102,.102,t,shade(timber,i%2?.09:-.06));
+  }
+  if(!cutaway&&story>=0&&!front&&Math.hypot(x-u,y-k)>.49){
+   const dx=(u-x),dy=(k-y),len=Math.hypot(dx,dy),angle=Math.atan2(dy,dx),xx=(x+u)*.5+dy/len*.063,yy=(y+k)*.5-dx/len*.063;
+   box(xx,yy,h+.49,.26,.056,.32,timber,angle);
+   box(xx+dy/len*.034,yy-dx/len*.034,h+.528,.175,.04,.216,'#a29679',angle);
+  }
+ }
+}
+const roofCourses={
+ thatch:[.98,.80,.56,.27,.10],cruck:[.98,.77,.53,.30,.09],turf:[1,.91,.72,.48,.25],
+ gable:[1,.79,.55,.30,.10],jetty:[1,.79,.55,.30,.10],shed:[1,.99,.99,.99],
+ lean:[1,.94,.86,.76],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
+ forge:[1,.88,.62,.35,.12],buttress:[1,.78,.54,.31,.12],pavilion:[1,.77,.51,.25,.05],
+ clerestory:[1,.86,.57,.53,.26],kiln:[1,.83,.65,.44,.26],mill:[1,.83,.64,.43,.20]
+};
+function roofModel(mesh,at,box,poly,w,d,z,style,snow,v){
+ const {roof,wall,tiles}=style,roofColor=mixColor(tiles,'#edf0e9',minmax(snow,0,1)*.56);
+ if(roof==='crenel'){
+  deck(mesh,at,poly.map(([x,y])=>[x*1.09,y*1.11]),z,.19,shade(wall,-.22));
+  for(let i=0;i<poly.length;i++){
+   const [x,y]=poly[i],[u,w]=poly[(i+1)%poly.length];
+   const n=Math.max(1,Math.round(Math.hypot(x-u,y-w)/.33));
+   for(let j=0;j<n;j++){const t=(j+.5)/n;box(x+(u-x)*t,y+(w-y)*t,z+.19,.16,.16,.29,shade(wall,j%2?.09:.02));}
+  }
+  return;
+ }
+ box(0,0,z,w*1.09,d*.91,.075,shade(roofColor,-.14));
+ const bands=roofCourses[roof]??roofCourses.gable,hip=['pavilion','kiln','mill','buttress','turf'].includes(roof);
+ const step=roof==='cruck'?.19:roof==='turf'?.115:roof==='shed'?.10:roof==='hall'?.145:.15;
+ const lean=roof==='lean'||roof==='shed';
+ for(let i=0;i<bands.length;i++){
+  const f=bands[i],long=hip?f:1-i*.018,offset=lean?(-i*d*.118):0;
+  const ring=poly.map(([x,y])=>[x*long*(1+.13/w),y*f*(1+.14/d)+offset]);
+  if(lean)box(0,offset,z+i*step,w*2.24,d*(2.14-i*.24),step,shade(roofColor,i*.028-.10));
+  else deck(mesh,at,ring,z+i*step,step,shade(roofColor,i*.06-.12));
+ }
+ if(roof==='forge'||roof==='kiln'||['house','home','hovel'].includes(v.type)){
+  const vx=(v.index&1?.49:-.49)*w,high=roof==='kiln'?.70:.55;
+  box(vx,-d*.34,z+step*2,.25,.24,high,shade(wall,-.29));
+  box(vx,-d*.34,z+step*2+high,.32,.31,.082,shade(wall,.16));
+ }
+ if(roof==='hayloft'){
+  box(-.18*w,.99*d,z-.51,w*1.45,.10,.75,'#644a35');
+  box(0,1.17*d,z-.14,w*2.11,d*.57,.089,shade(roofColor,-.19));
+  box(0,1.31*d,z-.21,w*2.11,d*.17,.070,shade(roofColor,-.30));
+  for(const a of [-1,1])box(a*w*.85,d*1.31,.035,.079,.078,z-.19,'#815d42');
+ }
+ if(roof==='mill'){
+  const height=z+.62,center=-.22*d;
+  box(-w-.10,center,height,.25,.16,.15,'#77604e');
+  for(let i=0;i<4;i++){
+   const a=(i+.5)*Math.PI*.5,raise=Math.sin(a),side=Math.cos(a);
+   const from=[-w-.28,center,height],to=[-w-.28,center+.61*side,height+.61*raise];
+   mesh.quad(at(from),at([from[0],from[1]+raise*.09,from[2]-side*.09]),at([to[0],to[1]+raise*.15,to[2]-side*.15]),at(to),'#c8b38e');
+  }
  }
 }
 export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
  if(!b)return;
- const baseRoof=roofColors[b.type]??'#886759',a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2,rad=b.radius??.85,w=rad*.85,d=rad*.68;
- const stories=plan?.stories??(b.type==='tower'?2:1),v=plan?.variant??idNumber(b.type)%4,type=b.type;
- const exterior=story==null,level=exterior?0:minmax(story,0,stories-1);
- const box=localBoxes(mesh,b.x,b.y,h+level*2,a);
+ const a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2,rad=b.radius??.85,{w,h:d}=architectureBounds(b);
+ const type=b.type,style=architectureStyle(b,plan),stories=plan?.stories??(type==='tower'?2:1),v=plan?.variant??idNumber(type)%4;
+ const exterior=story==null,level=exterior?0:minmax(story,0,stories-1),poly=architectureOutline(b);
+ const box=localBoxes(mesh,b.x,b.y,h+level*2,a),at=localFaces(mesh,b,h+level*2,a);
  if(b.hp===0){
   for(let i=0;i<6;i++)box((phase(v,i)-.5)*w*1.7,(phase(v,i+6)-.5)*d*1.5,0,.17+i*.024,.17,.15+i*.032,'#766d63',i*.15);
   return;
@@ -368,7 +519,7 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
  }
  if(type==='tent'){
   const c=Math.cos(a),z=Math.sin(a),vtx=(u,v,t)=>[b.x+u*c-v*z,b.y+u*z+v*c,h+t];
-  const tall=1.28,cloth=mixColor('#c6a777','#e8e6dc',snow*.42);
+  const tall=1.28,cloth=mixColor(['#c6a777','#ab8b73','#bca175','#a9a28b'][v]??'#c6a777','#e8e6dc',snow*.42);
   // A single A-frame canvas, stitched ridge, two support poles and guy lines.
   box(0,0,.012,w*1.85,d*1.90,.024,'#9a7650');
   for(const end of [-1,1]){
@@ -378,7 +529,19 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
     mesh.tri(tie,foot,edge,'#8b7158');box(sx,vy,0,.054,.054,.13,'#70523f');
    }
   }
-  if(exterior){
+  if(exterior&&plan&&v===2){
+   // Bell tent with eight tension panels meeting at the central crown.
+   const corners=architectureOutline({type:'tower',radius:rad});
+   const tip=vtx(0,0,1.41);
+   for(let i=0;i<corners.length;i++){
+    const [x,y]=corners[i],[u,k]=corners[(i+1)%corners.length],color=shade(cloth,(i%3-1)*.096);
+    if(i===0&&(b.door?.open||b.door?.hp===0)){
+     mesh.tri(vtx(x,y,.055),vtx(x,y*.22,.34),tip,color);
+     mesh.tri(vtx(u,k*.22,.34),vtx(u,k,.055),tip,shade(color,.09));
+    }else mesh.tri(vtx(x,y,.055),vtx(u,k,.055),tip,color);
+   }
+   box(0,0,0,.060,.061,1.41,'#76523b');
+  }else if(exterior){
    for(const side of [-1,1]){
     const t=side*d;
     mesh.quad(vtx(-w,t,.08),vtx(w,t,.08),vtx(w,0,tall),vtx(-w,0,tall),shade(cloth,side*.068));
@@ -390,70 +553,39 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
    box(0,0,tall-.014,w*2+.1,.049,.036,'#ad8c62');
   }else{
    for(const side of [-1,1])box(0,side*d,.03,w*2,.042,.23,shade(cloth,side*.05));
-   interiorStuff(box,b,0,plan,w,d);
+   interiorStuff(box,b,0,plan);
   }
+  addSignHardware(box,b);
   return;
  }
- const material=type==='tower'||type==='bank'?'#9a9082':plaster[v],timber=type==='tower'?'#6e635c':'#664935';
+ const material=shade(style.wall,(v-1.5)*.036),timber=style.roof==='crenel'?'#6e635c':'#664935';
+ const board=level===0?'#927451':'#957556';
  if(exterior){
-  box(0,0,0,w*2+.12,d*2+.10,.135,shade(material,-.16));
-  for(let t=0;t<stories;t++){
-   for(let rank=0;rank<2;rank++)tierWall(box,w,d,t*2+rank,rank===0?.962:.93,shade(material,rank===0?-.038:.026),v+t+rank);
-   box(0,0,t*2+1.90,w*2+.07,d*2+.072,.095,timber);
-   for(const i of [-1,1]){
-    for(const j of [-1,1])box(i*w,j*d,t*2+.08,.115,.115,1.81,timber);
-    if(type!=='tent'){
-     box(i*w,i*.27*d,t*2+.96,.147,.284,.304,timber);
-     box(i*w,i*.27*d,t*2+.99,.165,.212,.238,'#a89668');
-     box(i*.28*w,i*d,t*2+.99,.236,.168,.258,'#776954');
-    }
-   }
+  deck(mesh,at,architectureOutline(b,.045),0,.128,shade(material,-.19));
+  for(let story=0;story<stories;story++){
+   const z=story*2,p=story>0&&style.roof==='jetty'?architectureOutline(b,.11):poly;
+   shell(box,p,story,z+.08,1.81,material,timber,v+story);
+   if(style.roof==='pavilion')for(const [x,y] of p)box(x,y,z+.77,.155,.155,1.12,timber);
+   deck(mesh,at,p.map(([x,y])=>[x*1.035,y*1.04]),z+1.89,.11,timber);
   }
-  box(w+.025,0,0,.12,.50,.89,timber);
-  box(w+.078,-.018,.06,.032,.352,.74,'#9b714e');
-  box(w+.099,.087,.47,.045,.072,.088,'#caa65c');
-  const rh=stories*2;
-  if(type==='tower'){
-   box(0,0,rh,w*2+.22,d*2+.21,.17,shade(material,-.2));
-   for(const i of [-1,0,1])for(const j of [-1,1]){
-    box(i*w*.72,j*d,rh+.16,.26,.23,.29,shade(material,.08));
-    if(i)box(j*w,i*d*.42,rh+.16,.22,.23,.29,shade(material,.02));
-   }
-  }else{
-   const roof=mixColor(baseRoof,'#edf0e9',minmax(snow,0,1)*.56);
-   // Discrete stepped courses: the roof is made of orthogonal manufactured units, not a plane.
-   box(0,0,rh,w*2+.28,d*2+.31,.17,shade(roof,-.12));
-   box(0,0,rh+.17,w*2+.17,d*1.58+.07,.16,roof);
-   box(0,0,rh+.33,w*2+.08,d*1.05+.045,.16,shade(roof,.09));
-   box(0,0,rh+.49,w*2+.03,d*.52+.03,.16,shade(roof,.17));
-   box(0,0,rh+.65,w*2+.018,d*.15+.06,.11,shade(roof,.04));
-   for(const j of [-1,1])for(let k=0;k<3;k++)box((k-1)*w*.56,j*d*.72,rh+.15,w*.36,.06,.034,shade(roof,-.075));
-   if(type!=='tent'){
-    const cx=(v&1?.51:-.51)*w;
-    box(cx,.24*d,rh+.23,.245,.22,.65,'#695853');
-    box(cx,.24*d,rh+.88,.29,.28,.095,mixColor('#887467','#e5eddf',snow*.35));
-   }
-  }
+  if(['buttress','crenel'].includes(style.roof))for(const [x,y] of poly)if(x<0||Math.abs(y)>.49*d)box(x,y,.12,.19,.19,1.58,shade(material,-.15));
+  roofModel(mesh,at,box,poly,w,d,stories*2,style,snow,{index:v,type});
  }else{
-  box(0,0,-.08,w*2+.06,d*2+.08,.096,timber);
-  box(0,0,0,w*2-.03,d*2-.03,.038,shade(plaster[v],-.09));
-  const boardCount=Math.max(4,Math.floor(d*6));
-  for(let i=0;i<boardCount;i++)box(0,(i+.5)/boardCount*d*2-d,.036,w*2-.075,d*2/boardCount-.027,.010,i%3===1?'#a98362':'#94704f');
-  const wallColors=[shade(material,-.15),shade(material,-.08),material];
-  box(0,-d,.04,w*2,.10,1.02,wallColors[2]);
-  box(-w,0,.04,.10,d*2,.73,wallColors[1]);
-  box(0,d,.04,w*2,.10,.16,wallColors[0]);
-  const gap=type==='tent'?.36:.47;
-  if(level===0&&d>gap){
-   const segment=d-gap;
-   for(const side of [-1,1])box(w,side*(gap+segment*.5),.04,.10,segment,.173,material);
-   if(b.door?.hp!==0){
-    const theta=b.door?.open?Math.PI/2:0,len=gap*1.64;
-    box(w+Math.sin(theta)*len*.5,gap*.84-Math.cos(theta)*len*.5,.04,.083,len,.72,'#9a6845',theta);
-   }
-  }else box(w,0,.04,.10,d*2,.17,wallColors[0]);
-  interiorStuff(box,b,level,plan,w,d);
+  deck(mesh,at,architectureOutline(b,.014),-.06,.095,board);
+  box(0,0,0,w*1.16,d*.88,.038,board);
+  for(let j=0;j<poly.length;j++){
+   const [x,y]=poly[j],[u,v]=poly[(j+1)%poly.length];
+   edgeBox(box,x*.96,y*.96,u*.96,v*.96,.032,.014,shade(board,.19),.035);
+  }
+  shell(box,poly,level,.036,1.01,material,timber,v,true);
+  interiorStuff(box,b,level,plan);
  }
+ if(level===0&&b.door?.hp!==0){
+  const side=Math.min(.47,Math.max(.12,poly[1][1]-.025)),len=side*2,theta=b.door?.open?Math.PI/2:0;
+  box(w+.058+Math.sin(theta)*len*.5,side-Math.cos(theta)*len*.5,.042,.065,len,.81,b.door?.locked?'#90594b':'#986947',theta);
+  box(w+.09+Math.sin(theta)*len*.73,side-Math.cos(theta)*len*.73,.44,.048,.057,.053,'#c7a66b',theta);
+ }
+ if(level===0)addSignHardware(box,b);
 }
 export function addWorldProp(mesh,kind,o,h){
  if(kind==='wall'||kind==='roadWall'){

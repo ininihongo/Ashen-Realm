@@ -26,6 +26,32 @@ function citizen(s,id,x,y,job=null){
 }
 {
  const [s,p]=fixture();
+ const key='4,1',revision=s.mapRevision;
+ s.nodes[key]=node('bush',6);
+ const fruit=resourceNodeAt(s,4,1);assert.equal(fruit.food,4);assert.equal(fruit.fiber,2);
+ assert(!applyRealm(s,2,{action:'gather',target:key,mode:'seed'}).ok,'no legacy shortcut skips bush stages');
+ for(let i=1;i<=4;i++){
+  gather(s,key,i===1?'fiber':undefined);
+  assert.equal(p.pack.food,i,'even a legacy fiber action picks fruit first');
+  assert.equal(p.pack.fiber??0,0);
+ }
+ assert.equal(s.mapRevision,revision,'stripped bushes remain standing');
+ const reloaded=clone(s),hero=reloaded.players[2];
+ reloaded.time+=1000;
+ const stripped=resourceNodeAt(reloaded,4,1);
+ assert.equal(stripped.food,0,'bare stems cannot regrow berries across reload');
+ assert.equal(stripped.fiber,2);
+ const noFruit=applyRealm(reloaded,2,{action:'gather',target:key,mode:'food'});
+ assert(!noFruit.ok,'a food worker does not spend time harvesting empty stems');
+ assert.equal(resourceNodeAt(reloaded,4,1).amount,2);
+ gather(reloaded,key);
+ assert.equal(hero.pack.fiber,1);assert.equal(nodeAt(reloaded,4,1),'bush');
+ gather(reloaded,key);
+ assert.equal(hero.pack.fiber,2);assert.equal(nodeAt(reloaded,4,1),'clear');
+ assert.equal(reloaded.mapRevision,revision+1);
+}
+{
+ const [s,p]=fixture();
  s.nodes['3,1']={kind:'spring',ready:0};
  p.x=4.5;const water=waterAt(s,3,1);gather(s,'3,1','scoop');
  assert.equal(waterAt(s,3,1),water-1);assert.equal(p.pack.water,1);p.pack={};p.x=5.5;
@@ -70,6 +96,10 @@ function citizen(s,id,x,y,job=null){
  assert(supply&&distance(supply,hut)<2,'gatherer carries both food and finite water back to the hut');
  assert(supply.pack.water<=total,'gatherers do not mint extra water');
  assert.equal(n.civic.payDue,supply.pack.water+supply.pack.food);
+ assert.equal(resourceNodeAt(s,2,7)?.food,0);
+ for(let i=0;i<80;i++)elapsed(s,.25);
+ assert.equal(resourceNodeAt(s,2,7)?.fiber,2,'provisioners avoid fiber-only bushes');
+ assert(!Object.values(s.drops).some(d=>d.pack.fiber));
  assert.equal(s.nodes['4,-5'].kind,'stump');assert.equal(s.nodes['3,-4'].kind,'stump','forester does not uproot existing stump');
  assert(!Object.values(s.nodes).some(q=>q.kind==='sapling'),'foresters no longer plant saplings');
  assert(Object.values(s.drops).some(d=>d.pack.wood===4&&distance(d,wood)<2));
@@ -87,4 +117,4 @@ function citizen(s,id,x,y,job=null){
  ok(s,{action:'endSpeak',id:n.id});
  elapsed(s,1);assert(distance(n,pt)>.2,'closing the conversation returns worker movement');
 }
-console.log('PASS: one unit at a time, renewable stock timers, permanent depletion, regrowing/uprooted stumps, finite food/water runs, forester felling and conversation holds.');
+console.log('PASS: staged food then fiber and permanent depletion, renewable stock timers, regrowing/uprooted stumps, finite food/water runs, forester felling and conversation holds.');

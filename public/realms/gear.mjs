@@ -70,6 +70,13 @@ function partRarity(rank,roll){
  if(rank>=3&&roll<.42+(rank-3)*.067)return 2;
  return roll<.20+rank*.11?1:0;
 }
+const GEAR_REFINED_PARTS={
+ blade:{ironBar:1},axeHead:{ironBar:1},guard:{ironFittings:1},knuckles:{ironBar:1},
+ latch:{ironFittings:1},pickHead:{ironBar:1},shovelHead:{ironBar:1},mail:{ironBar:2},
+ lining:{cloth:1},hide:{leather:2},cloth:{dyedCloth:2},string:{yarn:1},wrap:{strap:1},
+ buckles:{ironFittings:1,strap:1},haft:{plank:2},stave:{plank:2},stock:{plank:2}
+};
+export function gearRefinedPartCost(part){return gearOwn(GEAR_REFINED_PARTS,part);}
 export function gearCommissionCost(s,kind){
  const d=gearOwn(GEAR_BLUEPRINTS,kind);if(!d)return null;
  const out={};for(const part of d.slots)
@@ -135,7 +142,9 @@ export function gearForgeAction(s,p,b,a){
  if(a.action==='gearPart'){
   const part=gearOwn(GEAR_PARTS,a.part);if(!part)return gearBad('Choose a valid component.');
   if(Object.keys(p.gearParts??{}).length>=GEAR_PART_LIMIT)return gearBad('Assemble some components before making more.');
-  if(!gearPay(p,realmCost(s,part.cost,'gearCost')))return gearBad('Your pack lacks the materials for this component.');
+  const cost=a.material==='refined'?gearRefinedPartCost(a.part):part.cost;
+  if(!cost)return gearBad('That component has no refined-material recipe.');
+  if(!gearPay(p,realmCost(s,cost,'gearCost')))return gearBad('Your pack lacks the materials for this component.');
   const rank=gearCraftRank(p,a.part),id=gearId(s);
   const rarity=partRarity(rank,gearRoll(s,s.serial,a.part,612));
   const entry=generateGearPart(a.part,rarity,gearRoll(s,s.serial,a.part,621),id);

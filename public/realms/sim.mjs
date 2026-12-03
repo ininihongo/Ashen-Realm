@@ -1,8 +1,10 @@
+import {architectureBounds,architectureContains,architectureWallAt} from './architecture.mjs';
 import {sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,civicEat,assignCivicMerchant} from './civic-economy.mjs';
 import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
 import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
 import {advanceOceanCycle} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
+import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
@@ -92,11 +94,9 @@ export function blocked(s,x,y,except=null,candidates=null){
  if(!s.directed)return tree()||!!buildingAt(s,x,y,.11,except);
  const b=(candidates??nearbyBuildings(s,x,y)).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&(o.x-x)**2+(o.y-y)**2<(o.radius*1.09+.21)**2);
  if(b&&b.type!=='flag'){
-  const {w,h,gap}=roomBounds(b),{u,v}=roomLocal(b,x,y);
-  const edge=Math.abs(u+w)<.14&&Math.abs(v)<h+.14||Math.abs(Math.abs(v)-h)<.14&&Math.abs(u)<w+.14;
-  const door=Math.abs(u-w)<.14&&Math.abs(v)<h+.14&&(Math.abs(v)>=gap||!passableDoor(b));
-  if(edge||door)return true;
-  if(Math.abs(u)<w+.14&&Math.abs(v)<h+.14)return false;
+  const bounds=roomBounds(b),{u,v}=roomLocal(b,x,y);
+  if(architectureWallAt(bounds,u,v,passableDoor(b)))return true;
+  if(architectureContains(bounds,u,v))return false;
  }
  return tree();
 }
@@ -109,7 +109,7 @@ function claim(s,b,range){
   const k=cellKey(i,j);if(!s.claims[k]&&!sitesFor(s,i,j,s.settlementGen)){s.claims[k]=b.flag;bumpMap(s);}
  }
 }
-export function roomBounds(b){return {w:b.radius*.85,h:b.radius*.68,gap:.47};}
+export const roomBounds=architectureBounds;
 const passableDoor=b=>b.door?.open||b.door?.hp===0;
 const mainDirs=[[1,0],[0,1],[-1,0],[0,-1]];
 export const buildingAngle=b=>Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2;
@@ -121,7 +121,7 @@ function roomWorld(b,u,v){
  const [dx,dy]=dirOf(b);return {x:b.x+u*dx-v*dy,y:b.y+u*dy+v*dx};
 }
 export function doorPoint(b,offset=0){return roomWorld(b,roomBounds(b).w+offset,0);}
-export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y),{w,h}=roomBounds(b);return Math.abs(u)<w&&Math.abs(v)<h;}
+export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
 export function roomAt(s,x,y){
  return nearbyBuildings(s,x,y).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(b.x-x)<b.radius*1.1&&Math.abs(b.y-y)<b.radius*1.1&&inRoom(b,x,y))??null;
 }
@@ -404,7 +404,7 @@ export function predictRealmGoal(s,p,dt){
  if(walk(s,p,p.goal,dt,5.2))p.goal=null;
 }
 const nodeOrders=new Map();
-function nearNode(s,pos,kind,r=12,flag=null,access=null){
+function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null){
  const x0=Math.floor(pos.x),y0=Math.floor(pos.y),fx=pos.x-x0,fy=pos.y-y0,key=r+':'+fx+':'+fy;
  let points=nodeOrders.get(key);
  if(!points){
@@ -421,7 +421,12 @@ function nearNode(s,pos,kind,r=12,flag=null,access=null){
   const owner=(flag||access)?sector(s,x,y):null;
   if(flag&&owner!==flag||access&&owner&&owner!==access)continue;
   if(kind==='water'?!waterAt(s,x,y):nodeAt(s,x,y)!==kind)continue;
-  if(kind!=='water'&&(s.settlementGen>=3?!(resourceNodeAt(s,x,y)?.amount>0):s.nodes[cellKey(x,y)]?.ready>s.time))continue;
+  if(kind!=='water'){
+   if(s.settlementGen>=3){
+    const stock=resourceNodeAt(s,x,y);
+    if(!(stock?.amount>0)||kind==='bush'&&item==='food'&&!(stock.food>0))continue;
+   }else if(s.nodes[cellKey(x,y)]?.ready>s.time)continue;
+  }
   return {x:x+.5,y:y+.5};
  }
  return null;
@@ -452,12 +457,17 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
  }
  if(kind==='spring'&&works&&mode==='cap'){s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;}
  if(!['tree','bush','stone'].includes(kind)||amount<1)return 'Nothing to gather here.';
- const item=kind==='tree'?'wood':kind==='stone'?'stone':mode==='fiber'?'fiber':mode==='seed'?'seed':'food';
+ if(kind==='bush'){
+  if(mode==='seed')return 'Bushes yield food first, then fiber.';
+  if(mode==='food'&&!q.food)return 'This bush has no fruit left.';
+ }
+ const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?'food':'fiber';
  const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
  if(tool)gearWear(gearEquippedItem(p,tool));
  add(p.pack,item,1);
  if(amount>1){
-  const saved={...q,amount:amount-1};
+  const {food,fiber,...record}=q;
+  const saved={...record,amount:amount-1};
   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
   s.nodes[k]=saved;return null;
  }
@@ -578,14 +588,18 @@ const profiles={
 };
 function touchSite(s,q){
  if(!s.known[q.id]){
-  const qty=profiles[q.kind]??profiles.farm;s.known[q.id]={...q,stock:bags(qty),last:s.time};
+   const qty=profiles[q.kind]??profiles.farm;
+  s.known[q.id]={...q,stock:{...qty,...(s.settlementGen>=3?industryRawStock(q.kind):{})},last:s.time};
  }
  const out=s.known[q.id], days=Math.floor((s.time-out.last)/realmDayLength(s));
  if(days>0){
-  for(const k of ['food','water','wood','fiber','stone','ore','crystal','gold']){
-   const baseline=profiles[q.kind][k]??0, rate=Math.round(Math.max(1,Math.floor(baseline*.12))*option(s,'marketRestock'));
+  const rateScale=option(s,'marketRestock');
+  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{})};
+  for(const [k,baseline] of Object.entries(base)){
+   const rate=Math.round(Math.max(1,Math.floor(baseline*.12))*rateScale);
    if((out.stock[k]??0)<baseline)add(out.stock,k,Math.min(days*rate,baseline-(out.stock[k]??0)));
   }
+  if(s.settlementGen>=3&&s.localDialogue&&rateScale>0)produceMarketGoods(q.kind,out.stock,days);
   out.last+=realmDayLength(s)*days;
  }
  return out;
@@ -635,6 +649,44 @@ function demandTool(s,n,b,key,dt){
  if(!source)return false;
  if(walk(s,n,atBuilding(source),dt))shift(source.stock,n.pack,key,1);
  return true;
+}
+function industryWorker(s,n,b,dt){
+ if(n.industryCargo){
+  const {item,amount}=n.industryCargo;
+  if(!walk(s,n,atBuilding(b),dt))return;
+  const cargo={};shift(n.pack,cargo,item,amount);
+  if(count(cargo)){depositDrop(s,n,cargo,n.flag);civicWork(s,n,1);}
+  delete n.industryCargo;n.task=null;return;
+ }
+ let task=n.task?.kind==='industry'&&n.task.station===b.id?n.task:null;
+ if(!task){
+  if((n.industryRetry??0)>s.time)return;
+  const recipes=industryRecipes(b.type),stock=stockFor(s,b);
+  for(let i=0;i<recipes.length;i++){
+   const j=((n.industryTurn??0)+i)%recipes.length,r=recipes[j];
+   if(stock.some(k=>(k.stock[r.item]??0)>=15))continue;
+   const canSupply=k=>things(r.inputs).every(([item,amount])=>freeAt(s,k,item)+(n.pack[item]??0)>=amount);
+   const source=has(n.pack,r.inputs)?null:nearest(stock.filter(canSupply),n);
+   if(!source&&!has(n.pack,r.inputs))continue;
+   n.industryTurn=j+1;task=n.task={kind:'industry',station:b.id,item:r.item,source:source?.id??null};break;
+  }
+  if(!task){n.industryRetry=s.time+7;walk(s,n,b,dt);return;}
+ }
+ const rec=industryRecipes(b.type).find(r=>r.item===task.item);
+ if(!rec){n.task=null;return;}
+ if(task.source){
+  const source=s.buildings[task.source];
+  if(!source||source.hp<=0||source.flag!==b.flag){n.task=null;return;}
+  if(!walk(s,n,atBuilding(source),dt))return;
+  if(!things(rec.inputs).every(([k,v])=>freeAt(s,source,k)+(n.pack[k]??0)>=v)){n.task=null;return;}
+  for(const [k,v] of things(rec.inputs))shift(source.stock,n.pack,k,Math.max(0,v-(n.pack[k]??0)));
+  task.source=null;
+ }
+ if(!walk(s,n,b,dt))return;
+ task.ready??=s.time+rate(s,rec.seconds,'workSpeed');
+ if(s.time<task.ready)return;
+ if(!pay(n.pack,rec.inputs)){n.task=null;return;}
+ add(n.pack,rec.item,rec.count);n.industryCargo={item:rec.item,amount:rec.count};n.task=null;
 }
 function forester(s,n,b,dt){
  if(n.task?.kind!=='tree'&&n.task?.kind!=='return'&&demandTool(s,n,b,'hatchet',dt))return;
@@ -1477,6 +1529,7 @@ function hit(s,attacker,target,w,k,mult=1){
   if(target.dead)return;target.dead=true;
   let loot={gold:4+target.tier*2,food:1};
   if(target.tier>1)loot.crystal=1;
+  if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
   depositDrop(s,target,realmCost(s,loot,'lootYield'),sector(s,target.x,target.y));
   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
@@ -2108,6 +2161,7 @@ function peopleTick(s,dt){
    else if(b.type==='store'||b.type==='bank')hauler(s,n,b,dt,b.type==='bank');
    else if(b.type==='market')marketWorker(s,n,b,dt);
    else if(b.type==='smith')smithWork(s,n,b,dt);
+   else if(industryStation(b.type))industryWorker(s,n,b,dt);
   }
  }
 }
@@ -2288,6 +2342,12 @@ export function applyRealm(s,role,a){
  case 'hubOffer':err=offerHubQuest(s,p,a);break;
  case 'npcQuest':err=advanceNpcQuest(s,p,a);if(!err&&s.localDialogue)dialogue=msg(true,a.choice==='accept'?'Quest accepted. Check the journal for the objective.':'Quest completed.');break;
  case 'earth':err=alterGround(s,p,a);break;
+ case 'industry':{
+  const result=workshopAction(s,p,b,a);
+  if(!result.ok)err=result.message;
+  else {if(a.mode==='claim')grant(s,p,4);dialogue=result;}
+  break;
+ }
  case 'move':{
   const x=Number(a.x),y=Number(a.y);
   if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>(s.settlementGen>=3?3900:1000))return msg(false,'Choose a nearer destination.');
@@ -2331,9 +2391,13 @@ export function applyRealm(s,role,a){
   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
- case 'eat':
-  if(!['water','food'].includes(item)||!p.pack[item]){err='No food or water in your pack.';break;}
-  add(p.pack,item,-1);p[item]=Math.min(option(s,'heroNeeds'),p[item]+36*option(s,item==='food'?'foodRestore':'waterRestore'));break;
+ case 'eat':{
+  const meal=Object.hasOwn(INDUSTRY_FOOD,item)?INDUSTRY_FOOD[item]:null;
+  const need=item==='water'?'water':'food';
+  if((!['water','food'].includes(item)&&!meal)||!p.pack[item]){err='No food or water in your pack.';break;}
+  add(p.pack,item,-1);
+  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore'));break;
+ }
  case 'stat':
   if(!own(STATS,a.stat)||p.points<1||p.stats[a.stat]>=7){err='No point available or stat already at 7.';break;}
   p.points--;p.stats[a.stat]++;break;
@@ -2484,7 +2548,7 @@ function provisioner(s,n,b,dt){
  let kind=n.task?.kind,goal=(kind==='water'||kind==='bush')?n.task.goal:null;
  if(!goal&&(n.resourceRetry??0)<=s.time){
   for(const key of order){
-   goal=nearNode(s,b,key,key==='water'?22:13,n.flag);
+   goal=nearNode(s,b,key,key==='water'?22:13,n.flag,null,key==='bush'?'food':null);
    if(!goal&&key==='water')goal=nearNode(s,b,key,22,null,n.flag);
    if(goal){kind=key;break;}
   }
@@ -2497,7 +2561,7 @@ function provisioner(s,n,b,dt){
  n.task={kind,goal};
  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
  if((n.workAt??0)>s.time)return;
- harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)),kind==='water'?'scoop':undefined);
+ harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)),kind==='water'?'scoop':'food');
  n.task=null;n.workAt=s.time+rate(s,1.35,'workSpeed');
 }
 export function enableDirector(s,{combat=false}={}){
@@ -2612,6 +2676,10 @@ function materializeTown(s,q,regional=false){
  if(s.settlementGen>=3){
   const additions={camp:['tent'],farm:['tent','house','gatherer'],village:['home','house','store','lumber','smith','house','range'],town:['home','house','market','store','home','range','lumber','mine','house','tower','gatherer','home'],city:['home','house','home','house','market','store','gatherer','lumber','home','range','tower','bank','home','house','smith','university','mine','house']};
   types.push(...(additions[q.kind]??[]));
+ }
+ if(s.settlementGen>=4){
+  const trades={farm:['farmstead','gristmill','bakehouse'],village:['joinery','loomhouse','pottery'],town:['bloomery','tannery','dyehouse','gristmill'],city:['bloomery','loomhouse','glassworks','bakehouse']};
+  types.push(...(trades[q.kind]??[]));
  }
  const houses=[];
  for(let i=0;i<types.length;i++){
@@ -3868,6 +3936,13 @@ function caveInDonor(s,x,y,claim,depth,edits){
  }
  return best;
 }
+export function industryEarthMaterial(s,x,y){
+ if(voxelType(s,x,y)!=='dirt')return null;
+ if(surfaceAt(s,x,y)==='sand'&&!waterTile(surfaceAt(s,x,y)))return 'sand';
+ if(waterTile(surfaceAt(s,x,y)))return null;
+ if([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>waterAt(s,x+dx,y+dy)>0))return 'clay';
+ return null;
+}
 function alterGround(s,p,a){
  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
  const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
@@ -3880,7 +3955,9 @@ function alterGround(s,p,a){
   pay(p.pack,{water:1});
   noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
  }
- const change=a.mode==='dig'?-1:a.mode==='fill'||a.mode==='stone'?1:0;
+ const field=a.mode==='collectMaterial'?industryEarthMaterial(s,x,y):null;
+ if(a.mode==='collectMaterial'&&(!field||field!==a.item||p.ghost||roadAt(s,x,y)||buildingAt(s,x+.5,y+.5)))return 'Choose a clear deposit with matching soil.';
+ const change=a.mode==='dig'||field?-1:a.mode==='fill'||a.mode==='stone'?1:0;
  if(!change)return 'Choose dig, fill, place stone, or pour water.';
  const edits=s.tileEarth??={},current=edits[tile]??0,top=voxelType(s,x,y);
  if(Object.keys(edits).length>=VOXEL_EDIT_MAX&&!Object.hasOwn(edits,tile))return 'The realm has reached its terrain edit limit.';
@@ -3893,7 +3970,7 @@ function alterGround(s,p,a){
  if(change===-1){
   const shovel=gearEquippedItem(p,'shovel'),cost=shovel?.durability>0?Math.max(1,5-gearStats(shovel).yield):5;
   if(s.settlementGen>=3)p.stamina=Math.max(0,p.stamina-cost);
-  gearWear(shovel);add(p.pack,top==='dirt'?'dirt':'stone',1);
+  gearWear(shovel);add(p.pack,top==='dirt'?field??'dirt':'stone',1);
  }
  writeVoxelSolid(s,x,y,amount,change===1?placed:null);wakeVoxel(s,x,y);
  if(donor){
@@ -4197,7 +4274,7 @@ function fieldGather(s,t,n,stock,item,dt){
  if(!task||task.item!==item||task.expires<s.time){
   if((n.searchLaborAt??0)>s.time)return;
   const tag={food:'bush',water:'water',wood:'tree',fiber:'bush',stone:'stone'}[item];
-  const q=tag&&nearNode(s,t,tag,item==='water'?32:20,null,t.flag??'unfounded');
+  const q=tag&&nearNode(s,t,tag,item==='water'?32:20,null,t.flag??'unfounded',item);
   n.searchLaborAt=s.time+3;
   if(!q){n.laborTarget=null;return;}
   n.laborTarget=task={...q,item,expires:s.time+29};
@@ -4205,7 +4282,7 @@ function fieldGather(s,t,n,stock,item,dt){
  if(distance(n,task)>1.36){walk(s,n,task,dt,2.65);return;}
  if((n.campGatherAt??0)>s.time)return;
  n.campGatherAt=s.time+rate(s,1.5,'workSpeed');
- const error=harvest(s,n,cellKey(Math.floor(task.x),Math.floor(task.y)),item==='water'?'scoop':item==='wood'?'cut':item==='fiber'?'fiber':undefined);
+ const error=harvest(s,n,cellKey(Math.floor(task.x),Math.floor(task.y)),item==='water'?'scoop':item==='wood'?'cut':item);
  if(error)n.laborTarget=null;
 }
 function campRoad(s,d,t){

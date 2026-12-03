@@ -1,3 +1,4 @@
+import {INDUSTRY_ITEMS} from './industry.mjs';
 export const STATS={
  strength:['Strength','Mighty Blow','A melee strike that hits nearby foes.'],
  perception:['Perception','Eagle Eye','Expose terrain farther away and extend your next ranged shot.'],
@@ -28,7 +29,7 @@ export const GEAR={
  pick:{name:'Miner’s pick',slot:'tool',stat:'strength',cost:{wood:2,ore:2}},
  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
 };
-export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts'];
+export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS)];
 export const COMMODITIES=[...MATERIALS,...Object.keys(GEAR)];
 export const BUILD={
  flag:['Claim flag',{wood:8,stone:4},.72],
@@ -46,16 +47,26 @@ export const BUILD={
  barracks:['Barracks',{wood:13,stone:11},1.2],
  range:['Archery range',{wood:13,stone:7},1.2],
  university:['University',{wood:12,stone:13},1.15],
- tower:['Watchtower',{wood:9,stone:16},.85]
+ tower:['Watchtower',{wood:9,stone:16},.85],
+ bloomery:['Bloomery',{wood:9,stone:16},1.28],
+ joinery:['Joinery',{wood:12,stone:5},1.32],
+ tannery:['Tannery',{wood:12,stone:8},1.38],
+ loomhouse:['Loomhouse',{wood:12,stone:6},1.27],
+ dyehouse:['Dyehouse',{wood:10,stone:12},1.30],
+ pottery:['Potter’s kiln',{wood:7,stone:13},1.22],
+ glassworks:['Glassworks',{wood:11,stone:18},1.38],
+ gristmill:['Gristmill',{wood:14,stone:12},1.34],
+ bakehouse:['Bakehouse',{wood:9,stone:13},1.25],
+ farmstead:['Farmstead',{wood:10,stone:6},1.40]
 };
 // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,smith:24,barracks:29,range:24,university:34,tower:33};
+const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
 export const structureLabor=type=>BUILD_LABOR[type]??16;
 export const HOUSING=['tent','hovel','house','home'];
-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',market:'Merchant',bank:'Banker',smith:'Smith'};
+export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',market:'Merchant',bank:'Banker',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
 export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
-export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
-export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2};
+export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
+export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
 export function itemPrice(k){return PRICE[k]??Object.entries(GEAR[k].cost).reduce((n,[t,c])=>n+PRICE[t]*c,6);}

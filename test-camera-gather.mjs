@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRealm,enableDirector,doorPoint} from './public/realms/sim.mjs';
-import {drawOceanWater} from './public/realms/world.mjs';
+import {CURRENT_REALM_GEN,drawOceanWater} from './public/realms/world.mjs';
 import {placeLooseWater} from './public/realms/voxels.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
 
@@ -32,7 +32,7 @@ class Element extends Events {
  showModal(){this.open=true;}
  close(){this.open=false;this.fire('close');}
 }
-const win=new Events(),doc=new Events(),byId=new Map();
+const win=new Events(),doc=new Events(),byId=new Map(),browserSaves=new Map();
 doc.documentElement=new Element('documentElement',doc);doc.documentElement.dataset.edition='local';
 doc.getElementById=id=>{
  if(!byId.has(id)){
@@ -43,7 +43,7 @@ doc.getElementById=id=>{
 doc.querySelectorAll=()=>[];
 doc.createElement=name=>new Element(name,doc);
 Object.assign(globalThis,{document:doc,window:win,location:{hash:''},addEventListener:win.addEventListener.bind(win),requestAnimationFrame:()=>0,
- ResizeObserver:class{observe(){}},localStorage:{getItem(){return null;},setItem(){}}});
+ ResizeObserver:class{observe(){}},localStorage:{getItem:k=>browserSaves.get(k)??null,setItem:(k,v)=>browserSaves.set(k,v)}});
 const filename=new URL('./public/realms/ui.mjs',import.meta.url);
 const code=readFileSync(filename,'utf8').replace(/from '(\.\/[^']+)'/g,(_,ref)=>'from '+JSON.stringify(new URL(ref,filename).href));
 const controls=await import('data:text/javascript;base64,'+Buffer.from(code+`
@@ -52,6 +52,7 @@ export function setFixture(world,kind='solo'){
  localPose={...me()};inputClock=performance.now()-100;keys=new Set();s.players[2].mouseFacing=true;
  guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
 }
+export const generation=()=>s.settlementGen;
 export const cameraState=()=>({x:cam.x,y:cam.y,pan});
 export const aimState=()=>aimHero(me(),false);
 export const stepKeys=ms=>sample(inputClock+ms);
@@ -145,8 +146,8 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(p.pack.food,food+1);
  assert.equal(p.pack.wood??0,wood,'click chooses the actual bush over the closer tree within the aim arc');
  left(424,324,{altKey:true});doc.getElementById('interact').onclick();
- assert.match(doc.getElementById('body').innerHTML,/2 \/ 3 available/);
- assert.match(doc.getElementById('body').innerHTML,/Gather 1 fiber/);
+ assert.match(doc.getElementById('body').innerHTML,/food first, then fiber/);
+ assert.doesNotMatch(doc.getElementById('body').innerHTML,/Gather 1 fiber/);
  doc.getElementById('dialog').close();
 }
 {
@@ -210,5 +211,13 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   point(290,170);
   const aim=controls.aimState();assert(aim[0]>.999&&Math.abs(aim[1])<.001,'canvas scaling cannot introduce a diagonal aim');
  }finally{canvas.getBoundingClientRect=original;}
+}
+{
+ const saveKey='ember-realms-v1';
+ doc.getElementById('solo').onclick();
+ assert.equal(JSON.parse(browserSaves.get(saveKey)).settlementGen,CURRENT_REALM_GEN,'actual solo start uses the current generator');
+ browserSaves.set(saveKey,JSON.stringify(createRealm(123,3)));
+ doc.getElementById('resume').onclick();
+ assert.equal(controls.generation(),3,'resume keeps the original map generator');
 }
 console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, single-unit exact Classic and Relief clicks, directional fallback and guard, E only talks and opens doors, explicit dialog release and clicked pickups, co-op preserves explicit aim, and held movement uses the displayed projection in 3D, distant 2D, and manually selected Classic.');
