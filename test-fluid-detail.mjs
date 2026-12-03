@@ -53,9 +53,10 @@ const bed=(s,x,y)=>groundHeight(s,x+.5,y+.5);
  let detail=false;
  for(let i=0;i<18;i++){
   wave(s,[2]);
-  if(Object.values(s.waterMotion??{}).some(q=>q.lift))detail=true;
+  if(Object.values(s.waterMotion??{}).some(q=>q.crest))detail=true;
+  assert(Object.values(s.waterMotion??{}).every(q=>q.lift===undefined));
  }
- assert(detail,'real wave publishes nearby particle detail');conserve(s);
+ assert(detail,'real wave publishes only its transported surface volume');conserve(s);
 }
 {
  const s=make(),x=780,y=515;

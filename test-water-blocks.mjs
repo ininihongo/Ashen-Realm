@@ -12,7 +12,7 @@ const s0=()=>{
  // Isolate a 3 by 3 pan. Northwest is five hundredths lower.
  for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++){
   const id=cellKey(x,y);
-  const h=Math.abs(x)>1||Math.abs(y)>1?2.4:x===-1&&y===-1?.66:x===0&&y===0?.70:.72;
+  const h=Math.abs(x)>1||Math.abs(y)>1?2.4:x===-1&&y===-1?.68:x===0&&y===0?.74:.72;
   writeVoxelSolid(s,x,y,Math.round((h-groundHeight(s,x+.5,y+.5))*10));
   s.sedimentBed[id]=Math.round((h-groundHeight(s,x+.5,y+.5))*100);
  }

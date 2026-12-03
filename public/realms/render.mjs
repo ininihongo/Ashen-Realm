@@ -1,4 +1,3 @@
-import {makeOceanClock,paintOceanBands} from './ocean-swell.mjs';
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix} from './terrain3d.mjs';
@@ -330,42 +329,11 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
-const classicSeaMasks=new WeakMap();
-function drawClassicSea(canvas,ctx,s,p,cam,time,wind){
- if(typeof Path2D!=='function')return;
- const z=cam.scale, rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6;
- const rw=Math.ceil(cam.w/(2*z)/12)*12+12,rh=Math.ceil(cam.h/(2*z)/12)*12+12;
- const key=[s.seed,p.id,s.mapRevision??0,p.fogRevision??0,rx,ry,rw,rh,Math.round(tideLevel(s)*48)].join('/');
- let q=classicSeaMasks.get(canvas);
- if(q?.key!==key){
-  const mask=new Path2D();
-  let count=0;
-  for(const [id,rows] of Object.entries(p.vision??{})){
-   const [cx,cy]=id.split(',').map(Number),sx=cx*SIDE,sy=cy*SIDE;
-   if(sx+SIDE<rx-rw||sx>rx+rw||sy+SIDE<ry-rh||sy>ry+rh)continue;
-   for(let yy=0;yy<SIDE;yy++){
-    let run=null;const y=sy+yy;
-    for(let xx=0;xx<=SIDE;xx++){
-     const x=sx+xx;
-     if(xx<SIDE&&(rows[yy]&(1<<xx))&&marineWaterAt(s,x,y)){run??=x;count++;continue;}
-     if(run!==null){mask.rect(run,y,x-run,1);run=null;}
-    }
-   }
-  }
-  q={key,mask:count?mask:null,clock:q?.clock??makeOceanClock()};classicSeaMasks.set(canvas,q);
- }
- if(!q.mask)return;
- // The mask is in world units. Transform once instead of rebuilding it
- // as the camera scrolls, and use phase lines from the global sea.
- ctx.save();ctx.translate(cam.w*.5-cam.x*z,cam.h*.5-cam.y*z);ctx.scale(z,z);
- paintOceanBands(ctx,q.mask,(x,y)=>({x,y}),s.seed,q.clock(time,s.time),wind,cam.x,cam.y,Math.max(rw,rh),z,z);
- ctx.restore();
-}
 const waters2d=new WeakMap();
-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0};
+const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
 function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
 }
 function drawMovingWater(canvas,ctx,s,p,cam,time){
  const z=cam.scale,w=cam.w,h=cam.h;
@@ -385,7 +353,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
    const kind=base!==null?terrain(s,x,y):null;
    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
-   const to=base!==null&&first.has(id)?{depth:base-bed,baked,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
    const from=old?waterStyle(old.from,old.to,phase):previous?EMPTY_2D_WATER:to;
    if(!from.visible&&!to.visible)continue;
    cells.set(id,{point:[x,y],from,to});
@@ -406,6 +374,11 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
   // instead of switching the full tile on/off when a voxel crosses a border.
   ctx.globalAlpha=waterOpacity(sample.depth);
   if(!sample.baked){ctx.fillStyle=waterColor(sample.depth);ctx.fillRect(tx,ty,z,z);}
+  else if(Math.abs(sample.crest)>.003){
+   ctx.globalAlpha=Math.min(.22,Math.abs(sample.crest)*.56)*waterOpacity(sample.depth);
+   ctx.fillStyle=sample.crest>0?'#b5e9ff':'#234159';ctx.fillRect(tx,ty,z,z);
+   ctx.globalAlpha=waterOpacity(sample.depth);
+  }
   if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
@@ -565,7 +538,6 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
  drawCachedMap(canvas,ctx,s,p,cam,c);
- drawClassicSea(canvas,ctx,s,p,cam,time,c.wind);
  drawMovingWater(canvas,ctx,s,p,cam,time);
  if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.

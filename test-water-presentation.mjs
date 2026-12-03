@@ -89,7 +89,7 @@ assert.equal(cachedCopies,4);
 assert.equal(clipped,4);
 // A one-layer sheet may take on a crest without visually turning into a spike.
 const abrupt=createRealm(123,3);enableDirector(abrupt);
-abrupt.voxelWater={'0,0':1};abrupt.waterMotion={'0,0':{crest:2,lift:.3}};
+abrupt.voxelWater={'0,0':1};abrupt.waterMotion={'0,0':{crest:.06,lift:.3}};
 const base=waterRenderHead({...abrupt,waterMotion:{}},0,0),tip=waterRenderHead(abrupt,0,0);
-assert(tip>base&&tip-base<.10,'one real layer does not draw an unbounded shallow-water peak');
+assert(Math.abs(tip-base-.06)<1e-8,'only conserved volume, not the old detail lift, raises the water surface');
 console.log('PASS: GPU packet interpolation and welded cross-batch edges without frame uploads, wetting/draining masks, Classic fades, and bounded Canvas fallback.');

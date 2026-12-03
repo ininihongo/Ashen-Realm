@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector} from './public/realms/sim.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
-import {oceanWaveAt,makeOceanClock} from './public/realms/ocean-swell.mjs';
 import {marineWaterAt,cellKey,drawOceanWater,groundHeight,setRealmOptions,chunkAt} from './public/realms/world.mjs';
 import {advanceVoxelWaves,placeLooseWater,writeVoxelSolid,tickVoxelTerrain} from './public/realms/voxels.mjs';
 import {splashWave,carryWaterFlow} from './public/realms/waves.mjs';
@@ -9,17 +8,6 @@ import {createRealm3d} from './public/realms/render3d.mjs';
 
 const s=createRealm(123,3),p=s.players[2];enableDirector(s);enableOceanCycle(s);
 setRealmOptions(s,{tideStrength:0,weatherIntensity:0});
-{
- assert.notEqual(oceanWaveAt(s.seed,50000,30000,s.time,2).height,oceanWaveAt(s.seed,50000,30000,s.time+1,2).height,'an unvisited ocean point keeps its own global motion');
- const left=oceanWaveAt(s.seed,15.999999,66,s.time,1),right=oceanWaveAt(s.seed,16.000001,66,s.time,1);
- assert(Math.abs(left.height-right.height)<1e-5,'the global wave is continuous across a chunk seam');
- assert.equal(oceanWaveAt(s.seed,16,66,s.time,0).height,0,'global swell cannot raise a dry tile');
- const full=oceanWaveAt(s.seed,29,9,s.time,1),shallow=oceanWaveAt(s.seed,29,9,s.time,.04);
- assert(Math.abs(shallow.height)<Math.abs(full.height));
- const tick=makeOceanClock();tick(1,30);
- assert(tick(1.25,30)>30,'visible ocean advances even between host packets');
- assert(tick(1.5,30.4)>30.3);
-}
 
 {
  // Both raw elevations and water-head differences must favor the
@@ -63,9 +51,9 @@ setRealmOptions(s,{tideStrength:0,weatherIntensity:0});
  const view=createRealm3d(canvas);
  assert(view.draw(ctx,cold,hero,cam,null,new Map(),1,cold.time));
  assert(view.draw(ctx,cold,hero,cam,null,new Map(),1.25,cold.time));
- assert(log.length===2&&log[1][0]>log[0][0],'all visible sea has advancing shader time even on a cold map with no active wave cells');
- assert(sources.some(k=>k.includes('oceanWave(surface.xy')));
- assert(!cold.waterMotion,'global sea does not fabricate local wave packets');
+ assert.equal(log.length,0,'quiet visible sea receives no animated ocean clock');
+ assert(!sources.some(k=>k.includes('oceanWave(')||k.includes('seaTime')),'the shader contains no independent swell');
+ assert(!cold.waterMotion,'render time does not fabricate packets');
  assert(buffers.filter(k=>k===gl.DYNAMIC_DRAW).length>0);
 }
-console.log('PASS: world-coordinate ocean animation without a nearby hero or water packet, smooth chart seams and host clock, wet terrain clipping and downhill-only conserved runoff.');
+console.log('PASS: no visual-only swell at distant wet tiles, renderer uses actual wet geometry, downhill runoff and intact game snapshots.');

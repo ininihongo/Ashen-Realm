@@ -130,8 +130,7 @@ export function joinedWaterCorner(s,x,y,surface){
  // An isolated water voxel tapers to a point rather than ending in a
  // vertical wall. Connected tiles evaluate the identical shared vertex.
  if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*reliefVertical(s);
- const ripple=(hash(s.seed,x,y,518)-.5)*.024;
- return (Math.min(total/count,low+.20)-(4-count)*.026+ripple)*reliefVertical(s);
+ return (Math.min(total/count,low+.20)-(4-count)*.026)*reliefVertical(s);
 }
 // Color describes the whole stack. A partial first block uses the same
 // light blue as a full first block; its fill controls transparency alone.
@@ -149,13 +148,11 @@ export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,
  const base=waterSurfaceLevel(s,x,y,bed,kind);
  // Motion is not a water source: only authoritative wet cells can render it.
  if(base===null)return null;
- const motion=s.waterMotion?.[cellKey(x,y)],crest=(motion?.crest??0)+(motion?.lift??0);
+ const motion=s.waterMotion?.[cellKey(x,y)],crest=motion?.crest??0;
  if(!Number.isFinite(crest))return base;
- // A thin sheet is a thin sheet. Short-wavelength detail can ride it,
- // but the rendered diamond cannot tower several times over its actual
- // funded water column. Similar limits are applied to offshore swell.
- const depth=base-bed,up=Math.min(.395,.014+depth*.72);
- return Math.max(bed+Math.min(depth,.003),base+Math.min(up,crest));
+ // Represent the transferred volume directly; the dry bed cannot draw
+ // a wave, and a smaller volume cannot push the surface below its bed.
+ return Math.max(bed+Math.min(base-bed,.002),base+Math.min(crest,.43));
 }
 export function waterDiamond(s,x,y,surface=null,corner=null){
  surface??=(u,v)=>waterRenderHead(s,u,v);

@@ -77,8 +77,8 @@ const pond=()=>{
   waves(s);covered ||= (s.voxelWater?.[cellKey(x+1,y)]??0)>0;
   assert.equal(s.waterCycle.taken-s.waterCycle.returned,count(s),'breakers move reservoir water, not newly created water');
  }
- assert(covered,'an ordinary coastal breaker floods a connected, low shore');
+ assert(!covered,'a crest cannot flood a dry shore whose bed is above the ocean donor');
  assert(!s.voxelWater?.[cellKey(x+2,y)],'connected coastal breaker stops at a high dune');
- assert(Object.keys(s.waterMotion??{}).length,'coastal wave still propagates through connected water');
+ assert(!s.waterMotion?.[cellKey(x+1,y)],'dry high ground cannot show a crest');
 }
 console.log('PASS: conserved pond pressure propagation and reflection, no idle movement, physical wall and momentum, wave animation without spawning inland water and save/reload.');

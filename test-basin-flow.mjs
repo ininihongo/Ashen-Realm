@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createRealm,enableDirector,advanceRealm} from './public/realms/sim.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
 import {groundHeight,groundCornerHeight,wallRun,cellKey,setRealmOptions,drawOceanWater,marineWaterAt} from './public/realms/world.mjs';
-import {placeLooseWater,tickVoxelTerrain,writeVoxelSolid} from './public/realms/voxels.mjs';
+import {placeLooseWater,tickVoxelTerrain,writeVoxelSolid,wakeVoxel} from './public/realms/voxels.mjs';
 import {carryWaterFlow} from './public/realms/waves.mjs';
 
 const build=()=>{
@@ -29,7 +29,17 @@ const sum=s=>Object.values(s.voxelWater).reduce((a,b)=>a+b,0);
  for(let i=0;i<12;i++){add(s,14,y,2);step(s,5);}
  step(s,28);
  assert(mark(s,15,y)>0&&mark(s,16,y)>0,'the low part of the first basin remains filled');
- assert(mark(s,19,y)+mark(s,20,y)+mark(s,21,y)>0,'water above the sill traverses the canyon and gathers downstream');
+ assert.equal(mark(s,17,y),0,'high water still cannot enter higher terrain');
+ for(const [x,h] of [[16,.29],[17,.20],[18,.12],[19,.01],[20,-.14],[21,-.26]]){
+  writeVoxelSolid(s,x,y,0);
+  writeVoxelSolid(s,x,y,Math.round((h-groundHeight(s,x+.5,y+.5))*10));
+  (s.sedimentBed??={})[cellKey(x,y)]=Math.round((h-groundHeight(s,x+.5,y+.5))*100);
+  writeVoxelSolid(s,x,y-1,0);writeVoxelSolid(s,x,y+1,0);
+  for(const j of [y-1,y+1])writeVoxelSolid(s,x,j,Math.round((h+.18-groundHeight(s,x+.5,j+.5))*10));
+ }
+ s.mapRevision++;wakeVoxel(s,16,y);wakeVoxel(s,17,y);
+ step(s,45);
+ assert(mark(s,19,y)+mark(s,20,y)+mark(s,21,y)>0,'opening a real downhill notch lets stored water fill the downstream canyon');
  assert.equal(sum(s),28);assert.equal(sum(s),s.waterCycle.taken-s.waterCycle.returned);
  const reloaded=JSON.parse(JSON.stringify(s));
  delete s.voxelFlow;delete reloaded.voxelFlow;
@@ -44,7 +54,7 @@ for(const dammed of [false,true]){
  const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
  setRealmOptions(s,{tideStrength:0,hazards:0,worldEvents:0,weatherIntensity:0});
  const y=1,level=(x,u,h)=>writeVoxelSolid(s,x,u,Math.round((h-groundHeight(s,x+.5,u+.5))*10));
- for(const [x,h] of [[14,.29],[15,.30],[16,.61],[17,.38],[18,.15],[19,-.08],[20,-.31],[21,.59]]){
+ for(const [x,h] of [[14,.35],[15,.30],[16,.23],[17,.14],[18,-.02],[19,-.24],[20,-.51],[21,.59]]){
   level(x,y,h);level(x,y-1,x<=15?1.42:h+.23);level(x,y+1,x<=15?1.42:h+.23);
   assert(!marineWaterAt(s,x,y));
  }
@@ -64,4 +74,4 @@ for(const dammed of [false,true]){
  }
  assert.equal(sum(s),charges*2);assert.equal(sum(s),s.waterCycle.taken-s.waterCycle.returned);
 }
-console.log('PASS: true water volume fills a hole, spills only after overtopping a real raised outlet, spills through the entire downhill reach in the triggering action, and remains conserved after offscreen save/load.');
+console.log('PASS: a higher bed holds water, a downhill notch drains it, an overtopped sill spills across lower beds immediately, and replay conserves volume.');

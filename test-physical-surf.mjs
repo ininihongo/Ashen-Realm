@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector} from './public/realms/sim.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
-import {advanceVoxelWaves,placeLooseWater,writeVoxelSolid} from './public/realms/voxels.mjs';
-import {splashWave,waveBackwashReady} from './public/realms/waves.mjs';
-import {cellKey,groundHeight,marineWaterAt,setRealmOptions,terrain,wallRun} from './public/realms/world.mjs';
-import {oceanWaveAt} from './public/realms/ocean-swell.mjs';
+import {advanceVoxelWaves,placeLooseWater,tickVoxelTerrain,writeVoxelSolid} from './public/realms/voxels.mjs';
+import {splashWave} from './public/realms/waves.mjs';
+import {waterRenderHead,waterBlend,waterMix} from './public/realms/terrain3d.mjs';
+import {cellKey,groundHeight,marineWaterAt,setRealmOptions,waterSurfaceLevel,drawOceanWater} from './public/realms/world.mjs';
 
 const height=(s,x,y)=>groundHeight(s,x+.5,y+.5);
-const loose=(s,x,y)=>s.voxelWater?.[cellKey(x,y)]??0;
-const all=s=>Object.values(s.voxelWater??{}).reduce((a,b)=>a+b,0);
-const balanced=(s,inPack=0)=>assert.equal(s.waterCycle.taken-s.waterCycle.returned,all(s)+inPack,'water budget includes loose and collected units');
+const ledger=s=>Object.values(s.voxelWater??{}).reduce((a,b)=>a+b,0);
+const close=(a,b,n=1e-7)=>assert(Math.abs(a-b)<n,a+' != '+b);
+const residual=s=>Object.values(s.waterWaves.cells).reduce((n,q)=>n+q.h,s.waterWaves.retired);
 const step=(s,active=[],wind=0)=>{
  s.time=Math.max(s.time+.18,s.waterWaves?.next??0);
  return advanceVoxelWaves(s,active,{wind});
@@ -17,137 +17,90 @@ const step=(s,active=[],wind=0)=>{
 function fixture(){
  const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
  assert(setRealmOptions(s,{tideStrength:0,hazards:0,weatherIntensity:0}).ok);
- let shore;
- for(let y=-96;y<=96&&!shore;y++)for(let x=-127;x<=127&&!shore;x+=2){
-  if(terrain(s,x,y)!=='ocean'||!marineWaterAt(s,x,y)||terrain(s,x+1,y)!=='sand')continue;
-  const a=height(s,x+1,y),b=height(s,x+2,y);
-  if(a>=.025&&a<.09&&b>=a-.017&&b<.12&&[[x+2,y],[x+3,y],[x+1,y-1],[x+1,y+1],[x+2,y-1],[x+2,y+1]].every(([u,v])=>terrain(s,u,v)!=='ocean'))shore={x,y};
- }
- assert(shore,'generated 2-cell rising beach with room for a standard wall');
- const {x,y}=shore;
- writeVoxelSolid(s,x,y,-3);
- for(const [u,v] of [[x-1,y],[x,y-1],[x,y+1]])if(!marineWaterAt(s,u,v))writeVoxelSolid(s,u,v,7);
- for(const [u,v] of [[x+1,y-1],[x+1,y+1],[x+2,y-1],[x+2,y+1]])writeVoxelSolid(s,u,v,1);
- writeVoxelSolid(s,x+3,y,7);
- return {s,x,y};
+ return s;
 }
-const pulse=(s,x,y)=>{for(let i=0;i<14;i++)splashWave(s,x,y,4);};
-function stopAndEbb(s){
- s.waterWaves.cells={};s.waterWaves.shoreProbes={};
- for(let i=0;i<20;i++)step(s);
-}
-
-{
- const {s,x,y}=fixture();
- pulse(s,x,y);
- const early=step(s);
- assert(early>0&&loose(s,x+1,y)>0,'breaker puts actual stored water on first tile');
- assert(!loose(s,x+2,y),'front has not reached second tile on its first step');
- assert(!waveBackwashReady(s,x+1,y),'gravity cannot remove the advancing front before ebb');
- balanced(s);
- let advanced=false;
- for(let i=0;i<8;i++){step(s);balanced(s);advanced||=loose(s,x+2,y)>0;}
- assert(advanced,'advancing water front crosses at least two adjoining shore tiles');
- assert(!loose(s,x+3,y),'surf will not flood random land behind the high bank');
- stopAndEbb(s);balanced(s);
- assert(!loose(s,x+2,y)&&!loose(s,x+1,y),'the entire connected swash lane drains back to the ocean');
- assert(s.waterCycle.returned>=2,'the ocean actually gets back the ebb volume');
+function flat(s,x,y,h){
+ writeVoxelSolid(s,x,y,0);
+ writeVoxelSolid(s,x,y,Math.round((h-height(s,x,y))*10));
+ (s.sedimentBed??={})[cellKey(x,y)]=Math.round((h-height(s,x,y))*100);
 }
 {
- const {s,x,y}=fixture();
- pulse(s,x,y);step(s);
- assert(loose(s,x+1,y));
- assert(placeLooseWater(s,x+1,y,-1,false),'a player can draw the swash water');
- stopAndEbb(s);balanced(s,1);
- assert(!loose(s,x+1,y),'collecting swash must not trigger automatic replacement');
-}
-{
- const {s,x,y}=fixture();
- const y0=Math.floor(y/2)*2;
- const [wall]=wallRun({x:x+1,y:y0},{x:x+1,y:y0+2});
- s.walls[wall.id]=wall;
- pulse(s,x,y);
- for(let i=0;i<8;i++){step(s);balanced(s);}
- assert(!loose(s,x+1,y)&&!loose(s,x+2,y),'a wall prevents both visible and physical breach');
-}
-{
- const {s,x,y}=fixture();
- pulse(s,x,y);step(s);
- assert(loose(s,x+1,y));
- const y0=Math.floor(y/2)*2;
- const [wall]=wallRun({x:x+1,y:y0},{x:x+1,y:y0+2});
- s.walls[wall.id]=wall;
- stopAndEbb(s);balanced(s);
- assert(loose(s,x+1,y),'a blocked ebb cannot teleport water into the sea');
- assert(waveBackwashReady(s,x+1,y),'the blocked water is released to ordinary gravity');
-}
-{
- const {s,x,y}=fixture();s.players[2].x=x+.5;s.players[2].y=y+.5;
- let landed=false;
- for(let i=0;i<120&&!landed;i++){step(s,[2]);balanced(s);landed=all(s)>0;}
- assert(landed,'normal active coast discovery drives an unforced natural breaker');
- assert(Object.keys(s.waterWaves.shoreProbes).length<=24);
-}
-{
- const {s,x,y}=fixture();
- // A real natural swell, no splash and no synthetic wind impulse, still
- // wets the same shoreline. Advance one persisted probe across many cycles.
- s.waterWaves={next:s.time+.18,publishAt:0,windAt:0,tick:0,cells:{},momentum:{},runup:{},
-  shoreProbes:{[cellKey(x,y)]:{x,y,until:s.time+36}}};
- const replay=structuredClone(s);
- let landed=false;
- for(let i=0;i<160&&!landed;i++){
-  step(s);step(replay);balanced(s);
-  assert.deepEqual(s.voxelWater,replay.voxelWater,'replayed natural swells keep physical phase after loading');
-  if(loose(s,x+1,y)){
-   const phase=oceanWaveAt(s.seed,x+.5,y+.5,s.time,Math.max(.28,-height(s,x,y)),0).height;
-   assert(phase>0,'the rendered offshore sea is at a positive crest on real swash arrival');
-   landed=true;
+ // Wet shore and open ocean are real water columns. A splash transfers
+ // sub-block volume into some cells and out of others.
+ const s=fixture(),x=-122,y=-25;
+ assert(marineWaterAt(s,x,y)&&!marineWaterAt(s,x,y-1));
+ Object.assign(s.players[2],{x:x+.5,y:y+.5});
+ const cold=structuredClone(s);
+ for(let i=0;i<14;i++)step(cold,[2],0);
+ assert.equal(Object.keys(cold.waterMotion??{}).length,0,'conditions with no flow do not create an offshore wave');
+ for(let i=0;i<9;i++)splashWave(s,x,y+2,4);
+ let bank=false,seen=0,both=false,movingFaces=0;
+ for(let i=0;i<45;i++){
+  step(s);close(residual(s),0);
+  const cells=Object.values(s.waterWaves.cells);
+  both||=cells.some(q=>q.h>.01)&&cells.some(q=>q.h<-.01);
+  movingFaces=Math.max(movingFaces,Object.keys(s.waterWaves.faces).length);
+  const id=cellKey(x,y);
+  bank||=Math.abs(s.waterWaves.cells[id]?.h??0)>.003;
+  for(const [key,m] of Object.entries(s.waterMotion??{})){
+   const [u,v]=key.split(',').map(Number),base=waterSurfaceLevel(s,u,v);
+   assert(base!==null);
+   if(m.crest&&base+m.crest>height(s,u,v)+.003){
+    seen++;
+    close(waterRenderHead(s,u,v)-base,m.crest);
+   }
   }
+  assert(!s.voxelWater?.[cellKey(x,y-1)],'no new water on ground higher than the source');
  }
- assert(landed,'calm open sea still sends a real breaker without a scripted splash');
-}
-console.log('PASS: a physical connected two-tile swash front, natural crest phase, conservative ebb and scooping, seawall and replay.');
-
-function sheetFixture(){
- const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
- assert(setRealmOptions(s,{tideStrength:0,hazards:0,weatherIntensity:0}).ok);
- return {s,x:-122,y:-25};
+ assert(bank&&both&&seen>0&&movingFaces>6,'funded crest and trough reach the shore without a shader or camera');
+ assert.equal(ledger(s),0);
+ const replay=structuredClone(s);step(s);step(replay);
+ assert.deepEqual(replay.waterWaves,s.waterWaves);
 }
 {
- const {s,x,y}=sheetFixture();
- pulse(s,x,y);
- step(s);
- const widths=(row)=>Array.from({length:5},(_,j)=>loose(s,x+j-2,y-row));
- assert.deepEqual(widths(1),[1,1,1,1,1],'one crest funds five contiguous shoreline tiles in the same step');
- assert.deepEqual(widths(2),[0,0,0,0,0],'it does not jump ahead of the front');
- const reloaded=structuredClone(s);
- let wide=false;
- for(let i=0;i<6;i++){
-  step(s);step(reloaded);balanced(s);assert.deepEqual(s.voxelWater,reloaded.voxelWater);
-  wide||=widths(1).every(Boolean)&&widths(2).slice(1,4).every(Boolean);
- }
- assert(wide,'water reaches inland across the width, not as isolated fingers');
- stopAndEbb(s);balanced(s);
- assert.equal(all(s),0,'each shoulder drains to the finite ocean');
+ const s=fixture(),x=-122,y=-25;
+ Object.assign(s.players[2],{x:x+.5,y:y+.5});
+ let seen=0;
+ for(let i=0;i<44;i++){step(s,[2],.72);close(residual(s),0);seen=Math.max(seen,Object.values(s.waterWaves.cells).filter(q=>Math.abs(q.h)>.014).length);}
+ assert(seen>=5,'wind pushes a band of real wet faces rather than painting a repeating effect');
 }
 {
- const {s,x,y}=sheetFixture();
- // Raise a dune one tile left of the landing on an otherwise continuous beach.
- writeVoxelSolid(s,x-1,y-1,6);
- pulse(s,x,y);step(s);balanced(s);
- assert(!loose(s,x-1,y-1)&&!loose(s,x-2,y-1),'one crest cannot skip past a raised or blocked shoulder');
- assert(loose(s,x,y-1)&&loose(s,x+1,y-1)&&loose(s,x+2,y-1),'clear flank stays contiguous and can still advance');
+ // The same flow can push real ocean units through an excavated lower
+ // river channel; unlike the old swell, that change survives a reload.
+ const s=fixture(),x=-119,y=-113;
+ for(const [u,v,h] of [[x,y,-.28],[x,y-1,-.6],[x,y+1,-.35],[x-1,y,.38],[x+1,y,.38],[x-1,y-1,.38],[x+1,y-1,.38]])flat(s,u,v,h);
+ assert(marineWaterAt(s,x,y)&&!marineWaterAt(s,x,y-1));
+ let transferred=0;
+ for(let i=0;i<40;i++){
+  if(i%4===0)for(let j=0;j<6;j++)splashWave(s,x,y,4);
+  transferred+=step(s);
+  close(residual(s),0);
+  assert.equal(ledger(s),s.waterCycle.taken-s.waterCycle.returned);
+ }
+ assert(transferred>0&&s.voxelWater[cellKey(x,y-1)]>0,'a displaced crest funds actual water in a lower river channel');
+ assert.deepEqual(JSON.parse(JSON.stringify(s)).voxelWater,s.voxelWater);
 }
 {
- const {s,x,y}=sheetFixture();
- s.waterWaves={next:s.time+.18,publishAt:0,windAt:0,tick:0,cells:{},momentum:{},runup:{},
-  shoreProbes:{[cellKey(x,y)]:{x,y,until:s.time+36}}};
- let broad=false;
- for(let i=0;i<170&&!broad;i++){
-  step(s);balanced(s);
-  broad=[-1,0,1].every(dx=>loose(s,x+dx,y-1)>0);
- }
- assert(broad,'an ordinary swell wets a continuous beach even without a splash or nearby player');
+ const s=fixture(),x=0,y=0;
+ flat(s,x,y,.5);flat(s,x+1,y,.65);
+ for(const [u,v] of [[x-1,y],[x,y-1],[x,y+1],[x-1,y-1],[x-1,y+1],[x+1,y-1],[x+1,y+1]])flat(s,u,v,2.9);
+ assert(drawOceanWater(s,15));assert(placeLooseWater(s,x,y,15,true));
+ for(let i=0;i<8;i++){s.time=s.voxelFlow.next;tickVoxelTerrain(s);}
+ assert.equal(s.voxelWater['0,0'],15);assert(!s.voxelWater['1,0'],'a tall stack cannot pour onto a higher neighbor');
+ flat(s,x+1,y,.31);s.mapRevision++;
+ assert(drawOceanWater(s,1));assert(placeLooseWater(s,x,y,1,true));
+ s.time=s.voxelFlow.next;tickVoxelTerrain(s);
+ assert(s.voxelWater['1,0']>0);
+ assert.equal(ledger(s),s.waterCycle.taken-s.waterCycle.returned);
+ assert(Math.abs(waterMix(.14,.3,waterBlend(.19,0,.38))-.22)<1e-6,'the display blends consecutive measured water heights smoothly');
 }
-console.log('PASS: same-tick five-wide breaker, inland sheet, no jump across dunes, conserved ebb and replay.');
+{
+ // Loading the old solver must not carry mathematical crests into the
+ // mass ledger, and must not discard stored swash or land water.
+ const s=fixture();assert(drawOceanWater(s,3));assert(placeLooseWater(s,0,0,3,false));
+ s.waterWaves={cells:{'0,0':{x:0,y:0,h:.4,v:.23}},momentum:{},next:s.time};
+ s.waterMotion={'0,0':{crest:.4,lift:.1,foam:.8}};
+ step(s);assert.equal(ledger(s),3);assert.equal(s.waterCycle.taken,3);
+ assert.equal(s.waterWaves.volumeModel,1);assert(!Object.keys(s.waterMotion).length);
+}
+console.log('PASS: conservative offshore flux and shore arrival, no fake crests or uphill spill, wind acts on wet faces, smooth packets and save upgrade.');
