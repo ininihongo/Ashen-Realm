@@ -4,7 +4,7 @@ import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelTy
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque,addBridgeModel} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight} from './terrain3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -413,9 +413,9 @@ function bakeFluid(s,pairs,t){
  }
  return mesh;
 }
-function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,time){
+function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,time){
  const snow=new RealmMesh(),pairs=new Map();
- let changed=false,wetNow=false,hasSea=false;
+ let changed=false,wetNow=false;
  snow.layer=1;
  const priorPhase=prior?waterBlend(time,prior.start,prior.duration):1;
  const head=(x,y)=>{
@@ -438,11 +438,11 @@ function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,time){
   if(shape||old){
    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
    const from=old?sampleBetween(old.from,old.to,priorPhase):
-    prior&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0]}:to;
+    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0]}:to;
    if(shape||from.z.some((z,i)=>z>ground[i][2])){
     pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
     if(!fluidEqual(from,to))changed=true;
-    if(shape)wetNow=true;if(to.sea||from.sea)hasSea=true;
+    if(shape)wetNow=true;
    }
   }
   if(!n||shape)continue;
@@ -454,19 +454,27 @@ function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,time){
   const tip=[cx,cy,reliefHeight(s,cx,cy)+Math.min(.085,.025+n*.007)];
   for(let i=0;i<4;i++)snow.tri(rim[i],rim[(i+1)%4],tip,i%2?'#d6e3e3':'#baccd3');
  }
- return {snow,pairs,changed,wetNow,hasSea};
+ return {snow,pairs,changed,wetNow};
 }
-function waterDrawCache(backend,native,region,prior){
- const fixed=new Map(),marine=new Set(),uploaded=new Set(),snowDrawn=new Set(),active=new Map();
+function sameWaterBatch(a,b){
+ if(a.pairs.size!==b.pairs.size)return false;
+ for(const [id,v] of a.pairs){
+  const next=b.pairs.get(id);
+  if(!next||!fluidEqual(v.to,next.to)||v.ground.some((q,i)=>q[2]!==next.ground[i][2]))return false;
+ }
+ return true;
+}
+function waterDrawCache(backend,native,region,sight,prior){
+ const fixed=new Map(),marine=new Set(),uploaded=new Set(prior?.packets.keys()),snowDrawn=new Set(prior?.snowDrawn),active=new Map(prior?.active);
  let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true,lastTime=prior?.lastTime??null,lastSpill=prior?.lastSpill??null;
- const packets=new Map();
+ const packets=new Map(prior?.packets);
  for(const {x,y,t,tidal} of native){
   const b=waterBatch(x,y);
   if(!fixed.has(b))fixed.set(b,new Map());
   fixed.get(b).set(cellKey(x,y),t);
   if(tidal)affectWaterBatches(marine,x,y);
  }
- return {get packets(){return packets;},get lastTime(){return lastTime;},get lastSpill(){return lastSpill;},
+ return {backend,sight,packets,active,snowDrawn,get lastTime(){return lastTime;},get lastSpill(){return lastSpill;},
   clear(){
    for(const b of uploaded){backend.setWater(b,null);backend.setFluid?.(b,null);}
    for(const b of snowDrawn)backend.setWater(b+'/snow',null);
@@ -478,7 +486,8 @@ function waterDrawCache(backend,native,region,prior){
    const duration=fast?Math.min(.095,waterBlendDuration(time,lastTime)):waterBlendDuration(time,lastTime);
    version=nextVersion;lastTime=time;lastSpill=spill;
    const dirty=new Set();
-   if(first){for(const b of fixed.keys())dirty.add(b);for(const b of prior?.packets.keys()??[])dirty.add(b);first=false;}
+   const seen=first?prior?.sight:sight;
+   if(first){for(const b of fixed.keys())dirty.add(b);for(const b of uploaded)dirty.add(b);for(const b of snowDrawn)dirty.add(b);first=false;}
    if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
    const signatures=new Map(),motions=new Map();
    const sampled=(id)=>{const [x,y]=id.split(',').map(Number);
@@ -508,20 +517,20 @@ function waterDrawCache(backend,native,region,prior){
     return rank(a)-rank(b);
    });
    for(const b of queue){
-    const existing=packets.get(b)??prior?.packets.get(b);
-    // Even a new batch has an empty old surface after the first frame, so
-    // a newly wetted bank grows instead of appearing at full thickness.
-    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing??(duration?{pairs:new Map()}:null),time);
+    const existing=packets.get(b);
+    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time);
     if(built.snow.values.length||snowDrawn.has(b)){
      backend.setWater(b+'/snow',built.snow);
      if(built.snow.values.length)snowDrawn.add(b);else snowDrawn.delete(b);
     }
     if(!built.pairs.size){packets.delete(b);active.delete(b);if(uploaded.delete(b)){backend.setWater(b,null);backend.setFluid?.(b,null);}continue;}
+    // Camera and fog updates may reselect batches, but must not reset
+    // unchanged water's interpolation or use the opaque scenery shader.
+    if(existing&&sameWaterBatch(existing,built))continue;
     const q={...built,start:time,duration:built.changed?duration:0};packets.set(b,q);uploaded.add(b);
-    if(backend.setFluid&&(q.duration||q.hasSea)){
-     backend.setWater(b,null);
+    if(backend.setFluid){
      backend.setFluid(b,packFluid(q.pairs),q.start,q.duration,!q.wetNow);
-    }else if(!backend.setFluid&&q.duration&&(active.has(b)||active.size<8)){
+    }else if(q.duration&&(active.has(b)||active.size<8)){
      active.set(b,{q,step:-1});
     }else{
      active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
@@ -580,7 +589,11 @@ export function createRealm3d(canvas){
   const key=[s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
    const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);falls=land.falls;
-   waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region,waterCache);version=key;
+   const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+   const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+   if(!prior)waterCache?.clear();
+   waterCache=waterDrawCache(backend,land.native,region,sight,prior);
+   waterCache.seed=s.seed;waterCache.hero=p.id;version=key;
   }
   waterCache.update(s,p,t);
   const scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.scale;

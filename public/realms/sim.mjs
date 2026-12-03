@@ -2,7 +2,7 @@ import {architectureBounds,architectureContains,architectureWallAt} from './arch
 import {sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,civicEat,assignCivicMerchant} from './civic-economy.mjs';
 import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
 import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
-import {advanceOceanCycle} from './hydrology.mjs';
+import {advanceOceanCycle,prepareRiverChunk,riverStreaming} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
 import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
@@ -64,7 +64,9 @@ export function reveal(s,p,chart=0){
  const r=s.directed||s.options?.fogRadius!=null?option(s,'fogRadius')+(perceptive?6:0):(perceptive?7:4);
  const rad=Math.max(chart,p.buffs?.eye>s.time?r+5:r);
  const px=Math.round(p.x*2)/2,py=Math.round(p.y*2)/2,key=px+','+py+':'+rad;
- if(p.fogAt===key)return;p.fogAt=key;
+ const stream=riverStreaming(s),firstStream=stream&&p.riverSight!==1;
+ if(p.fogAt===key&&!firstStream)return;p.fogAt=key;
+ const checked=stream?new Set():null;
  let changed=false;
  // A sight circle is a run of bits for each row; update at most a few chunks per row.
  for(let y=Math.ceil(py-rad-.5);y<=Math.floor(py+rad-.5);y++){
@@ -73,10 +75,17 @@ export function reveal(s,p,chart=0){
   for(let a=Math.floor(first/SIDE);a<=Math.floor(last/SIDE);a++){
    const start=Math.max(0,first-a*SIDE),end=Math.min(SIDE-1,last-a*SIDE);
    if(end<start)continue;
-   const k=cellKey(a,cy),rows=p.vision[k]??=Array(SIDE).fill(0),mask=((1<<(end-start+1))-1)<<start;
+   const k=cellKey(a,cy);
+   // A newly seen chunk gets its finite water before its terrain becomes
+   // visible. Existing saves also catch up on the first nearby survey.
+   if(stream&&!checked.has(k)){
+    checked.add(k);prepareRiverChunk(s,a,cy);
+   }
+   const rows=p.vision[k]??=Array(SIDE).fill(0),mask=((1<<(end-start+1))-1)<<start;
    const next=rows[row]|mask;if(next!==rows[row]){rows[row]=next;changed=true;}
   }
  }
+ if(firstStream)p.riverSight=1;
  if(changed)p.fogRevision=(p.fogRevision??0)+1;
 }
 export function explored(p,x,y){
@@ -4680,7 +4689,7 @@ export function realmGuest(s,role,profile){
   if(profile[k]!==undefined)p[k]=structuredClone(profile[k]);
  }
  if(profile)restoreModularGear(p,profile);
- p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;p.vision={};p.fogRevision=0;reveal(s,p);return p;
 }
 
 export function realmEditStock(s,role,a){

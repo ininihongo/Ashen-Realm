@@ -3,7 +3,7 @@ import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishin
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -364,6 +364,7 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
 }
 const waters2d=new WeakMap();
 const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
+const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
 function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
  return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
@@ -372,32 +373,36 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
  const z=cam.scale,w=cam.w,h=cam.h;
  const key=s.seed+'/'+p.id+'/'+p.role;
  const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
- const version=[key,rx,ry,rw,rh,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
+ const version=[key,rx,ry,rw,rh,p.fogRevision??0,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
  let previous=waters2d.get(canvas);
  if(previous?.key!==key)previous=null;
  if(previous?.version!==version){
   const first=new Set([...Object.keys(s.voxelWater??{}),...Object.keys(s.waterFeeds??s.waters??{}),...Object.keys(s.waterMotion??{})]);
   const ids=new Set([...first,...previous?.cells.keys()??[]]),cells=new Map();
-  const phase=previous?waterBlend(time,previous.start,previous.duration):1;
+  const spill=s.waterSpillRevision??0,source=[s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
+  const cadence=source===previous?.source?previous.cadence:time;
+  const blend=waterBlendDuration(time,previous?.cadence??null);
+  const duration=previous&&previous.spill!==spill?Math.min(.095,blend):blend;
+  const sight=waterSightSnapshot(p,rx-rw,ry-rh,rx+rw,ry+rh);
   for(const id of ids){
    const old=previous?.cells.get(id),[x,y]=old?.point??id.split(',').map(Number);
-   if(Math.abs(x-rx)>rw||Math.abs(y-ry)>rh)continue;
+   if(!sight(x,y))continue;
    const m=s.waterMotion?.[id],bed=tileElevation(s,x,y),base=waterSurfaceLevel(s,x,y,bed);
    const kind=base!==null?terrain(s,x,y):null;
    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
    const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
-   const from=old?waterStyle(old.from,old.to,phase):previous?EMPTY_2D_WATER:to;
+   if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
+   const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
    if(!from.visible&&!to.visible)continue;
-   cells.set(id,{point:[x,y],from,to});
+   cells.set(id,{point:[x,y],from,to,start:time,duration});
   }
-  const spill=s.waterSpillRevision??0,blend=waterBlendDuration(time,previous?.start??null);
-  previous={key,version,cells,start:time,spill,duration:previous&&previous.spill!==spill?Math.min(.095,blend):blend};
+  previous={key,version,cells,sight,spill,source,cadence};
   waters2d.set(canvas,previous);
  }
- const phase=waterBlend(time,previous.start,previous.duration);
  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
- for(const [id,{point:[x,y],from,to}] of previous.cells){
+ for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
+  const phase=waterBlend(time,start,duration);
   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
   if(x<xmin||x>xmax||y<ymin||y>ymax||!explored(p,x,y))continue;
   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;

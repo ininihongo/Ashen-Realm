@@ -10,7 +10,9 @@ function worldView(s,g,role){
  const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
  if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
  if(view.waterMotion){
-  const eye=s.players[role],visible=(x,y)=>eye&&Math.abs(x-eye.x)<46&&Math.abs(y-eye.y)<46;
+  // Motion is already bounded by the wave solver. Filter by explored
+  // terrain, not by a moving square that would cut waves in and out.
+  const eye=s.players[role],visible=(x,y)=>eye&&Realms.explored(eye,x,y);
   view.waterMotion=Object.fromEntries(Object.entries(view.waterMotion).filter(([id])=>{
    const [x,y]=id.split(',').map(Number);return visible(x,y);
   }));
@@ -114,6 +116,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    if(!adjusted.ok)return {ok:false,error:adjusted.message};
    Realms.applyRealmCreationOptions(g.world);
   }
+  if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[2]);
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
   return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity);
@@ -133,12 +136,13 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   const pacePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSlowerClock(g.world);
   const frontierPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableLivingFrontier(g.world);
   const hydroPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableOceanCycle(g.world);
-  const patched=pacePatched||frontierPatched||hydroPatched;
+  const basePatched=pacePatched||frontierPatched||hydroPatched;
   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
   if(guest){
    if(a.action==='partyJoin'){
     const result=await partyJoin(db,g,row,a,identity,now,env);
     if(!result.ok)return {ok:false,error:result.message};
+    if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[result.role]);
     const saved=await saveRealmState(g,codec);
     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
     const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
@@ -160,6 +164,8 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g,codec),row.id,row.revision).run();
    if(update.meta.changes)return realmView(g,role,now,{result});else continue;
   }
+  const needsRiverSight=!!env?.ASHEN_SELF_HOSTED&&g.world.settlementGen>=3&&g.world.players[role].riverSight!==1;
+  const patched=basePatched||needsRiverSight;
   const baseline=!patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null;
   const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};g.receipts[role]??=[];
   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
@@ -178,6 +184,9 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    if(ticking)Realms.advanceRealm(g.world,elapsed,active);
    applyRealmMotion(g,role,motion,now);
   }
+  // A quiet resume may skip all simulation ticks. Standalone movement
+  // replay also runs after the tick; publish the matching sight either way.
+  if(env?.ASHEN_SELF_HOSTED&&a.action!=='leave')Realms.reveal(g.world,g.world.players[role]);
   if(a.action==='leave'){g.seen[role]=0;g.world.players[role].goal=null;}
   else g.seen[role]=now;
   if(a.action==='leave'&&role>2)g.world.players[role].offline=true;

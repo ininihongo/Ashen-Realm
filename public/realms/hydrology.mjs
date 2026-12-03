@@ -8,19 +8,21 @@ const hydroBearing=Array.from({length:16},(_,i)=>[Math.cos(i*Math.PI/8),Math.sin
 const hydroNearRadii=[8,16,24,36,52,76,108,150,210,300,420,600,850,1200,1700,2400];
 const hydroEps=1e-7;
 const hydroFarRadii=[...hydroNearRadii,3400,4800,6800,9600,13600,19200,27200,38400];
-const riverSurveyAt=new WeakMap(), RIVER_CHART_LIMIT=4096;
-const riverCandidates=Array.from({length:25},(_,i)=>[i%5-2,Math.floor(i/5)-2])
- .sort((a,b)=>a[0]**2+a[1]**2-b[0]**2-b[1]**2);
-function hydroSeedRiverChunk(s,cx,cy){
+const riverSurveyAt=new WeakMap(),dryMainland=new Set(), RIVER_CHART_LIMIT=4096;
+export const riverStreaming=s=>!!s.waterCycle&&s.localDialogue&&s.settlementGen>=3;
+export function prepareRiverChunk(s,cx,cy){
+ if(!riverStreaming(s))return;
  const id=cellKey(cx,cy),chart=s.riverChart??={};
  if(chart[id])return false;
- let dry=riverSurveyAt.get(s);
- if(!dry){dry=new Set();riverSurveyAt.set(s,dry);}
- if(dry.has(id))return false;
+ const atlas=s.atlas?.length?s.atlas:null;
+ let known=atlas?riverSurveyAt.get(s):null;
+ if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
+ const dry=known?.dry??dryMainland,keyForDry=atlas?id:s.seed+'/'+s.settlementGen+'/'+id;
+ if(dry.has(keyForDry))return false;
  const pools=s.voxelWater??={},pending=[];
  let need=0,channel=false;
  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
-  if(terrain(s,x,y)!=='river')continue;
+  if((atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen))!=='river')continue;
   channel=true;
   const key=cellKey(x,y);
   // Retain existing runoff or a manually supplied river. Never bury an
@@ -29,7 +31,7 @@ function hydroSeedRiverChunk(s,cx,cy){
   const n=Math.min(MOBILE_WATER_LIMIT,2+Math.floor(hash(s.seed,x,y,907)*2));
   pending.push([x,y,key,n]);need+=n;
  }
- if(!channel){if(dry.size>=4096)dry.clear();dry.add(id);return true;}
+ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);return true;}
  if(Object.keys(chart).length>=RIVER_CHART_LIMIT||pending.length&&Object.keys(pools).length+pending.length>VOXEL_EDIT_MAX||
     need&&!drawOceanWater(s,need))return true;
  chart[id]=1;
@@ -40,25 +42,16 @@ function hydroSeedRiverChunk(s,cx,cy){
  if(need)markWaterChanged(s);
  return true;
 }
-function hydroStockRivers(s,active,state){
- if(!s.localDialogue||s.settlementGen<3||s.time<(state.riverAt??0))return;
+function hydroStockRivers(s,state){
+ if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
  state.riverAt=s.time+.62;
- const centers=[];
- for(const role of active){
-  const p=s.players?.[role];if(p?.hp>0&&!p.offline)centers.push(chunkAt(p.x,p.y));
- }
  const towns=Object.values(s.director?.towns??{}).filter(t=>!t.lost&&Number.isFinite(t.x+t.y));
- // Alternate in one offscreen settlement, independently of player movement.
+ // Simulate distant materialized towns as well, but exploration itself
+ // stocks its chunks before it publishes any new sight bits.
  if(towns.length){
   const i=(state.riverCursor??0)%towns.length,t=towns[i];
   state.riverCursor=(i+1)%towns.length;
-  hydroSeedRiverChunk(s,...chunkAt(t.x,t.y));
- }
- for(const [cx,cy] of centers.slice(0,4)){
-  let work=0;
-  for(const [dx,dy] of riverCandidates){
-   if(hydroSeedRiverChunk(s,cx+dx,cy+dy)&&++work>=3)break;
-  }
+  prepareRiverChunk(s,...chunkAt(t.x,t.y));
  }
 }
 const hydroAt=(x,y)=>[Math.floor((x+8)/HYDRO_SIDE),Math.floor((y+8)/HYDRO_SIDE)];
@@ -169,7 +162,7 @@ function hydroMelt(s,r,temperature){
 }
 export function advanceOceanCycle(s,active,c){
  const state=s.waterCycle;if(!state)return;
- hydroStockRivers(s,active,state);
+ hydroStockRivers(s,state);
  if(s.time+hydroEps<state.next)return;
  state.next=s.time+HYDRO_STEP;state.tick++;
  const fresh=new Set();

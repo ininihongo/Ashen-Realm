@@ -44,9 +44,9 @@ assert(draining[2]>draining[4]&&draining[3]<draining[4],'a draining cell shrinks
 assert(entering[11]===0&&Math.abs(entering[15]-.1)<1e-6,'GPU blends a dry endpoint into a 10% opaque water block');
 assert(Math.abs(draining[11]-.3)<1e-6&&draining[15]===0,'GPU opacity follows the disappearing water volume');
 assert(shaders.some(v=>v.includes('gl_FragColor=vec4(color,fill)')),'fragment uses per-block opacity');
-assert(phases.every(x=>x===0),'a packet begins at the previously visible surface');
+assert(phases.some(x=>x===0)&&phases.every(x=>x===0||x===1),'a packet begins at the previously visible surface');
 traces.length=phases.length=0;
-draw(1.50);assert(phases.every(x=>x>.4&&x<.6));
+draw(1.50);assert(phases.some(x=>x>.4&&x<.6)&&phases.every(x=>x===1||x>.4&&x<.6));
 assert(!traces.some(x=>x.usage===gl.DYNAMIC_DRAW||x.usage===gl.STATIC_DRAW),'display frames with new interpolation amounts upload no water or terrain');
 draw(1.67);assert(phases.some(x=>x===1),'shader reaches the authoritative packet');
 assert.equal(waterBlend(2,1,waterBlendDuration(2,1)),1);
@@ -93,3 +93,27 @@ abrupt.voxelWater={'0,0':1};abrupt.waterMotion={'0,0':{crest:.06,lift:.3}};
 const base=waterRenderHead({...abrupt,waterMotion:{}},0,0),tip=waterRenderHead(abrupt,0,0);
 assert(Math.abs(tip-base-.06)<1e-8,'only conserved volume, not the old detail lift, raises the water surface');
 console.log('PASS: GPU packet interpolation and welded cross-batch edges without frame uploads, wetting/draining masks, Classic fades, and bounded Canvas fallback.');
+
+// Pose crosses an eight-tile Relief cache boundary while the same water
+// stays on screen. It must retain its buffers and .8 fill, not turn opaque.
+draw(4.3);draw(4.95);
+traces.length=phases.length=0;
+cam.x=16.2;draw(5);
+assert(!traces.some(x=>x.usage===gl.DYNAMIC_DRAW),'unchanged wet tiles are kept on a camera bucket change');
+assert(phases.length&&phases.every(x=>x===1),'settled water still uses the transparent fluid shader');
+// Land and water enter fog together; an already-wet river is never faded
+// up from dry as if it had just flooded.
+s.voxelWater['16,0']=3;s.waterRevision++;
+traces.length=0;draw(5.34);
+assert(!traces.some(x=>x.data.includes(16.5)&&x.usage===gl.DYNAMIC_DRAW),'unexplored water has no mesh');
+p.vision['1,0']=Array(16).fill(0);p.vision['1,0'][0]=1;p.fogRevision=1;
+traces.length=0;draw(5.36);
+const patch=traces.filter(x=>x.usage===gl.DYNAMIC_DRAW&&x.data.length%288===0);
+const firstWet=patch.flatMap(({data})=>Array.from({length:data.length/24},(_,i)=>row(data,i*24))).find(v=>v[0]===16.5&&v[1]===.5);
+assert(firstWet&&firstWet[2]>firstWet[4]&&Math.abs(firstWet[11]-.3)<1e-6,'newly revealed relief tile draws 30% fill immediately');
+delete p.vision['1,0'];p.fogRevision++;paint(6);
+p.vision['1,0']=Array(16).fill(0);p.vision['1,0'][0]=1;p.fogRevision++;
+fills.length=0;paint(6.03);
+const newX=(16-cam.x)*cam.scale+cam.w/2;
+assert(fills.some(r=>r[0]===newX&&Math.abs(r[2]-.3)<1e-6),'Classic draws the same newly revealed water with terrain');
+console.log('PASS: a moving Relief camera retains settled fluid, and newly revealed water is visible in both views on the first frame.');

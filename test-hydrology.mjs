@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createRealm,enableDirector,advanceRealm,applyRealm} from './public/realms/sim.mjs';
+import {createRealm,enableDirector,advanceRealm,applyRealm,reveal,explored} from './public/realms/sim.mjs';
 import {enableOceanCycle,advanceOceanCycle} from './public/realms/hydrology.mjs';
 import {terrain,groundHeight,marineWaterAt,nativeWaterAt,consumeNativeWater,setRealmOptions,oceanWaterAvailable,OCEAN_REFERENCE_UNITS,wallRun,waterAt,cellKey,chunkAt,SIDE,returnOceanWater as returnOceanWaterFixture,drawOceanWater as drawOceanWaterFixture,annexWorld as annexWorldFixture} from './public/realms/world.mjs';
 import {tickVoxelTerrain,placeLooseWater,writeVoxelSolid} from './public/realms/voxels.mjs';
@@ -146,9 +146,13 @@ console.log('PASS: clear-weather host materializes documented river stock agains
   }
  }
  assert(river&&bank,'seeded fixture has a real mapped river bank');
+ assert(!explored(s.players[2],...river));
+ const oldTime=s.time;
  const [x,y]=river,[u,v]=bank,p=s.players[2];
  Object.assign(p,{x:x+.5,y:y+.5});
- pulse(s,dry);
+ reveal(s,p);
+ assert.equal(s.time,oldTime);
+ assert(explored(p,x,y));
  assert(waterAt(s,x,y)>=2,'first river survey places actual finite liquid');
  assert.equal(waterAt(s,u,v),0,'one-time stock never fills ordinary land');
  const chart=cellKey(...chunkAt(x,y)),before=s.waterCycle.taken,stock=waterAt(s,x,y);
@@ -188,3 +192,26 @@ console.log('PASS: clear-weather host materializes documented river stock agains
  assert(waterAt(s,u,v)>=2,JSON.stringify({label:"excavating a lower bank draws existing water into the cut",r:river,b:bank,pools:s.voxelWater,bed:[groundHeight(s,x+.5,y+.5),groundHeight(s,u+.5,v+.5)],edit:s.tileEarth[cellKey(u,v)]}));balance(s);
 }
 console.log('PASS: finite initial river water, saved depletion, annexed survey state, and rerouting after a player digs through a bank.');
+
+{
+ const s=make();s.localDialogue=true;enableOceanCycle(s);
+ setRealmOptions(s,{fogRadius:64});
+ const p=s.players[2];Object.assign(p,{x:7.5,y:6.5});
+ // A single enlarged reveal deliberately crosses more than the old
+ // three-chunk budget. Every mapped tile now shares terrain's load.
+ const old=s.time;reveal(s,p);
+ let n=0;const charts=new Set();
+ for(let y=-58;y<72;y++)for(let x=-57;x<72;x++){
+  if(!explored(p,x,y)||terrain(s,x,y)!=='river')continue;
+  assert(waterAt(s,x,y)>0);n++;charts.add(cellKey(...chunkAt(x,y)));
+ }
+ assert(n>120&&charts.size>3);assert.equal(s.time,old);balance(s);
+ // An older save may already have the exact same fog pose before the
+ // new river preparation runs. Do not skip its first migration.
+ const prior=structuredClone(s);
+ delete prior.riverChart;delete prior.players[2].riverSight;
+ prior.voxelWater={};prior.waterCycle.taken=0;
+ reveal(prior,prior.players[2]);
+ assert.deepEqual(prior.voxelWater,s.voxelWater);balance(prior);
+ console.log('PASS: same-frame water across a wide reveal, including first open of an existing explored save.');
+}

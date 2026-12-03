@@ -1,5 +1,5 @@
 import {BRIDGE_TOP_BIAS} from './assets3d.mjs';
-import {groundHeight,cellKey,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH} from './world.mjs';
+import {groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
 export const reliefVertical=s=>s.geology?.version===1?3.55:RELIEF_VERTICAL;
@@ -71,6 +71,20 @@ const mix=(a,b,t)=>a+(b-a)*t;
 // starts at the currently displayed surface, even if the last one is in flight.
 export const waterBlend=(t,start,duration)=>duration>0?Math.max(0,Math.min(1,(t-start)/duration)):1;
 export const waterBlendDuration=(t,previous)=>previous===null||t<=previous?0:Math.max(.12,Math.min(.54,(t-previous)*.86));
+// Preserve the last drawn fog mask, not a mutable hero reference. Water
+// entering the view with land is already wet; only a known dry bed animates.
+export function waterSightSnapshot(p,l,t,r,b){
+ const rows=new Map();
+ for(const id in p.vision){
+  const k=id.indexOf(','),x=Number(id.slice(0,k))*SIDE,y=Number(id.slice(k+1))*SIDE;
+  if(x+SIDE>l&&x<=r&&y+SIDE>t&&y<=b)rows.set(id,p.vision[id].slice());
+ }
+ return (x,y)=>{
+  if(x<l||x>r||y<t||y>b)return false;
+  const a=Math.floor(x/SIDE),c=Math.floor(y/SIDE);
+  return !!(rows.get(cellKey(a,c))?.[y-c*SIDE]&(1<<(x-a*SIDE)));
+ };
+}
 export const waterMix=mix;
 export function reliefHeight(s,x,y){
  const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b;
