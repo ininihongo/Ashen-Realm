@@ -80,7 +80,10 @@ function readRealmMotion(a){
  if(!o||typeof o.id!=='string'||!(/^[a-z0-9-]{1,60}$/).test(o.id)||typeof o.active!=='boolean'||!Array.isArray(o.path)||o.path.length>32)return null;
  let ms=0;
  for(const t of o.path){
-  if(!Array.isArray(t)||t.length!==3||![-1,0,1].includes(t[0])||![-1,0,1].includes(t[1])||(!t[0]&&!t[1])||
+  // Relative first-person motion uses fractional axes. The server still
+  // normalizes direction and enforces exactly the same elapsed-time budget.
+  if(!Array.isArray(t)||t.length!==3||!Number.isFinite(t[0])||!Number.isFinite(t[1])||
+     Math.abs(t[0])>1||Math.abs(t[1])>1||Math.hypot(t[0],t[1])<.01||
    !Number.isFinite(t[2])||t[2]<=0||t[2]>Realms.REALM_MOTION_MS)return null;
   ms+=t[2];if(ms>Realms.REALM_MOTION_MS+.001)return null;
  }

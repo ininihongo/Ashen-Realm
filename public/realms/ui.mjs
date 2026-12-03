@@ -11,7 +11,7 @@ import {STATS,GEAR,WEAPONS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIE
 import {createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
-import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond} from './terrain3d.mjs';
+import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
 import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
@@ -26,6 +26,13 @@ const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
 const VIEW_PREF=KEY+'-view-style';
 let viewStyle=get(VIEW_PREF)==='flat'?'flat':'relief',drawingRelief=false;
+const FIRST_VIEW_PREF=KEY+'-perspective-unlocked';
+let firstUnlocked=get(FIRST_VIEW_PREF)===true;
+const revealFirst=hiddenPerspectiveKeys(()=>{
+ if(firstUnlocked)return;
+ firstUnlocked=true;put(FIRST_VIEW_PREF,true);
+ hint(viewStyle==='flat'?'Perspective unlocked. Switch Display to Relief before pressing V.':'Perspective unlocked. Press V to switch.');
+});
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const list=(obj={})=>Object.entries(obj).filter(([,v])=>v>0);
 const showQty=(obj={})=>list(obj).map(([k,v])=>v+' '+display(k)).join(' · ')||'None';
@@ -112,7 +119,9 @@ function receive(v,a={}){
 function sample(now){
  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
  if(!mode||!keys.size||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
- const [x,y]=keyboardWorldAxes(Number(keys.has('d'))-Number(keys.has('a')),Number(keys.has('s'))-Number(keys.has('w')),drawingRelief);
+ if(cam.fp&&document.pointerLockElement!==canvas)return;
+ const u=Number(keys.has('d'))-Number(keys.has('a')),v=Number(keys.has('s'))-Number(keys.has('w'));
+ const [x,y]=cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
  if(!x&&!y)return;
  if(mode==='solo'){
   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[x,y,ms]]);
@@ -133,6 +142,7 @@ function snapPanOnMove(ox,oy,pose){
  if(drawingRelief)cam.h3=reliefCenter(s,cam,pose);
 }
 function updateMouseAim(e){
+ if(cam.fp)return;
  if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
 }
 function canvasPoint(e){
@@ -140,6 +150,7 @@ function canvasPoint(e){
  return {x:(e.x-box.left)*cam.w/Math.max(1,box.width),y:(e.y-box.top)*cam.h/Math.max(1,box.height)};
 }
 function aimHero(hero,relief=drawingRelief){
+ if(cam.fp)return [Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
   const {x,y}=canvasPoint(pointer);
   if(x>=0&&y>=0&&x<=cam.w&&y<=cam.h){
@@ -335,6 +346,7 @@ function endTalk(){
  if(id&&mode)void action({action:'endSpeak',id},true);
 }
 function open(which,context=null){
+ if(cam.fp&&document.pointerLockElement===canvas)document.exitPointerLock?.();
  if(which!=='resident'||context!==talkSession)endTalk();
  stopMotion();dialogContext={which,context};
  if(!$('dialog').open)$('dialog').showModal();
@@ -356,10 +368,59 @@ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.
 $('interact').onclick=()=>useSelected();
 $('attack').onclick=()=>attack();
 $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
-function zoom(dir){if(keys.size)sample(performance.now());cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
+function requestLookLock(){
+ if(document.pointerLockElement===canvas)return;
+ const fail=()=>{if(cam.fp)hint('The browser did not lock the mouse. Click the view to try again.');};
+ if(!canvas.requestPointerLock){fail();return;}
+ try{const result=canvas.requestPointerLock();if(result?.catch)result.catch(fail);}catch{fail();}
+}
+function changePerspective(enable,lock=true){
+ if(!!cam.fp===enable||enable&&(viewStyle!=='relief'||!firstUnlocked||!mode))return false;
+ stopMotion();pan=false;drag=null;pointer=null;localAim=null;
+ if(enable){
+  const p=localPose??me(),yaw=Math.atan2(p.aimY??0,p.aimX??p.face??1);
+  cam.fp={yaw,pitch:-.12,fov:Math.PI/3};
+  cam.x=p.x;cam.y=p.y;cam.h3=realmVisualHeight(s,p,.80);
+  if(lock)requestLookLock();
+ }else{
+  delete cam.fp;
+  if(document.pointerLockElement===canvas)document.exitPointerLock?.();
+ }
+ return true;
+}
+document.addEventListener('pointerlockchange',()=>{
+ const locked=document.pointerLockElement===canvas;
+ canvas.dataset.mouseLocked=String(locked);
+ if(!cam.fp)return;
+ if(!locked){
+  stopMotion();
+  if(mode&&!$('dialog').open)hint('Mouse free. Click the view to lock again, or press V to return.');
+ }else canvas.focus({preventScroll:true});
+});
+document.addEventListener('mousemove',e=>{
+ if(!cam.fp||document.pointerLockElement!==canvas||$('dialog').open)return;
+ if(!Number.isFinite(e.movementX)||!Number.isFinite(e.movementY))return;
+ if(keys.size)sample(performance.now());
+ const old=cam.fp;
+ old.yaw=(old.yaw+e.movementX*.00245)%(2*Math.PI);
+ old.pitch=Math.max(-1.42,Math.min(1.42,old.pitch-e.movementY*.00212));
+ const aim=[Math.cos(old.yaw),Math.sin(old.yaw)];
+ if(mode==='solo')setRealmFacing(me(),aim);else if(localPose)setRealmFacing(localPose,aim);
+ localAim=aim;
+ if(placing)cursor=screen(e);
+});
+function zoom(dir){if(keys.size)sample(performance.now());
+ if(cam.fp){cam.fp.fov=Math.max(.66,Math.min(1.39,cam.fp.fov-dir*.045));return;}
+ cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
 canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
-function screen(e){const {x:px,y:py}=canvasPoint({x:e.clientX,y:e.clientY});
+function screen(e){
+ if(cam.fp){
+  const px=cam.w*.5,py=cam.h*.5,eye={...me(),...interpolated.get(me().id)};
+  const plane=eye.inside?realmVisualHeight(s,eye):null;
+  return {...reliefUnproject(s,cam,px,py,plane),px,py};
+ }
+ const {x:px,y:py}=canvasPoint({x:e.clientX,y:e.clientY});
  if(drawingRelief){
   const eye={...me(),...interpolated.get(me().id)};
   return {...reliefUnproject(s,cam,px,py,houseLevel(eye)?realmVisualHeight(s,eye):null),px,py};
@@ -400,7 +461,10 @@ function targetAt(pt){
  }
  if(!houseLevel(eye)){
   nodeCandidate(x,y,true);
-  if(drawingRelief){
+  if(cam.fp){
+   const u=Math.floor(eye.x),v=Math.floor(eye.y);
+   for(let b=v-3;b<=v+3;b++)for(let a=u-3;a<=u+3;a++)nodeCandidate(a,b);
+  }else if(drawingRelief){
    // Leaves project above the tile beneath the pointer. Sample a short
    // ray through actual plant heights so clicking a crown hits its trunk.
    const floor=reliefHeight(s,pt.x,pt.y);
@@ -418,21 +482,30 @@ function targetAt(pt){
    if(o.sel==='node'){
     const [rise,width,stretch]=({tree:[.83,.51,1.65],sapling:[.32,.22,.65],bush:[.23,.42,.43],stone:[.22,.39,.45],stump:[.12,.26,.30]}[o.kind]??[.055,.54,.45]);
     const v=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o,rise));
-    const d=Math.hypot((pt.px-v.x)/Math.max(6,cam.scale*width),(pt.py-v.y)/Math.max(6,cam.scale*stretch*.54));
+    if(v.behind||cam.fp&&pt.hit&&v.forward>pt.forward+.75)continue;
+    const scale=v.pixelScale??cam.scale;
+    const d=Math.hypot((pt.px-v.x)/Math.max(6,scale*width),(pt.py-v.y)/Math.max(6,scale*stretch*.54));
     if(d<=1||o.base)hits.push({o,d:d<=1?d:1,depth:v.depth});
     continue;
    }
    const center=realmVisualHeight(s,o,['enemy','partner','person'].includes(o.sel)?.56:['door','building'].includes(o.sel)?.35:.14);
-   const q=reliefProject(cam,o.x,o.y,center),r=Math.max(9,cam.scale*o.r),d=Math.hypot(pt.px-q.x,pt.py-q.y)/r;
+   const q=reliefProject(cam,o.x,o.y,center);
+   if(q.behind||cam.fp&&pt.hit&&q.forward>pt.forward+o.r)continue;
+   const r=Math.max(9,(q.pixelScale??cam.scale)*o.r),d=Math.hypot(pt.px-q.x,pt.py-q.y)/r;
    if(d<=1)hits.push({o,d,depth:q.depth});
   }
-  hits.sort((a,b)=>a.d-b.d||b.depth-a.depth);return hits[0]?.o??null;
+  hits.sort(cam.fp?(a,b)=>b.depth-a.depth||a.d-b.d:(a,b)=>a.d-b.d||b.depth-a.depth);
+  return hits[0]?.o??null;
  }
  if(!explored(me(),x,y))return null;
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
 }
 function mapPress(e,isPointer=false){
  if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
+ if(cam.fp){
+  if(e.button!==0)return;
+  if(document.pointerLockElement!==canvas){requestLookLock();return;}
+ }
  updateMouseAim(e);
  drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false,button:e.button,touch:e.pointerType==='touch'};
  if(e.button===1)e.preventDefault();
@@ -440,7 +513,7 @@ function mapPress(e,isPointer=false){
 }
 canvas.addEventListener('mousedown',e=>{
  if(e.button===2){
-  e.preventDefault();pointer={x:e.clientX,y:e.clientY};
+  e.preventDefault();if(cam.fp&&document.pointerLockElement!==canvas)return;pointer={x:e.clientX,y:e.clientY};
   if(placing?.type==='marketZone'){
    if(!placing.pending&&placing.points.length){placing.points.pop();hud();}
    return;
@@ -455,7 +528,7 @@ canvas.addEventListener('pointermove',e=>{
  updateMouseAim(e);if(placing)cursor=screen(e);
 });
 window.addEventListener('pointermove',e=>{
- if(!drag)return;
+ if(cam.fp||!drag)return;
  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.hypot(dx,dy)>7)drag.travel=true;
  // A primary mouse drag never pulls the camera. Touch still pans since it
@@ -541,11 +614,12 @@ function mapRelease(e){
  if(!drag||!mode||e.button!==drag.button)return;
  const press=drag;drag=null;
  const rect=canvas.getBoundingClientRect();
- if(press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+ if(cam.fp?document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
  if(!press.touch)updateMouseAim(e);
  canvas.focus({preventScroll:true});
  if(placing){
   const pt=screen(e);
+  if(cam.fp&&!pt.hit){hint('Look at the ground to place the project.');return;}
   const plan=placing,x=Math.floor(pt.x)+.5,y=Math.floor(pt.y)+.5;
   if(plan.pending)return;
   if(plan.type==='marketZone'){
@@ -573,7 +647,9 @@ function mapRelease(e){
   return;
  }
  if(e.shiftKey||e.altKey||press.touch){
-  const pt=screen(e),tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
+  const pt=screen(e);
+  if(cam.fp&&e.shiftKey&&!pt.hit){hint('Look at a nearby terrain tile to inspect it.');return;}
+  const tile={sel:'ground',label:'Terrain',x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5};
   selected=e.shiftKey&&s.directed?{...tile,forceTerrain:true}:targetAt(pt)??tile;
   hud(true);
   if(e.shiftKey&&s.directed)open('terrain',selected);
@@ -718,7 +794,7 @@ function hud(force=false){
  html($('gear'),'<div class="hero-kit"><span><small>WEAPON</small>'+badge(kit[eq.weapon],p.weapon)+'</span><span><small>ARMOR</small>'+badge(kit[eq.armor],p.armor)+'</span></div>'+
   '<div class="hero-coordinates"><b>Lv. '+(1+Math.floor(p.xp/50))+'</b><span>'+p.points+' SPECIAL pts</span><span>'+esc(nice(p.x)+', '+nice(p.y))+'</span></div>');
  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
- $('zoomLabel').textContent=drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
+ $('zoomLabel').textContent=cam.fp?'FIRST PERSON':drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
  const taskHint=placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
@@ -1192,7 +1268,7 @@ $('body').addEventListener('click',async e=>{
  }
  if(act==='lobby'){
   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
-  net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));return;
+  changePerspective(false);revealFirst.reset();net?.close();net=null;travel.reset();mode=null;$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));return;
  }
  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
@@ -1281,7 +1357,7 @@ $('body').addEventListener('submit',async e=>{
    const resolution=f.get('resolution'),result=await screenSettings.apply({mode:f.get('mode'),resolution,
     width:resolution==='custom'?Number(f.get('width')):prev.width,height:resolution==='custom'?Number(f.get('height')):prev.height});
    if(result.ok){
-    viewStyle=f.get('worldView')==='flat'?'flat':'relief';put(VIEW_PREF,viewStyle);
+    viewStyle=f.get('worldView')==='flat'?'flat':'relief';if(viewStyle==='flat')changePerspective(false);put(VIEW_PREF,viewStyle);
     screenSettings.resize(cam);if(dialogContext?.which==='display')body();
    }
    if($('displayResult'))$('displayResult').textContent=result.message;
@@ -1305,8 +1381,13 @@ $('body').addEventListener('submit',async e=>{
  }
 });
 function keydown(e){
- if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open||!mode||e.ctrlKey||e.metaKey||e.altKey)return;
+ const panel=['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open;
+ if(!mode||panel){revealFirst.reset();return;}
+ if(revealFirst.key(e,true)){e.preventDefault();return;}
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
  const k=e.key.toLowerCase();
+ if(k==='v'&&firstUnlocked&&viewStyle==='relief'&&!e.repeat){e.preventDefault();changePerspective(!cam.fp);return;}
+ if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
  if('wasd'.includes(k)&&k.length===1){if(!keys.size){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);}
@@ -1323,12 +1404,13 @@ function keydown(e){
 }
 window.addEventListener('keydown',keydown);
 window.addEventListener('keyup',e=>{
+ if(revealFirst.key(e,false)){e.preventDefault();return;}
  const k=e.key.toLowerCase();if(k==='q')blockInput('key',false);
  if(!keys.has(k))return;
  sample(performance.now());keys.delete(k);
  if(!keys.size){if(mode==='live')travel.stop();}
 });
-window.addEventListener('blur',()=>{if(keys.size||guardKey||drag)stopMotion();});
+window.addEventListener('blur',()=>{revealFirst.reset();if(keys.size||guardKey||drag)stopMotion();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(keys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
 function zoomScale(){
@@ -1378,11 +1460,12 @@ function drawPlacement(plan,pt){
   const corners=drawingRelief?reliefDiamond(s,x,y).slice(0,4).map(([a,b,h])=>reliefProject(cam,a,b,h+.055)):
    [[x,y],[x+1,y],[x+1,y+1],[x,y+1]].map(([a,b])=>xy(a,b));
   ctx.fillStyle=palette[0];ctx.strokeStyle=palette[1];ctx.beginPath();
+  if(cam.fp&&corners.some(q=>q.behind))return;
   corners.forEach((q,i)=>{if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);});
   ctx.closePath();if(!outlineOnly)ctx.fill();ctx.stroke();
  };
  const marker=(p,opacity=1)=>{
-  const q=xy(p.x,p.y,.11);
+  const q=xy(p.x,p.y,.11);if(q.behind)return;
   ctx.globalAlpha=opacity;ctx.strokeStyle='#f0c471';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x,q.y-19);ctx.stroke();
   ctx.fillStyle='#efb95b';ctx.beginPath();ctx.moveTo(q.x,q.y-19);ctx.lineTo(q.x+11,q.y-16);ctx.lineTo(q.x,q.y-11);ctx.closePath();ctx.fill();ctx.globalAlpha=1;
  };
@@ -1526,14 +1609,16 @@ function frame(t){
    v.presentation=combatPresentation.frame(t,p.combatCue);
    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
   }
-  if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
+  if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}
+  else if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
   const combatClock=mode==='live'?renderTime:s.time;
   // The input above samples the view already on screen. Switch every
   // inverse transform together before drawing the next projection, so
   // a held key starts its next sample in screen axes of that new view.
-  const wantRelief=viewStyle==='relief'&&cam.scale>=11&&landscape3d.available();
+  if(viewStyle==='flat'&&cam.fp)changePerspective(false);
+  const wantRelief=viewStyle==='relief'&&(!!cam.fp||cam.scale>=11)&&landscape3d.available();
   drawingRelief=wantRelief;
-  if(drawingRelief)cam.h3=reliefCenter(s,cam,v);
+  if(drawingRelief&&!cam.fp)cam.h3=reliefCenter(s,cam,v);
   const applyAim=()=>{
    const aim=aimHero(v);
    if(!aim||p.hp<=0)return;
@@ -1543,11 +1628,15 @@ function frame(t){
   };
   applyAim();
   if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock)){
-   drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
+   if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
   }
   if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
-  const displayView=drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+  const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+  if(cam.fp&&placing)cursor=screen({});
   if(placing)drawPlacement(placing,cursor);
+  if(cam.fp&&document.pointerLockElement===canvas){
+   ctx.fillStyle='#ffe8ba';ctx.fillRect(cam.w*.5-1,cam.h*.5-1,3,3);
+  }
   frameMs+=.08*((performance.now()-frameStart)-frameMs);
   maxFrameMs=Math.max(frameMs,maxFrameMs*.997,performance.now()-frameStart);
  }

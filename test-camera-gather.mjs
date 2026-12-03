@@ -53,6 +53,7 @@ export function setFixture(world,kind='solo'){
  guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
 }
 export const generation=()=>s.settlementGen;
+export const perspectiveState=()=>cam.fp&&{...cam.fp};
 export const cameraState=()=>({x:cam.x,y:cam.y,pan});
 export const aimState=()=>aimHero(me(),false);
 export const stepKeys=ms=>sample(inputClock+ms);
@@ -221,3 +222,48 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(controls.generation(),3,'resume keeps the original map generator');
 }
 console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, single-unit exact Classic and Relief clicks, directional fallback and guard, E only talks and opens doors, explicit dialog release and clicked pickups, co-op preserves explicit aim, and held movement uses the displayed projection in 3D, distant 2D, and manually selected Classic.');
+
+{
+ const {s,p}=make();controls.setFixture(s);
+ const press=(code,key=code,ctrlKey=false)=>win.fire('keydown',{code,key,ctrlKey});
+ const release=(code,key=code,ctrlKey=false)=>win.fire('keyup',{code,key,ctrlKey});
+ const tapPad=n=>{press('Numpad'+n,String(n),true);release('Numpad'+n,String(n),true);};
+ let locks=0;
+ canvas.requestPointerLock=()=>{locks++;doc.pointerLockElement=canvas;doc.fire('pointerlockchange');};
+ doc.exitPointerLock=()=>{doc.pointerLockElement=null;doc.fire('pointerlockchange');};
+ controls.renderZoom(.72);
+ press('KeyV','v');assert(!controls.perspectiveState());
+ press('ControlLeft','Control',true);for(const n of [1,2,4,5,7,8])tapPad(n);release('ControlLeft','Control');
+ press('KeyV','v');assert(!controls.perspectiveState(),'left Ctrl does not unlock');
+ press('ControlRight','Control',true);for(const n of [1,2,4,7,8])tapPad(n);release('ControlRight','Control');
+ press('KeyV','v');assert(!controls.perspectiveState(),'incorrect sequence does not unlock');
+ press('ControlRight','Control',true);for(const n of [1,2,4,5,7])tapPad(n);
+ press('Numpad8','8',true);assert.equal(browserSaves.get('ember-realms-v1-perspective-unlocked'),undefined);
+ release('Numpad8','8',true);release('ControlRight','Control');
+ assert.equal(browserSaves.get('ember-realms-v1-perspective-unlocked'),'true');
+ controls.renderZoom(.72,'flat');press('KeyV','v');assert(!controls.perspectiveState(),'Classic forbids switching');
+ controls.renderZoom(.72);press('KeyV','v');
+ assert(controls.perspectiveState());assert.equal(doc.pointerLockElement,canvas);
+ assert.equal(locks,1);controls.renderZoom(.22);
+ assert.equal(canvas.dataset.renderer,'first-person','low saved overhead zoom does not force a 2D fallback');
+ const start=controls.perspectiveState();
+ doc.fire('mousemove',{movementX:(Math.PI/2)/.00245,movementY:-35});
+ const facing=controls.aimState();
+ assert(Math.abs(facing[0])<.001&&facing[1]>.999);
+ assert(controls.perspectiveState().pitch>start.pitch);
+ const before={x:p.x,y:p.y};key('w');controls.stepKeys(21);key('w','keyup');
+ assert(p.y>before.y&&Math.abs(p.x-before.x)<1e-6,'W travels forward relative to yaw');
+ const side={x:p.x,y:p.y};key('d');controls.stepKeys(21);key('d','keyup');
+ assert(p.x<side.x&&Math.abs(p.y-side.y)<1e-6,'D strafes without turning the hero');
+ assert.deepEqual(controls.aimState(),facing);
+ press('Escape','Escape');
+ assert.equal(doc.pointerLockElement,null);assert(controls.perspectiveState(),'Escape releases only the mouse');
+ const state=controls.perspectiveState();
+ doc.fire('mousemove',{movementX:200,movementY:80});assert.deepEqual(controls.perspectiveState(),state);
+ left(419,312);assert.equal(doc.pointerLockElement,canvas);assert.equal(locks,2);
+ assert(!p.combatCue,'the click that locks the mouse does not also attack');
+ press('KeyV','v');assert(!controls.perspectiveState());assert.equal(doc.pointerLockElement,null);
+ press('KeyV','v');assert(controls.perspectiveState());
+ controls.renderZoom(.72,'flat');assert(!controls.perspectiveState());assert.equal(doc.pointerLockElement,null);
+}
+console.log('PASS: hidden right-Ctrl keypad release sequence, mouse lock and freelook, facing-relative WASD, Escape unlock without exiting, V switching and Classic exclusion through actual UI listeners.');

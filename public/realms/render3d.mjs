@@ -4,7 +4,7 @@ import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelTy
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque,addBridgeModel} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight} from './terrain3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -50,12 +50,26 @@ export class RealmMesh {
 function makeGPU(canvas){
  const gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
  if(!gl)return null;
- const vertex=`attribute vec3 pos; attribute vec3 color; uniform vec3 eye; uniform vec2 unit; uniform vec3 ambient; varying vec3 shade;
- void main(){vec3 v=pos-eye;
+ const lensGLSL=`
+ uniform vec2 perspective;
+ uniform vec4 look;
+ varying mediump float horizon;
+ vec4 projectRealm(vec3 v){
+  if(perspective.y>0.){
+   float along=dot(v.xy,look.xy),side=dot(v.xy,vec2(-look.y,look.x));
+   float up=v.z*look.z-along*look.w,depth=along*look.z+v.z*look.w;
+   horizon=depth;
+   return vec4(side*perspective.x,up*perspective.y,depth*${((VIEW_FAR+VIEW_NEAR)/(VIEW_FAR-VIEW_NEAR)).toFixed(8)}-${(2*VIEW_FAR*VIEW_NEAR/(VIEW_FAR-VIEW_NEAR)).toFixed(8)},depth);
+  }
+  horizon=0.;
   float x=.70710678*(v.x-v.y),h=.70710678*(v.x+v.y);
-  gl_Position=vec4(x*unit.x,(v.z*.69397406-h*.72)*unit.y,-(h*.69397406+v.z*.72)/224.,1.);shade=color*ambient;
+  return vec4(x*unit.x,(v.z*.69397406-h*.72)*unit.y,-(h*.69397406+v.z*.72)/224.,1.);
  }`;
- const fragment=`precision mediump float; varying vec3 shade; void main(){gl_FragColor=vec4(shade,1.);}`;
+ const vertex=`attribute vec3 pos; attribute vec3 color; uniform vec3 eye; uniform vec2 unit; uniform vec3 ambient; varying mediump vec3 shade;
+ ${lensGLSL}
+ void main(){gl_Position=projectRealm(pos-eye);shade=color*ambient;}`;
+ const fragment=`precision mediump float; varying mediump vec3 shade; varying mediump float horizon; uniform mediump vec3 fogSky;
+ void main(){gl_FragColor=vec4(mix(shade,fogSky,smoothstep(16.,35.,horizon)*.91),1.);}`;
  function compile(type,code){
   const shader=gl.createShader(type);gl.shaderSource(shader,code);gl.compileShader(shader);
   if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
@@ -73,11 +87,11 @@ function makeGPU(canvas){
  attribute vec4 foamDirection; attribute vec4 foamStrength;
  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
  varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
+ ${lensGLSL}
  void main(){
   float z=mix(surface.z,surface.w,phase);
   vec3 v=vec3(surface.xy,z+.012)-eye;
-  float x=.70710678*(v.x-v.y),h=.70710678*(v.x+v.y);
-  gl_Position=vec4(x*unit.x,(v.z*.69397406-h*.72)*unit.y,-(h*.69397406+v.z*.72)/224.,1.);
+  gl_Position=projectRealm(v);
   depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
   shade=mix(fromColor.rgb,toColor.rgb,phase)*ambient;
   fill=mix(fromColor.a,toColor.a,phase);
@@ -85,7 +99,7 @@ function makeGPU(canvas){
  }`;
  const fluidFragment=`precision mediump float;
  varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
- uniform mediump vec3 ambient;
+ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; varying mediump float horizon;
  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
  void main(){
   if(depth<=0.)discard;
@@ -104,6 +118,7 @@ function makeGPU(canvas){
    float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
   }
+  color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
   gl_FragColor=vec4(color,fill);
  }`;
  const fluid=gl.createProgram();
@@ -112,6 +127,13 @@ function makeGPU(canvas){
  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
  const attrs=['surface','bed','fromColor','toColor','foamDirection','foamStrength'].map(name=>gl.getAttribLocation(fluid,name));
  const [fe,fu,fa,fp]=['eye','unit','ambient','phase'].map(name=>gl.getUniformLocation(fluid,name));
+ const lenses=[program,fluid].map(p=>['perspective','look','fogSky'].map(k=>gl.getUniformLocation(p,k)));
+ const setLens=(i,b,cam,sky)=>{
+  const [perspective,look,fog]=lenses[i];
+  gl.uniform3f(fog,...sky);
+  gl.uniform2f(perspective,b?b.lens*cam.h/cam.w:0,b?.lens??0);
+  if(b)gl.uniform4f(look,b.c,b.s,b.cp,b.sp);
+ };
  const terrain=gl.createBuffer(),waters=new Map(),fluidBatches=new Map(),objects=gl.createBuffer();let count=0;
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(program);
  function upload(buffer,mesh,usage){
@@ -143,14 +165,18 @@ function makeGPU(canvas){
   render(cam,scene,c,night,ctx,time){
    if(gl.isContextLost())return false;
    gl.viewport(0,0,canvas.width,canvas.height);
-   gl.clearColor(.072,.114,.145,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+   const basis=cam.fp?perspectiveBasis(cam):null;
+   const sky=[.38-night*.30,.55-night*.43,.66-night*.48];
+   if(basis)gl.clearColor(...sky,1);
+   else gl.clearColor(.072,.114,.145,1);
+   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
    const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(1-.37*night),lum*(1-.28*night),lum*(1-.13*night)];
-   gl.useProgram(program);
+   gl.useProgram(program);setLens(0,basis,cam,sky);
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(ambient,...rgb);
    draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
    if(!fluidBatches.size)return true;
-   gl.useProgram(fluid);
+   gl.useProgram(fluid);setLens(1,basis,cam,sky);
    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
    for(const [id,w] of fluidBatches){
@@ -267,13 +293,43 @@ function softwareVisibility(view,live){
   ctx.clip();
  },occludes:(f,box)=>scan(box,i=>f.depth>=depth[i])};
 }
+function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
+ const b=perspectiveBasis(cam),w=cam.w,h=cam.h,f=h*.5*b.lens,faces=[];
+ const light=1-Math.min(.17,climate.cloud*.12);
+ const clip=(a,v)=>({x:a.x+(v.x-a.x)*(VIEW_NEAR-a.z)/(v.z-a.z),y:a.y+(v.y-a.y)*(VIEW_NEAR-a.z)/(v.z-a.z),z:VIEW_NEAR});
+ for(const mesh of meshes){
+  const values=mesh.values,opacities=mesh.opacity;
+  for(let i=0;i<values.length;i+=18){
+   const p=[];
+   for(let j=i;j<i+18;j+=6)p.push(perspectiveSpace(cam,values[j],values[j+1],values[j+2],b));
+   if(p.every(v=>v.z<VIEW_NEAR)||p.every(v=>v.z>VIEW_FAR))continue;
+   const points=[];
+   for(let j=0;j<3;j++){
+    const a=p[j],d=p[(j+1)%3],inA=a.z>=VIEW_NEAR,inB=d.z>=VIEW_NEAR;
+    if(inA)points.push(a);
+    if(inA!==inB)points.push(clip(a,d));
+   }
+   const q=points.map(v=>[w*.5+v.x*f/v.z,h*.5-v.y*f/v.z]);
+   if(q.every(v=>v[0]<0)||q.every(v=>v[0]>w)||q.every(v=>v[1]<0)||q.every(v=>v[1]>h))continue;
+   const rgb=[3,4,5].map((k,n)=>Math.round(Math.min(1,(values[i+k]+values[i+k+6]+values[i+k+12])/3*light*(1-night*[.37,.28,.13][n]))*255));
+   faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1});
+  }
+ }
+ ctx.fillStyle='rgb('+[.38-.30*night,.55-.43*night,.66-.48*night].map(v=>Math.round(v*255)).join(',')+')';
+ ctx.fillRect(0,0,w,h);faces.sort((a,b)=>b.z-a.z);
+ for(const {q,rgb,alpha} of faces){ctx.fillStyle='rgb('+rgb.join(',')+')';ctx.globalAlpha=alpha;
+  ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fill();}
+ ctx.globalAlpha=1;
+}
 function makeSoftware(owner){
- let still=[],wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
- const waters=new Map();
- return {kind:'canvas',setTerrain:m=>{still=projectPolygons(m);for(const f of still)f.still=true;ground=null;},setWater(id,m){
-  if(m?.values.length)waters.set(id,projectPolygons(m)); else waters.delete(id);
+ let still=[],rawStill=null,wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
+ const waters=new Map(),rawWet=new Map();
+ return {kind:'canvas',setTerrain:m=>{rawStill=m;still=projectPolygons(m);for(const f of still)f.still=true;ground=null;},setWater(id,m){
+  if(m?.values.length){waters.set(id,projectPolygons(m));rawWet.set(id,m);}
+  else{waters.delete(id);rawWet.delete(id);}
   wetDirty=true;
  },render(cam,scene,c,night,ctx){
+  if(cam.fp){paintPerspectiveSoftware(ctx,cam,[rawStill,...rawWet.values(),scene].filter(Boolean),night,c);return true;}
   if(wetDirty){wet=[...waters.values()].flat().sort(reliefDepthOrder);wetDirty=false;}
   const scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72),w=cam.w,h=cam.h;
   const dx=w*.5-(cam.x-cam.y)*S*scale,dy=h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
@@ -580,11 +636,11 @@ export function createRealm3d(canvas){
  return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
   if(!ready())return false;
   const eye={...p,...units.get(p.id)},c=realmClimate(s);
-  cam.h3=reliefCenter(s,cam,eye);
+  cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
   const width=canvas.width,height=canvas.height;
   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
-  const region={x:rx,y:ry,r:Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+  const region={x:rx,y:ry,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
   const key=[s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
@@ -596,9 +652,10 @@ export function createRealm3d(canvas){
    waterCache.seed=s.seed;waterCache.hero=p.id;version=key;
   }
   waterCache.update(s,p,t);
-  const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.scale;
+  const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.fp?22:cam.scale;
   const visible=o=>{
    if(!explored(p,o.x,o.y))return false;
+   if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
   };
   if(falls.length)falls=falls.filter(q=>{
@@ -608,7 +665,8 @@ export function createRealm3d(canvas){
   });
   for(const job of Object.values(s.construction??{}))if(visible(job))addWorldProp(scene,'construction',job,reliefHeight(s,job.x,job.y));
   for(const b of Object.values(s.buildings))if(!b.buried&&visible(b)){
-   const spec=houseSpec(s,b),story=spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;
+   const spec=houseSpec(s,b),story=cam.fp?(eye.inside===b.id?houseLevel(eye):null):
+    spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;
    floors.set(b.id,story);
    const h=reliefHeight(s,b.x,b.y),snow=Math.round(c.snowCover*10)/10;
    const stamp=[s.seed,b.id,b.type,b.x,b.y,b.hp===0,b.radius,b.angle,b.facing,h,story,spec?.variant,spec?.stories,b.door?.open,b.door?.hp===0,snow].join('/');
@@ -618,6 +676,18 @@ export function createRealm3d(canvas){
     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
    }
    scene.append(prior.model);
+   if(cam.fp&&story!==null&&b.type!=='tent'){
+    // The orthographic cutaway removes the ceiling. Restore it above the
+    // occupied floor in first person, leaving the actual stairwell open.
+    const plane=h+((story+1)*ROOM_HEIGHT);
+    const ascent=spec?.ramps?.find(r=>r.lower===story);
+    const angle=b.angle??((b.facing??0)*Math.PI/2);
+    const rect=(u,v,w,d)=>scene.box(b.x+u*Math.cos(angle)-v*Math.sin(angle),b.y+u*Math.sin(angle)+v*Math.cos(angle),plane,w,d,.075,'#6b5136',angle);
+    const w=b.radius*.84,d=b.radius*.67;
+    if(ascent){const lo=ascent.v-ascent.half-.07,hi=ascent.v+ascent.half+.07;
+     if(lo>-d)rect(0,(lo-d)*.5,2*w,lo+d);if(hi<d)rect(0,(hi+d)*.5,2*w,d-hi);
+    }else rect(0,0,2*w,2*d);
+   }
    if(z>=16&&distance(eye,b)<20){const sign=entranceSign(b);if(sign)entranceLabels.push({sign,h});}
   }
   for(const o of Object.values(s.walls??{})){
@@ -634,6 +704,7 @@ export function createRealm3d(canvas){
   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
    const o={...item,...units.get(item.id)};
+   if(cam.fp&&o.id===eye.id)continue;
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
     const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t,combatTime);
     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
@@ -655,42 +726,43 @@ export function createRealm3d(canvas){
   canvas.dataset.backend=backend.kind;
   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
 
-  if(backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
+  if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
   drawSky(ctx,s,c,cam,t,!!eye.inside);
   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
   for(const {sign,h} of entranceLabels){
-   const a=reliefProject(cam,sign.x,sign.y,h+sign.z);
+   const a=reliefProject(cam,sign.x,sign.y,h+sign.z);if(a.behind||cam.fp&&a.forward>9)continue;
    drawEntrancePlaque(ctx,sign,a.x,a.y,z);
   }
   for(const {o,h} of labels){
    const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):o.creature;
+   if(v.behind||cam.fp&&v.forward>17)continue;
    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
   }
   for(const {o,h} of advisors){
-   const a=reliefProject(cam,o.x,o.y,h+1.53);
+   const a=reliefProject(cam,o.x,o.y,h+1.53);if(a.behind)continue;
    ctx.save();ctx.font='700 '+Math.max(11,Math.min(z*.56,19))+'px system-ui';ctx.strokeStyle='#163334';
    ctx.lineWidth=3;ctx.strokeText('◆',a.x,a.y);ctx.fillStyle='#83e8e6';ctx.fillText('◆',a.x,a.y);ctx.restore();
   }
   if(!eye.inside&&z>=7){
    const pixel=o=>reliefProject(cam,o.x,o.y,reliefHeight(s,o.x,o.y)+.03);
    for(const b of Object.values(s.buildings))if(b.hp>0)for(const [i,o] of (b.marketZone?.points??[]).entries()){
-    if(!visible(o))continue;
+    if(!visible(o)||pixel(o).behind)continue;
     const a=pixel(o),next=b.marketZone.points[(i+1)%b.marketZone.points.length];
-    if(visible(next)){const q=pixel(next);ctx.strokeStyle='#e9b46b65';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
+    if(visible(next)&&!pixel(next).behind){const q=pixel(next);ctx.strokeStyle='#e9b46b65';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
     drawMarchPennant(ctx,a.x,a.y,z*.65);
    }
-   for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);drawMarchPennant(ctx,a.x,a.y,z);}
+   for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);if(a.behind)continue;drawMarchPennant(ctx,a.x,a.y,z);}
   }
-  if(selection?.x!=null)ring(ctx,reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04)),Math.max(6,z*.39),'#f6d49b');
-  for(const {o,h} of wards)ring(ctx,reliefProject(cam,o.x,o.y,h+.52),Math.max(5,z*.46),'#b5a5fcb8');
+  if(selection?.x!=null){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+  for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
   const drawMissile=(o,vx=0,vy=0,magic=false)=>{
    if(!visible(o))return;
-   const h=realmVisualHeight(s,o,.58),q=reliefProject(cam,o.x,o.y,h);
+   const h=realmVisualHeight(s,o,.58),q=reliefProject(cam,o.x,o.y,h);if(q.behind)return;
    if(vx||vy){
     const size=magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
-    ctx.strokeStyle=magic?'#ff9a5e':'#f5db9d';ctx.lineWidth=Math.max(1.4,z*(magic?.085:.046));
-    ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+    if(!tail.behind){ctx.strokeStyle=magic?'#ff9a5e':'#f5db9d';ctx.lineWidth=Math.max(1.4,z*(magic?.085:.046));
+    ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
    }
    ctx.fillStyle=magic?'#ffd09b':'#eddfa3';ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(magic?.09:.035)),0,Math.PI*2);ctx.fill();
   };
@@ -713,6 +785,7 @@ export function createRealm3d(canvas){
    }
    if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
    const q=reliefProject(cam,f.tx,f.ty,reliefHeight(s,f.tx,f.ty)+.6);
+   if(q.behind)continue;
    ring(ctx,q,3+(combatTime-f.t)*z*1.2,f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':'#ffe2a6');
   }
   return true;

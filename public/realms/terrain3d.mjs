@@ -102,7 +102,74 @@ export function reliefDiamond(s,x,y,joined=true){
  const h=tileElevation(s,x,y),vertical=reliefVertical(s),corner=(a,b)=>[a,b,(joined?joinedCorner(s,a,b):h)*vertical];
  return [corner(x,y),corner(x+1,y),corner(x+1,y+1),corner(x,y+1),[x+.5,y+.5,h*vertical]];
 }
+export const VIEW_NEAR=.07,VIEW_FAR=78;
+const keypad=['Numpad1','Numpad2','Numpad4','Numpad5','Numpad7','Numpad8'];
+export function hiddenPerspectiveKeys(reveal){
+ let right=false,step=0,held=null;
+ const resetSequence=()=>{step=0;held=null;};
+ return {
+  reset(){right=false;resetSequence();},
+  key(e,down){
+   if(e.code==='ControlRight'){
+    if(!down||!right)resetSequence();
+    right=down;return false;
+   }
+   if(!right)return false;
+   if(!/^Numpad/.test(e.code)){if(down)resetSequence();return false;}
+   if(e.repeat)return true;
+   if(down){
+    if(held||e.code!==keypad[step]){resetSequence();return true;}
+    held=e.code;return true;
+   }
+   if(held!==e.code){resetSequence();return true;}
+   held=null;
+   if(++step===keypad.length){resetSequence();reveal();}
+   return true;
+  }
+ };
+}
+export function perspectiveAxes(right,down,yaw){
+ const c=Math.cos(yaw),s=Math.sin(yaw),n=Math.max(1,Math.hypot(right,down));
+ const snap=v=>Math.round(v*8192)/8192;
+ return [snap((-down*c-right*s)/n),snap((-down*s+right*c)/n)];
+}
+export function perspectiveBasis(cam){
+ const {yaw,pitch,fov}=cam.fp;
+ return {c:Math.cos(yaw),s:Math.sin(yaw),cp:Math.cos(pitch),sp:Math.sin(pitch),lens:1/Math.tan(fov/2)};
+}
+export function perspectiveSpace(cam,x,y,z,b=perspectiveBasis(cam)){
+ const a=x-cam.x,c=y-cam.y,h=z-(cam.h3??0),forward=a*b.c+c*b.s;
+ return {x:-a*b.s+c*b.c,y:h*b.cp-forward*b.sp,z:forward*b.cp+h*b.sp};
+}
+export function perspectiveRay(cam,px,py){
+ const {c,s,cp,sp,lens}=perspectiveBasis(cam);
+ const h=(1-2*py/cam.h)/lens,u=(2*px/cam.w-1)*cam.w/cam.h/lens;
+ const forward=cp-sp*h,v=sp+cp*h;
+ return [c*forward-s*u,s*forward+c*u,v];
+}
+export function perspectiveGround(s,cam,px,py,plane=null){
+ const [dx,dy,dz]=perspectiveRay(cam,px,py);
+ const reach=21,cut=(t)=>{
+  const x=cam.x+dx*t,y=cam.y+dy*t;
+  const h=plane??reliefTravelHeight(s,x,y);
+  return cam.h3+dz*t-h;
+ };
+ let last=.075;
+ for(let d=.22;d<=reach;d+=.18){
+  if(cut(d)>0){last=d;continue;}
+  let lo=last,hi=d;
+  for(let i=0;i<8;i++){const m=(lo+hi)/2;if(cut(m)>0)lo=m;else hi=m;}
+  return {x:cam.x+dx*hi,y:cam.y+dy*hi,hit:true,forward:hi};
+ }
+ return {x:cam.x+dx*reach,y:cam.y+dy*reach,hit:false,forward:reach};
+}
 export function reliefProject(cam,x,y,height){
+ if(cam.fp){
+  const b=perspectiveBasis(cam),q=perspectiveSpace(cam,x,y,height,b);
+  if(q.z<VIEW_NEAR||q.z>VIEW_FAR)return {x:1e6,y:1e6,depth:-q.z,forward:q.z,behind:true};
+  const f=cam.h*.5*b.lens/q.z;
+  return {x:cam.w*.5+q.x*f,y:cam.h*.5-q.y*f,forward:q.z,depth:-q.z,pixelScale:f};
+ }
  const a=x-cam.x,b=y-cam.y,h=height-(cam.h3??0),z=cam.scale;
  return {x:cam.w*.5+(a*COS-b*SIN)*z,y:cam.h*.5+((a*SIN+b*COS)*QUAD_TILT-h*RISE)*z,depth:(a*SIN+b*COS)*RISE+h*QUAD_TILT};
 }
@@ -148,6 +215,7 @@ export function reliefCenter(s,cam,eye){
  return reliefTravelHeight(s,cam.x,cam.y)+(eye?.inside?(eye.houseHeight??0)*ROOM_HEIGHT:0);
 }
 export function reliefUnproject(s,cam,screenX,screenY,height=null){
+ if(cam.fp)return perspectiveGround(s,cam,screenX,screenY,height);
  const u=(screenX-cam.w*.5)/cam.scale, v=(screenY-cam.h*.5)/cam.scale;
  const at=q=>{
   const rise=q-(cam.h3??0),a=(v+rise*RISE)/QUAD_TILT;
