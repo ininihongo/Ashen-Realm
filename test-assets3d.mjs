@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {addActorModel,addBuildingModel,addLandscapeModel,addWorldProp} from './public/realms/assets3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addActorModel,addBuildingModel,addLandscapeModel,addWorldProp} from './public/realms/assets3d.mjs';
 
 function probe(){
  const faces=[],points=[],boxes=[];
@@ -47,6 +47,23 @@ const trees=[.1,.51,.91].map(v=>{const p=probe();addLandscapeModel(p,'tree',0,0,
 assert.equal(new Set(trees.map(p=>JSON.stringify(p.faces))).size,3);
 const white=probe();addLandscapeModel(white,'tree',0,0,0,.1,{index:3,snowCover:1});
 assert(white.faces.length>trees[0].faces.length,'winter canopy gains physical snow caps');
+{
+ const small={cap:2},large={cap:8};
+ assert(resourceVisualScale(small)<resourceVisualScale(large),'capacity distinguishes silhouettes without changing on every scoop');
+ for(const kind of ['tree','bush','stone']){
+  const a=probe(),b=probe();
+  addLandscapeModel(a,kind,0,0,0,.51,undefined,resourceVisualScale(small));
+  addLandscapeModel(b,kind,0,0,0,.51,undefined,resourceVisualScale(large));
+  assert(b.axis(2)[1]>a.axis(2)[1],kind+' has a taller high-capacity model');
+ }
+ const node={kind:'stump',cap:8,fellAt:45,fallX:1,fallY:0};
+ const frame=(time,n=node)=>{const model=probe(),tri=model.tri;model.tri=(a,b,c,color)=>tri(a,b,c,color);addFallingTreeModel(model,n,1,2,3,.51,undefined,time);return model;};
+ const upright=frame(45),dropping=frame(45.73),settled=frame(46.1);
+ assert(dropping.axis(0)[1]>upright.axis(0)[1]&&dropping.axis(2)[1]<upright.axis(2)[1]);
+ assert(settled.axis(0)[1]>dropping.axis(0)[1]&&settled.axis(2)[1]<dropping.axis(2)[1]);
+ assert.equal(frame(45+TREE_FALL_SECONDS+.001).faces.length,0,'only the baked stump remains after the fall');
+ assert(frame(46.05,{...node,fallX:-1}).axis(0)[0]<1,'fall direction is a world bearing');
+}
 const house={id:'h',type:'home',x:4.5,y:2.5,radius:1.3,angle:.37,hp:100,door:{open:true,hp:45}};
 const plan={stories:3,variant:2,ramps:[
  {from:-.7,to:.7,v:.54,half:.14,lower:0},{from:.7,to:-.7,v:-.54,half:.14,lower:1}
@@ -70,3 +87,44 @@ assert(wall.boxes.length>=6&&wall.boxes.some(x=>x[2]>2));
 const extras=['drop','ballista','cart','stakes'].map(k=>{const p=probe();addWorldProp(p,k,{x:1,y:2,kind:'wood'},1);assert(p.points.length>2);return p.faces;});
 assert.equal(new Set(extras.map(x=>JSON.stringify(x))).size,4);
 console.log('PASS: one-unit articulated hero, all actor classes, seasonal plants and stones, two-unit house floors with stepped roofs, rotated stairs and crafted world props.');
+
+{
+ const {createRealm,enableDirector}=await import('./public/realms/sim.mjs');
+ const {drawRealm}=await import('./public/realms/render.mjs');
+ const {createRealm3d}=await import('./public/realms/render3d.mjs');
+ const s=createRealm(123,3),p=s.players[2];enableDirector(s);
+ p.vision={'0,0':Array(16).fill(65535)};
+ s.nodes['3,1']={kind:'stump',cap:8,fellAt:s.time,fallX:1,fallY:0,regrows:true,ready:s.time+90};
+ s.mapRevision++;
+ const ownerDocument={createElement:()=>({getContext:()=>context(false)})};
+ const canvas={width:540,height:410,dataset:{},ownerDocument};
+ const cam={x:3.5,y:1.5,w:540,h:410,scale:30};
+ let polygons,path;
+ function context(capture){
+  return new Proxy({},{
+   get(o,key){
+    if(key in o)return o[key];
+    if(key==='createImageData'||key==='putImageData')return undefined;
+    if(key==='createLinearGradient'||key==='createRadialGradient')return()=>({addColorStop(){}});
+    if(capture){
+     if(key==='beginPath')return()=>{path=[];};
+     if(key==='moveTo'||key==='lineTo')return(x,y)=>path?.push([x,y]);
+     if(key==='fill')return()=>{if(path?.length)polygons.push(path);};
+    }
+    return()=>{};
+   }
+  });
+ }
+ const ctx=context(true),r=createRealm3d(canvas),units=new Map();
+ const frames=draw=>{
+  const frame=time=>{polygons=[];draw(time);return polygons;};
+  const upright=frame(s.time),moving=frame(s.time+.78),lingering=frame(s.time+1.09),stump=frame(s.time+1.5);
+  assert(upright.length>stump.length&&moving.length>stump.length&&lingering.length>stump.length,
+   'canvas actually paints transient canopy polygons over a persistent stump');
+  assert.notDeepEqual(upright,moving,'fall moves the canopy vertices between frames');
+  assert.deepEqual(stump,frame(s.time+1.6),'only the static stump remains after falling');
+ };
+ frames(time=>drawRealm(canvas,ctx,s,p,cam,null,units,4,time));
+ frames(time=>assert(r.draw(ctx,s,p,cam,null,units,4,time)));
+ console.log('PASS: both Classic and Relief paint the falling tree over the stump, then retain only the stump.');
+}

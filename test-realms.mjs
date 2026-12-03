@@ -159,7 +159,8 @@ console.log('PASS: all ten weapon recipes, SPECIAL + cooldown, real legendary co
  assert.equal(miner.pack.pick,1);
  until(s,()=>store.stock.wood>0,130);
  assert.equal(woods.pack.hatchet,1);
- assert(Object.values(s.nodes).some(v=>v.kind==='sapling'||v.kind==='tree'),'forester replants.');
+ assert(Object.values(s.nodes).some(v=>v.kind==='stump'),'forester felled a tree and left its stump.');
+ assert(!Object.values(s.nodes).some(v=>v.kind==='sapling'),'forester did not replant.');
  const home=fixtureBuilding(s,'home','tent',-3,1,'flag');
  miner.home=home.id;woods.home=home.id;
  while(s.time%180<140||s.time%180>161)advanceRealm(s,.25,[]);
@@ -171,7 +172,7 @@ console.log('PASS: all ten weapon recipes, SPECIAL + cooldown, real legendary co
  assert(!p.pack.sword);at(p,15,6);
  const x=woods.x;advanceRealm(s,2,[]);assert(woods.x>x+.5&&woods.x-x<8);
 }
-console.log('PASS: lumber, replanting, physical mining entry and exit, tool pickup, porters, nighttime housing and equipped party movement.');
+console.log('PASS: lumber, intact stumps, physical mining entry and exit, tool pickup, porters, nighttime housing and equipped party movement.');
 
 {
  const s=createRealm(834),p=at(s.players[2],1.5,1.5);

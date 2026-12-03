@@ -25,7 +25,7 @@ export const REALM_OPTIONS=Object.freeze({
  waterRestore:scale('Water restoration','Survival','How much of the thirst meter one drink fills.'),
  staminaRegen:scale('Stamina recovery','Survival','Stamina regenerated each second when not guarding.'),
  manaRegen:scale('Mana recovery','Survival','Mana regenerated each second.'),
- harvestYield:scale('Gathered and mined resources','Resources and building','Multiplies gathering and mining output. Each productive action still yields at least one.',.1),
+ harvestYield:scale('Gathered and mined resources','Resources and building','Multiplies mineshaft output and legacy gathering. Individual field resources always yield one unit.',.1),
  resourceRegrow:scale('Resource regrowth rate','Resources and building','Faster values shorten the wait for nodes and planted trees.',.1),
  constructionCost:scale('Building material costs','Resources and building','Multiplies materials for foundations and upgrades. 0 makes those material costs free.'),
  foundationTilt:sandboxRule('Allowed foundation height difference','Resources and building',0,.6,.01,.15,'Highest minus lowest tile across building foundations, including newly sited town plots.'),
@@ -335,12 +335,40 @@ export function sitesFor(seed,cx,cy,gen=1){
  const r=hash(seed,cx,cy,12),kind=r<.12?'city':r<.30?'town':r<.69?'village':'farm';
  return {id:cellKey(cx,cy),name:adj[Math.floor(hash(seed,cx,cy,13)*8)]+noun[Math.floor(hash(seed,cx,cy,14)*8)].toLowerCase(),kind,x:x+.5,y:y+.5};
 }
+// Patch fields are continuous in world coordinates, not tied to simulation
+// chunks. Their independent scales give groves, thickets and outcrops
+// different shapes, with a little tile-level variation at their edges.
+const resourcePatchCache=new Map();
+function resourcePatch(seed,x,y,t,r){
+ let node=null;
+ const woods=t==='forest'||t==='grass';
+ if((t==='hill'||t==='forest')&&r>.997)node='spring';
+ else if((t==='hill'||t==='sand'||t==='grass'||t==='peak')&&
+  noise(seed,x,y,6,456)+(r-.5)*.18>(t==='hill'||t==='peak'?.69:.77))node='stone';
+ else if(woods){
+  const grove=noise(seed,x,y,9,452)+(r-.5)*.24;
+  const thicket=noise(seed,x,y,5,454)+(r-.5)*.19;
+  if(grove>(t==='forest'?.49:.72))node='tree';
+  else if(thicket>(t==='forest'?.68:.69))node='bush';
+ }
+ return node;
+}
 export function baseNode(seed,x,y,gen=1){
  if(typeof seed==='object'){
   const a=atlasHere(seed,x,y);
   if(a)return atlasDepth(a,x,y)<ATLAS_COAST?null:baseNode(a.seed,x-a.dx,y-a.dy,a.gen);
   gen=seed.settlementGen;seed=seed.seed;
  }
+ if(!(gen>=3))return resourceBaseNode(seed,x,y,gen);
+ // The distribution is immutable. A bounded cache avoids rerunning regional
+ // site lookup and terrain noise for the same tiles on each worker query.
+ const key=seed+'/'+gen+'/'+cellKey(x,y),found=resourcePatchCache.get(key);
+ if(found!==undefined)return found;
+ const node=resourceBaseNode(seed,x,y,gen);
+ if(resourcePatchCache.size>=24576)resourcePatchCache.clear();
+ resourcePatchCache.set(key,node);return node;
+}
+function resourceBaseNode(seed,x,y,gen){
  const t=terrain(seed,x,y),[cx,cy]=chunkAt(x,y),q=sitesFor(seed,cx,cy,gen),r=hash(seed,x,y,15);
  if(q&&distance(q,{x:x+.5,y:y+.5})<4)return null;
  if(x>=-2&&x<=2&&y>=-2&&y<=2)return null;
@@ -352,17 +380,66 @@ export function baseNode(seed,x,y,gen=1){
   if(['4,3','4,4','3,4','-5,-3'].includes(key))return 'stone';
   if(Math.abs(x)<=4&&Math.abs(y)<=4)return null;
  }
+ if(gen>=3)return resourcePatch(seed,x,y,t,r);
  if(t==='forest'&&r<.26||t==='grass'&&r<.071)return 'tree';
  if((t==='forest'||t==='grass')&&r>.89)return 'bush';
  if((t==='hill'||t==='sand'||t==='grass')&&r>.83&&r<.865)return 'stone';
  if((t==='hill'||t==='forest')&&r>.997)return 'spring';
  return null;
 }
+function resourceNaturalPoint(s,x,y){
+ const source=plateSource(s,x,y);
+ return !source?[x,y]:Number.isFinite(source[0])?source:null;
+}
+const resourceRenewable=kind=>kind==='tree'||kind==='bush';
+const resourceMature=(s,n)=>n?.kind==='stump'&&n.regrows===true&&Number.isFinite(n.ready)&&n.ready<=s.time;
 export function resourceAt(s,x,y){
- const changed=s.nodes[cellKey(x,y)];
- if(changed)return changed.kind;
+ const changed=s.nodes?.[cellKey(x,y)];
+ if(changed)return resourceMature(s,changed)?'tree':changed.kind;
  const source=plateSource(s,x,y);
  return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
+}
+// Effective stock is evaluated from its saved clock; fog, render watches and
+// travel do not advance it, and unharvested terrain takes no save space.
+const resourceClimateCache=new WeakMap();
+export function resourceGrowthInterval(s,kind){
+ let q=resourceClimateCache.get(s);
+ if(!q||q.time!==s.time||q.options!==s.options||q.anchor!==s.seasonAnchor){
+  q={time:s.time,options:s.options,anchor:s.seasonAnchor,
+   speed:realmOption(s,'resourceRegrow')*realmPlantWeather(s).regrow};
+  resourceClimateCache.set(s,q);
+ }
+ return (kind==='tree'?48:32)/Math.max(.025,q.speed);
+}
+export function resourceNodeAt(s,x,y,{raw=false}={}){
+ const saved=s.nodes?.[cellKey(x,y)];
+ const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+ if(!point)return null;
+ const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):baseNode(s,...point);
+ if(!kind||kind==='clear')return null;
+ if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
+ const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+ const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+  kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
+ if(!resourceRenewable(kind)){
+  const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+  return {...saved,kind,cap,amount,ready:saved?.ready??0};
+ }
+ const grewFromStump=resourceMature(s,saved);
+ const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
+  Number.isFinite(saved?.growEvery)&&saved.growEvery>0?saved.growEvery:resourceGrowthInterval(s,kind);
+ const initial=grewFromStump?1:saved?.amount??(saved?cap:Math.ceil(cap*(.42+variety*.44)));
+ let amount=Math.max(0,Math.min(cap,initial)),growAt=grewFromStump?saved.ready+growEvery:
+  Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
+ if(saved?.ready>s.time&&!grewFromStump)return {...saved,kind,cap,amount:0,growAt,growEvery};
+ if(amount<cap&&s.time>=growAt){
+  const growth=Math.min(cap-amount,1+Math.floor((s.time-growAt)/growEvery));
+  amount+=growth;growAt+=growth*growEvery;
+ }
+ // Don't bank elapsed time while already full. The next harvest starts a
+ // new interval, whereas taking from a partially filled node retains it.
+ if(amount>=cap)growAt=s.time+growEvery;
+ return {kind,cap,amount,ready:0,growAt,growEvery};
 }
 export const RESOURCE_VERGE=[[0,0],[1,0],[0,1],[-1,0],[0,-1]];
 // A simulation slice reuses a geometric index instead of scanning the entire
@@ -902,24 +979,45 @@ function geoBucket(g){
 function geoAffectedFaults(bucket,x,y){
  return bucket.grid.get(cellKey(...chunkAt(x,y)))??[];
 }
+// Fault coordinates are stored relative to the epicentre, so annexing a
+// region preserves every fork. Only nearby samples evaluate these cuts.
+function faultCanyon(f,across,along){
+ let cut=0;
+ for(const [a,b,c,d,width,depth] of f.channels??[]){
+  if(across<Math.min(a,c)-width||across>Math.max(a,c)+width||along<Math.min(b,d)-width||along>Math.max(b,d)+width)continue;
+  const u=c-a,v=d-b,t=Math.max(0,Math.min(1,((across-a)*u+(along-b)*v)/(u*u+v*v)));
+  const gap=Math.hypot(across-a-t*u,along-b-t*v);
+  if(gap<width)cut=Math.max(cut,depth*(1-terrainFade(gap/width)));
+ }
+ return cut;
+}
 function plateOffset(g,seed,x,y,worldX,worldY,bucket,bed,inland){
  let dx=0,dy=0,dh=0;
 
  // Existing terrain metadata and settlements are stable, but plate ranges
  // are real relief in the terrain height function, not decorative models.
+ if(g.drift>0&&inland<1&&bed>.29){
+  // Starter provinces retain their gentle terrain profile, but are still
+  // coupled to the plates: long-running saves see the bed and lots creep too.
+  const p=plateField(seed,x/SIDE,y/SIDE),slow=g.drift*(1-inland)*.095;
+  const dominance=terrainFade(p.border/.82);
+  dx+=slow*blend((p.vx+p.peerVX)*.5,p.vx,dominance);
+  dy+=slow*blend((p.vy+p.peerVY)*.5,p.vy,dominance);
+  dh+=Math.min(slow,.7)*(1-terrainFade(p.border/1.5))*p.stress*.09;
+ }
  if(inland&&bed>.29){
   const p=plateField(seed,x/SIDE,y/SIDE);
-  const age=Math.min(4,Math.max(0,g.drift??0))*inland;
+  const age=Math.min(64,Math.max(0,g.drift??0))*inland,reliefAge=Math.min(age,8);
   const dominance=terrainFade(p.border/.82),vx=blend((p.vx+p.peerVX)/2,p.vx,dominance),vy=blend((p.vy+p.peerVY)/2,p.vy,dominance);
   dx+=age*vx;dy+=age*vy;
-  const coast=terrainFade((bed-.29)/.74),edge=1-terrainFade(p.border/(2.85+.19*age)),core=1-terrainFade(p.border/(.95+.09*age));
+  const coast=terrainFade((bed-.29)/.74),edge=1-terrainFade(p.border/(2.85+.19*reliefAge)),core=1-terrainFade(p.border/(.95+.09*reliefAge));
   const compression=terrainFade((p.stress-.12)/1.34),tension=terrainFade((-p.stress-.20)/1.44);
   if(compression>0&&edge>0){
    const rough=noise(seed,x-dx,y-dy,11,234)*.58+noise(seed,x-dx,y-dy,4,235)*.42;
    const jagged=1-Math.abs(rough*2-1);
    dh+=coast*inland*compression*(2.25*edge+(2.0+5.7*jagged*jagged)*core);
   }
-  dh+=coast*inland*edge*(age*p.stress*.17-tension*.42);
+  dh+=coast*inland*edge*(reliefAge*p.stress*.17-tension*.42);
  }
  for(const f of geoAffectedFaults(bucket,worldX,worldY)){
   const u=worldX-f.x,v=worldY-f.y,r2=(u*u+v*v)/(f.radius*f.radius);
@@ -935,14 +1033,15 @@ function plateOffset(g,seed,x,y,worldX,worldY,bucket,bed,inland){
   const rough=.80+noise(seed,x,y,5,237)*.38;
   const ridge=(1-terrainFade(Math.abs(perpendicular)/(5.55+1.14*f.pose)))*rough;
   dh+=strength*f.polarity*(.15+1.16*ridge);
+  if(f.channels?.length)dh-=f.pose*faultCanyon(f,perpendicular,-u*f.ny+v*f.nx);
  }
  return [dx,dy,dh];
 }
 function plateLocation(s,g,x,y){
  const a=atlasHere(s,x,y),lx=x-(a?.dx??0),ly=y-(a?.dy??0),seed=a?.seed??s.seed;
  const inland=terrainFade((Math.hypot(lx,ly)-68)/62);
- if(!inland&&!g.faults?.length)return [0,0,0];
- return plateOffset(g,seed,lx,ly,x,y,geoBucket(g),inland?elevation(seed,lx,ly):0,inland);
+ if(!inland&&!g.drift&&!g.faults?.length)return [0,0,0];
+ return plateOffset(g,seed,lx,ly,x,y,geoBucket(g),inland||g.drift?elevation(seed,lx,ly):0,inland);
 }
 export function plateDisplacement(s,g,x,y){
  if(geologyAt(s,x,y)!==g)return [0,0];
@@ -951,7 +1050,7 @@ export function plateDisplacement(s,g,x,y){
 // Natural vegetation and stone originate on the same source terrain as the
 // advected bed. A stretched tile must not clone the resource at its source.
 function plateSource(s,x,y){
- if(!s.geology||!s.atlas?.length&&!s.geology.faults?.length&&x*x+y*y<66**2)return null;
+ if(!s.geology||!s.atlas?.length&&!s.geology.faults?.length&&(s.geology.drift??0)<.55&&x*x+y*y<66**2)return null;
  const g=geologyAt(s,x+.5,y+.5);if(!g)return null;
  const bucket=geoBucket(g),key=cellKey(x,y);
  if(bucket.sources.has(key))return bucket.sources.get(key);
@@ -966,7 +1065,7 @@ function plateSource(s,x,y){
 }
 function geologyBed(g,seed,x,y,worldX,worldY){
  const inland=terrainFade((Math.hypot(x,y)-68)/62);
- if(!inland&&!g.faults?.length)return elevation(seed,x,y);
+ if(!inland&&!g.drift&&!g.faults?.length)return elevation(seed,x,y);
  const bucket=geoBucket(g),key=cellKey(worldX,worldY),cached=bucket.beds.get(key);
  if(cached!==undefined)return cached;
  const bed=elevation(seed,x,y);
@@ -1056,11 +1155,11 @@ export function annexWorld(host,source){
 
  if(source.geology?.version===1){
   const g=source.geology,drift=g.drift;
-  if(!Number.isFinite(drift)||drift<0||drift>4||!Array.isArray(g.faults)||g.faults.length>GEOLOGY_FAULT_LIMIT||
+  if(!Number.isFinite(drift)||drift<0||drift>64||!Array.isArray(g.faults)||g.faults.length>GEOLOGY_FAULT_LIMIT||
      g.faults.some(f=>![f.x,f.y,f.nx,f.ny,f.shear,f.pose,f.radius].every(Number.isFinite)||
        Math.abs(f.nx)>1||Math.abs(f.ny)>1||Math.abs(f.shear)>.85||f.pose<0||f.pose>3||f.radius<8||f.radius>26||![-1,1].includes(f.polarity)))
    return atlasFailure('The saved plate motion is invalid.');
-  area.geology={...geologyBase(),drift,faults:g.faults.map(f=>({x:f.x+dx,y:f.y+dy,nx:f.nx,ny:f.ny,shear:f.shear,pose:f.pose,radius:f.radius,polarity:f.polarity}))};
+  area.geology={...geologyBase(),drift,faults:g.faults.map(f=>({x:f.x+dx,y:f.y+dy,nx:f.nx,ny:f.ny,shear:f.shear,pose:f.pose,radius:f.radius,polarity:f.polarity,...(Array.isArray(f.channels)&&f.channels.length<=16&&f.channels.every(r=>Array.isArray(r)&&r.length===6&&r.every(v=>Number.isFinite(v)&&Math.abs(v)<=48)&&r[4]>0&&r[5]>0&&Math.hypot(r[2]-r[0],r[3]-r[1])>.05)?{channels:f.channels.map(r=>[...r])}:{})}))};
  }else if(host.geology?.version===1)area.geology=geologyBase();
 
  const staged=Object.fromEntries([...atlasTileMaps,...atlasChunkMaps,...atlasObjectMaps,'walls'].map(k=>[k,{}]));
@@ -1093,7 +1192,13 @@ export function annexWorld(host,source){
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(raw);
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
-   if(field==='nodes')clock(value,['ready']);
+   if(field==='nodes'){
+    if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
+    else clock(value,['ready']);
+    // A full historical offset, including times at or below zero, keeps
+    // partial growth and active falls at the same age in the host realm.
+    for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+   }
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
     throw Error('A saved water or snow amount is invalid.');
    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
@@ -1138,7 +1243,7 @@ export function annexWorld(host,source){
    if(field==='people'||field==='foes'){
     idFields(v,['home','job','town','inside','formerCivicJob']);
     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
-    delete v.counsel;delete v.royalFavor;
+    delete v.counsel;delete v.royalFavor;delete v.talking;
     if(v.civicStall){at(v.civicStall);idFields(v.civicStall,['source']);clock(v.civicStall,['next','ready']);}
     if(v.civic){idFields(v.civic,['bankBank']);clock(v.civic,['buyAt','payRetry']);}
     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);

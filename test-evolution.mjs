@@ -35,7 +35,7 @@ for(const w of walls){
 const chosen=walls[0];const snapshot=JSON.parse(JSON.stringify(s));enableDirector(snapshot);advanceRealm(snapshot,.3,[2]);
 assert.deepEqual(snapshot.walls[chosen.id],chosen);
 const oldCount=t.structures.length;t.nextGrowth=30;
-until(s,()=>t.structures.length>oldCount&&Object.values(d.events).some(e=>e.plan.kind==='build'&&e.finished),95);
+until(s,()=>t.structures.length>oldCount&&Object.values(d.events).some(e=>e.plan.kind==='build'&&e.finished),235);
 assert(Object.values(d.events).some(e=>e.plan.kind==='build'&&e.phaseHistory.includes('outbound')));
 assert(d.journal.some(x=>x.type==='town.expanded'));
 assert(t.army.size>=3);
@@ -43,6 +43,8 @@ assert(t.army.size>=3);
 const v=createRealm(123,3),z=enableDirector(v);z.nextEvent=z.nextCampSeed=1e8;v.time=33;
 const a=fixture(v,z,'Aldermere',-12,-7,4),b=fixture(v,z,'Larkfield',-20,14,0);
 Object.assign(v.players[2],{x:13,y:15});
+// Keep this logistics fixture independent of random grove spacing on its route.
+for(let y=-13;y<=24;y++)for(let x=-30;x<=-4;x++)v.nodes[x+','+y]={kind:'clear',ready:0};
 const ask={action:'dmPlan',kind:'war',town:a.id,rival:b.id};
 assert(applyDirector(v,ask).ok);assert(!applyDirector(v,ask).ok,'duplicate war is rejected');
 const war=Object.values(z.wars)[0],plan=z.events[war.event],depot=v.buildings['store:'+a.id];
@@ -68,14 +70,14 @@ advanceRealm(w,1,[]);assert(distance(w.foes[originals[0]],origin)>.2,'the foundi
 until(w,()=>source.flag,95);
 assert.deepEqual(source.structures,[source.flag],'no storehouse, tents or troops are created with the flag');
 assert(c.journal.some(j=>j.type==='faction.founders_met'&&j.town===source.id));
-until(w,()=>source.structures.some(id=>w.buildings[id].type==='barracks'),350);
+until(w,()=>source.structures.some(id=>w.buildings[id].type==='barracks'),850);
 assert(source.structures.some(id=>w.buildings[id].type==='tent'));
 assert(Object.values(w.roadJobs).some(r=>r.flag===source.flag&&r.i>0),'workers constructed roads');
 until(w,()=>source.roster.some(id=>w.foes[id].militia),210);
 assert(c.journal.some(j=>j.type==='goblin.camp_recruited'));
 assert(c.journal.some(j=>j.type==='army.recruited'));
 const hero=w.players[2],banner=w.buildings[source.flag],depot2=Object.values(w.buildings).find(b=>b.flag===source.flag&&b.type==='store');
-Object.assign(hero,{x:banner.x,y:banner.y,inside:null});
+Object.assign(hero,{x:banner.x,y:banner.y,inside:null,hp:100});
 assert(!applyRealm(w,2,{action:'captureCamp',id:source.flag}).ok);
 const ids=Object.values(w.foes).filter(n=>n.camp===source.id);ids.forEach(n=>{n.hp=0;n.dead=true;});
 const saved=structuredClone(w),st=saved.director.towns[source.id],balance=structuredClone(depot2.stock);

@@ -145,6 +145,7 @@ function civBuyStall(s,p,n,k,h){
  if(civCoins(purse)<cost)return civicNo('You need '+cost+' gold.');
  civMove(purse,q.till,'gold',cost);civMove(q.stock,purse,k,1);
  civicMarketSale(s,n,cost);
+ h.talk?.(s,p,n);
  civSaleNote(s,h,'market.retail',{person:p.id,vendor:n.id,item:k,amount:cost,town:n.flag});
  return civicOk('Bought '+display(k).toLowerCase()+' for '+cost+' gold.');
 }
@@ -394,7 +395,9 @@ function civicShopping(s,n,f,b,dt,h,m){
  const offer=rows.sort((a,b)=>civGap(a.b,n)-civGap(b.b,n))[0];
  if(offer){
   if(!civHandoff(s,n,offer.b,dt,h,true))return true;
-  civBuySmith(s,n,offer.b,offer,h);c.buyAt=s.time+10;return true;
+  const result=civBuySmith(s,n,offer.b,offer,h);
+  if(result.ok){const smith=m.pop.find(a=>a.job===offer.b.id&&a.inside===offer.b.id&&a.hp>0);if(smith)h.talk?.(s,n,smith);}
+  c.buyAt=s.time+10;return true;
  }
  c.buyAt=s.time+9;return false;
 }

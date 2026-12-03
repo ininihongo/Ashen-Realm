@@ -221,6 +221,7 @@ function adFavorTick(s,n,f,dt,api){
   n.royalFavor={...ask,role:p.role,offered:false,expiry:s.time+realmDayLength(s)*.5};
  }
  if(!adFollowForTalk(s,n,p,dt,api))return true;
+ api.talk?.(s,n,p,1);
  const favor=n.royalFavor;favor.offered=true;favor.waitUntil=s.time+6;
  api.pushReport(s,n.name,favor.why+' Could you spare '+favor.qty+' '+display(favor.item).toLowerCase()+'?','favor',
   {person:n.id,town:f.id,privateTo:p.role});
@@ -260,6 +261,7 @@ export function advisorTick(s,n,f,dt,api){
   if(s.time>a.endBrief){
    delete a.endBrief;a.retryBrief=s.time+5;
   }else if(adFollowForTalk(s,n,p,dt,api)){
+   api.talk?.(s,n,p,1);
    const counsel=royalCounsel(s,n,f,api);n.counsel={day,text:counsel};a.briefedDay=day;
    api.pushReport(s,n.name,counsel,'counsel',{person:n.id,town:f.id,privateTo:p.role});
    api.noteWorld(s,'advisor.briefed',{person:n.id,town:f.id,role:p.role,day});
@@ -274,6 +276,7 @@ export function advisorTick(s,n,f,dt,api){
    a.target=null;a.next=s.time+1.25;
   }else if(adFollowForTalk(s,n,target,dt,api)){
    adCompleteWork(s,n,f,a.target,target,api);
+   api.talk?.(s,n,target);
    a.target=null;a.next=s.time+2.5;
   }
   return true;

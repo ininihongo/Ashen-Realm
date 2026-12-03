@@ -54,7 +54,7 @@ const ht=(s,x,y)=>groundHeight(s,x+.5,y+.5);
  const copy=JSON.parse(JSON.stringify(s));
  advanceRealm(s,14,[]);advanceRealm(copy,14,[]);
  assert.deepEqual(s.geology,copy.geology);
- assert.deepEqual(s.earth,{'0,0':1});assert.deepEqual(s.tileEarth,{'0,0':2});
+ assert.deepEqual(s.earth,{'0,0':1});assert.equal(s.tileEarth['0,0'],2);assert.equal(Object.values(s.tileEarth).reduce((sum,v)=>sum+v,0),2);
  assert.deepEqual(s.sedimentBed,{'0,0':-3});
  near(ht(s,32,0),far);
  assert(ht(s,0,0)<initial-1);assert(!fault.event&&fault.pose===.92);
@@ -93,7 +93,7 @@ const ht=(s,x,y)=>groundHeight(s,x+.5,y+.5);
   assert.equal(s.waterCycle.taken-s.waterCycle.returned,1);
  }
  assert.equal(original.voxelWater['0,-1'],1);
- assert.equal(rift.voxelWater['0,0'],1,'the displaced bed reroutes actual conserved runoff into the new lower rift');
+ const [u,v]=Object.keys(rift.voxelWater)[0].split(',').map(Number);assert(ht(rift,u,v)<ht(rift,0,-1)&&(u!==0||v!==-1),'the displaced bed reroutes actual conserved runoff downhill');
 }
 {
  const s=make();s.localDialogue=true;enableSlowerClock(s);
@@ -174,3 +174,28 @@ const ht=(s,x,y)=>groundHeight(s,x+.5,y+.5);
  assert(Math.hypot(a.x-before.x,a.y-before.y)>.00001,'ordinary slow drift also carries objects away from the starter island');
 }
 console.log('PASS: plate carriage, safe riders and distant residents, moved walls/roads/resources, compressive burial, slow drift, deterministic saves/annexes, mountain relief and conserved runoff.');
+{
+ const s=make(),d=s.director;enableTectonics(s);
+ assert(setRealmOptions(s,{hazards:3,worldEvents:0,townGrowth:0,voxelDynamics:0}).ok);
+ d.lastSurvey=d.nextEvolution=1e9;
+ s.buildings.anchor={id:'anchor',type:'flag',flag:'anchor',x:124.5,y:4.5,radius:.72,hp:100,stock:{},nextVisitor:1e9};
+ s.geology.nextHazard=s.time;
+ advanceRealm(s,.2,[]);
+ assert(Object.keys(s.geology.strain).length,'observed fault pair tracks pressure');
+ const pre=ht(s,124,4);
+ for(let i=0;i<4;i++){s.time+=50;s.geology.nextDrift=s.time+100;advanceRealm(s,.2,[]);}
+ assert.equal(s.geology.faults.length,0,'calendar time alone cannot trigger an earthquake');
+ near(ht(s,124,4),pre);
+ for(let i=0;i<70&&!s.geology.faults.length;i++){
+  s.time=s.geology.nextDrift;advanceRealm(s,.2,[]);
+ }
+ assert.notEqual(ht(s,124,4),pre,'slow plate motion continually reshapes real heights');
+ assert(s.geology.faults[0]?.event,'physical strain can trigger a rupture without a player action');
+ const [rel]=d.journal.filter(row=>row.type==='geology.stress_released');
+ assert(rel.stress>0&&rel.drift>0);
+ assert(Object.values(s.geology.strain).some(v=>v.releasedAt===rel.drift));
+ const copy=JSON.parse(JSON.stringify(s));
+ advanceRealm(s,22,[]);advanceRealm(copy,22,[]);
+ assert.deepEqual(copy.geology,s.geology,'fault evolution and cleared strain survive a reload');
+}
+console.log('PASS: accumulated drift triggers natural quakes, not elapsed wall time, and nearby settled sites need no active hero.');

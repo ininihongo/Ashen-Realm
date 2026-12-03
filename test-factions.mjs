@@ -45,7 +45,10 @@ function run(s,pred,limit=105){
  run(s,()=>e.finished,115);
  assert.equal(e.outcome,'goods exchanged with '+b.name);
  assert(distance(courier,at)>.35);
- assert.deepEqual([stock.wood,stock.stone,other.wood,other.stone],[7,5,5,7]);
+ // Once event duties end, the same merchant can physically withdraw for
+ // an independent stall during the remainder of this tick. Count both.
+ const stall=courier.civicStall?.source===a.id+'-store'?courier.civicStall.stock:{};
+ assert.deepEqual([(stock.wood??0)+(stall.wood??0),(stock.stone??0)+(stall.stone??0),other.wood,other.stone],[7,5,5,7]);
  assert.deepEqual(e.phaseHistory,['assemble','load','outbound','resolve','return','unload']);
  assert(d.journal.some(j=>j.type==='trade.delivered'&&j.qty===3));
 }

@@ -50,10 +50,10 @@ function berries(s){
  const p=s.players[2];p.x=.5;p.y=.5;p.pack.food=0;
  s.nodes['0,0']={kind:'bush',ready:0};
  const harvested=applyRealm(s,2,{action:'gather',target:'0,0'});assert(harvested.ok,harvested.message);
- return [p.pack.food,p.pack.fiber,s.nodes['0,0'].ready-s.time];
+ return [p.pack.food,p.pack.fiber??0,s.nodes['0,0'].growEvery];
 }
 const summer=berries(world(6)),winter=berries(world(14));
-assert(summer[0]>winter[0]);assert.equal(summer[1],winter[1]);assert(summer[2]<winter[2]);
+assert.equal(summer[0],1);assert.equal(winter[0],1);assert.equal(summer[1],winter[1]);assert(summer[2]<winter[2],'summer bushes refill sooner, not with more food per click');
 const storm=structuredClone(dry.rain),noRefill=structuredClone(dry.rain);
 for(const s of [storm,noRefill]){
  s.nodes['0,0']={kind:'spring',ready:0};s.waters['0,0']={used:6};

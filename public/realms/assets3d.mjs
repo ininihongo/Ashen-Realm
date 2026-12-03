@@ -53,7 +53,36 @@ function localBoxes(mesh,x,y,h,yaw){
  const cs=Math.cos(yaw),sn=Math.sin(yaw);
  return (a,b,z,w,d,t,col,turn=0)=>mesh.box(x+a*cs-b*sn,y+a*sn+b*cs,h+z,w,d,t,col,yaw+turn);
 }
-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate){
+export const TREE_FALL_SECONDS=1.4;
+export function resourceVisualScale(node){
+ const cap=node?.cap;
+ return Number.isFinite(cap)&&cap>0?minmax(.61+.067*cap,.68,1.35):1;
+}
+export function treeFallPose(node,time,variation=.5){
+ if(node?.kind!=='stump'||!Number.isFinite(node.fellAt))return null;
+ const age=time-node.fellAt;
+ if(!Number.isFinite(age)||age>=TREE_FALL_SECONDS)return null;
+ const step=minmax(age/1.06,0,1),angle=(Math.PI/2-.045)*step*step;
+ const x=node.fallX,y=node.fallY;
+ const bearing=Number.isFinite(x)&&Number.isFinite(y)&&(x||y)?Math.atan2(y,x):tau*variation;
+ return {angle,x:Math.cos(bearing),y:Math.sin(bearing),opacity:minmax((TREE_FALL_SECONDS-age)/.31,0,1)};
+}
+export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
+ const pose=treeFallPose(node,time,variation);
+ if(!pose||pose.opacity<=0)return;
+ const {angle,x:dx,y:dy,opacity}=pose,c=Math.cos(angle),s=Math.sin(angle),k=resourceVisualScale(node);
+ const swivel=([a,b,z])=>{
+  const u=a*dx+b*dy,v=-a*dy+b*dx,w=u*c+z*s;
+  // The settled canopy contracts into the cut tile on the opaque GPU path.
+  return [x+(dx*w-dy*v)*opacity,y+(dy*w+dx*v)*opacity,Math.max(h+.045,h+.24+(z*c-u*s)*opacity)];
+ };
+ const tree={
+  tri(a,b,d,color){mesh.tri(swivel(a),swivel(b),swivel(d),color,opacity);},
+  quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
+ };
+ addLandscapeModel(tree,'tree',0,0,0,variation,climate,k);
+}
+export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1){
  if(!kind||kind==='clear')return;
  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
  if(kind==='spring'){
@@ -63,21 +92,21 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate){
   return;
  }
  if(kind==='stone'||kind==='rock'){
-  const a=rockColors[Math.floor(r*3)%3],k=.82+r*.34;
+  const a=rockColors[Math.floor(r*3)%3],k=(.82+r*.34)*sizeScale;
   jewel(mesh,x-.06,y+.015,h,.29*k,.22*k,.51*k,a,7,angle);
-  jewel(mesh,x+.21,y+.085,h,.14,.15,.25,shade(a,-.12),5,angle+.6);
+  jewel(mesh,x+.21*k,y+.085*k,h,.14*k,.15*k,.25*k,shade(a,-.12),5,angle+.6);
   if(snow>.32)jewel(mesh,x-.07,y+.005,h+.30*k,.21*k,.16*k,.16*k,mixColor(a,'#edf3ed',snow),6,angle);
   return;
  }
  if(kind==='stump'){
-  prism(mesh,x,y,h,.21,.18,.13,.12,.25,'#725337',8,angle,'#bf9865');
-  prism(mesh,x,y,h+.251,.082,.073,.082,.073,.006,'#705033',8,angle,'#a78158');
+  prism(mesh,x,y,h,.21*sizeScale,.18*sizeScale,.13*sizeScale,.12*sizeScale,.25,'#725337',8,angle,'#bf9865');
+  prism(mesh,x,y,h+.251,.082*sizeScale,.073*sizeScale,.082*sizeScale,.073*sizeScale,.006,'#705033',8,angle,'#a78158');
   return;
  }
  if(kind==='bush'){
   for(let i=0;i<3;i++){
-   const a=angle+i*tau/3,dx=Math.cos(a)*.17,dy=Math.sin(a)*.13,z=.31+phase(r,i)*.19;
-   jewel(mesh,x+dx,y+dy,h,.22,.18,z,mixColor(i%2?q[1]:q[0],'#dce9e4',snow*.33),6,a);
+   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale;
+   jewel(mesh,x+dx,y+dy,h,.22*sizeScale,.18*sizeScale,z,mixColor(i%2?q[1]:q[0],'#dce9e4',snow*.33),6,a);
    const berries=climate?.index===3&&snow>.38?1:2;
    for(let b=0;b<berries;b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,q[3],5,a+b);
   }
@@ -89,7 +118,7 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate){
   return;
  }
  if(kind==='tree'){
-  const size=.82+r*.32;
+  const size=(.82+r*.32)*sizeScale;
   // Three recognizable silhouettes: spruce, round oak, and narrow birch.
   if(r<.34){
    prism(mesh,x,y,h,.105,.10,.067,.063,1.33*size,'#71545e',6,angle);

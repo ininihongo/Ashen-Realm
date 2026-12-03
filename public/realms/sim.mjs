@@ -5,8 +5,8 @@ import {advanceOceanCycle} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
-import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
@@ -421,7 +421,7 @@ function nearNode(s,pos,kind,r=12,flag=null,access=null){
   const owner=(flag||access)?sector(s,x,y):null;
   if(flag&&owner!==flag||access&&owner&&owner!==access)continue;
   if(kind==='water'?!waterAt(s,x,y):nodeAt(s,x,y)!==kind)continue;
-  if(s.nodes[cellKey(x,y)]?.ready>s.time)continue;
+  if(kind!=='water'&&(s.settlementGen>=3?!(resourceNodeAt(s,x,y)?.amount>0):s.nodes[cellKey(x,y)]?.ready>s.time))continue;
   return {x:x+.5,y:y+.5};
  }
  return null;
@@ -438,10 +438,41 @@ function heroWeapon(p,k,gun=null){
  const effects=gearStats(modular),base=WEAPONS[k];
  return {w:{...base,damage:effects.damage,range:effects.reach,modular:true},modular};
 }
+function harvestResourcePatch(s,p,k,x,y,mode,works){
+ const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
+ if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&waterAt(s,x,y)>0){
+  if(waterAt(s,x,y)<1)return 'This source is dry.';
+  if(looseWaterAt(s,x,y)>=1)placeLooseWater(s,x,y,-1);else consumeNativeWater(s,x,y,1);
+  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',1);return null;
+ }
+ if(kind==='stump'||kind==='sapling'){
+  if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
+  if(Number.isFinite(q.fellAt)&&s.time-q.fellAt<1.4)return 'Wait for the tree to finish falling.';
+  s.nodes[k]={kind:'clear',ready:0};bumpMap(s);add(p.pack,'wood',1);return null;
+ }
+ if(kind==='spring'&&works&&mode==='cap'){s.nodes[k]={kind:'clear',ready:0};bumpMap(s);return null;}
+ if(!['tree','bush','stone'].includes(kind)||amount<1)return 'Nothing to gather here.';
+ const item=kind==='tree'?'wood':kind==='stone'?'stone':mode==='fiber'?'fiber':mode==='seed'?'seed':'food';
+ const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
+ if(tool)gearWear(gearEquippedItem(p,tool));
+ add(p.pack,item,1);
+ if(amount>1){
+  const saved={...q,amount:amount-1};
+  if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
+  s.nodes[k]=saved;return null;
+ }
+ if(kind==='tree'){
+  const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
+  s.nodes[k]={kind:'stump',cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
+   regrows:true,fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
+ }else s.nodes[k]={kind:'clear',ready:0};
+ bumpMap(s);return null;
+}
 function harvest(s,p,k,mode,works=false){
  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+ if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
  if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
  if(mode!=='scoop'&&n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
@@ -473,7 +504,7 @@ function harvest(s,p,k,mode,works=false){
 }
 function plant(s,p,x,y){
  if(!p.pack.seed||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
- const n=nodeAt(s,x,y);if(n&&n!=='clear'&&n!=='stump')return false;
+ const n=nodeAt(s,x,y);if(n&&n!=='clear'&&(s.settlementGen>=3||n!=='stump'))return false;
  add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow};bumpMap(s);return true;
 }
 const clearMode={tree:'cut',stump:'uproot',sapling:'uproot',bush:'cut',stone:'haul',spring:'cap'};
@@ -606,28 +637,31 @@ function demandTool(s,n,b,key,dt){
  return true;
 }
 function forester(s,n,b,dt){
- if(n.task?.kind!=='tree'&&(demandTool(s,n,b,'hatchet',dt)||demandTool(s,n,b,'shovel',dt)))return;
- if(count(n.pack)-(n.pack.hatchet??0)-(n.pack.shovel??0)>=9)n.task={kind:'return'};
+ if(n.task?.kind!=='tree'&&n.task?.kind!=='return'&&demandTool(s,n,b,'hatchet',dt))return;
+ const tools=['hatchet','shovel'],cargo=things(n.pack).reduce((sum,[k,v])=>tools.includes(k)?sum:sum+v,0);
+ // Finish a tree once started, even if its last few cuts put the load over the threshold.
+ if(cargo>=9&&n.task?.kind!=='tree')n.task={kind:'return'};
  if(n.task?.kind==='return'){
   if(walk(s,n,atBuilding(b),dt)){
-   const tmp={};for(const [k,v] of things(n.pack))if(k!=='hatchet'&&k!=='shovel')shift(n.pack,tmp,k,v);
+   const tmp={};for(const [k,v] of things(n.pack))if(!tools.includes(k))shift(n.pack,tmp,k,v);
    depositDrop(s,n,tmp,n.flag);civicWork(s,n,count(tmp));n.task=null;
   }
   return;
  }
  if(!n.task){
   if((n.resourceRetry??0)>s.time){walk(s,n,atBuilding(b),dt);return;}
-  const d=nearNode(s,b,'stump',10,n.flag)??nearNode(s,b,'tree',15,n.flag);
-  if(!d){n.resourceRetry=s.time+1.65;if(count(n.pack)>Number(!!n.pack.hatchet))n.task={kind:'return'};else walk(s,n,atBuilding(b),dt);return;}
+  const d=nearNode(s,b,'tree',15,n.flag);
+  if(!d){n.resourceRetry=s.time+1.65;if(cargo)n.task={kind:'return'};else walk(s,n,atBuilding(b),dt);return;}
   n.task={kind:'tree',d};
  }
- const d=n.task.d,k=cellKey(Math.floor(d.x),Math.floor(d.y)),kind=nodeAt(s,Math.floor(d.x),Math.floor(d.y));
- if(kind!=='tree'&&kind!=='stump'){n.task=null;return;}
+ const d=n.task.d,x=Math.floor(d.x),y=Math.floor(d.y);
+ if(nodeAt(s,x,y)!=='tree'){n.task=null;n.workAt=0;return;}
  if(distance(n,d)>1.05){walk(s,n,d,dt);n.workAt=0;return;}
- if(!n.workAt)n.workAt=s.time+rate(s,kind==='stump'?(n.pack.shovel?2:4):(n.pack.hatchet?2:4.5),'workSpeed');
+ if(!n.workAt)n.workAt=s.time+rate(s,(n.pack.hatchet||gearEquippedItem(n,'hatchet')?.durability>0) ? .65 : 1.15,'workSpeed');
  if(s.time<n.workAt)return;
- if(!harvest(s,n,k,kind==='tree'?'cut':'uproot')&&kind==='stump')plant(s,n,Math.floor(d.x),Math.floor(d.y));
- n.task=null;n.workAt=0;
+ const fail=harvest(s,n,cellKey(x,y),'cut');
+ if(fail||nodeAt(s,x,y)!=='tree')n.task=null;
+ n.workAt=0;
 }
 function miner(s,n,b,dt){
  if(!n.inside&&n.task?.kind!=='exit'&&demandTool(s,n,b,'pick',dt))return;
@@ -866,6 +900,7 @@ function constructionTick(s,dt,active){
    n=nearest(Object.values(s.people).filter(a=>alive(a)&&a.flag===job.flag&&a.settled&&!a.job&&!a.task&&!a.event&&!a.construction&&!a.unit&&!a.party&&!a.watch&&!a.leader&&!a.messenger&&!a.advisor&&!a.civicVocation&&!a.civicStall),job);
    if(n){n.construction=job.id;job.worker=n.id;}job.seekAt=s.time+3;
   }
+  if(n&&citizenTalking(s,n))continue;
   if(n&&distance(n,job)>1.55)walk(s,n,job,dt,2.55);
   const resident=n&&distance(n,job)<=1.55;
   job.state=hero||resident?'Building':n?'Worker on the way':'Waiting for labor';
@@ -873,6 +908,8 @@ function constructionTick(s,dt,active){
   if(job.work<job.labor)continue;
   const error=job.target?upgradeStructure(s,p,s.buildings[job.target],job):plot(s,p,job.type,job.x,job.y,job);
   if(error){job.state=error;job.blockedAt=s.mapRevision??0;job.retryAt=s.time+4;continue;}
+  // Only the resident on site at successful completion earns this task.
+  if(resident)civicWork(s,n);
   noteWorld(s,'construction.finished',{site:job.id,town:job.flag,type:job.type});clearConstruction(s,job);
  }
 }
@@ -946,12 +983,28 @@ function continentalLot(s,t,kind,anchor,prepare){
   }
  }
  candidates.sort((a,b)=>a.score-b.score);
+ let best=null,valid=0;
  for(const choice of candidates){
   const {x,y,facing,angle}=choice;
-  if(!legalLot(s,x,y,r,prepare,t.flag))continue;
-  if(straightApron(s,{x,y,radius:r,flag:t.flag},facing,angle))return choice;
+  if(!legalLot(s,x,y,r,prepare,t.flag)||!straightApron(s,{x,y,radius:r,flag:t.flag},facing,angle))continue;
+  if(!prepare)return choice;
+  if(best&&best.projectScore<=choice.score)break;
+  const foundation=foundationFootprint(s,x,y,r);
+  if(foundation.range>foundation.tolerance+.9||foundation.tiles.some(q=>waterAt(s,q.x,q.y)>0))continue;
+  const reach=r*1.09+.85;
+  let work=0,foreign=false;
+  for(let j=Math.floor(y-reach);j<=Math.floor(y+reach);j++)for(let i=Math.floor(x-reach);i<=Math.floor(x+reach);i++){
+   if((i+.5-x)**2+(j+.5-y)**2>reach*reach)continue;
+   const claim=sector(s,i+.5,j+.5);if(claim&&claim!==t.flag){foreign=true;continue;}
+   const q=resourceNodeAt(s,i,j,{raw:true});
+   work+=(q?.amount??0)+(q?.kind==='tree'||q?.kind==='stump'?2:0);
+  }
+  if(foreign)continue;
+  const projectScore=choice.score+work*1.65+Math.max(0,foundation.range-foundation.tolerance)*42;
+  if(!best||projectScore<best.projectScore)best={...choice,projectScore};
+  if(++valid>=24)break;
  }
- return null;
+ return best;
 }
 function findLot(s,t,kind,anchor=t,prepare=false){
  if(s.settlementGen>=3)return continentalLot(s,t,kind,anchor,prepare);
@@ -1971,8 +2024,8 @@ function watchPatrol(s,n,f,dt){
  else walk(s,n,atBuilding(f),dt,2.35);
 }
 
-const advisorApi={walk,chooseHousing,chooseWork,feed,recruit,releaseDuty,dropBag,buildingsOf,atBuilding,noteWorld,pushReport,isNight,matchingHouseFloor,civicWork,civicEat};
-const civicApi={walk,atBuilding,freeAt,price:realmTradePrice,note:noteWorld};
+const advisorApi={walk,chooseHousing,chooseWork,feed,recruit,releaseDuty,dropBag,buildingsOf,atBuilding,noteWorld,pushReport,isNight,matchingHouseFloor,civicWork,civicEat,talk:citizenExchange};
+const civicApi={walk,atBuilding,freeAt,price:realmTradePrice,note:noteWorld,talk:citizenExchange};
 function peopleTick(s,dt){
  sweepCivicResidents(s,depositDrop);
  if(usesDuels(s))watchAssignments(s);
@@ -1988,6 +2041,7 @@ function peopleTick(s,dt){
  }
  for(const n of npcs){
   if(n.hp<=0||n.event||n.messenger||n.campDuty||s.construction?.[n.construction])continue;
+  if(citizenTalking(s,n))continue;
   if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
   const f=s.buildings[n.flag];if(!f||f.hp<=0)continue;
   if(n.party){
@@ -2045,7 +2099,7 @@ function peopleTick(s,dt){
    else if(!n.leader){walk(s,n,atBuilding(f),dt);if(!n.askedJob&&distance(n,f)<2){n.askedJob=true;pushReport(s,n.name,'I’m looking for work. What job should I take?', 'dialogue',{person:n.id,town:f.id});}}
   }else if(b){
    const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
-   if(r&&b.type!=='market'&&!count(n.pack)&&!n.task&&!n.inside){
+   if(r&&b.type!=='market'&&!(b.type==='smith'&&b.queue?.length)&&!count(n.pack)&&!n.task&&!n.inside){
     r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;
    }
    if(b.type==='lumber')forester(s,n,b,dt);
@@ -2125,7 +2179,17 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    }
   }
   s.time=start+dt;
-  for(const [k,n] of Object.entries(s.nodes))if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',ready:0};bumpMap(s);}
+  // Resolve delayed visual transitions once, not on every renderer frame.
+  if((s.resourceMaturesAfter??0)<=s.time){
+   s.resourceMaturesAfter=s.time+.6;
+   for(const [k,n] of Object.entries(s.nodes)){
+    if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',ready:0};bumpMap(s);}
+    else if(n.kind==='stump'&&n.regrows&&n.ready<=s.time){
+     const [x,y]=k.split(',').map(Number),grown=resourceNodeAt(s,x,y,{raw:true});
+     if(grown?.kind==='tree'){s.nodes[k]=grown;bumpMap(s);}
+    }
+   }
+  }
   for(const i of active){
    const p=s.players[i];if(!p)continue;
    if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
@@ -2205,6 +2269,16 @@ export function applyRealm(s,role,a){
   const n=record(s.people,a.id);
   if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
   npcDialogue(s,p,n,a);break;
+ }
+ case 'keepSpeak':{
+  const n=record(s.people,a.id);
+  if(n?.talking?.role===p.role&&citizenTalking(s,n))holdCitizenTalk(s,n,p,35);
+  break;
+ }
+ case 'endSpeak':{
+  const n=record(s.people,a.id);
+  if(n?.talking?.role===p.role)delete n.talking;
+  break;
  }
  case 'dialogue':{
   dialogue=chooseDialogue(s,p,a);
@@ -2404,8 +2478,17 @@ function provisioner(s,n,b,dt){
   }
   return;
  }
- const kind=(n.pack.water??0)<4?'water':'bush';
- const goal=n.task?.kind===kind?n.task.goal:(n.resourceRetry??0)<=s.time?nearNode(s,b,kind,13,n.flag):null;
+ // Balance the basket without waiting forever when one source is absent.
+ const waterFirst=(n.pack.water??0)<4&&(n.pack.water??0)<=(n.pack.food??0);
+ const order=waterFirst?['water','bush']:['bush','water'];
+ let kind=n.task?.kind,goal=(kind==='water'||kind==='bush')?n.task.goal:null;
+ if(!goal&&(n.resourceRetry??0)<=s.time){
+  for(const key of order){
+   goal=nearNode(s,b,key,key==='water'?22:13,n.flag);
+   if(!goal&&key==='water')goal=nearNode(s,b,key,22,null,n.flag);
+   if(goal){kind=key;break;}
+  }
+ }
  if(!goal){
   if((n.resourceRetry??0)<=s.time)n.resourceRetry=s.time+1.65;
   if(bag)n.task={kind:'supply-return'};else walk(s,n,atBuilding(b),dt);
@@ -2414,8 +2497,8 @@ function provisioner(s,n,b,dt){
  n.task={kind,goal};
  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
  if((n.workAt??0)>s.time)return;
- const fail=harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)),kind==='water'?'scoop':undefined);
- n.task=fail&&bag?{kind:'supply-return'}:null;n.workAt=s.time+2.8;
+ harvest(s,n,cellKey(Math.floor(goal.x),Math.floor(goal.y)),kind==='water'?'scoop':undefined);
+ n.task=null;n.workAt=s.time+rate(s,1.35,'workSpeed');
 }
 export function enableDirector(s,{combat=false}={}){
  if(combat)s.combatRules=2;
@@ -2786,6 +2869,24 @@ function markPlatePose(s,g){
 }
 // Save an explicit fault pose. The two sides move in opposite directions,
 // guided by the relative motion of the sampled plates at the epicentre.
+function faultChannels(s,f){
+ const paths=[];
+ for(const side of [-1,1]){
+  const sign=hash(s.seed,Math.floor(f.x),Math.floor(f.y),side+845)>.5?1:-1;
+  const width=f.polarity<0?1.75:1.20,depth=f.polarity<0?1.67:1.19;
+  const along=side;
+  // Main break bends twice. Two splits turn off in opposite directions
+  // and narrow toward their tips.
+  const points=f.polarity<0?[[0,along*3.3],[sign*1.7,along*5.2],[-sign*2.3,along*8.8],[sign*3.1,along*13.8],[-sign*.8,along*17.2]]:
+   [[sign*3.6,along*3.1],[sign*6.1,along*6.4],[sign*4.5,along*11],[sign*7.5,along*15]];
+  for(let i=1;i<points.length;i++)paths.push([...points[i-1],...points[i],width-(i-1)*.16,depth*(i===1&&f.polarity<0?.42:1.18-i*.088)]);
+  const at=points[2],across=at[0]+sign*6.75;
+  const bend=[at[0]+sign*3.9,at[1]+along*2.5],tip=[across,at[1]+along*5.5];
+  paths.push([...at,...bend,width*.79,depth*.81],[...bend,...tip,width*.57,depth*.54]);
+  if(f.polarity<0)paths.push([...points[1],-sign*6.25,along*9.5,width*.64,depth*.67]);
+ }
+ return paths;
+}
 function openTectonicFault(s,d,x,y,town=null,manual=false){
  const g=geologyAt(s,x,y,true);
  if(!g)return {ok:false,message:'An open-ocean seam cannot start a land quake.'};
@@ -2799,7 +2900,7 @@ function openTectonicFault(s,d,x,y,town=null,manual=false){
  if(f.pose>=2.95)return {ok:false,message:'This fault is already fully displaced.'};
  const plan={id:'e'+(++d.serial),kind:'earthquake',origin:town?.id??null,destination:{x:f.x,y:f.y},
   script:['release-plate-strain','deform-fault-over-time','settle-and-record']};
- if(!near)g.faults.push(f);
+ if(!near){f.channels=faultChannels(s,f);g.faults.push(f);}
  Object.assign(f,{event:plan.id,started:s.time,next:s.time+.75,seconds:manual?18:22,
   startPose:f.pose,targetPose:Math.min(3,f.pose+strength),town:town?.name??null});
  markPlatePose(s,g);
@@ -2917,6 +3018,11 @@ function carryPlateSurface(s,d,g,mutate,f=null){
   const fold=f?.polarity>0&&r.cross?Math.max(0,local-outer):0;
   return {impact:Math.max(0,...flanks.map(h=>h-local)),fold,rift:f?.polarity<0&&r.cross?Math.max(0,outer-local):0};
  };
+ const localFaultDrop=(r,f,height)=>{
+  const along=-(r.o.x-f.x)*f.ny+(r.o.y-f.y)*f.nx;
+  if(Math.abs(along)<3.8)return 0;
+  return r.samples[0].h-height(r.o.x,r.o.y);
+ };
  const fall=r=>{
   const o=r.o;
   if(r.kind==='building'){
@@ -2949,7 +3055,9 @@ function carryPlateSurface(s,d,g,mutate,f=null){
    const limit=r.kind==='building'?(o.type==='flag'?.42:.53):.42;
    if(imp>.023||fold>.025||rift>.005){
     o.plateStrain=(o.plateStrain??0)+Math.max(0,imp-.022);
-    if(o.plateStrain>=limit){fall(r);continue;}
+    const fissure=(f?.channels?.length&&localFaultDrop(r,f,elevationAt)>.012)?rift*.7:0;
+    if(fissure)o.riftStrain=(o.riftStrain??0)+fissure;
+    if(o.plateStrain>=limit||(o.riftStrain??0)>.9){fall(r);continue;}
     if(o.hp>0)o.hp=Math.max(1,o.hp-imp*28-rift*13);
    }
   }else{
@@ -3059,7 +3167,7 @@ function advanceTectonics(s,d,active){
  if(s.time+1e-7>=(primary.nextDrift??s.time)){
   primary.nextDrift=s.time+24*realmClockPace(s);
   for(const g of groups){
-   const next=Math.min(4,(g.drift??0)+.012);
+   const next=Math.min(64,(g.drift??0)+.012);
    if(next===g.drift)continue;
    carryPlateSurface(s,d,g,()=>{g.drift=next;});
   }
@@ -3081,7 +3189,16 @@ function advanceTectonics(s,d,active){
     // event. Smaller continuing poses still wake water on both sides.
     wakeVoxel(s,x,y,rupture&&Math.abs(side)+Math.abs(along)<=2);
    }
-   if(rupture)f.ruptured=true;
+   if(rupture){
+    f.ruptured=true;
+    // Wake each branch so existing rain, rivers and lakes can enter it
+    // before a hero visits the far ends.
+    for(const [u,v,x,y] of f.channels??[]){
+     const cross=(u+x)/2,along=(v+y)/2;
+     wakeVoxel(s,Math.floor(f.x+a*cross-b*along),Math.floor(f.y+b*cross+a*along));
+    }
+    if(!d.wave&&option(s,'voxelDynamics'))d.wave=beginTidalSurge(s,f);
+   }
   }
   if(t>=1){
    noteWorld(s,'event.resolved',{kind:'earthquake',event:f.event,crushed:f.crushed??0,x:f.x,y:f.y,
@@ -3091,16 +3208,37 @@ function advanceTectonics(s,d,active){
    for(const key of ['event','started','next','seconds','startPose','targetPose','town','structures','crushed','ruptured'])delete f[key];
   }
  }
- if(!option(s,'hazards')||s.time<(primary.nextHazard??0))return;
- primary.nextHazard=s.time+rate(s,180*realmClockPace(s),'hazards');
- const heroes=active.map(id=>s.players[id]).filter(p=>p?.hp>0&&!p.offline);
- if(!heroes.length)return;
- const p=heroes[Math.floor(hash(s.seed,Math.floor(s.time),d.serial,236)*heroes.length)];
- const [cx,cy]=chunkAt(p.x,p.y);
- for(const [u,v] of [[0,0],[-1,0],[1,0],[0,-1],[0,1]]){
-  const x=(cx+u+.5)*SIDE,y=(cy+v+.5)*SIDE,q=plateField(s,x/SIDE,y/SIDE);
-  if(q.border>.85||Math.abs(q.stress)<.74)continue;
-  if(openTectonicFault(s,d,x,y).ok)break;
+ const hazards=option(s,'hazards');
+ if(!hazards||s.time<(primary.nextHazard??0))return;
+ primary.nextHazard=s.time+36*realmClockPace(s);
+ // Stress follows actual relative displacement, not an independent timer.
+ // Only inspect settled or observed regions, while drift advances everywhere.
+ const observer=active.map(id=>s.players[id]).filter(p=>p?.hp>0&&!p.offline&&!p.ghost);
+ const anchors=[...observer,...Object.values(s.buildings).filter(b=>b.type==='flag'&&b.hp>0).slice(0,12)];
+ const seen=new Set(),candidates=[];
+ for(const anchor of anchors){
+  const [cx,cy]=chunkAt(anchor.x,anchor.y);
+  for(const [u,v] of [[0,0],[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]]){
+   const cell=cellKey(cx+u,cy+v);if(seen.has(cell))continue;seen.add(cell);
+   const x=(cx+u+.5)*SIDE,y=(cy+v+.5)*SIDE,plate=plateField(s,x/SIDE,y/SIDE);
+   if(plate.border>1.22||Math.abs(plate.stress)<.22||waterTile(surfaceAt(s,Math.floor(x),Math.floor(y))))continue;
+   const g=geologyAt(s,x,y);if(!g)continue;
+   const strain=Math.hypot(plate.stress,plate.slip*.5)*(1-plate.border*.36);
+   const key=[plate.plate,plate.neighbor].sort().join('|');
+   const states=g.strain??={};
+   if(!Object.hasOwn(states,key)&&Object.keys(states).length>=96)continue;
+   const mark=states[key]??={releasedAt:g.drift,after:0};
+   const pressure=(g.drift-mark.releasedAt)*strain;
+   const threshold=(.22+hash(s.seed,plate.plate.length,plate.neighbor.length,438)*.15)/Math.sqrt(hazards);
+   if(s.time>=mark.after&&pressure>=threshold)candidates.push({x,y,mark,g,pressure,threshold});
+  }
+ }
+ candidates.sort((a,b)=>(b.pressure/b.threshold)-(a.pressure/a.threshold));
+ for(const q of candidates.slice(0,12)){
+  if(!openTectonicFault(s,d,q.x,q.y).ok)continue;
+  q.mark.releasedAt=q.g.drift;q.mark.after=s.time+90*realmClockPace(s);
+  noteWorld(s,'geology.stress_released',{x:q.x,y:q.y,stress:q.pressure,drift:q.g.drift});
+  break;
  }
 }
 function waterAndPlates(s,d,active=[2]){
@@ -3135,17 +3273,86 @@ function waterAndPlates(s,d,active=[2]){
   if(step<0&&waterTile(surfaceAt(s,selected.x*SIDE+8,selected.y*SIDE+8)))d.wave={x:selected.x*SIDE+8,y:selected.y*SIDE+8,start:s.time,front:0};
  }
 }
+function beginTidalSurge(s,center){
+ const x0=Math.floor(center.x),y0=Math.floor(center.y),wet=[],coast=[],seen=new Map();
+ const sea=(x,y)=>{
+  const id=cellKey(x,y);
+  if(!seen.has(id))seen.set(id,marineWaterAt(s,x,y));
+  return seen.get(id);
+ };
+ for(let r=0;r<=20;r++){
+  for(let y=y0-r;y<=y0+r;y++)for(let x=x0-r;x<=x0+r;x++){
+   if(Math.max(Math.abs(x-x0),Math.abs(y-y0))!==r)continue;
+   if(!sea(x,y)){
+    if(r<=8&&waterAt(s,x,y)>=2)wet.push({x,y,dx:Math.sign(x+.5-center.x),dy:Math.sign(y+.5-center.y),energy:.51});
+    continue;
+   }
+   for(const [dx,dy] of [[0,-1],[-1,0],[1,0],[0,1]]){
+    if(sea(x+dx,y+dy)||groundHeight(s,x+dx+.5,y+dy+.5)>.78)continue;
+    coast.push({x,y,dx,dy,d:Math.hypot(x+.5-center.x,y+.5-center.y)});
+   }
+  }
+  if(coast.length&&r>coast[0].d+4)break;
+ }
+ const nearest=coast.sort((a,b)=>a.d-b.d)[0];
+ const shore=nearest?coast.filter(a=>Math.hypot(a.x-nearest.x,a.y-nearest.y)<=5.5).slice(0,11):[];
+ if(!shore.length&&!wet.length)return null;
+ const origin=nearest?{x:nearest.x+.5,y:nearest.y+.5}:{x:center.x,y:center.y};
+ return {version:2,...origin,quake:center.event??null,start:s.time,next:s.time,shore,budget:shore.length?72:0,
+  fronts:Object.fromEntries(wet.slice(0,24).map(q=>[cellKey(q.x,q.y),q])),damage:0,lost:0};
+}
 function advanceWave(s,d,dt){
- const w=d.wave;if(!w)return;
- const prior=w.front;w.front+=dt*2;const p=s.players[2];
- if(w.front>28){noteWorld(s,'geology.hazard',{kind:'tidal surge',x:w.x,y:w.y});d.wave=null;return;}
+ let w=d.wave;if(!w)return;
+ if(w.version!==2){d.wave=beginTidalSurge(s,w);w=d.wave;if(!w)return;}
+ if(s.time+1e-7<w.next)return;
+ if(s.time-w.start>13||!option(s,'voxelDynamics')){
+  noteWorld(s,'geology.hazard',{kind:'tidal surge',x:w.x,y:w.y,quake:w.quake,damaged:w.damage,lost:w.lost});
+  d.wave=null;return;
+ }
+ w.next=s.time+.42;
+ const wet=advanceTidalWater(s,w);
+ const depthAt=o=>{
+  const x=Math.floor(o.x),y=Math.floor(o.y),bed=groundHeight(s,x+.5,y+.5);
+  return Math.max(0,(waterSurfaceLevel(s,x,y,bed)??bed)-bed);
+ };
+ const hits=(o,pad)=>{
+  let hit=null;
+  for(const q of wet){
+   const x=q.x+.5,y=q.y+.5,dist=Math.hypot(o.x-x,o.y-y);
+   if(dist>pad||wallBlocks(s,(o.x+x)*.5,(o.y+y)*.5,.17))continue;
+   if(!hit||hit.energy*hit.units<q.energy*q.units)hit=q;
+  }
+  return hit;
+ };
+ let breached=false;
  for(const b of Object.values(s.buildings)){
-  const f=distance(b,w);if(f>prior&&f<=w.front&&groundHeight(s,b.x,b.y)<.37)b.hp=Math.max(0,b.hp-35);
+  if(b.hp<=0||distance(b,w)>31)continue;
+  const hit=hits(b,Math.max(.63,b.radius+.25)),depth=depthAt(b);
+  const strength=Math.max(hit?hit.energy*hit.units:0,depth>.54?(depth-.45)*.82:0);
+  if(strength<.10)continue;
+  const loss=strength*(b.type==='tent'||b.type==='flag'?44:36)*(b.type==='tower'||b.type==='bank'?.64:1);
+  b.hp=Math.max(0,b.hp-loss);w.damage++;
+  if(b.hp>0)continue;
+  b.flooded=true;w.lost++;breached=true;
+  for(const n of [...Object.values(s.players),...Object.values(s.people)])if(n.inside===b.id){n.inside=null;delete n.houseHeight;delete n.houseRamp;}
+  if(b.type==='flag')for(const [id,f] of Object.entries(s.claims))if(f===b.id)delete s.claims[id];
  }
- for(const a of Object.values(s.drops)){
-  const f=distance(a,w);if(f>prior&&f<=w.front&&groundHeight(s,a.x,a.y)<.37){a.x+=(a.x-w.x)/Math.max(f,1)*1.4;a.y+=(a.y-w.y)/Math.max(f,1)*1.4;}
+ if(breached){bumpMap(s);resetBuildingQueries(s);}
+ for(const [id,o] of Object.entries(s.drops)){
+  if(distance(o,w)>30)continue;
+  const hit=hits(o,.73);if(!hit)continue;
+  const strength=hit.energy*hit.units;
+  if(strength>.3){delete s.drops[id];w.lost++;}
+  else if(strength>.13){o.x+=hit.dx*.18;o.y+=hit.dy*.18;}
  }
- if(distance(p,w)<=w.front&&distance(p,w)>prior&&groundHeight(s,p.x,p.y)<.37)p.hp=Math.max(1,p.hp-18);
+ for(const [id,o] of Object.entries(s.ballistae)){
+  if(distance(o,w)>30)continue;
+  const hit=hits(o,.74);
+  if(hit&&hit.energy*hit.units>.44){delete s.ballistae[id];w.lost++;}
+ }
+ for(const p of Object.values(s.players))if(p.hp>1&&!p.ghost&&distance(p,w)<30){
+  const hit=hits(p,.68);if(hit)p.hp=Math.max(1,p.hp-hit.energy*hit.units*6);
+ }
 }
 const REGIONAL_TOWN_RADIUS=96,REGIONAL_TOWN_LIMIT=6,REGIONAL_DISTRICT_SPAN=SIDE*8;
 function populateRegionalTowns(s,d,players){
@@ -3320,7 +3527,24 @@ function townLeisure(s,n,dt){
  n.leisure=null;n.inside=null;n.socialAt=s.time+46+Math.floor(hash(s.seed,Math.floor(n.x),n.id.length,82)*48);
  return false;
 }
+function holdCitizenTalk(s,n,other,duration=.8){
+ if(!alive(n)||!alive(other)||n.role||n.combat||n.bed||!inSameSpace(s,n,other)||distance(n,other)>2.4)return;
+ if(other.role&&n.talking?.role&&n.talking.role!==other.role&&citizenTalking(s,n))return;
+ n.talking={until:s.time+duration,...(other.role?{role:other.role}:{person:other.id})};
+ aimToward(n,other.x-n.x,other.y-n.y);
+}
+function citizenTalking(s,n){
+ const q=n.talking;if(!q)return false;
+ const partner=q.role?s.players[q.role]:s.people[q.person];
+ if(q.until<=s.time||!alive(partner)||partner.offline||partner.ghost||n.combat||
+    !inSameSpace(s,n,partner)||distance(n,partner)>2.4){delete n.talking;return false;}
+ aimToward(n,partner.x-n.x,partner.y-n.y);return true;
+}
+function citizenExchange(s,a,b,duration){
+ holdCitizenTalk(s,a,b,duration);holdCitizenTalk(s,b,a,duration);
+}
 function npcDialogue(s,p,n,a,banner=null){
+ if(s.localDialogue&&!banner)holdCitizenTalk(s,n,p,35);
  const profile=persona(s,n),d=stewardData(s);
  const id='npc:'+n.id, town=d.towns[n.town];
  if(!p.quests[id]&&!a.text&&!banner&&!n.messenger){
@@ -3348,6 +3572,7 @@ function chooseDialogue(s,p,a){
  if(!n||n.hp<=0)return msg(false,'They are not available.');
  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
   ((p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
+ if(!a.banner)holdCitizenTalk(s,n,p,35);
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
  const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
  const reply=(key,line)=>d.catalog?.conversations?.replies?.[key]??line;
@@ -3931,11 +4156,17 @@ function prepareLot(s,t,n,b,dt,seconds){
  const get=(x,y)=>b.type==='flag'?nodeAt(s,x,y):resourceAt(s,x,y);
  const fp=foundationFootprint(s,b.x,b.y,r),reach=r*1.09+.85;
  if(fp.tiles.some(p=>waterTile(surfaceAt(s,p.x,p.y))||looseWaterAt(s,p.x,p.y)))return -1;
+ let first=null,closest=Infinity;
  for(let y=Math.floor(b.y-reach);y<=Math.floor(b.y+reach);y++)for(let x=Math.floor(b.x-reach);x<=Math.floor(b.x+reach);x++){
   const q={x:x+.5,y:y+.5};if(distance(q,b)>reach)continue;
-  if(sector(s,x+.5,y+.5)&&sector(s,x+.5,y+.5)!==t.flag)return -1;
+  const claim=sector(s,q.x,q.y);if(claim&&claim!==t.flag)return -1;
   const kind=get(x,y);if(!own(clearMode,kind))continue;
-  if(distance(n,q)>1.38){walk(s,n,q,dt,2.7);return 0;}
+  const dist=distance(n,q);
+  if(dist<closest){first={q,x,y,kind};closest=dist;}
+ }
+ if(first){
+  const {q,x,y,kind}=first;
+  if(closest>1.38){walk(s,n,q,dt,2.7);return 0;}
   harvest(s,n,cellKey(x,y),clearMode[kind],true);b.nextWork=s.time+rate(s,1.1,'workSpeed');return 0;
  }
  if(!fp.flat){
@@ -3974,7 +4205,7 @@ function fieldGather(s,t,n,stock,item,dt){
  if(distance(n,task)>1.36){walk(s,n,task,dt,2.65);return;}
  if((n.campGatherAt??0)>s.time)return;
  n.campGatherAt=s.time+rate(s,1.5,'workSpeed');
- const error=harvest(s,n,cellKey(Math.floor(task.x),Math.floor(task.y)),item==='water'?'scoop':item==='wood'?'cut':undefined);
+ const error=harvest(s,n,cellKey(Math.floor(task.x),Math.floor(task.y)),item==='water'?'scoop':item==='wood'?'cut':item==='fiber'?'fiber':undefined);
  if(error)n.laborTarget=null;
 }
 function campRoad(s,d,t){

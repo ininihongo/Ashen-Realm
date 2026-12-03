@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector,applyRealm,advanceRealm,doorPoint} from './public/realms/sim.mjs';
-import {setRealmOptions,cellKey,chunkAt} from './public/realms/world.mjs';
+import {setRealmOptions,cellKey,chunkAt,realmCalendarTime} from './public/realms/world.mjs';
 import {BUILD,structureLabor} from './public/realms/rules.mjs';
 
 function fixture(){
@@ -68,7 +68,39 @@ const nx=npc.x,ny=npc.y;
 tick(s,.8,[]);
 assert(npc.x!==nx||npc.y!==ny);
 assert(!Object.values(s.buildings).some(b=>b.x===planned.x&&b.y===planned.y));
+// Aborted work must not accrue a wage, even if the resident already did labor.
+const cancelled=JSON.parse(JSON.stringify(s));
+Object.assign(cancelled.players[2],planned);
+ok(cancelled,{action:'cancelConstruction',id:jobs(cancelled)[0].id});
+assert.equal(cancelled.people.worker.civic?.payDue??0,0);
+assert.equal(cancelled.people.worker.construction,undefined);
+
+const failed=JSON.parse(JSON.stringify(s));
+failed.buildings.obstacle={...built,...planned,id:'obstacle'};
+tick(failed,structureLabor('tent')+22,[]);
+assert(jobs(failed)[0]?.blockedAt!=null,'obstructed completion did not place a building');
+assert.equal(failed.people.worker.civic?.payDue??0,0);
+
 tick(s,structureLabor('tent')+22,[]);
 assert(Object.values(s.buildings).some(b=>b.type==='tent'&&b.x===planned.x&&b.y===planned.y),JSON.stringify(jobs(s)));
 assert.equal(jobs(s).length,0);
-console.log('PASS: storehouse-first atomic building payment, reserved and foreign stock excluded, checked labor/tiers, save/resume, cancellation conservation, and crafting separation.');
+assert.equal(npc.civic?.payDue,1,'one completed construction task accrues one gold');
+assert.equal(npc.civic.purse?.gold??0,0,'no payment before bank arrival');
+assert.equal(npc.construction,undefined);
+const pay=JSON.parse(JSON.stringify(s));
+const builder=pay.people.worker;
+const bank=pay.buildings.paybank={id:'paybank',type:'bank',flag:f.id,x:-3.5,y:2.5,radius:1.12,hp:100,stock:{gold:3},qualities:{}};
+assert.equal(realmCalendarTime(pay),pay.time,'fixture uses unscaled calendar');
+pay.time=137;
+tick(pay,.2,[]);
+assert.equal(builder.civic.payDue,1,'even at dusk the worker must reach the bank');
+assert.equal(bank.stock.gold,3);
+for(let i=0;i<180&&builder.civic.payDue;i++)tick(pay,.2,[]);
+assert.equal(builder.civic.payDue,0,JSON.stringify({builder,bank}));
+assert.equal(builder.inside,bank.id,'builder entered the bank');
+assert.equal(builder.civic.purse.gold,1);
+assert.equal(bank.stock.gold,2);
+tick(pay,3,[]);
+assert.equal(builder.civic.purse.gold,1,'payout never repeats');
+assert.equal(bank.stock.gold,2);
+console.log('PASS: storehouse-first atomic building payment, reserved and foreign stock excluded, checked labor/tiers, save/resume, cancellation conservation, crafting separation, and physical construction wages after reload.');

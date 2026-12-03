@@ -1,8 +1,8 @@
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {cellKey,nodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
-import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp} from './terrain3d.mjs';
 
 const rgbCache=new Map();
@@ -321,7 +321,7 @@ function ribbon(mesh,s,x,y,u,v,width,color){
  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
 }
 function paintLand(s,p,cam,climate,region){
- const model=new RealmMesh(),terrainCells=[],native=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
+ const model=new RealmMesh(),terrainCells=[],native=[],falls=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
   if(!explored(p,x,y))continue;
   const t=terrain(s,x,y),v=hash(s.seed,x,y,82);
@@ -340,8 +340,12 @@ function paintLand(s,p,cam,climate,region){
   }
   model.layer=2;
   if(!waterTile(t)&&(!tier||tier==='foot')){
-   const n=nodeAt(s,x,y);if(n==='spring')native.push({x,y,t});
-   if(n&&n!=='clear'&&n!=='spring')addLandscapeModel(model,n,x+.5,y+.5,reliefHeight(s,x+.5,y+.5),v,climate);
+   const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
+   if(n&&n!=='clear'&&n!=='spring'){
+    const h=reliefHeight(s,x+.5,y+.5);
+    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node));
+    if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
+   }
    if(material==='rubble'){
     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
    }
@@ -351,7 +355,7 @@ function paintLand(s,p,cam,climate,region){
  model.layer=0;
  const colors=vertices.map(([x,y])=>shade(x,y));
  for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
- return {model,native};
+ return {model,native,falls};
 }
 const WATER_BATCH=12;
 const waterBatch=(x,y)=>cellKey(Math.floor(x/WATER_BATCH),Math.floor(y/WATER_BATCH));
@@ -545,7 +549,7 @@ function ring(ctx,q,r,color){
  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
 }
 export function createRealm3d(canvas){
- let surface=null,backend=null,version=null,waterCache=null;
+ let surface=null,backend=null,version=null,waterCache=null,falls=[];
  const buildingModels=new Map(),regionStamp={};
  const ready=()=>{
   if(!backend){
@@ -572,7 +576,7 @@ export function createRealm3d(canvas){
   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
   const key=[s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
-   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);
+   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);falls=land.falls;
    waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region,waterCache);version=key;
   }
   waterCache.update(s,p,t);
@@ -581,6 +585,11 @@ export function createRealm3d(canvas){
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
   };
+  if(falls.length)falls=falls.filter(q=>{
+   if(combatTime>=q.node.fellAt+TREE_FALL_SECONDS)return false;
+   if(visible(q))addFallingTreeModel(scene,q.node,q.x,q.y,reliefHeight(s,q.x,q.y),q.v,c,combatTime);
+   return true;
+  });
   for(const job of Object.values(s.construction??{}))if(visible(job))addWorldProp(scene,'construction',job,reliefHeight(s,job.x,job.y));
   for(const b of Object.values(s.buildings))if(!b.buried&&visible(b)){
    const spec=houseSpec(s,b),story=spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createRealm,enableDirector} from './public/realms/sim.mjs';
+import {createRealm,enableDirector,doorPoint} from './public/realms/sim.mjs';
 import {drawOceanWater} from './public/realms/world.mjs';
 import {placeLooseWater} from './public/realms/voxels.mjs';
 import {enableOceanCycle} from './public/realms/hydrology.mjs';
@@ -56,6 +56,7 @@ export const cameraState=()=>({x:cam.x,y:cam.y,pan});
 export const aimState=()=>aimHero(me(),false);
 export const stepKeys=ms=>sample(inputClock+ms);
 export const chooseInteraction=()=>{const {eye,aim}=lookingAround();return interactionTarget(eye,aim);};
+export const renderPoint=(x,y,rise)=>mapPoint(x,y,rise);
 export const setupClient=send=>{net={send};};
 export const renderZoom=(f,preference='relief')=>{
  cam.f=f;viewStyle=preference;const now=inputClock+.5;renderAt=now-18;prev=now;frame(now);return drawingRelief;
@@ -75,7 +76,7 @@ const make=()=>{
  for(const k of ['0,0','-1,0','0,-1','-1,-1'])p.vision[k]=Array(16).fill(65535);
  return {s,p};
 };
-const left=(x,y)=>{mouse('mousedown',0,x,y);mouse('mouseup',0,x,y);};
+const left=(x,y,extra={})=>{mouse('mousedown',0,x,y,extra);mouse('mouseup',0,x,y,extra);};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 {
  const {s,p}=make();controls.setFixture(s);
@@ -98,17 +99,19 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
 }
 {
  const {s,p}=make();
- s.nodes['1,0']={kind:'tree',ready:0};s.nodes['-1,0']={kind:'tree',ready:0};
- controls.setFixture(s);
+ s.nodes['1,0']={kind:'tree',ready:0,amount:2,cap:2};s.nodes['-1,0']={kind:'tree',ready:0,amount:2,cap:2};
+ controls.setFixture(s);const wood=p.pack.wood??0;
  // On the test's 800px canvas, the front tree is near x=424. Click far
  // past its projection on empty map: only the direction matters.
  left(690,300);await tick();
- assert.equal(s.nodes['1,0'].kind,'stump');
+ assert.equal(s.nodes['1,0'].kind,'tree');
+ assert.equal(s.nodes['1,0'].amount,1,'click takes only one unit');
  assert.equal(s.nodes['-1,0'].kind,'tree','not the equally close tree behind you');
- assert(p.pack.wood>0);
- left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'clear');
+ assert.equal(p.pack.wood,wood+1);
+ left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'stump');
+ s.time+=3;left(690,300);await tick();assert.equal(s.nodes['1,0'].kind,'clear');
  // Same control respects readiness and falls back to the weapon.
- s.nodes['1,0']={kind:'bush',ready:s.time+300};p.combatCue=undefined;
+ s.nodes['1,0']={kind:'clear'};p.combatCue=undefined;
  left(690,300);await tick();assert.equal(p.combatCue.kind,'melee');
  // A right press and release still guards, instead of gathering.
  s.nodes['1,0']={kind:'tree',ready:0};s.time+=.40;
@@ -120,11 +123,51 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  const {s,p}=make();
  enableOceanCycle(s);drawOceanWater(s,3);placeLooseWater(s,1,0,3,false);
  controls.setFixture(s);const base=p.pack.water??0;
- left(690,300);await tick();assert.equal(p.pack.water,base+3,'water can be scooped by facing it');
+ left(690,300);await tick();assert.equal(p.pack.water,base+1,'water is scooped one unit at a time by facing it');
  s.drops.a={id:'a',x:1.3,y:.5,pack:{wood:2}};s.drops.b={id:'b',x:-.3,y:.5,pack:{stone:2}};
  const before=p.pack.wood??0;
- point(690,300);assert.equal(controls.chooseInteraction().id,'a');key('e');await tick();
- assert.equal(p.pack.wood,before+2);assert(!s.drops.a&&s.drops.b,'E interacts without selecting a tile or picking up behind');
+ point(690,300);assert.equal(controls.chooseInteraction(),null);key('e');await tick();
+ assert.equal(p.pack.wood??0,before);assert(s.drops.a&&s.drops.b,'E is not used to pick up objects');
+ left(419.2,300);await tick();
+ assert.equal(p.pack.wood,before+2);assert(!s.drops.a&&s.drops.b,'object click still picks up dropped supplies');
+ left(424,324,{shiftKey:true});
+ assert(doc.getElementById('dialog').open&&doc.getElementById('body').innerHTML.includes('Dig'));
+ doc.getElementById('dialog').close();
+}
+{
+ const {s,p}=make();
+ s.nodes['1,0']={kind:'tree',ready:0,amount:3,cap:3};
+ s.nodes['1,1']={kind:'bush',ready:0,amount:3,cap:3};
+ controls.setFixture(s);const food=p.pack.food??0,wood=p.pack.wood??0;
+ point(424,324);key('e');await tick();
+ assert.equal(p.pack.food??0,food,'E never harvests a nearby bush');
+ left(424,324);await tick();
+ assert.equal(p.pack.food,food+1);
+ assert.equal(p.pack.wood??0,wood,'click chooses the actual bush over the closer tree within the aim arc');
+ left(424,324,{altKey:true});doc.getElementById('interact').onclick();
+ assert.match(doc.getElementById('body').innerHTML,/2 \/ 3 available/);
+ assert.match(doc.getElementById('body').innerHTML,/Gather 1 fiber/);
+ doc.getElementById('dialog').close();
+}
+{
+ const {s}=make(),p=s.players[2];
+ const resident=s.people.n={id:'n',name:'Verdin',x:1.5,y:.5,hp:100,pack:{},settled:true};
+ const home=s.buildings.h={id:'h',type:'tent',x:.5,y:2.5,radius:1,hp:100,door:{open:false,hp:100}};
+ controls.setFixture(s,'live');
+ const sent=[];controls.setupClient(async a=>{sent.push(a);return {ok:true,result:{ok:true}};});
+ point(424,300);key('e');await tick();
+ assert.equal(sent.at(-1)?.action,'dialogue');
+ assert.equal(sent.at(-1)?.id,resident.id);
+ const jobReply={dataset:{act:'localReply',id:resident.id,banner:'no',choice:'work'}};
+ doc.getElementById('body').fire('click',{target:{closest:()=>jobReply}});await tick();
+ assert.equal(sent.at(-1)?.choice,'work');
+ assert.equal(sent.filter(a=>a.action==='endSpeak').length,0,'rendering a reply does not end the conversation');
+ doc.getElementById('dialog').close();await tick();
+ assert.equal(sent.at(-1)?.action,'endSpeak');
+ assert.equal(sent.at(-1)?.id,resident.id);
+ const door=doorPoint(home);p.x=door.x-.8;p.y=door.y;
+ controls.setFixture(s,'live');point(444,300);key('e');await tick();
+ assert.equal(sent.at(-1)?.action,'door');
 }
 {
  const {s}=make();s.nodes['1,0']={kind:'tree',ready:0};
@@ -132,6 +175,15 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  controls.setupClient(async a=>{sent=a;return {ok:true,result:{ok:true}};});
  left(690,300);await tick();
  assert.deepEqual(sent,{action:'gather',target:'1,0',aim:[1,0],mode:'cut'},'co-op computes the same target and sends explicit facing to the host');
+}
+{
+ const {s,p}=make();s.nodes['1,0']={kind:'tree',ready:0,amount:2,cap:2};
+ controls.setFixture(s);
+ assert.equal(controls.renderZoom(.82),true);
+ const {x,y}=controls.renderPoint(1.5,.5,1.05);
+ const wood=p.pack.wood??0;
+ left(x,y);await tick();
+ assert.equal(p.pack.wood,wood+1,'click through the relief crown targets the resource root tile');
 }
 {
  const {s,p}=make();controls.setFixture(s);
@@ -159,4 +211,4 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const aim=controls.aimState();assert(aim[0]>.999&&Math.abs(aim[1])<.001,'canvas scaling cannot introduce a diagonal aim');
  }finally{canvas.getBoundingClientRect=original;}
 }
-console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, left-click gathers forward without target selection or readiness/guard shortcuts, E picks up ahead, co-op preserves explicit aim, and held movement uses the displayed projection in 3D, distant 2D, and manually selected Classic.');
+console.log('PASS: middle-only free pan, snap on real backpedaling with independent mouse aim, single-unit exact Classic and Relief clicks, directional fallback and guard, E only talks and opens doors, explicit dialog release and clicked pickups, co-op preserves explicit aim, and held movement uses the displayed projection in 3D, distant 2D, and manually selected Classic.');

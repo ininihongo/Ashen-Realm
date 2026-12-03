@@ -1,5 +1,6 @@
+import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
+import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp} from './terrain3d.mjs';
 const seasonGround=[
@@ -148,6 +149,22 @@ function person(ctx,o,x,y,z,color,combatTime){
   }
  }
 }
+function drawFallingTree(ctx,node,x,y,z,plants,snow,time,variation){
+ const pose=treeFallPose(node,time,variation);
+ if(!pose||!pose.opacity)return;
+ z*=resourceVisualScale(node);
+ const sp=Math.sin(pose.angle),cs=Math.cos(pose.angle),{x:dx,y:dy,opacity}=pose;
+ const pivotY=y-z*.09;
+ const sx=1-sp+Math.abs(dy)*sp,sy=sp*(dy>=0?-dx:dx);
+ const pt=(u,h)=>[x+(dx*h*sp+u*sx)*z,pivotY+((dy*sp*.76-cs)*h+u*sy)*z];
+ ctx.save();ctx.globalAlpha=opacity;
+ const [a,b]=pt(0,0),[c,d]=pt(0,.53);
+ stroke(ctx,a,b,c,d,'#71513a',z*.095);
+ shape(ctx,[pt(-.36,.21),pt(0,1.12),pt(.36,.21)],plants[0]);
+ shape(ctx,[pt(-.27,.42),pt(-.015,1.09),pt(.18,.39)],plants[1]);
+ if(snow>.18)shape(ctx,[pt(-.15,.69),pt(0,1.08),pt(.13,.65)],'rgba(237,248,250,'+snow*.88+')');
+ ctx.restore();
+}
 function nodeDraw(ctx,n,x,y,z,t,plants,snow){
  if(n==='tree'){
   ellipse(ctx,x,y+z*.14,z*.29,z*.15,'#16251f88');
@@ -224,7 +241,7 @@ function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
  return true;
 }
-function mapArt(ctx,s,p,cam,c,owner){
+function mapArt(ctx,s,p,cam,c,owner,falls){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
@@ -291,7 +308,11 @@ function mapArt(ctx,s,p,cam,c,owner){
      draw(hue,0);
      if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
     }
-    if(z>=8){const n=nodeAt(s,x,y);nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z,t,plants,snow);}
+    if(z>=8){
+     const node=resourceNodeAt(s,x,y),n=node?.kind;
+     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow);
+     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:x+.5,y:y+.5,node});
+    }
    }
   }
   const q=sitesFor(s,cx,cy,s.settlementGen);
@@ -330,8 +351,9 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument);
-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z};
+  const falls=[];
+  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls);
+  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls};
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
@@ -545,6 +567,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const c=realmClimate(s);
  drawCachedMap(canvas,ctx,s,p,cam,c);
  drawMovingWater(canvas,ctx,s,p,cam,time);
+ if(atlas?.falls.length){
+  const plants=leafColors[c.index].map((a,i)=>seasonColor(a,leafColors[c.blendTo][i],c.blend));
+  atlas.falls=atlas.falls.filter(({node,x,y})=>{
+   if(combatTime>=node.fellAt+TREE_FALL_SECONDS)return false;
+   drawFallingTree(ctx,node,X(x),Y(y),z,plants,c.snowCover,combatTime,hash(s.seed,Math.floor(x),Math.floor(y),82));
+   return true;
+  });
+ }
  if(isNight(s)){ctx.fillStyle='#101b3d43';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
  if(z>7){

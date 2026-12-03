@@ -52,7 +52,7 @@ for(const [k,def] of Object.entries(REALM_OPTIONS)){
  const s=setup(),p=s.players[2];p.pack={};
  set(s,{seasonalGrowth:0,harvestYield:2,resourceRegrow:2,experience:0,foundationTilt:.45,constructionCost:.5,gearCost:0,ammoYield:17,buyPrice:2,sellPrice:.5,commissionSpeed:2});
  s.nodes['0,0']={kind:'bush',ready:0};
- ok(s,{action:'gather',target:'0,0'});assert.equal(p.pack.food,4);assert.equal(p.pack.fiber,4);assert.equal(p.xp,0);assert.equal(s.nodes['0,0'].ready,s.time+9);
+ ok(s,{action:'gather',target:'0,0'});assert.equal(p.pack.food,1);assert.equal(p.pack.fiber??0,0);assert.equal(p.xp,0);assert.equal(s.nodes['0,0'].growEvery,16);
  const costs=realmCost(s,BUILD.flag[1],'constructionCost');
  assert.deepEqual(costs,{wood:4,stone:2});
  s.nodes['0,0']={kind:'clear',ready:0};s.tileEarth={'5,1':-3};p.x=.5;p.y=.5;p.pack={wood:4,stone:2};

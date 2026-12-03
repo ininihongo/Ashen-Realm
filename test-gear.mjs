@@ -94,7 +94,7 @@ for(const kind of names){
  Object.assign(p,{x:6.5,y:.5,inside:null});
  s.nodes['6,0']={kind:'stone'};
  const stone=p.pack.stone;cmd(s,{action:'gather',target:'6,0'});
- assert(p.pack.stone>=stone+3+gearStats(pick).yield);
+ assert.equal(p.pack.stone,stone+1,'stone nodes yield exactly one per click even with a runed pick');
  assert.equal(pick.durability,pick.maxDurability-1);
  const stamina=p.stamina,dirt=p.pack.dirt??0;
  cmd(s,{action:'earth',mode:'dig',x:6,y:0});

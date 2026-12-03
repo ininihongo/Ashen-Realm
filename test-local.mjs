@@ -24,6 +24,11 @@ const a=resident('Aster',.1,.1);
 const talk=(id,choice,more={})=>({action:'dialogue',id,choice,...more});
 stand(0,0);
 assert.match(yes(talk(a.id,'greet')).message,/I’m available for work/);
+assert.equal(a.talking?.role,2,'direct talk turns the citizen toward the speaker');
+assert(a.aimX<0&&a.aimY<0);
+const beforeTalk={x:a.x,y:a.y};
+advanceRealm(s,.25,[2]);
+assert.deepEqual({x:a.x,y:a.y},beforeTalk,'the actor stays still while spoken to');
 assert.equal(Object.values(p.quests)[0].state,'offered');
 assert.equal(d.reports.some(r=>r.kind==='question'),false);
 no(talk(a.id,'job',{job:'invent-a-job'}));
@@ -39,6 +44,8 @@ stand(0,0);no(talk(a.id,'trade',{banner:true}));
 const q=Object.values(p.quests)[0];yes({action:'npcQuest',id:q.id,choice:'accept'});assert.equal(q.state,'active');
 yes({action:'party',id:a.id});assert.equal(a.party,2);yes({action:'give',id:a.id,item:'wood'});yes({action:'party',id:a.id});
 yes(talk(a.id,'job',{job:'smith'}));
+yes({action:'endSpeak',id:a.id});
+assert.equal(a.talking,undefined,'closing conversation frees the resident to work');
 p.pack={wood:30,ore:50,fiber:25,food:15,gold:100,water:10};
 no({action:'forge',id:smith.id,item:'armor',self:true});
 stand(smith.x,smith.y,smith.id);
@@ -51,7 +58,8 @@ yes({action:'gearEquip',gear:mail.id});assert.equal(p.armor,'armor');assert.equa
 const order={action:'forge',id:smith.id,item:'sword',source:'pack'};
 yes(order);assert.equal(smith.queue.length,1);assert.equal(p.pack.sword,undefined);
 s.foes={};Object.assign(a,{x:smith.x-.5,y:smith.y-.3,inside:smith.id});
-d.nextEvent=1e8;
+// Keep this fixture testing a smith commission, not procedurally assigned roads.
+d.nextEvent=d.lastSurvey=d.nextEvolution=1e8;
 for(let i=0;i<1900&&!smith.stock.sword;i++)advanceRealm(s,.25,[]);
 assert.equal(smith.stock.sword,1);assert.equal(smith.qualities.sword,5);
 stand(smith.x,smith.y,smith.id);
@@ -68,7 +76,7 @@ const town=d.towns.raven={id:'raven',name:'Raven Town',kind:'town',flag:flag.id,
 s.known.raven={id:'raven',stock:{wood:20,gold:75}};
 const banner=(choice)=>talk(flag.id,choice,{banner:true});
 stand(60,0);const food=p.pack.food;
-yes(banner('town'));yes(banner('trade'));no(banner('pact'));yes(banner('gift'));no(banner('gift'));
+yes(banner('town'));assert.equal(leader.talking,undefined,'banner diplomacy never freezes a leader remotely');yes(banner('trade'));no(banner('pact'));yes(banner('gift'));no(banner('gift'));
 assert.equal(p.pack.food,food-3);assert.equal(depot.stock.food,3);assert.equal(town.relation,10);
 s.time+=DAY;yes(banner('gift'));yes(banner('pact'));yes(banner('pact'));
 assert.equal(town.relation,25);assert.equal(town.pact,true);
@@ -104,4 +112,4 @@ try{
   for(const path of dependencies)assert(Object.hasOwn(map,path[1]),name+' depends on missing '+path[1]);
  }
 }finally{rmSync(folder,{recursive:true,force:true});}
-console.log('PASS: Offline single-file assembly, NPC approach and ownership, jobs, party, quest acceptance, smith queue and real completion, banner gifts and alliance, barter, messenger choices and persisted state.');
+console.log('PASS: Offline single-file assembly, NPC approach, facing and pause/release, jobs, party, quest acceptance, smith queue and road priority, banner gifts and alliance, barter, messenger choices and persisted state.');

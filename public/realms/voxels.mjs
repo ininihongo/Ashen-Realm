@@ -19,6 +19,9 @@ function vsFrontCount(front){
 }
 function voxelObstruction(s,x,y,from,solid){
  if(from&&wallBlocks(s,(from.x+x)/2+.5,(from.y+y)/2+.5))return true;
+ // A building does not dam the whole tile. Water can wet its footprint
+ // and drain away from it; actual walls are the barriers.
+ if(!solid)return false;
  // Hard construction, not naturally grown flora, supports banks and dams.
  let bucket=vsStructures.get(s);
  if(bucket?.time!==s.time||bucket?.buildings!==s.buildings){
@@ -440,6 +443,60 @@ function advanceVoxelSolid(s,x,y,changed){
  }
  if(!exchangeVoxel(s,x,y,best.u,best.v,layers,kind==='stone'?'rubble':'dirt'))return false;
  changed.add(id);changed.add(best.key);return true;
+}
+// A quake adds momentum to water that really exists. For ocean faces the
+// debit is atomic via transferVoxelWater; inland it can only redistribute
+// volume already in the named wet cells. The rest of the hydrology solver
+// drains and equilibrates these cells with the rest of the world.
+export function advanceTidalWater(s,w){
+ const moved=[],next={},seen=new Set();
+ const census=(x,y)=>{
+  const floor=vsHeight(s,x,y),sea=marineWaterAt(s,x,y,undefined,floor);
+  return {x,y,id:cellKey(x,y),floor,sea,head:waterSurfaceLevel(s,x,y,floor,undefined,sea)??floor};
+ };
+ const advance=(a,b,n,energy)=>{
+  const rise=b.floor-a.floor,head=a.head+energy;
+  // Walls and their sealed corners are respected. The incoming ocean
+  // pulse may spill onto a low beach only below its real raised crest.
+  if(b.sea||head<Math.max(vsSill(s,a,b),b.head)+.045||
+    (!a.sea&&rise>.105)||!voxelBorder(s,a.x,a.y,b.x,b.y,false))return 0;
+  const loose=looseWaterAt(s,a.x,a.y),fromNative=!loose;
+  const cap=MOBILE_WATER_LIMIT-looseWaterAt(s,b.x,b.y);
+  const qty=Math.min(n,cap,fromNative?nativeWaterAt(s,a.x,a.y):loose,
+   Math.max(0,Math.floor((head-b.head+.044)/VOXEL_HEIGHT)));
+  if(!qty||!transferVoxelWater(s,a.x,a.y,b.x,b.y,qty,fromNative,Math.max(.07,head-b.head)))return 0;
+  const dx=b.x-a.x,dy=b.y-a.y;
+  moved.push({x:b.x,y:b.y,dx,dy,units:qty,energy});
+  // A target can receive from more than one face but moves at most one
+  // tile per event step. Store only the strongest arriving current.
+  if(!next[b.id]||next[b.id].energy<energy*.78)next[b.id]={x:b.x,y:b.y,dx,dy,energy:energy*.78};
+  return qty;
+ };
+ for(const row of Object.values(w.fronts??{}).slice(0,64)){
+  const a=census(row.x,row.y),energy=row.energy;
+  if(energy<.035||!looseWaterAt(s,a.x,a.y)&&!nativeWaterAt(s,a.x,a.y))continue;
+  const targets=vsCardinal.map(([dx,dy])=>({b:census(a.x+dx,a.y+dy),along:dx*row.dx+dy*row.dy})).filter(v=>
+   !v.b.sea&&Math.hypot(v.b.x+.5-w.x,v.b.y+.5-w.y)<28&&v.along>=0).sort((u,v)=>
+   (u.b.head-u.along*.014)-(v.b.head-v.along*.014));
+  const before=moved.length;let allowance=3;
+  for(const v of targets){
+   if(allowance<=0||seen.has(v.b.id))continue;
+   const n=advance(a,v.b,Math.min(allowance,v===targets[0]?2:1),energy);
+   if(n){allowance-=n;seen.add(v.b.id);}
+  }
+  if(moved.length===before&&looseWaterAt(s,a.x,a.y)>1&&energy>.08)
+   next[a.id]={...row,energy:energy*.61};
+ }
+ const elapsed=s.time-w.start,peak=Math.max(0,1-Math.abs(elapsed-2.5)/3.6);
+ if(elapsed<6.1&&w.budget>0)for(const face of w.shore??[]){
+  if(w.budget<=0)break;
+  const a=census(face.x,face.y),b=census(face.x+face.dx,face.y+face.dy);
+  if(!a.sea)continue;
+  const n=advance(a,b,Math.min(w.budget,1+Math.floor(3*peak)),.15+.62*peak);
+  w.budget-=n;
+ }
+ w.fronts=next;
+ return moved;
 }
 export function tickVoxelTerrain(s){
  settleSediment(s);
