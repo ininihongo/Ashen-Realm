@@ -1,5 +1,5 @@
 import {weatherFrontForSlot} from './weather.mjs';
-export const SIDE=16, DAY=180, CURRENT_REALM_GEN=4;
+export const SIDE=16, DAY=180, CURRENT_REALM_GEN=5;
 // Local definitions are also rendered by the controller. All updates are
 // validated atomically by the simulation, never trusted from a guest.
 const sandboxRule=(label,group,min,max,step,initial,description)=>Object.freeze({label,group,min,max,step,default:initial,description});
@@ -211,8 +211,45 @@ export function perlinField(seed,x,y,span,salt){
  return .5+.68*blend(west,east,fy);
 }
 const mapNoise=(seed,x,y,span,salt,gen)=>gen>=4?perlinField(seed,x,y,span,salt):noise(seed,x,y,span,salt);
+// Generation 5 stretches the geographic fields, not the playable tile grid.
+// The fine octaves remain local, preserving town lots, shores and foothills.
+const continentOrigins=new Map();
+function continentalMass(seed,x,y){
+ return .65*perlinField(seed,x,y,12160,81)+.25*perlinField(seed,x,y,4560,82)+.10*perlinField(seed,x,y,1520,83);
+}
+function continentOrigin(seed){
+ const found=continentOrigins.get(seed);if(found)return found;
+ let best=[0,0],bestScore=Infinity;
+ for(let i=0;i<20;i++){
+  const x=i?Math.round((hash(seed,i,5,861)-.5)*48000):0;
+  const y=i?Math.round((hash(seed,i,5,862)-.5)*48000):0;
+  const h=continentalMass(seed,x,y);
+  const shoulders=Math.min(continentalMass(seed,x-540,y),continentalMass(seed,x+540,y),
+   continentalMass(seed,x,y-540),continentalMass(seed,x,y+540));
+  const score=Math.abs(h-.55)+4*Math.max(.49-shoulders,0);
+  if(score<bestScore){best=[x,y];bestScore=score;}
+  if(h>=.53&&h<=.60&&shoulders>=.51)break;
+ }
+ if(continentOrigins.size>=128)continentOrigins.delete(continentOrigins.keys().next().value);
+ continentOrigins.set(seed,best);return best;
+}
+function worldWetness(seed,x,y,gen){
+ if(gen<5)return mapNoise(seed,x,y,35,4,gen);
+ return .69*perlinField(seed,x,y,1190,4)+.26*perlinField(seed,x,y,480,44)+.05*perlinField(seed,x,y,65,45);
+}
+function worldStream(seed,x,y,gen){
+ if(gen<5)return mapNoise(seed,x,y,55,5,gen);
+ const low=perlinField(seed,x,y,245,5);
+ return low+.21*(perlinField(seed,x,y,39,51)-.5);
+}
 function continentalHeight(seed,x,y,gen){
  if(gen<4)return noise(seed,x,y,128,1)*.53+noise(seed,x,y,43,2)*.32+noise(seed,x,y,10,3)*.15;
+ if(gen>=5){
+  const [ox,oy]=continentOrigin(seed);
+  const macro=continentalMass(seed,x+ox,y+oy)-.5;
+  const detail=.060*(perlinField(seed,x,y,215,84)-.5)+.028*(perlinField(seed,x,y,49,86)-.5)+.012*(perlinField(seed,x,y,12,85)-.5);
+  return .484+1.61*macro+detail;
+ }
  // Ocean basins and continents have long wavelengths. Finer octaves give
  // them coastlines, rolling highlands and local relief without checkerboarding.
  const h=perlinField(seed,x,y,1216,81)*.62+perlinField(seed,x,y,453,82)*.22+perlinField(seed,x,y,152,83)*.10;
@@ -262,13 +299,13 @@ export function terrain(seed,x,y,gen=1){
  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
  const height=continentalHeight(seed,x,y,gen);
  const h=height*(1-anchor)+(.52+.09*mapNoise(seed,x,y,18,22,gen))*anchor;
- const wet=mapNoise(seed,x,y,35,4,gen),streams=mapNoise(seed,x,y,55,5,gen);
+ const wet=worldWetness(seed,x,y,gen),streams=worldStream(seed,x,y,gen);
  if(h<.38)return 'ocean';
  if(h<.414)return 'sand';
  if(d>7&&h<.70&&Math.abs(streams-.49)<.016&&wet>.44)return 'river';
  if(h>.78)return 'peak';
  if(h>.68)return 'hill';
- return wet>.55?'forest':'grass';
+ return wet>(gen>=5?.52:.55)?'forest':'grass';
 }
 function mountainBiome(s,x,y,kind){
  if(kind==='ocean'||kind==='sand'||kind==='river'||kind==='peak')return kind;
@@ -844,11 +881,11 @@ export function elevation(seed,x,y,gen=1){
  // The monotonic profile keeps the coastline datum and blends into uplands.
  const shelf=raw-Math.sign(raw)*.15*depth/(depth+.24)*(1-terrainFade((depth-.23)/.51));
  if(d<=9||h<=.414||h>=.72)return shelf;
- const stream=Math.abs(mapNoise(seed,x,y,55,5,gen)-.49);
+ const stream=Math.abs(worldStream(seed,x,y,gen)-.49);
  if(stream>=.045)return shelf;
  // Widen the shoulder past the nominal stream tile. The bed is shaped
  // continuously by the same stream field; a dry channel remains dry.
- const damp=terrainFade((mapNoise(seed,x,y,35,4,gen)-.40)/.055);
+ const damp=terrainFade((worldWetness(seed,x,y,gen)-.40)/.055);
  const channel=terrainFade(1-stream/.045)*terrainFade((d-9)/12)*terrainFade((h-.414)/.035)*terrainFade((.72-h)/.05)*damp;
  return shelf-.15*channel;
 }

@@ -29,14 +29,15 @@ const openGroves=[
  '2bffefc5e4ffbe3c0f2477f62304858abc477919be67ce533030157de6cb538b',
  '6f863e8aaee17917a854e23694573fffc0aadec28efab7502c090fcf87a5b428',
  '73ebf9278b3dc26be76d103acdb513cd66787dbded517a95b420e95be77138b7',
+ 'c115a149053a41e2ddee4d1f71f7d3462d8c456279c53df15efd471adbffd855',
 ];
-assert.equal(CURRENT_REALM_GEN,4);
+assert.equal(CURRENT_REALM_GEN,5);
 for(const [i,value] of openGroves.entries())assert.equal(parseHash(markWorld(123,i+1)),value,'older generator is unchanged');
 assert.notDeepEqual(markWorld(123,4),markWorld(123,3),'same seed has a new landscape only with new generation');
 assert.notDeepEqual(markWorld(123,4),markWorld(456,4),'new generator still depends on the seed');
 
 for(const seed of [123,456,789,4711]){
- const gen=CURRENT_REALM_GEN,s={seed,settlementGen:gen},counts={},resources={};
+ const gen=4,s={seed,settlementGen:gen},counts={},resources={};
  const coords=[];for(let y=-1900;y<=1900;y+=40)for(let x=-1900;x<=1900;x+=40)coords.push([x,y]);
  for(const [x,y] of coords){
   const kind=terrain(s,x,y),h=elevation(s,x,y);
@@ -67,7 +68,7 @@ for(const seed of [123,456,789,4711]){
  assert.equal(a.plate,b.plate);
  assert.equal(a.vx,b.vx);assert.equal(a.vy,b.vy);
 }
-for(const [hostGen,sourceGen] of [[3,4],[4,3]]){
+for(const [hostGen,sourceGen] of [[3,4],[4,3],[4,5],[5,4]]){
  const source=createRealm(123,sourceGen),host=createRealm(456,hostGen);
  enableDirector(source);enableDirector(host);
  const points=[[-3,1],[3,1],[6,7],[11,-1],[-9,-13]],snap=(s,x,y)=>{
@@ -91,4 +92,34 @@ for(const [hostGen,sourceGen] of [[3,4],[4,3]]){
  assert.equal(restored.settlementGen,CURRENT_REALM_GEN);
  assert.deepEqual(nearSites(s,0,0,175),nearSites(restored,0,0,175));
 }
-console.log('PASS: continuous gradient terrain, seeded continents, sparse woodland nodes, settlement materialization, curved tectonic fields, stable legacy geography and mixed-generation atlas reload.');
+// Check actual map spans (not just the wavelength settings). Scan both axes
+// so the same seed cannot pass merely by having a long, narrow strip.
+function spans(seed,gen){
+ const best={};
+ for(let cross=-18000;cross<=18000;cross+=960)for(const vertical of [false,true]){
+  let last='',streak=0,land=0;
+  for(let t=-24000;t<=24000;t+=32){
+   const kind=terrain(seed,vertical?cross:t,vertical?t:cross,gen);
+   land=kind==='ocean'?0:land+32;best.land=Math.max(best.land??0,land);
+   streak=kind===last?streak+32:32;last=kind;
+   best[kind]=Math.max(best[kind]??0,streak);
+  }
+ }
+ return best;
+}
+for(const seed of [123,456,789,4711]){
+ const old=spans(seed,4),vast=spans(seed,5);
+ for(const [kind,factor] of [['land',3],['ocean',6],['forest',5],['grass',5],['hill',4],['peak',5]]){
+  assert(vast[kind]>=old[kind]*factor,`${kind} geography grows in seed ${seed}`);
+ }
+ for(const [x,y] of [[0,0],[220,0],[-220,0],[0,220],[0,-220]]){
+  assert.notEqual(terrain(seed,x,y,5),'ocean','starting frontier sits on inland terrain, not one forced starter island');
+ }
+ const sites=nearSites({seed,settlementGen:5},0,0,175);
+ assert(Math.hypot(sites[0].x,sites[0].y)<=175,'the first settlement remains in ordinary travelling range');
+ for(let x=-550;x<=550;x+=7){
+  const y=x/2,z=elevation(seed,x,y,5);
+  assert(Math.abs(z-elevation(seed,x+1,y,5))<.31,'fine terrain still joins at tile seams');
+ }
+}
+console.log('PASS: continent-scale land and ocean crossings, large forest and grassland belts, continuous gradient terrain, seeded continents, sparse woodland nodes, settlement materialization, curved tectonic fields, stable legacy geography and mixed-generation atlas reload.');
