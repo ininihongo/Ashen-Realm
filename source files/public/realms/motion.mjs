@@ -70,7 +70,18 @@ export function createCombatPresentation(){
   clear(){note=null;awaiting=0;consumed=null;}
  };
 }
-export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null}){
+// Keep the write lane ordered, but don't defer a moving hero to the older
+// 340 ms or 675 ms idle schedule. At most one request is in flight per seat.
+export function realmPollInterval({local=false,combat=false,urgent=false,party=false,rtt=0}={}){
+ const base=local?(urgent?64:combat?82:party?115:280):(urgent?96:combat?120:party?160:330);
+ return Math.max(base, Math.min(510, rtt*.85));
+}
+export function realmPeerDelay(average,local,fight){
+ return local?Math.min(.19,Math.max(.035,average*.00068)):
+  Math.min(fight?.23:.32,Math.max(fight?.065:.075,average*.00072));
+}
+export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null,hasPeers=()=>false,local=false,getRtt=()=>0,clock=()=>performance.now()}){
+
  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  async function send(a,gameplay=false){
@@ -97,13 +108,14 @@ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCo
   const out=serial.then(exec);serial=out.catch(()=>null);return out;
  }
  async function poll(){
-  const now=performance.now();
-  if(!running||queued||!canPoll()||now-at<(inCombat()?156:motion.has()?340:675))return;
+  if(!running||queued||!canPoll())return;
+  const now=clock(),urgent=motion.has()||!!getAim();
+  if(now-at<realmPollInterval({local,combat:inCombat(),urgent,party:hasPeers(),rtt:getRtt()}))return;
   at=now;
   try{await send({action:'status'});}catch{}
  }
  return {
-  start(k){running=true;key=k;timer=setInterval(poll,34);},
-  send,close(){running=false;clearInterval(timer);}
+  start(k){running=true;key=k;timer=setInterval(poll,20);},
+  send,poll,close(){running=false;clearInterval(timer);}
  };
 }

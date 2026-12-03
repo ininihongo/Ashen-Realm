@@ -13,7 +13,7 @@ import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
-import {motionBuffer,createRealmTransport,createCombatPresentation} from './motion.mjs';
+import {motionBuffer,createRealmTransport,realmPeerDelay,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
@@ -89,6 +89,7 @@ function receive(v,a={}){
   const t=s.time;
   if(v.patch){
    if(v.from!==revision){revision=null;return false;}
+   for(const k of v.patch.unset??[])delete s[k];
    for(const [k,vv] of Object.entries(v.patch.set))s[k]=vv;
    const merge=(o,{put,del})=>{Object.assign(o,put);for(const id of del)delete o[id];};
    for(const [k,changes] of Object.entries(v.patch.maps))merge(s[k]??={},changes);
@@ -364,7 +365,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
  $('radio').textContent='Guide';
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -386,7 +387,7 @@ async function live(code,create=false,join=null){
   }
   begin();
   net?.close();
-  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role),getAim:pendingAim});
+  net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role),getAim:pendingAim,hasPeers:()=>active.some(r=>r!==role),getRtt:()=>rtt,local:SELF});
   net.start(key);setTimeout(fetchCatalog,1800);
   if(create)open('room');else if(join?.action==='partyJoin')hint(v.result?.message??'Joined the campaign.');
  }catch{$('lobbyStatus').textContent='The realm service is unavailable.';}
@@ -1642,7 +1643,7 @@ function frame(t){
   cam.scale=zoomScale();
   const p=me(),seen=new Set();
   const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
-  const delay=fight?Math.min(.34,Math.max(.10,averageArrival*.00090)):Math.min(.62,Math.max(.15,averageArrival*.00118));
+  const delay=realmPeerDelay(averageArrival,SELF,fight);
   const range=history.length>1?history.at(-1).time-history[0].time:0;
   const cursorTime=range?Math.min(s.time,s.time-delay+Math.max(0,t-arrival)/1000):s.time;
   const renderTime=playhead=Math.max(playhead,cursorTime);
@@ -1679,7 +1680,7 @@ function frame(t){
    let target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'&&a&&b?{x:a.x+(b.x-a.x)*w,y:a.y+(b.y-a.y)*w,inside:w<.5?a.inside:b.inside,houseHeight:a.inside===b.inside?a.houseHeight+(b.houseHeight-a.houseHeight)*w:w<.5?a.houseHeight:b.houseHeight}:o;
    if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
    else{
-    const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:16));
+    const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:o.role?(SELF?39:29):16));
     const x=(target.x-prev.x)*blend,y=(target.y-prev.y)*blend;
     prev.x+=x;prev.y+=y;prev.houseHeight=target.houseHeight??0;prev.houseRamp=target.houseRamp;prev.inside=target.inside??null;
     if(o.id===p.id){prev.face=(mode==='live'?liveLocal.face:o.face)??o.face;prev.aimX=(mode==='live'?liveLocal.aimX:o.aimX)??o.aimX;prev.aimY=(mode==='live'?liveLocal.aimY:o.aimY)??o.aimY;prev.marchX=(mode==='live'?liveLocal.marchX:o.marchX)??o.marchX;prev.marchY=(mode==='live'?liveLocal.marchY:o.marchY)??o.marchY;if(keys.size){walkFrames++;const size=Math.hypot(x,y);if(size>.0005)walkMoved++;walkPeak=Math.max(walkPeak,size);}}

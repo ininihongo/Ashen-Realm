@@ -42,6 +42,7 @@ function diffRecord(before,now,omit=null){
 }
 function worldPatch(before,w,role){
  const patch={set:{},maps:{}};
+ const unset=Object.keys(before).filter(k=>!Object.hasOwn(w,k));if(unset.length)patch.unset=unset;
  const players=w.players[role];patch.hero=diffRecord(before.players.hero,players,'vision');
  patch.vision=diffRecord(before.players.vision,players.vision);
  const peers=diffRecord(before.players.peers??{},Object.fromEntries(Object.entries(w.players).filter(([k])=>Number(k)!==role)));
@@ -54,10 +55,44 @@ function worldPatch(before,w,role){
  }
  return patch;
 }
-function realmView(g,role,now,more={},revision=0,baseline=null,identity=null){
+// Cache only the exact view already sent to this seat, never an unfiltered
+// world. A different host isolate or a lost packet falls back to a snapshot.
+const realmFrames=new Map(),realmFrameLimit=7_000_000;
+let realmFrameBytes=0;
+function frameBaseline(id,role,revision){
+ if(!Number.isInteger(revision))return null;
+ const previous=realmFrames.get(id+':'+role);
+ return previous?.rev===revision?previous:null;
+}
+function rememberRealmFrame(id,role,rev,view){
+ if(!id||role===1)return;
+ const k=id+':'+role,previous=realmFrames.get(k);
+ if(previous?.rev===rev)return;
+ if(previous){realmFrameBytes-=previous.bytes;realmFrames.delete(k);}
+ const comparable=comparableWorld(view,role);
+ let bytes=0;
+ for(const [field,obj] of Object.entries(comparable)){
+  if(typeof obj==='string')bytes+=obj.length;
+  else if(field==='players'){
+   for(const record of Object.values(obj))for(const [id,v] of Object.entries(record))bytes+=id.length+(v?.length??0)+20;
+  }else for(const [id,v] of Object.entries(obj))bytes+=id.length+(v?.length??0)+20;
+ }
+ if(bytes>650_000)return;
+ while(realmFrames.size>=32||realmFrameBytes+bytes>realmFrameLimit){
+  const first=realmFrames.keys().next().value;
+  realmFrameBytes-=realmFrames.get(first).bytes;realmFrames.delete(first);
+ }
+ realmFrames.set(k,{rev,view:comparable,bytes});realmFrameBytes+=bytes;
+}
+function realmView(g,role,now,more={},revision=0,baseline=null,identity=null,id=null){
  const active=partyMembers(g,now).filter(id=>id===role||role<=2||!g.world.players[id]?.ghost);
- const view=role===1?g.world:worldView(g.world,g,role);
- const state=baseline?{patch:worldPatch(baseline.view,view,role),from:baseline.rev}:{world:view};
+ let state;
+ if(baseline?.rev===revision)state={patch:{set:{},maps:{},hero:{put:{},del:[]},vision:{put:{},del:[]}},from:revision};
+ else{
+  const view=role===1?g.world:worldView(g.world,g,role);
+  state=baseline?{patch:worldPatch(baseline.view,view,role),from:baseline.rev}:{world:view};
+  rememberRealmFrame(id,role,revision,view);
+ }
  return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
 }
 async function saveRealmState(value,codec){
@@ -122,7 +157,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[2]);
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
-  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity);
+  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity,id);
  }
  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
  if(typeof a.action!=='string'||!guest&&(typeof a.key!=='string'||!SECRET.test(a.key)))return {ok:false,error:'Use a valid realm invite.'};
@@ -152,7 +187,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
     const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
     if(!updated.meta.changes)continue;
-    return realmView(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity);
+    return realmView(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity,row.id);
    }
    role=Number(partyRole(g,identity));
    if(role<3||!g.party?.members[role])return {ok:false,error:'This account has not joined this realm.'};
@@ -171,13 +206,14 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   }
   const needsRiverSight=!!env?.ASHEN_SELF_HOSTED&&g.world.settlementGen>=3&&g.world.players[role].riverSight!==1;
   const patched=basePatched||needsRiverSight;
-  const baseline=!patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null;
+  const cached=!patched&&frameBaseline(row.id,role,a.revision);
+  const baseline=cached||( !patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null);
   const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};g.receipts[role]??=[];
   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
-  if(hit)return realmView(g,role,now,{...hit.result,modelReady:false},row.revision,baseline,identity);
+  if(hit)return realmView(g,role,now,{...hit.result,modelReady:false},row.revision,baseline,identity,row.id);
   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
-  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity);
+  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity,row.id);
   Realms.setRealmFacing(g.world.players[role],a.aim);
   const active=partyMembers(g,now);
   if(g.world.players[role].rest&&(motion?.path.length||['wake','leave'].includes(a.action)))delete g.world.players[role].rest;
@@ -224,7 +260,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
   if(res.meta.changes){
-   return realmView(g,role,now,{...result,modelReady:false},row.revision+1,baseline,identity);
+   return realmView(g,role,now,{...result,modelReady:false},row.revision+1,baseline,identity,row.id);
   }
  }
  return {ok:false,error:'Realm busy. Retry the action.'};
