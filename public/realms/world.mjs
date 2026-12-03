@@ -1189,7 +1189,7 @@ const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
 const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
-const atlasChunkMaps=['claims','earth'];
+const atlasChunkMaps=['claims','earth','riverChart'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
 function chartWorld(s){
@@ -1299,6 +1299,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(raw);
+   if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
@@ -1391,7 +1392,7 @@ export function annexWorld(host,source){
  }catch(e){return atlasFailure(e.message);}
  // Commit once all collision and reference validation is complete.
  for(const [field,contents] of Object.entries(staged)){
-  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
   host[field]={...host[field],...contents};
  }
  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']

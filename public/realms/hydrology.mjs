@@ -1,5 +1,5 @@
-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks} from './world.mjs';
-import {placeLooseWater} from './voxels.mjs';
+import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT} from './world.mjs';
+import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
 
 const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
 const hydroOffsets=Array.from({length:HYDRO_SIDE*HYDRO_SIDE},(_,i)=>[i%HYDRO_SIDE,Math.floor(i/HYDRO_SIDE)])
@@ -7,6 +7,60 @@ const hydroOffsets=Array.from({length:HYDRO_SIDE*HYDRO_SIDE},(_,i)=>[i%HYDRO_SID
 const hydroBearing=Array.from({length:16},(_,i)=>[Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8)]);
 const hydroNearRadii=[8,16,24,36,52,76,108,150,210,300,420,600,850,1200,1700,2400];
 const hydroEps=1e-7;
+const hydroFarRadii=[...hydroNearRadii,3400,4800,6800,9600,13600,19200,27200,38400];
+const riverSurveyAt=new WeakMap(), RIVER_CHART_LIMIT=4096;
+const riverCandidates=Array.from({length:25},(_,i)=>[i%5-2,Math.floor(i/5)-2])
+ .sort((a,b)=>a[0]**2+a[1]**2-b[0]**2-b[1]**2);
+function hydroSeedRiverChunk(s,cx,cy){
+ const id=cellKey(cx,cy),chart=s.riverChart??={};
+ if(chart[id])return false;
+ let dry=riverSurveyAt.get(s);
+ if(!dry){dry=new Set();riverSurveyAt.set(s,dry);}
+ if(dry.has(id))return false;
+ const pools=s.voxelWater??={},pending=[];
+ let need=0,channel=false;
+ for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+  if(terrain(s,x,y)!=='river')continue;
+  channel=true;
+  const key=cellKey(x,y);
+  // Retain existing runoff or a manually supplied river. Never bury an
+  // existing player earthwork under newly allocated water on migration.
+  if((pools[key]??0)>0||(s.waterFeeds?.[key]??0)>0||s.tileEarth?.[key]||s.waters?.[key]?.used)continue;
+  const n=Math.min(MOBILE_WATER_LIMIT,2+Math.floor(hash(s.seed,x,y,907)*2));
+  pending.push([x,y,key,n]);need+=n;
+ }
+ if(!channel){if(dry.size>=4096)dry.clear();dry.add(id);return true;}
+ if(Object.keys(chart).length>=RIVER_CHART_LIMIT||pending.length&&Object.keys(pools).length+pending.length>VOXEL_EDIT_MAX||
+    need&&!drawOceanWater(s,need))return true;
+ chart[id]=1;
+ for(const [x,y,key,n] of pending)pools[key]=n;
+ // Schedule a subset first; the normal rotating liquid scan continues
+ // offscreen and activation by nearby digging takes immediate priority.
+ pending.forEach(([x,y],i)=>{if(i%8===0)wakeVoxel(s,x,y);});
+ if(need)markWaterChanged(s);
+ return true;
+}
+function hydroStockRivers(s,active,state){
+ if(!s.localDialogue||s.settlementGen<3||s.time<(state.riverAt??0))return;
+ state.riverAt=s.time+.62;
+ const centers=[];
+ for(const role of active){
+  const p=s.players?.[role];if(p?.hp>0&&!p.offline)centers.push(chunkAt(p.x,p.y));
+ }
+ const towns=Object.values(s.director?.towns??{}).filter(t=>!t.lost&&Number.isFinite(t.x+t.y));
+ // Alternate in one offscreen settlement, independently of player movement.
+ if(towns.length){
+  const i=(state.riverCursor??0)%towns.length,t=towns[i];
+  state.riverCursor=(i+1)%towns.length;
+  hydroSeedRiverChunk(s,...chunkAt(t.x,t.y));
+ }
+ for(const [cx,cy] of centers.slice(0,4)){
+  let work=0;
+  for(const [dx,dy] of riverCandidates){
+   if(hydroSeedRiverChunk(s,cx+dx,cy+dy)&&++work>=3)break;
+  }
+ }
+}
 const hydroAt=(x,y)=>[Math.floor((x+8)/HYDRO_SIDE),Math.floor((y+8)/HYDRO_SIDE)];
 
 export function enableOceanCycle(s){
@@ -25,7 +79,7 @@ function hydroCoast(s,x,y){
  const wet=(a,b)=>terrain(s,a,b)==='ocean'&&marineWaterAt(s,a,b,'ocean');
  if(wet(x,y))return {x,y};
  const spin=Math.floor(hash(s.seed,x,y,531)*hydroBearing.length);
- for(const radius of hydroNearRadii)for(let i=0;i<hydroBearing.length;i++){
+ for(const radius of (s.settlementGen>=5?hydroFarRadii:hydroNearRadii))for(let i=0;i<hydroBearing.length;i++){
   const [u,v]=hydroBearing[(spin+i)%hydroBearing.length],a=x+Math.round(radius*u),b=y+Math.round(radius*v);
   if(wet(a,b))return {x:a,y:b};
  }
@@ -63,7 +117,7 @@ function hydroSurvey(s,r,limit){
   const [dx,dy]=hydroOffsets[r.scan],id=cellKey(r.west+dx,r.north+dy);
   if(s.snowWater[id]>0&&!r.snow.includes(id))r.snow.push(id);
  }
- // Surveying or discovering a region must never change its water mass.
+ // Weather surveying does not add water. River stocking is a separate finite transfer.
 }
 function hydroDeliver(s,r){
  const pending=[];
@@ -78,7 +132,10 @@ function hydroEvaporate(s,r,wanted){
  const count=Math.max(0,Math.min(12-active,wanted,oceanWaterAvailable(s)));
  if(!count)return;
  const x=r.west+8,y=r.north+8;
- if(!r.ocean||!marineWaterAt(s,r.ocean.x,r.ocean.y))r.ocean=hydroCoast(s,x,y);
+ if(!r.ocean||!marineWaterAt(s,r.ocean.x,r.ocean.y)){
+  if(s.time<(r.nextCoast??0))return;
+  r.nextCoast=s.time+25;r.ocean=hydroCoast(s,x,y);
+ }
  if(!r.ocean||!drawOceanWater(s,count))return;
  const tiles=Math.hypot(r.ocean.x-x,r.ocean.y-y);
  // Moisture travels inland before any raindrop is allowed to hit the ground.
@@ -111,7 +168,9 @@ function hydroMelt(s,r,temperature){
  }
 }
 export function advanceOceanCycle(s,active,c){
- const state=s.waterCycle;if(!state||s.time+hydroEps<state.next)return;
+ const state=s.waterCycle;if(!state)return;
+ hydroStockRivers(s,active,state);
+ if(s.time+hydroEps<state.next)return;
  state.next=s.time+HYDRO_STEP;state.tick++;
  const fresh=new Set();
  for(const role of active){

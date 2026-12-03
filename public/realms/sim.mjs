@@ -8,7 +8,7 @@ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industr
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
-import {wakeVoxel,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
@@ -2265,7 +2265,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
   if(s.directed){
-   if(s.waterCycle&&s.time+1e-7>=s.waterCycle.next)advanceOceanCycle(s,active,realmClimate(s));
+   if(s.waterCycle&&s.time+1e-7>=Math.min(s.waterCycle.next,s.localDialogue&&s.settlementGen>=3?(s.waterCycle.riverAt??0):Infinity))advanceOceanCycle(s,active,realmClimate(s));
    noticeVoxelSources(s,active);tickVoxelTerrain(s);
    if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
    directedTick(s,dt,active);
@@ -3097,7 +3097,7 @@ function carryPlateSurface(s,d,g,mutate,f=null){
    if(!o.hp)return;
    o.hp=0;o.buried=true;lost.add(o.id);
    if(o.type==='flag')for(const [key,flag] of Object.entries(s.claims))if(flag===o.id)delete s.claims[key];
-  }else if(r.kind==='wall')delete s.walls[o.id];
+  }else if(r.kind==='wall'){delete s.walls[o.id];if(o.a&&o.b)wakeVoxelEdit(s,Math.floor((o.a.x+o.b.x)/2),Math.floor((o.a.y+o.b.y)/2));}
   else if(r.kind==='site'){if(!s.construction[o.id])return;clearConstruction(s,o);}
   else if(r.kind==='drop')delete s.drops[o.id];
   else if(r.kind==='ballista')delete s.ballistae[o.id];
@@ -3972,10 +3972,10 @@ function alterGround(s,p,a){
   if(s.settlementGen>=3)p.stamina=Math.max(0,p.stamina-cost);
   gearWear(shovel);add(p.pack,top==='dirt'?field??'dirt':'stone',1);
  }
- writeVoxelSolid(s,x,y,amount,change===1?placed:null);wakeVoxel(s,x,y);
+ writeVoxelSolid(s,x,y,amount,change===1?placed:null);wakeVoxelEdit(s,x,y);
  if(donor){
   const [u,v]=donor.tile.split(',').map(Number);
-  writeVoxelSolid(s,u,v,(edits[donor.tile]??0)-1);wakeVoxel(s,u,v);
+  writeVoxelSolid(s,u,v,(edits[donor.tile]??0)-1);wakeVoxelEdit(s,u,v);
   log(s,'A bank of dirt caved in, widening the hole.');
  }
  bumpMap(s);

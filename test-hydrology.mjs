@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createRealm,enableDirector,advanceRealm,applyRealm} from './public/realms/sim.mjs';
 import {enableOceanCycle,advanceOceanCycle} from './public/realms/hydrology.mjs';
-import {terrain,groundHeight,marineWaterAt,nativeWaterAt,consumeNativeWater,setRealmOptions,oceanWaterAvailable,OCEAN_REFERENCE_UNITS,wallRun} from './public/realms/world.mjs';
+import {terrain,groundHeight,marineWaterAt,nativeWaterAt,consumeNativeWater,setRealmOptions,oceanWaterAvailable,OCEAN_REFERENCE_UNITS,wallRun,waterAt,cellKey,chunkAt,SIDE,returnOceanWater as returnOceanWaterFixture,drawOceanWater as drawOceanWaterFixture,annexWorld as annexWorldFixture} from './public/realms/world.mjs';
 import {tickVoxelTerrain,placeLooseWater,writeVoxelSolid} from './public/realms/voxels.mjs';
 
 const dry={rain:0,snow:0,temperature:10},cold={rain:0,snow:1,temperature:-4},rain={rain:1,snow:0,temperature:8};
@@ -111,8 +111,8 @@ const settle=s=>{s.time=s.voxelFlow.next;return tickVoxelTerrain(s);};
 }
 console.log('PASS: dry discovery, finite ocean withdrawal and saved transit, only fallen rain or snow creates new inland water, dikes and gravity, ocean return, old pools survive migration.');
 
-// The local host is authoritative. A new clear-weather save must not leak
-// source locations or start adding water when browsers connect or poll.
+// The local host is authoritative. In clear weather only recognized channels
+// get their one-time stock; the public view does not expose survey metadata.
 process.env.EMBER_SELFTEST='1';
 const {handler,DB}=await import('./worker/preview.mjs');
 let now=1_840_000_123_000;const restore=Date.now;Date.now=()=>now;
@@ -120,15 +120,71 @@ try{
  const send=body=>handler.fetch(new Request('https://hydro-fixture.example/api/realms',{method:'POST',headers:{
   'content-type':'application/json','oai-authenticated-user-id':'water-source-fixture'
  },body:JSON.stringify(body)}),{DB,ASHEN_SELF_HOSTED:true}).then(r=>r.json());
- const first=await send({action:'create',options:{weatherIntensity:0,hazards:0,worldEvents:0}});
+ const first=await send({action:'create',options:{weatherIntensity:0,rainfall:0,thirst:0,hazards:0,worldEvents:0}});
  assert(first.ok,first.error);
  assert.equal(first.world.oceanStock,OCEAN_REFERENCE_UNITS);assert(!first.world.waterCycle);
  for(let i=0;i<5;i++){
   now+=2200;
   const state=await send({key:first.key,action:'status'});
   assert(state.ok,state.error);
-  assert.deepEqual(state.world.waterFeeds,{});assert.equal(sum(state.world.voxelWater),0);
-  assert.equal(state.world.oceanStock,OCEAN_REFERENCE_UNITS);assert(!state.world.waterCycle);
+  assert.deepEqual(state.world.waterFeeds,{});
+  assert(OCEAN_REFERENCE_UNITS-state.world.oceanStock>=sum(state.world.voxelWater)+sum(state.world.snowWater),"the published liquid is ocean-funded");
+  assert(!state.world.waterCycle&&!state.world.riverChart,'private ledger stays server-side');
  }
 }finally{Date.now=restore;}
-console.log('PASS: clear-weather discovery on the local host does not create water.');
+console.log('PASS: clear-weather host materializes documented river stock against the ocean reserve and keeps internal ledgers private.');
+
+{
+ const s=createRealm(123,5);enableDirector(s);s.localDialogue=true;
+ setRealmOptions(s,{hazards:0,worldEvents:0,weatherIntensity:0,hunger:0,thirst:0,voxelDynamics:0});
+ enableOceanCycle(s);let river=null,bank=null;
+ search:for(let y=-320;y<=320;y++)for(let x=-320;x<=320;x++)if(terrain(s,x,y)==='river'){
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   if(terrain(s,x+dx,y+dy)==='grass'){
+    river=[x,y];bank=[x+dx,y+dy];break search;
+   }
+  }
+ }
+ assert(river&&bank,'seeded fixture has a real mapped river bank');
+ const [x,y]=river,[u,v]=bank,p=s.players[2];
+ Object.assign(p,{x:x+.5,y:y+.5});
+ pulse(s,dry);
+ assert(waterAt(s,x,y)>=2,'first river survey places actual finite liquid');
+ assert.equal(waterAt(s,u,v),0,'one-time stock never fills ordinary land');
+ const chart=cellKey(...chunkAt(x,y)),before=s.waterCycle.taken,stock=waterAt(s,x,y);
+ assert.equal(s.riverChart[chart],1);balance(s);
+ for(let j=0;j<stock;j++)assert(placeLooseWater(s,x,y,-1,false));
+ returnOceanWaterFixture(s,stock);
+ const copy=structuredClone(s);
+ for(let i=0;i<6;i++)pulse(copy,dry);
+ assert.equal(waterAt(copy,x,y),0,'depletion stays dry after surveying again and after reload');
+ assert(copy.waterCycle.taken>=before);balance(copy);
+ const host=make();enableOceanCycle(host);host.localDialogue=true;
+ const merged=annexWorldFixture(host,copy);assert(merged.ok,merged.message);
+ const [a,b]=chunkAt(x+merged.offset.x,y+merged.offset.y);
+ assert.equal(host.riverChart[cellKey(a,b)],1,'atlas transfers preserve the one-time clock');
+ assert.equal(waterAt(host,x+merged.offset.x,y+merged.offset.y),0);
+ // Isolate a real river column, then dig a new lower channel through its bank.
+ s.voxelWater={};
+ for(let j=y-3;j<=y+3;j++)for(let i=x-3;i<=x+3;i++){
+  delete s.voxelWater[cellKey(i,j)];
+  writeVoxelSolid(s,i,j,i===x&&j===y?0:i===u&&j===v?6:7);
+ }
+ // Give the fixture its isolated volume from the same reserve.
+ s.waterCycle.returned=s.waterCycle.taken;
+ assert(drawOceanWaterFixture(s,4));assert(placeLooseWater(s,x,y,4,false));
+ setRealmOptions(s,{voxelDynamics:1});balance(s);
+ for(let i=0;i<5;i++)settle(s);
+ assert.equal(waterAt(s,u,v),0,'raised bank blocks this river');
+ // Fill the ordinary frontier with unrelated work; a bank edit must still
+ // be processed in the very next hydraulic slice.
+ s.voxelFlow.front=Object.fromEntries(Array.from({length:480},(_,i)=>[cellKey(i+9000,9000),s.voxelFlow.tick+100]));
+ p.pack.dirt=30;
+ for(let i=0;i<16;i++){
+  const r=applyRealm(s,2,{action:'earth',mode:'dig',x:u,y:v});assert(r.ok,r.message);
+ }
+ settle(s);assert(waterAt(s,u,v)>0,'a terrain cut jumps ahead of a full distant flow queue');
+ for(let i=1;i<16;i++)settle(s);
+ assert(waterAt(s,u,v)>=2,JSON.stringify({label:"excavating a lower bank draws existing water into the cut",r:river,b:bank,pools:s.voxelWater,bed:[groundHeight(s,x+.5,y+.5),groundHeight(s,u+.5,v+.5)],edit:s.tileEarth[cellKey(u,v)]}));balance(s);
+}
+console.log('PASS: finite initial river water, saved depletion, annexed survey state, and rerouting after a player digs through a bank.');

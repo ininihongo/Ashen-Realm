@@ -52,6 +52,19 @@ export function wakeVoxel(s,x,y,geological=false){
   f.front[k]=f.tick+26;
  }
 }
+// Local earthworks must react even when the general front is busy
+// processing a long river. Reserve the next slice for wet neighbors.
+export function wakeVoxelEdit(s,x,y){
+ wakeVoxel(s,x,y);
+ const f=s.voxelFlow,urgent=f.urgent??={},queue=Object.keys(urgent);
+ for(const [dx,dy] of [[0,0],...voxelOffsets]){
+  const u=x+dx,v=y+dy,id=cellKey(u,v);
+  if(!looseWaterAt(s,u,v)&&!nativeWaterAt(s,u,v))continue;
+  if(!Object.hasOwn(urgent,id)&&queue.length>=32)delete urgent[queue.shift()];
+  if(!Object.hasOwn(urgent,id))queue.push(id);
+  urgent[id]=f.tick+6;
+ }
+}
 // Release stressed slopes at a new fault seam, not simply because a
 // player walked by or poured water. At most one chunk perimeter per event.
 export function wakeVoxelFault(s,cx,cy){
@@ -506,13 +519,18 @@ export function tickVoxelTerrain(s){
  f.next+=dt*vsStep;
  const budget={left:vsSpillBudget},before=budget.left;
  resumeVoxelSpills(s,f,budget);if(budget.left<before)markVoxelSpill(s);
- const keys=Object.keys(f.front);
- if(!keys.length){f.cursor=0;return {water:0,solid:0};}
+ const keys=Object.keys(f.front),urgent=[];
+ for(const key of Object.keys(f.urgent??{})){
+  if(f.urgent[key]<=f.tick)delete f.urgent[key];else urgent.push(key);
+ }
+ if(!keys.length&&!urgent.length){f.cursor=0;return {water:0,solid:0};}
  f.tick++;
  let solid=0;
- const earth=new Set(),work=[],n=Math.min(vsBudget,keys.length);
+ const earth=new Set(),work=urgent.map(key=>{const [x,y]=key.split(',').map(Number);return {x,y,key};}),
+  immediate=new Set(urgent),n=Math.min(vsBudget-urgent.length,keys.length);
  for(let i=0;i<n;i++){
   const key=keys[(f.cursor+i)%keys.length],expires=f.front[key];
+  if(immediate.has(key))continue;
   if(expires<f.tick){
    const count=vsFrontCount(f.front);
    delete f.front[key];vsFrontCounts.set(f.front,count-1);if(f.fault)delete f.fault[key];continue;
