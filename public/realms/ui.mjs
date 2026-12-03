@@ -42,7 +42,9 @@ const nice=n=>Number(n.toFixed(1));
 let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
 let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
 const travel=motionBuffer(),combatPresentation=createCombatPresentation();
-let catalogBusy=false,catalogLine='Rules bundled with the game',backupLine='Checking GitHub saves…';
+let catalogBusy=false,catalogLine='Rules bundled with the game';
+const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+let connectionStatus=null,connectionError='',connectionBusy=false;
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
 const seenLetters=new Set();
 let party={},guestRoom=null,createdPartyLink='';
@@ -225,20 +227,84 @@ function action(a,quiet=false){
  })();
 }
 async function refreshBackupStatus(){
- if(!SELF||mode!=='live'||role!==2)return;
+ if(!ON_HOST||connectionBusy||dialogContext?.which!=='connections')return;
+ const pane=dialogContext;
  try{
-  const r=await fetch('/api/local-save-status',{cache:'no-store',signal:AbortSignal.timeout(5000)}),v=await r.json();
-  backupLine=!v.configured?'Private GitHub saves are not configured. Your local save is still active.':!v.last?'GitHub backup has not run yet.':
-    v.last.ok?'Last GitHub backup: '+new Date(v.last.at).toLocaleString():v.last.message;
- }catch{backupLine='Could not read GitHub backup status. Your local save is independent.';}
- if(dialogContext?.which==='room')body();
+  const r=await fetch('/api/local-settings',{cache:'no-store',signal:AbortSignal.timeout(5000)}),v=await r.json();
+  if(!r.ok||!v.ok)throw Error(v.error);
+  connectionStatus=v;connectionError='';
+ }catch{connectionError='Could not read host settings. Your local saves are still available.';}
+ if(dialogContext!==pane||pane.which!=='connections')return;
+ // Do not destroy a draft form while an upload is finishing.
+ const draft=$('githubBackupForm');
+ if(draft?.elements.token.value||draft&&draft.elements.repository.value!==draft.elements.repository.defaultValue||
+    $('transferStageForm')?.elements.file.files.length||$('transferStageForm')?.elements.fingerprint.value){
+  if($('backupResult'))$('backupResult').textContent=backupReadout();
+  return;
+ }
+ body();
+ if(connectionStatus?.saving)setTimeout(refreshBackupStatus,1800);
+}
+function backupReadout(){
+ const v=connectionStatus;
+ if(connectionError)return connectionError;
+ if(!v)return 'Checking backup settings…';
+ if(v.saving)return 'Uploading checkpoints…';
+ if(!v.configured)return 'Not connected. Saves stay local.';
+ if(!v.last)return 'Connected. Choose Back up now to check the first upload.';
+ return v.last.ok?'Last backup: '+new Date(v.last.at).toLocaleString()+' · '+v.last.written+' uploaded, '+v.last.unchanged+' unchanged.':v.last.message;
+}
+async function localSettings(path,payload){
+ const pane=dialogContext;
+ if(connectionBusy||!ON_HOST||pane?.which!=='connections')return;
+ connectionBusy=true;pane.line='';body();
+ try{
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(17000)}),v=await r.json();
+  if(!r.ok||!v.ok)throw Error(v.error??'The game could not finish the request.');
+  if(path==='/api/local-settings')connectionStatus=v;
+  pane.transferCode=v.code??pane.transferCode;
+  pane.line=v.code?(v.kind==='world'?'World':'Hero')+' transfer ready. Give the player the private code below.':
+   payload.action==='connect'?'Private repository connected. Choose Back up now to verify the upload.':
+   payload.action==='disconnect'?'Backups disconnected. Existing local and GitHub saves were not deleted.':'Backup started. Keep the host open until it finishes.';
+  pane.error=false;connectionError='';
+ }catch(err){pane.line=err.name==='TimeoutError'?'The request timed out. Check the connection status before retrying.':err.message;pane.error=true;}
+ finally{
+  connectionBusy=false;
+  if(dialogContext===pane){body();if(connectionStatus?.saving)setTimeout(refreshBackupStatus,1200);}
+ }
+}
+function connectionsPanel(){
+ const back=button('Back to Game options',{act:'gameOptions'});
+ if(OFFLINE)return '<h3>Offline play</h3><p>This file plays solo immediately without installing anything. It keeps its own browser save. GitHub sync and multiplayer require the optional host to be running.</p>'+
+  '<h3>Play with friends or use GitHub</h3><p>Open <b>Host Tools</b> in the extracted release and double-click <b>Start Multiplayer Host</b>. It opens the game in your browser. Choose <b>Options → Connections &amp; saves</b> there. For a private, backed-up campaign, choose <b>Host a local realm</b> and play alone without sending invites.</p>'+
+  '<p><a href="http://localhost:4173/">Open a running host on this PC</a></p>'+back;
+ if(!ON_HOST)return '<p>Only the person running the game on this PC can change GitHub settings or stage incoming transfers. On the host PC, open the localhost game address.</p>'+back;
+ const v=connectionStatus,d=connectionBusy?' disabled':'';
+ return '<h3>Private GitHub backups</h3><p>Back up realms created with <b>Host a local realm</b>. This is an optional one-way backup, not a restore or a sync between players. Browser-only solo saves are separate.</p>'+
+  '<details><summary>First time using GitHub?</summary><ol><li><a href="https://github.com/new" target="_blank" rel="noopener noreferrer">Create a repository</a>. Choose <b>Private</b>, enable <b>Add README</b>, and copy its web address.</li>'+
+  '<li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a>. Select only that repository, give <b>Contents</b> Read and write access, and set an expiration.</li>'+
+  '<li>Paste the address and token below. After connecting, choose <b>Back up now</b> to test an upload. Keep the token private.</li></ol></details>'+
+  '<p id="backupResult" class="dim" role="status">'+esc(backupReadout())+'</p>'+
+  '<form id="githubBackupForm" class="connection-form" autocomplete="off"><fieldset'+d+'><legend>Connect or replace GitHub credentials</legend>'+
+  '<label>Private repository <input name="repository" required maxlength="220" placeholder="https://github.com/you/realm-saves" value="'+esc(v?.repository??'')+'"></label>'+
+  '<label>Access token <input name="token" type="password" required autocomplete="new-password" maxlength="512"></label>'+
+  '<button class="prim" type="submit">Connect private repository</button></fieldset></form>'+
+  '<p class="dim">The token is stored on the host PC, not in your browser save or transfers. Backups run every 10 minutes while the host is open.</p>'+
+  (v?.configured?'<button data-act="backupSync"'+(v.saving||connectionBusy?' disabled':'')+'>Back up now</button> <button data-act="backupDisconnect"'+(v.saving||connectionBusy?' disabled':'')+'>Disconnect GitHub</button> ':'')+
+  button('Refresh status',{act:'backupRefresh'})+
+  (mode&&role===2&&(mode==='solo'||party.host)?hubSettings():'<hr><h3>Public Ashen Hub</h3><p>Start or continue a realm to turn on optional quest and conversation updates. Public Hub updates don’t need a token.</p>')+
+  '<hr><h3>Multiplayer transfers</h3><p>Verify the sender fingerprint with someone you trust. Choose the signed hero or charted-world file they sent, then send them the resulting private code to use with your invite.</p>'+
+  '<form id="transferStageForm" class="connection-form"><fieldset'+d+'><legend>Prepare an incoming transfer</legend><label>Signed transfer <input name="file" type="file" accept=".json,application/json" required></label>'+
+  '<label>Verified sender fingerprint <input name="fingerprint" required pattern="[a-f0-9A-F]{64}" maxlength="64" spellcheck="false"></label><button type="submit">Prepare transfer</button></fieldset></form>'+
+  (dialogContext.transferCode?'<p><label>Private transfer code <input readonly value="'+esc(dialogContext.transferCode)+'"></label></p>':'')+
+  (mode==='live'&&party.host?'<p>'+button('Export hero',{act:'localExport',kind:'player'})+' '+button('Export charted world',{act:'localExport',kind:'world'})+' '+button('Players and invites',{act:'partyOpen'})+'</p>':'')+'<p>'+back+'</p>';
 }
 let hubResult=null;
 async function fetchHub(force=false){
  if(!SELF||!mode||role!==2||!s.director?.hub?.enabled||catalogBusy||!force&&document.hidden)return;
  const world=s,k=key,saveMode=mode;
  if(mode==='live'&&!k)return;
- catalogBusy=true;hubResult=null;if(dialogContext?.which==='party')body();
+ catalogBusy=true;hubResult=null;if(['party','connections'].includes(dialogContext?.which))body();
  try{
   const client=mode==='solo';
   const r=await fetch(client?'/api/local-hub':'/api/campaign-source',{method:'POST',credentials:'same-origin',cache:'no-store',
@@ -259,7 +325,7 @@ async function fetchHub(force=false){
  }catch{
   hubResult={ok:false,message:'The Ashen Hub is unreachable. Your previous quests are unchanged.'};
   if(force)hint(hubResult.message);
- }finally{catalogBusy=false;if(dialogContext?.which==='party')body();}
+ }finally{catalogBusy=false;if(['party','connections'].includes(dialogContext?.which))body();}
 }
 async function hubPreference(enabled){
  if(!SELF||!mode||role!==2)return;
@@ -322,7 +388,6 @@ async function live(code,create=false,join=null){
   net?.close();
   net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role),getAim:pendingAim});
   net.start(key);setTimeout(fetchCatalog,1800);
-  if(SELF)void refreshBackupStatus();
   if(create)open('room');else if(join?.action==='partyJoin')hint(v.result?.message??'Joined the campaign.');
  }catch{$('lobbyStatus').textContent='The realm service is unavailable.';}
  finally{busy=false;}
@@ -351,7 +416,7 @@ function open(which,context=null){
  stopMotion();dialogContext={which,context};
  if(!$('dialog').open)$('dialog').showModal();
  body();
- if(SELF&&which==='room')void refreshBackupStatus();
+ if(which==='connections')void refreshBackupStatus();
 }
 $('close').onclick=()=>$('dialog').close();
 $('dialog').addEventListener('close',()=>{endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
@@ -364,6 +429,7 @@ async function order(o){if(!army)return;const k=army;army=null;commands();if(awa
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
 for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
 for(const id of ['help','pack','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
+if($('options'))$('options').onclick=()=>open('gameOptions');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
 $('interact').onclick=()=>useSelected();
 $('attack').onclick=()=>attack();
@@ -1091,7 +1157,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=title;
  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
@@ -1110,11 +1176,12 @@ function body(){
  }
  if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
-  (party.host?'<p class="dim">'+esc(backupLine)+'</p>'+button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+  (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
   '<p>Seed '+s.seed+' · Conversations use preset choices.</p>'+button(party.host?'Players & developer options':'Party information',{act:'partyOpen'})+'<p>The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
- if(which==='gameOptions')out=gameOptionsPanel();
+ if(which==='gameOptions')out=((SELF||OFFLINE)?'<p>'+button('Connections & saves',{act:'connections'})+' '+button('Display settings',{act:'displayOptions'})+'</p>':'')+gameOptionsPanel();
+ if(which==='connections')out=connectionsPanel();
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
  if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
@@ -1212,6 +1279,14 @@ $('body').addEventListener('click',async e=>{
  }
  if(act==='guideQuests'||act==='guideLedger')return open(act==='guideQuests'?'quests':'ledger');
  if(act==='gameOptions')return open('gameOptions');
+ if(act==='connections')return open('connections');
+ if(act==='displayOptions')return open('display');
+ if(act==='backupRefresh')return refreshBackupStatus();
+ if(act==='backupSync')return localSettings('/api/local-settings',{action:'sync'});
+ if(act==='backupDisconnect'){
+  if(confirm('Stop future GitHub backups? Existing checkpoints and local saves will stay intact.'))await localSettings('/api/local-settings',{action:'disconnect'});
+  return;
+ }
  if(act==='realmOptionsReset'){if(confirm('Restore the default game rules? This will not reset your world or progress.'))await saveGameOptions(null);return;}
  if(act==='hubSetting'){await hubPreference(a.enabled==='yes');return;}
  if(act==='hubSync'){await fetchHub(true);return;}
@@ -1337,6 +1412,21 @@ $('body').addEventListener('change',e=>{
 });
 $('body').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(e.target.id==='githubBackupForm'){
+  if(connectionBusy||!e.target.reportValidity())return;
+  const f=new FormData(e.target);e.target.elements.token.value='';
+  await localSettings('/api/local-settings',{action:'connect',repository:f.get('repository'),token:f.get('token')});return;
+ }
+ if(e.target.id==='transferStageForm'){
+  if(connectionBusy||!e.target.reportValidity())return;
+  const pane=dialogContext,f=new FormData(e.target),file=f.get('file');
+  try{
+   if(file.size>2100000)throw Error('Choose a signed transfer file under 2.1 MB.');
+   const raw=await file.text();
+   if(dialogContext===pane)await localSettings('/api/local-stage',{file:raw,fingerprint:f.get('fingerprint').toLowerCase()});
+  }catch(err){if(dialogContext===pane){pane.line=err.message;pane.error=true;body();}}
+  return;
+ }
  if(e.target.id==='gearAssembleForm'){
   if(!e.target.reportValidity())return;
   const d=dialogContext,parts=new FormData(e.target).getAll('part');

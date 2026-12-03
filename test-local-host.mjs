@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawn,execFileSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
@@ -30,6 +30,14 @@ try{
  const game=await cmd(host,{action:'create'}),source=await route(b2,foreign,{action:'create'});
  assert(game.ok&&game.world.localDialogue&&game.party.canInvite&&!game.invite);
  assert(Object.keys(game.world.frontier?.sites??{}).length>=2&&Object.keys(game.world.roads).length>20,'standalone host includes starter communities and roads');
+ const settings=(cookie,body,origin=b)=>route(b,cookie,body,'/api/local-settings',origin);
+ const backupStatus=()=>fetch(b+'/api/local-settings',{headers:{cookie:host}}).then(r=>r.json());
+ assert.deepEqual(await backupStatus(),{ok:true,configured:false,repository:null,last:null,saving:false,checking:false});
+ assert.equal((await fetch(b+'/api/local-settings')).status,403);
+ assert(!(await settings(host,{action:'sync'})).ok);
+ assert(!(await settings(host,{action:'disconnect'},'https://elsewhere.example')).ok);
+ assert.match((await settings(host,{action:'connect',repository:'https://elsewhere.example/repo',token:'ignored'})).error,/GitHub repository/);
+ assert((await settings(host,{action:'disconnect'})).ok);
  const hostCmd=(action,more)=>cmd(host,{action,key:game.key,...more});
  const foreignCmd=(action,more)=>route(b2,foreign,{action,key:source.key,...more});
  let r=await hostCmd('chat',{text:'unused'});assert(!r.result.ok);
@@ -39,11 +47,14 @@ try{
  const room=game.party.room;
  assert((await foreignCmd('partyStock',{targetRole:2,item:'wood',amount:20})).result.ok);
  async function transfer(kind){
-  const path=join(other,kind+'.json');
   const x=await route(b2,foreign,{kind,key:source.key},'/api/local-transfer');
   assert.equal(x.format,'ashen-transfer-v1');assert.throws(()=>checkTransfer(JSON.stringify(x),'0'.repeat(64)));
-  writeFileSync(path,JSON.stringify(x));
-  return execFileSync(process.execPath,['worker/local-host.mjs','--stage-transfer',path,x.sender],{env}).toString().match(/[0-9a-f]{32}$/m)[0];
+  const stage=(fingerprint)=>route(b,host,{file:JSON.stringify(x),fingerprint},'/api/local-stage');
+  assert(!(await stage('0'.repeat(64))).ok);
+  const result=await stage(x.sender);
+  assert(result.ok,result.error);assert.equal(result.kind,kind);
+  assert.match(result.code,/^[a-f0-9]{32}$/);assert.equal((await stage(x.sender)).code,result.code);
+  return result.code;
  }
  const pal=await transfer('player');
  let invite=(await hostCmd('partyInvite',{kind:'player'})).result;

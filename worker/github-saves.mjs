@@ -8,6 +8,24 @@ let lastRun=null;
 export const syncStatus=()=>lastRun;
 export const canSync=env=>catalogPattern.test(env.ASHEN_SAVE_REPOSITORY??'')&&!!env.ASHEN_GITHUB_TOKEN;
 
+// The only accepted destinations are GitHub repositories, never arbitrary URLs.
+export function backupCredentials(repository,token){
+ let name=typeof repository==='string'?repository.trim():'';
+ name=name.replace(/^https:\/\/github\.com\//i,'').replace(/\/$/,'');
+ token=typeof token==='string'?token.trim():'';
+ if(!/^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}$/i.test(name)||/\/(?:\.|\.\.)$/.test(name))
+  throw Error('Enter a GitHub repository link or owner/repository.');
+ if(!/^[a-z0-9_]{20,512}$/i.test(token))throw Error('Enter your GitHub access token.');
+ return {ASHEN_SAVE_REPOSITORY:name,ASHEN_GITHUB_TOKEN:token};
+}
+export async function checkBackupRepository(env,fetcher=fetch){
+ try{
+  const response=await github(fetcher,'/repos/'+env.ASHEN_SAVE_REPOSITORY,env.ASHEN_GITHUB_TOKEN);
+  if(!response.ok)throw Error();
+  const repo=await response.json();
+  return repo.private===true&&repo.permissions?.push!==false;
+ }catch{return false;}
+}
 async function github(fetcher,path,token,options={}){
  return fetcher('https://api.github.com'+path,{...options,redirect:'error',signal:AbortSignal.timeout(12_000),
   headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+token,'X-GitHub-Api-Version':'2022-11-28',...options.headers}});
@@ -19,8 +37,7 @@ export async function syncCampaignSaves(db,installation,env=process.env,fetcher=
  let phase='check private repository';
  let written=0,unchanged=0,skipped=0;
  try{
-  const meta=await github(fetcher,repo,token);
-  if(!meta.ok||!(await meta.json()).private)throw Error('Only a confirmed private GitHub repository is accepted.');
+  if(!await checkBackupRepository(env,fetcher))throw Error('Only a confirmed private GitHub repository is accepted.');
   const rows=db.prepare("SELECT id,revision,state FROM rooms WHERE substr(id,1,1)='r' ORDER BY updated DESC").all();
   phase='save campaign checkpoints';
   for(const row of rows){

@@ -1,3 +1,7 @@
+# New Age Nights: Death of Retribution
+
+For the HTML-first portable release and in-game GitHub setup, see [Start here](campaign/releases/html-launch.md). Player installs need no separate runtime. To build a release from source, see [Packaging](scripts/windows/README.md).
+
 # Ember & Tide
 
 **Ashen Realms** is the current fantasy game at `/`. The original island game described below is retained at `/expedition`. For Dungeon Master radio modes, permissions, the public story pack, and optional operator configuration, see [Ashen Realms radio](campaign/radio-setup.md). Current release notes are in [campaign/releases](campaign/releases).
@@ -86,3 +90,9 @@ The local hero now moves at display-frame cadence in both modes, independently o
 Ashen Realms now uses one human avatar and an autonomous Daedalus NPC in both solo and saved cloud realms. Visit the in-game Realm panel for the **DM radio code**. The director connection never becomes a movement client. See [Campaign records](campaign/README.md) for the local perception contract, event phases, release boundaries, public GitHub catalog and export workflow.
 
 Smoke test: start a cloud realm; read the DM report before and after walking out of the steward's sight; travel east to Willowcross; use a building door, meet a named resident, accept a request; dig and replace dirt; collect from a spring until dry; then inspect the Town Ledger's source status and export the journal. Compare to a solo walk for frame pacing.
+
+### Offline single-player edition
+
+Run `npm run build:local`, then open `dist/local/Ashen Realms.html` in Chrome or Edge. This self-contained edition needs no account or server. See the [Local Conversations release notes](campaign/releases/local-conversations.md) for controls, save behavior, and playtest steps.
+
+For account-free PC hosting, LAN/VPN multiplayer, cross-host transfers, and optional private GitHub backups, see [Local Host](campaign/releases/local-multiplayer.md).

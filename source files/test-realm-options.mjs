@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {REALM_OPTIONS,realmOption,realmCalendarTime} from './public/realms/world.mjs';
+
+process.env.EMBER_SELFTEST='1';
+const {handler,DB}=await import('./worker/preview.mjs'),env={DB,ASHEN_SELF_HOSTED:true},host='rules-host',friend='rules-friend';
+const api=(a,id=host)=>handler.fetch(new Request('https://rules-check.example/api/realms',{method:'POST',
+ headers:{'Content-Type':'application/json','oai-authenticated-user-id':id},body:JSON.stringify(a)}),env).then(x=>x.json());
+assert(Object.keys(REALM_OPTIONS).length>=30,'settings catalogue is broad');
+const create=await api({action:'create',options:{dayLengthMinutes:20,playerSpeed:1.2}});assert(create.ok,create.error);
+const start=create.world;
+assert.equal(realmOption(start,'dayLengthMinutes'),20);
+assert.equal(realmOption(start,'playerSpeed'),1.2);
+const key=create.key,room=create.party.room;
+const send=(action,extra={})=>api({key,action,...extra});
+const bad=await send('realmOptions',{settings:{playerSpeed:1.5,invalidProperty:1}});
+assert.equal(bad.result.ok,false);
+assert.equal(realmOption(bad.world,'playerSpeed'),1.2);
+assert(!(await send('realmOptions',{settings:{dayLengthMinutes:-100}})).result.ok);
+assert(!(await api({action:'realmOptions',key,settings:{playerSpeed:1.5}},friend)).ok);
+const i=(await send('partyInvite',{kind:'player'})).result;
+const j=await api({action:'partyJoin',room,token:i.token},friend);assert(j.ok);
+assert((await send('partyPerms',{targetRole:j.role,permissions:['event','resources','ghost']})).result.ok);
+const denied=await api({action:'realmOptions',room,settings:{playerSpeed:1.5}},friend);
+assert(!denied.result.ok);
+const update=await send('realmOptions',{settings:{dayLengthMinutes:30,playerSpeed:1.5}});
+assert(update.result.ok,update.result.message);
+assert.equal(realmOption(update.world,'playerSpeed'),1.5);
+assert.equal(realmOption(update.world,'dayLengthMinutes'),30);
+assert(Math.abs(realmCalendarTime(update.world)-realmCalendarTime(start))<4,'clock doesn’t jump when changed');
+const guest=await api({action:'status',room},friend);assert(guest.ok);assert.equal(realmOption(guest.world,'playerSpeed'),1.5);
+const reset=await send('realmOptions',{settings:null});assert(reset.result.ok);
+assert.equal(realmOption(reset.world,'dayLengthMinutes'),15);assert.equal(realmOption(reset.world,'playerSpeed'),1);
+assert.equal(reset.world.seed,start.seed);assert.equal(reset.world.players[2].xp,start.players[2].xp);
+console.log('PASS: Game Options in local host creation, atomic validation, existing time and saves preserved, shared guest rules, developer cannot edit, and reset to defaults.');

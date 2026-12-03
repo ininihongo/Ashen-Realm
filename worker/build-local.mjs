@@ -23,6 +23,7 @@ const page=read('index.html')
  .replace('<a href="/"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></a>',title)
  .replace('FRONTIER CAMPAIGN','OFFLINE CAMPAIGN')
  .replace('id="live" class="prim"','id="live" hidden')
+ .replace('<output id="lobbyStatus"', '<p class="dim">For multiplayer and optional GitHub features, open <b>Options → Connections &amp; saves</b>.</p><output id="lobbyStatus"')
  .replace('id="solo">Start solo realm','id="solo" class="prim">Start local realm')
  .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.',
   'No account or connection needed. Talk to residents using preset replies. Your world is saved in this browser.')

@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "revision": "frontier-radio-1",
+  "hooks": [
+    {
+      "kind": "fair",
+      "title": "Lanterns in the square",
+      "premise": "The market has set aside food for an evening gathering."
+    },
+    {
+      "kind": "survey",
+      "title": "The boundary stones",
+      "premise": "A small party is checking old boundary stones and drawing a fresh chart."
+    },
+    {
+      "kind": "build",
+      "title": "A roof for the foresters",
+      "premise": "The town wants a workshop close enough to the timber road for a porter to reach it."
+    },
+    {
+      "kind": "raid",
+      "title": "The Broken Tusk raid",
+      "premise": "A nearby orc band wants to seize the storehouses before winter."
+    },
+    {
+      "kind": "fair",
+      "title": "Lights over the Mileposts",
+      "premise": "Travelers from the distant road agree to stop in town for one night. The square is quiet until the lanterns come out."
+    },
+    {
+      "kind": "survey",
+      "title": "The Hundred-Mile Marker",
+      "premise": "A weathered road marker gives two different routes through the marches. The town wants a scout to check which one still holds."
+    }
+  ],
+  "jobs": [
+    {
+      "id": "planter",
+      "label": "Planter",
+      "batch": 3,
+      "steps": [
+        "take-seeds",
+        "find-woodland",
+        "plant-seed",
+        "repeat"
+      ]
+    }
+  ]
+}

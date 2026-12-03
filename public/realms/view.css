@@ -85,3 +85,8 @@ dialog.wide-workshop{width:min(980px,calc(100% - 22px))}
 #climate.weather-warning{color:#ffc99e;text-shadow:0 1px 2px #190f09}
 
 #map[data-renderer='first-person'][data-mouse-locked='true']{cursor:none}
+
+.connection-form fieldset{display:grid;gap:.65rem;margin:.85rem 0;border:1px solid #5d5446;border-radius:.5rem;padding:.75rem;min-width:0}
+.connection-form label{display:grid;gap:.26rem}
+.connection-form input{width:100%;min-width:0}
+.connection-form button{justify-self:start}
