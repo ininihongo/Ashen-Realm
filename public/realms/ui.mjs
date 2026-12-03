@@ -5,8 +5,8 @@ import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {SIDE,DAY,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,cellKey,distance,trail,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
-import {STATS,GEAR,WEAPONS,BUILD,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {createRealm,advanceRealm,applyRealm,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing} from './sim.mjs';
+import {STATS,GEAR,WEAPONS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+import {createRealm,advanceRealm,applyRealm,usesConstruction,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter} from './terrain3d.mjs';
@@ -31,7 +31,7 @@ const grade=n=>['','Plain','Fine','Superior','Masterwork','Legendary'][n??1]??'P
 const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-'+k+'="'+esc(v)+'"').join(' ')+'>'+esc(text)+'</button>';
 const nice=n=>Number(n.toFixed(1));
 let s=createRealm(seed(),3),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
-let fps=60,frameMs=0,maxFrameMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
+let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
 const travel=motionBuffer(),combatPresentation=createCombatPresentation();
 let catalogBusy=false,catalogLine='Rules bundled with the game',backupLine='Checking GitHub saves…';
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
@@ -372,6 +372,7 @@ function targetAt(pt){
   ...Object.values(s.people).filter(x=>!x.bed&&x.hp>0&&authed(x)).map(x=>({...x,sel:'person',label:x.name,r:.47})),
   ...Object.values(s.drops).filter(authed).map(x=>({...x,sel:'drop',label:'Dropped supplies',r:.4})),
   ...Object.values(s.ballistae).filter(authed).map(x=>({...x,sel:'ballista',label:'Mini-ballista',r:.5})),
+  ...Object.values(s.construction??{}).map(x=>({...x,sel:'project',label:display(x.type)+' site',r:x.radius+.18})),
   ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag'&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
  ];
  for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
@@ -518,7 +519,7 @@ function mapRelease(e){
   if(['road','wall'].includes(plan.type)&&!plan.start){plan.start=pt;hint('Choose the '+plan.type+' endpoint.');hud();return;}
   placing=null;
   if(['road','wall'].includes(plan.type))action({action:plan.type,flag:plan.id,kind:plan.kind,tier:plan.tier,sx:plan.start.x,sy:plan.start.y,x:pt.x,y:pt.y}).then(ok=>{if(ok)hint(display(plan.type)+' order placed. A resident will carry out the work.');});
-  else action({action:'build',type:plan.type,x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5}).then(ok=>{if(ok)hint(display(plan.type)+' built.');});
+  else action({action:'build',type:plan.type,x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5}).then(ok=>{if(ok)hint(usesConstruction(s)?display(plan.type)+' site staked. Stand beside it to work.':display(plan.type)+' built.');});
   return;
  }
  if(e.shiftKey||e.altKey||press.touch){
@@ -574,6 +575,7 @@ function interactionTarget(eye,aim){
    if(b.type==='flag')consider(b,'building',2.4);
    else if(b.door?.hp!==0)consider(doorPoint(b),'door',1.2,{id:b.id});
   }
+  for(const q of Object.values(s.construction??{}))consider(q,'project',2.75);
   if(!s.directed){const q=sitesFor(s,...chunkAt(eye.x,eye.y));consider(q,'site',2.4);}
  }
  for(const q of nearbyResources(eye,aim,false))if(!best||q.d<best.d)best=q;
@@ -583,7 +585,7 @@ async function interact(){
  const manual=targetNow();
  if(manual?.forceTerrain)return open('terrain',manual);
  const {eye,aim}=lookingAround();
- const manualRange={door:1.2,building:2.4,drop:1.7,person:2.2,partner:1.8,ballista:1.4,node:1.7,site:2.4,enemy:2};
+ const manualRange={project:2.75,door:1.2,building:2.4,drop:1.7,person:2.2,partner:1.8,ballista:1.4,node:1.7,site:2.4,enemy:2};
  const a=manual&&(manual.sel==='ground'||distance(eye,manual)<=(manualRange[manual.sel]??0))?manual:interactionTarget(eye,aim);
  if(a?.sel==='door')return action({action:'door',id:a.id});
  if(!a||a.sel==='ground'){const room=visualRoom();if(room)return open('building',room.id);}
@@ -593,6 +595,7 @@ async function interact(){
   return open('building',a.id);
  }
  if(a.sel==='ground')return open('terrain',a);
+ if(a.sel==='project')return open('construction',a.id);
  if(a.sel==='enemy'){if(s.combatRules===2){hint('Left-click to attack, or press Space.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
@@ -737,9 +740,10 @@ function buildingPane(b){
    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+'</p>').join('');
  }
  if(HOUSING.includes(b.type)){
-  const t=HOUSING[HOUSING.indexOf(b.type)+1];
+  const t=HOUSING[HOUSING.indexOf(b.type)+1],project=Object.values(s.construction??{}).find(q=>q.target===b.id);
   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
-   (t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost')),{act:'upgrade',id:b.id}):'');
+   (project?button('View upgrade',{act:'viewConstruction',id:project.id}):
+   t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
  }
  if(scripted()&&b.type==='smith')return top+(me().inside===b.id?localForge(b):'<p>Enter the forge to use the workbench or talk to the smith.</p>');
  if(b.generated){
@@ -793,13 +797,16 @@ function worldLedger(){
 }
 function summary(){
  const camps=buildingsOf(s,'flag').filter(x=>!x.generated);
+ const pending=Object.values(s.construction??{}).filter(q=>q.role===role);
+ const queue=pending.length?'<h3>Construction</h3>'+pending.map(q=>'<div class="row"><span>'+esc(display(q.type))+' · '+Math.floor(q.work/q.labor*100)+'% <small>'+esc(q.state)+'</small></span>'+
+  button('View site',{act:'viewConstruction',id:q.id})+' '+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join(''):'';
  const names=camps.map(b=>'<h3>'+esc(s.founding)+' · Banner '+b.id+'</h3><p>'+
    Object.values(s.people).filter(n=>n.home&&n.flag===b.id&&n.hp>0).length+' residents · '+
    buildingsOf(s,null,b.id).length+' structures</p>'+
    buildingsOf(s,null,b.id).map(a=>'<div class="row"><span>'+display(a.type)+' · '+nice(a.x)+', '+nice(a.y)+'</span>'+button('Walk there',{act:'goto',x:doorPoint(a,.65).x,y:doorPoint(a,.65).y})+
    button('View',{act:'view',id:a.id})+'</div>').join('')+
    Object.values(s.people).filter(n=>n.flag===b.id).map(n=>'<p>'+esc(n.name)+' · '+esc(n.bed?'Resting':n.party?'Party companion':n.unit?n.unit.kind:n.inside?'Underground':n.task?.kind??(n.job?display(s.buildings[n.job].type):n.mode))+'</p>').join(''));
- return names.join('')||'<p>Build a claim flag to found a settlement.</p>';
+ return queue+(names.join('')||'<p>Build a claim flag to found a settlement.</p>');
 }
 const choice=(label,id,what,extra={})=>button(label,{act:'localReply',id,choice:what,...extra});
 function localTown(id,t){
@@ -895,7 +902,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',room:'Realm',display:'Display settings',build:'Build a settlement',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'Ashen Realms';
  $('title').textContent=title;
  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
@@ -921,8 +928,13 @@ function body(){
  if(which==='gameOptions')out=gameOptionsPanel();
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
- if(which==='build')out='<p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt to shape the ground. Deep digging may cause the highest nearby bank to cave in. In 3D Relief, slopes and dug banks are drawn at twice their height for visibility. The highest and lowest foundation tiles must be within '+realmOption(s,'foundationTilt')+' height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
-  Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(realmCost(s,v[1],'constructionCost')))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
+ if(which==='construction'){
+  const q=s.construction?.[context];
+  out=q?'<p><b>'+esc(display(q.type))+'</b> · '+Math.floor(q.work/q.labor*100)+'% · '+esc(q.state)+'</p><p>Materials on site: '+esc(showQty(q.materials))+'. Stand within reach to work, or leave the site to an available resident.</p>'+
+   (q.role===role?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
+ }
+ if(which==='build')out='<p>Materials come from your settlement’s storehouses first, then from your pack. Stay beside the stakes to build or leave the work to an available resident. Crafting uses your pack.</p><p>Choose a structure and hover over a site to see every foundation tile. Red means the ground needs leveling. Shift-click a tile to select its ground under plants or objects. Use Dig or Add dirt to shape the ground. Deep digging may cause the highest nearby bank to cave in. In 3D Relief, slopes and dug banks are drawn at twice their height for visibility. The highest and lowest foundation tiles must be within '+realmOption(s,'foundationTilt')+' height. Flags need neutral land; other buildings need claimed land. Clear resources, water and roads from the foundation.</p>'+
+  Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(realmCost(s,v[1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(k)+' s labor':''))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('');
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='special')out=special(p);
@@ -1054,6 +1066,7 @@ $('body').addEventListener('click',async e=>{
  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
  if(act==='view')return open('building',a.id);
+ if(act==='viewConstruction')return open('construction',a.id);
  if(act==='converse'){await talkTo(a.id);return;}
  if(act==='exportJournal'){
   const report={schema:1,seed:s.seed,gameTime:Math.floor(s.time),entries:s.director?.journal??[]};
@@ -1181,7 +1194,7 @@ function zoomScale(){
  return from*Math.pow(to/from,cam.f);
 }
 function updatePerformanceReadout(){
- const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · recent draw peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
+ const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
 }
 let prev=performance.now(),spill=0;
 function frame(t){
@@ -1189,7 +1202,12 @@ function frame(t){
  if(!document.hidden&&real>1&&real<400)fps+=.045*(1000/real-fps);
  if(mode==='solo'&&!document.hidden){
   if(!keys.size)predictRealmGoal(s,me(),dt);
-  spill+=dt;if(spill>=.10){advanceRealm(s,spill,[2],true);spill=0;}
+  spill=Math.min(.6,spill+Math.min(.25,real*.001));
+  if(spill>=.075){
+   const started=performance.now(),slice=Math.min(.13,spill);
+   advanceRealm(s,slice,[2],true);spill-=slice;
+   const cost=performance.now()-started;simMs+=.1*(cost-simMs);maxSimMs=Math.max(cost,maxSimMs*.992);
+  }
   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
  }
  sample(t);

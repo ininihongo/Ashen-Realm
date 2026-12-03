@@ -59,6 +59,12 @@ for(const story of [0,1,2]){
  assert(p.boxes.some(b=>Math.abs(b[2]-(1+story*2))<1e-8),'selected story includes its floor slab at the right elevation');
  assert(p.axis(2)[1]<exterior.axis(2)[1],'cutaway omits roof');
 }
+const tent=probe(),side={id:'tent-a',type:'tent',x:2,y:2,radius:.95,hp:100,angle:.3};
+addBuildingModel(tent,side,0);
+assert(tent.axis(2)[1]<1.5,'canvas tents have a low ridge instead of a rigid two-cube house');
+assert(tent.boxes.every(b=>b[5]<=.05||b[3]<.10&&b[4]<.10),'the tent exterior is fabric, stakes and poles, not stacked walls');
+const revealed=probe();addBuildingModel(revealed,side,0,0);
+assert.notDeepEqual(tent.faces,revealed.faces,'the tent retains a distinct enterable interior');
 const wall=probe();addWorldProp(wall,'wall',{kind:'stone',a:{x:1,y:3},b:{x:5,y:5}},2);
 assert(wall.boxes.length>=6&&wall.boxes.some(x=>x[2]>2));
 const extras=['drop','ballista','cart','stakes'].map(k=>{const p=probe();addWorldProp(p,k,{x:1,y:2,kind:'wood'},1);assert(p.points.length>2);return p.faces;});

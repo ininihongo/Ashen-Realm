@@ -8,4 +8,6 @@ This update keeps existing towns, camp stock, and construction where they are. N
 - Town patrols investigate local threats. Larger towns can send adventurers into the wilderness or to a hostile camp. Allied leaders can send relief on foot. After raising your own banner, negotiate alliances, declare war or offer a truce at a foreign banner. Soldiers and adventurers use the same combat rules, and death ends their participation.
 - To take a camp, defeat its defenders and interact with the banner (face it and press **E**, then choose **Claim camp**). Raiders away from the camp do not block capture; they survive and may walk back toward the lost banner. Existing claim boundaries and surviving structures and stocks remain intact. Captured camps receive no instant replacement occupants.
 
+If a campaign party is wiped out on the road, or a distant party loses its home banner, recoverable goods are dropped where that party stood.
+
 The simulation advances while the game or local host is running, including for active factions outside the player's view. It's not an unlimited persistent simulation while the host is closed. This update has no new install prerequisites.

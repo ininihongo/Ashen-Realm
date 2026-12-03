@@ -1,6 +1,6 @@
 import {SIDE,chunkAt,terrain,hash,nodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate} from './world.mjs';
 import {explored,isNight,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterMix,regionMapStamp} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -310,9 +310,14 @@ function mapArt(ctx,s,p,cam,c,owner){
   }
  }
 }
+const mapRegionStamps=new WeakMap();
 function drawCachedMap(canvas,ctx,s,p,cam,c){
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
- const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,p.fogRevision??0,s.mapRevision??0,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
+ const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+ const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+ const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+ const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -324,8 +329,8 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  mapArt(layer,s,p,{...cam,w:pw,h:ph},c,canvas.ownerDocument);
-  atlas={surface,version,w,h,pw,ph,pad,x:cam.x,y:cam.y,scale:z};
+  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument);
+  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z};
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
 }
@@ -551,6 +556,11 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   }
  }
  const visible=o=>o.x>x0&&o.x<x1&&o.y>y0&&o.y<y1&&explored(p,o.x,o.y);
+ for(const job of Object.values(s.construction??{}))if(visible(job)){
+  const x=X(job.x),y=Y(job.y),r=job.radius*z*.75;
+  ctx.strokeStyle='#e2b880';ctx.lineWidth=Math.max(1,z*.055);ctx.setLineDash([z*.14,z*.15]);ctx.strokeRect(x-r,y-r,2*r,2*r);ctx.setLineDash([]);
+  for(const a of [-1,1])for(const b of [-1,1])dot(ctx,x+a*r,y+b*r,Math.max(2,z*.105),'#e2b880');
+ }
  const eye={...p,...units.get(p.id)},stories=new Map();
  const visibleActor=o=>{
   if(o.houseHeight==null&&!o.inside)return true;
@@ -591,7 +601,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const spec=s.directed&&b.hp>0?houseSpec(s,b):null;
   if(spec){
    const story=houseView(b,eye,z);stories.set(b.id,story);
-   if(story===null)houseRoof(ctx,b,x,y,z,c.snowCover,spec);
+   if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
    else floorPlan(ctx,b,x,y,z,true,time,c.snowCover,spec,story);
   }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]);
   else if(s.directed&&b.type!=='flag'&&b.hp>0)floorPlan(ctx,b,x,y,z,show,time,c.snowCover);else building(ctx,b,x,y,z);

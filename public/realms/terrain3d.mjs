@@ -14,6 +14,37 @@ function sampleCache(bank,s){
  if(value.map.size>24000)value.map.clear();
  return value.map;
 }
+// Map drawing only needs the land and fog in its buffered view. A tree
+// falling in another district must not re-upload the visible terrain or water.
+const stampCellFields=['nodes','roads','roadTypes','roadLinks','footpaths','tileEarth','voxelStrata','sedimentBed'];
+const stampChunkFields=['earth','claims'];
+export function regionMapStamp(cache,s,p,l,t,r,b){
+ const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+ const bounds=ox+':'+oy+':'+ex+':'+ey;
+ if(cache.world===s&&cache.hero===p&&cache.rev===s.mapRevision&&cache.fog===p.fogRevision&&cache.bounds===bounds)return cache.stamp;
+ const details=[s.seed,s.settlementGen,bounds];
+ const section=(bank,scale)=>{
+  for(const k in bank){
+   const at=k.indexOf(',');if(at<1)continue;
+   const x=Number(k.slice(0,at))*scale,y=Number(k.slice(at+1))*scale;
+   if(x>ex||y>ey||x+scale<=ox||y+scale<=oy)continue;
+   const v=bank[k];details.push(k,typeof v==='object'?JSON.stringify(v):v);
+  }
+  details.push(';');
+ };
+ for(const field of stampCellFields)section(s[field],1);
+ for(const field of stampChunkFields)section(s[field],16);
+ section(p.vision,16);
+ for(const a of s.atlas??[])if(a.l<=ex&&a.r>=ox&&a.t<=ey&&a.b>=oy)details.push(a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.geology?.revision??0);
+ details.push(s.geology?.revision??0,s.geology?.version??0);
+ // A revealed natural node may be hidden by a new building's buffer.
+ for(const x of Object.values(s.buildings??{}))if(x.x>=ox&&x.x<=ex&&x.y>=oy&&x.y<=ey&&x.hp>0)
+  details.push(x.id,x.x,x.y,x.radius,Number.isFinite(x.angle));
+ const key=details.join('|');
+ const changed=cache.key!==key||cache.world!==s||cache.hero!==p;
+ Object.assign(cache,{world:s,hero:p,rev:s.mapRevision,fog:p.fogRevision,bounds,key,stamp:(cache.stamp??0)+(changed?1:0)});
+ return cache.stamp;
+}
 export function tileElevation(s,x,y){
  const map=sampleCache(centers,s),key=cellKey(x,y);
  let h=map.get(key);

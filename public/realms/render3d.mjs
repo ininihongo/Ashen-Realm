@@ -2,7 +2,7 @@ import {cellKey,nodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadA
 import {explored,isNight,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {addLandscapeModel,addActorModel,addBuildingModel,addWorldProp} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands} from './terrain3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -545,7 +545,7 @@ function ring(ctx,q,r,color){
 }
 export function createRealm3d(canvas){
  let surface=null,backend=null,version=null,waterCache=null;
- const buildingModels=new Map();
+ const buildingModels=new Map(),regionStamp={};
  const ready=()=>{
   if(!backend){
    try{
@@ -568,7 +568,8 @@ export function createRealm3d(canvas){
   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
   const region={x:rx,y:ry,r:Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
-  const key=[s.seed,rx,ry,region.r,p.role,p.fogRevision??0,s.mapRevision??0,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+  const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+  const key=[s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
    const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);
    waterCache?.clear();waterCache=waterDrawCache(backend,land.native,region,waterCache);version=key;
@@ -579,6 +580,7 @@ export function createRealm3d(canvas){
    if(!explored(p,o.x,o.y))return false;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
   };
+  for(const job of Object.values(s.construction??{}))if(visible(job))addWorldProp(scene,'construction',job,reliefHeight(s,job.x,job.y));
   for(const b of Object.values(s.buildings))if(visible(b)){
    const spec=houseSpec(s,b),story=spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;
    floors.set(b.id,story);

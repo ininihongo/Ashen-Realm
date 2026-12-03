@@ -48,6 +48,9 @@ export const BUILD={
  university:['University',{wood:12,stone:13},1.15],
  tower:['Watchtower',{wood:9,stone:16},.85]
 };
+// Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,smith:24,barracks:29,range:24,university:34,tower:33};
+export const structureLabor=type=>BUILD_LABOR[type]??16;
 export const HOUSING=['tent','hovel','house','home'];
 export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',market:'Merchant',bank:'Banker',smith:'Smith'};
 export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},

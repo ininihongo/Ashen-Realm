@@ -337,6 +337,34 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
   mesh.quad([b.x,b.y+.032,h+1.00],[b.x+.51,b.y+.055,h+1.02],[b.x+.55,b.y+.04,h+1.34],[b.x,b.y+.032,h+1.39],shade(c,-.09));
   return;
  }
+ if(type==='tent'){
+  const c=Math.cos(a),z=Math.sin(a),vtx=(u,v,t)=>[b.x+u*c-v*z,b.y+u*z+v*c,h+t];
+  const tall=1.28,cloth=mixColor('#c6a777','#e8e6dc',snow*.42);
+  // A single A-frame canvas, stitched ridge, two support poles and guy lines.
+  box(0,0,.012,w*1.85,d*1.90,.024,'#9a7650');
+  for(const end of [-1,1]){
+   box(end*w,0,0,.057,.059,tall,'#76523b');
+   for(const side of [-1,1]){
+    const sx=end*w*.83,vy=side*d*1.29,foot=vtx(sx,vy,.005),tie=vtx(sx,side*d*.29,tall*.67),edge=vtx(sx+.016,vy,.005);
+    mesh.tri(tie,foot,edge,'#8b7158');box(sx,vy,0,.054,.054,.13,'#70523f');
+   }
+  }
+  if(exterior){
+   for(const side of [-1,1]){
+    const t=side*d;
+    mesh.quad(vtx(-w,t,.08),vtx(w,t,.08),vtx(w,0,tall),vtx(-w,0,tall),shade(cloth,side*.068));
+    mesh.quad(vtx(-w,t,.09),vtx(w,t,.09),vtx(w,t*.965,.13),vtx(-w,t*.965,.13),'#9e794f');
+    const opening=b.door?.open||b.door?.hp===0,flap=opening?side*.28:0;
+    mesh.tri(vtx(w,side*d,.08),vtx(w,flap,.08),vtx(w,0,tall),shade(cloth,side*.065-.12));
+   }
+   mesh.tri(vtx(-w,-d,.08),vtx(-w,d,.08),vtx(-w,0,tall),shade(cloth,-.15));
+   box(0,0,tall-.014,w*2+.1,.049,.036,'#ad8c62');
+  }else{
+   for(const side of [-1,1])box(0,side*d,.03,w*2,.042,.23,shade(cloth,side*.05));
+   interiorStuff(box,b,0,plan,w,d);
+  }
+  return;
+ }
  const material=type==='tower'||type==='bank'?'#9a9082':plaster[v],timber=type==='tower'?'#6e635c':'#664935';
  if(exterior){
   box(0,0,0,w*2+.12,d*2+.10,.135,shade(material,-.16));
@@ -414,6 +442,16 @@ export function addWorldProp(mesh,kind,o,h){
   return;
  }
  const x=o.x,y=o.y;if(!Number.isFinite(x)||!Number.isFinite(y))return;
+ if(kind==='construction'){
+  const r=o.radius??.85;
+  for(const a of [-1,1])for(const b of [-1,1])mesh.box(x+a*r*.73,y+b*r*.73,h,.065,.065,.32,'#ad8055');
+  if(o.work>0){
+   const fill=Math.max(.1,Math.min(1,o.work/o.labor));
+   mesh.box(x-r*.24,y+r*.27,h,.48*fill,.30,.13,'#a88056');
+   mesh.box(x+r*.27,y-r*.16,h,.42,.26*fill,.14,'#939083');
+  }
+  return;
+ }
  if(kind==='drop'){
   const cols=o.reserved?['#91866d','#b0a087']:['#9b7650','#d5a175'];
   jewel(mesh,x,y,h,.21,.165,.28,cols[0],7,.4);

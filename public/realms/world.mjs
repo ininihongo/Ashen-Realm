@@ -362,10 +362,43 @@ export function resourceAt(s,x,y){
  return s.nodes[cellKey(x,y)]?.kind??baseNode(s,x,y);
 }
 export const RESOURCE_VERGE=[[0,0],[1,0],[0,1],[-1,0],[0,-1]];
+// A simulation slice reuses a geometric index instead of scanning the entire
+// world for each collision probe. Rendering/network snapshots remain plain data.
+const buildingLookups=new WeakMap(),LOT_GRID=8;
+export function beginBuildingQueries(s){buildingLookups.set(s,{bins:null});}
+export function endBuildingQueries(s){buildingLookups.delete(s);}
+export function resetBuildingQueries(s){const q=buildingLookups.get(s);if(q)q.bins=null;}
+function indexLots(s,q){
+ const bins=new Map();let order=0;
+ for(const b of Object.values(s.buildings??{})){
+  const span=b.radius*1.1+1,maxX=Math.floor((b.x+span)/LOT_GRID),maxY=Math.floor((b.y+span)/LOT_GRID),row={b,order:order++};
+  for(let y=Math.floor((b.y-span)/LOT_GRID);y<=maxY;y++)for(let x=Math.floor((b.x-span)/LOT_GRID);x<=maxX;x++){
+   const key=cellKey(x,y);let bucket=bins.get(key);
+   if(!bucket)bins.set(key,bucket=[]);bucket.push(row);
+  }
+ }
+ q.bins=bins;
+}
+const LOT_EMPTY=[];
+export function nearbyBuildings(s,x,y,pad=0){
+ const q=buildingLookups.get(s);if(!q)return Object.values(s.buildings??{});
+ if(!q.bins)indexLots(s,q);
+ const l=Math.floor((x-pad)/LOT_GRID),r=Math.floor((x+pad)/LOT_GRID),t=Math.floor((y-pad)/LOT_GRID),b=Math.floor((y+pad)/LOT_GRID);
+ if(l===r&&t===b){
+  const bucket=q.bins.get(cellKey(l,t));
+  if(!bucket)return LOT_EMPTY;
+  return bucket.lots??=bucket.map(row=>row.b);
+ }
+ const seen=new Set(),all=[];
+ for(let j=t;j<=b;j++)for(let i=l;i<=r;i++)for(const row of q.bins.get(cellKey(i,j))??LOT_EMPTY){
+  if(!seen.has(row)){seen.add(row);all.push(row);}
+ }
+ return all.sort((a,b)=>a.order-b.order).map(row=>row.b);
+}
 export function resourceSetback(s,x,y){
  if(!s.directed||s.settlementGen<3)return false;
  for(const [dx,dy] of RESOURCE_VERGE)if(roadAt(s,x+dx,y+dy))return true;
- for(const b of Object.values(s.buildings??{})){
+ for(const b of nearbyBuildings(s,x+.5,y+.5)){
   if(b.hp<=0)continue;
   const r=b.radius*(Number.isFinite(b.angle)?1.09:1)+.85;
   if((b.x-x-.5)**2+(b.y-y-.5)**2<r*r)return true;
@@ -682,10 +715,10 @@ export function foundationFootprint(s,x,y,r){
 export function tidalCell(s,x,y,kind=terrain(s,x,y)){
  return kind==='ocean'||kind==='sand'&&[[1,0],[-1,0],[0,1],[0,-1]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
 }
-export function marineWaterAt(s,x,y,kind=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5)){
- const tide=tideLevel(s);if(bed>=tide)return false;
+export function marineWaterAt(s,x,y,kind=terrain(s,x,y),bed){
+ if(kind!=='ocean'&&kind!=='sand')return false;
+ const tide=tideLevel(s);if((bed??groundHeight(s,x+.5,y+.5))>=tide)return false;
  if(kind==='ocean')return true; // mapped open sea
- if(kind!=='sand')return false;
  // The tide can only enter a beach over a real open edge. A dike or
  // raised sill does not create new salt water behind it.
  for(const [dx,dy] of [[0,-1],[-1,0],[1,0],[0,1]]){
@@ -698,7 +731,7 @@ export function marineWaterAt(s,x,y,kind=terrain(s,x,y),bed=groundHeight(s,x+.5,
  return false;
 }
 export function waterCapacity(s,x,y){
- const t=terrain(s,x,y),bed=groundHeight(s,x+.5,y+.5);
+ const t=terrain(s,x,y),bed=t==='ocean'||t==='sand'?groundHeight(s,x+.5,y+.5):undefined;
  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))return 21;
  return t==='river'?35:0;
@@ -925,6 +958,7 @@ function chartWorld(s){
    }
   }
  }
+ for(const [,v] of mapRows(s,'construction')){consume(1);point(v,Number.isFinite(v.radius)?v.radius:0);}
  for(const t of Object.values(s.director?.towns??{}))point(t);
  for(const e of Object.values(s.director?.events??{}))if(!e.finished)point(e.plan?.destination);
  for(const m of Object.values(s.markets??{}))if(!['done','cancelled'].includes(m.phase)&&atlasCoords.test(m.target))grid(m.target,SIDE);
@@ -1042,7 +1076,7 @@ export function annexWorld(host,source){
     if(Number.isFinite(v.x0)&&Number.isFinite(v.y0)){v.x0+=dx;v.y0+=dy;}
     clock(v,['mealUntil','workAt','socialAt','nextHit','lastVisit','nextRefresh','guardUntil','wardUntil']);
     if(v.buffs)clock(v.buffs,Object.keys(v.buffs));
-    delete v.nav;delete v.tread;delete v.combat;delete v.combatCue;
+    delete v.nav;delete v.tread;delete v.combat;delete v.combatCue;delete v.construction;
     const roadTask=v.task?.kind==='road'?name(v.task.road??v.task.id):null;
     if(roadTask){if(v.task.road)v.task.road=roadTask;else v.task.id=roadTask;}
     else v.task=null;
@@ -1050,7 +1084,17 @@ export function annexWorld(host,source){
    }
    stow(field,v.id,v);
   }
-  for(const [k,raw] of mapRows(source.director??{},'towns')){
+  // Personal construction orders do not acquire a new owner on annex.
+ // Their paid materials stay recoverable at the original site in the chart.
+ for(const [k,raw] of mapRows(source,'construction')){
+  const v=at(structuredClone(raw)),pack={};
+  for(const item of ['wood','stone','fiber','dirt','ore','crystal'])if(Number.isInteger(v.materials?.[item])&&v.materials[item]>0)pack[item]=v.materials[item];
+  if(Object.keys(pack).length){
+   if(!Number.isFinite(v.x+v.y))throw Error('A construction site is missing its position.');
+   const key=id+':reserved:'+k;stow('drops',key,{id:key,x:v.x,y:v.y,pack,flag:name(v.flag),reserved:null});
+  }
+ }
+ for(const [k,raw] of mapRows(source.director??{},'towns')){
    const v=at(structuredClone(raw));v.id=name(k);if(Object.hasOwn(host.director?.towns??{},v.id))throw Error('This town would overlap an existing town.');
    if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
    idFields(v,['flag','leader','origin','target','parent']);v.structures=idList(v.structures);v.roster=idList(v.roster);

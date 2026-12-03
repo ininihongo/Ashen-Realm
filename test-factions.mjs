@@ -96,8 +96,34 @@ function run(s,pred,limit=105){
  assert(!applyRealm(s,2,{action:'captureCamp',id:camp.flag}).ok);
  s.foes.local.hp=0;
  const point={x:s.foes.away.x,y:s.foes.away.y};
+ const party=planEvent(s,camp,'trade',[s.foes.away],{x:point.x+30,y:point.y,cargo:{wood:3}});
+ Object.assign(party,{stage:'outbound',cargo:{wood:3}}); // The already-loaded party is away from the captured banner.
+
  assert(applyRealm(s,2,{action:'captureCamp',id:camp.flag}).ok);
  assert.equal(s.foes.away.hp,15);assert.equal(distance(s.foes.away,point),0);assert.equal(s.foes.away.camp,null);
  assert.equal(s.buildings[camp.id+'-store'].stock.wood,12);
+ assert(party.finished);assert.deepEqual(party.cargo,{});
+ const [cargo]=Object.values(s.drops).filter(b=>b.pack.wood);
+ assert.equal(distance(cargo,point),0);assert.equal(cargo.pack.wood,3);
 }
-console.log('PASS: trade walks both ways with conserved cargo, patrols clear real combat, failed parties do not respawn, player war and truce work, and away raiders survive captures.');
+{
+ const [s,d]=setup(),a=site(s,'Home Port',-12,-7),b=site(s,'Coal Harbour',-20,14);
+ d.nextEvolution=1e9;
+ const courier=guard(s,a,0,false),stock=s.buildings[a.id+'-store'].stock;
+ stock.wood=11;
+ const e=planEvent(s,a,'trade',[courier],{x:b.x,y:b.y,town:b.id,cargo:{wood:4}});
+ run(s,()=>e.stage==='outbound'&&distance(courier,s.buildings[a.id+'-store'])>5,40);
+ assert(distance(courier,b)>5);
+ courier.hp=0;
+ const point={x:courier.x,y:courier.y};
+ // The exact position and count must survive serialization and a repeated update.
+ const copy=JSON.parse(JSON.stringify(s));
+ advanceRealm(copy,1,[]);advanceRealm(copy,1,[]);
+ const piles=Object.values(copy.drops).filter(b=>b.pack.wood);
+ assert.equal(piles.length,1);assert.equal(distance(piles[0],point),0);assert.equal(piles[0].pack.wood,4);
+ assert.equal(copy.buildings[a.id+'-store'].stock.wood,7);
+ assert(!copy.buildings[b.id+'-store'].stock.wood);
+ assert(copy.director.events[e.plan.id].finished);
+
+}
+console.log('PASS: trade walks both ways with conserved cargo, patrols clear real combat, failed parties do not respawn, player war and truce work, away raiders survive captures, and abandoned cargo stays where it was carried.');

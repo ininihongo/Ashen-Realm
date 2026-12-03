@@ -1,7 +1,7 @@
 const realmAPI='/api/realms';
 const realmLifetime=60*24*60*60_000;
 const realmSeen=25_000;
-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
 const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
 const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
  const {nav,tread,...publicActor}=n;return [k,publicActor];
@@ -56,15 +56,17 @@ function realmView(g,role,now,more={},revision=0,baseline=null,identity=null){
  const state=baseline?{patch:worldPatch(baseline.view,view,role),from:baseline.rev}:{world:view};
  return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
 }
-async function saveRealmState(value){
+async function saveRealmState(value,codec){
  const raw=JSON.stringify(value);if(raw.length<100_000)return raw;
+ if(codec)return codec.encode(raw);
  const compressed=new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
  const bytes=new Uint8Array(await new Response(compressed).arrayBuffer());
  let out='';for(let i=0;i<bytes.length;i+=8192)out+=String.fromCharCode(...bytes.subarray(i,i+8192));
  return 'gz:'+btoa(out);
 }
-async function loadRealmState(raw){
+async function loadRealmState(raw,codec){
  if(!raw.startsWith('gz:'))return JSON.parse(raw);
+ if(codec)return JSON.parse(codec.decode(raw.slice(3)));
  const bytes=Uint8Array.from(atob(raw.slice(3)),c=>c.charCodeAt(0));
  const plain=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
  return JSON.parse(await new Response(plain).text());
@@ -97,6 +99,7 @@ function applyRealmMotion(g,role,o,now,duelTick=null){
  g.motion[role]={id:o.id,at:now,credit,recent:[...(prior?.recent??[]),o.id].slice(-14)};
 }
 async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){
+ const codec=env?.ASHEN_SELF_HOSTED?env.ASHEN_LOCAL_CODEC:null;
  if(a.action==='create'&&!requiredRole){
   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
@@ -110,7 +113,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    Realms.applyRealmCreationOptions(g.world);
   }
   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
-  await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g)).run();
+  await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
   return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity);
  }
  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
@@ -122,7 +125,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
   if(!row||!env?.ASHEN_SELF_HOSTED&&now-row.updated>realmLifetime)return {ok:false,error:'This realm is missing or expired.'};
   let role=row.p1===a.key?1:2;
   if(requiredRole&&role!==1)return {ok:false,error:'Use the DM radio code.'};
-  const g=await loadRealmState(row.state);
+  const g=await loadRealmState(row.state,codec);
   if(g.localTransfer)return {ok:false,error:'Use this transfer code with the matching invite, not Continue.'};
   Realms.enableDirector(g.world,{combat:true});
   const pacePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSlowerClock(g.world);
@@ -134,7 +137,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    if(a.action==='partyJoin'){
     const result=await partyJoin(db,g,row,a,identity,now,env);
     if(!result.ok)return {ok:false,error:result.message};
-    const saved=await saveRealmState(g);
+    const saved=await saveRealmState(g,codec);
     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
     const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
     if(!updated.meta.changes)continue;
@@ -152,7 +155,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    const result=a.action==='dmResolvePrompt'?resolvePartyEvent(g,a):Realms.applyDirector(g.world,a);
    if(['status','dmExport'].includes(a.action)||!result.ok)return realmView(g,role,now,{result,developerRequests:(g.party?.prompts??[]).filter(v=>v.state==='pending'&&v.until>now&&eventAuthorized(g,v.role)).map(({id,text,town,rival})=>({id,text,town,rival}))});
    // A DM authoring write never advances the sim, updates presence, or changes either avatar.
-   const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g),row.id,row.revision).run();
+   const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g,codec),row.id,row.revision).run();
    if(update.meta.changes)return realmView(g,role,now,{result});else continue;
   }
   const baseline=!patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null;
@@ -200,7 +203,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
    if(g.receipts[role].length>16)g.receipts[role].shift();
   }
   // D1 caps a serialized row at 2 MB. Keep spare headroom rather than corrupting a save.
-  const save=await saveRealmState(g);
+  const save=await saveRealmState(g,codec);
   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
   if(res.meta.changes){

@@ -5,6 +5,7 @@ import {execFileSync,execFile} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fingerprint,makeTransfer,checkTransfer,transferKey,unwrapLocalState} from './local-transfer.mjs';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {DatabaseSync} from 'node:sqlite';
 import {canSync,syncCampaignSaves} from './github-saves.mjs';
 
@@ -42,6 +43,12 @@ else {
 execFileSync(process.execPath,['worker/build.mjs']);
 const {default:handler}=await import('../dist/server/index.js');
 const DB={prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>({meta:sqlite.prepare(sql).run(...a)})}}}}};
+// Preserve the existing SQLite gzip format. Fast native compression keeps
+// local action acknowledgments out of the browser-style stream pipeline.
+const localCodec={encode(raw){
+ const fast=gzipSync(raw,{level:1}).toString('base64');
+ return 'gz:'+(fast.length<1_599_997?fast:gzipSync(raw).toString('base64'));
+},decode(base64){return gunzipSync(Buffer.from(base64,'base64')).toString('utf8');}};
 const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer']);
 const browserIdentity=cookie=>{
  const alias=cookie?.match(/(?:^|;\s*)ashen_local=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
@@ -88,7 +95,7 @@ createServer(async(req,res)=>{
    const result=makeTransfer(state.world,args.kind,transferKey(directory));
    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':'attachment; filename="Ashen-'+args.kind+'.json"'});return res.end(JSON.stringify(result));
   }
-  const result=await handler.fetch(new Request(url,{method:req.method,headers,body:length?Buffer.concat(chunks):undefined}),{DB,ASHEN_SELF_HOSTED:true});
+  const result=await handler.fetch(new Request(url,{method:req.method,headers,body:length?Buffer.concat(chunks):undefined}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_LOCAL_CODEC:localCodec});
   const render=path==='/'&&result.ok&&req.method==='GET';
   const out=Object.fromEntries(result.headers);
   if(cookie&&render)out['Set-Cookie']='ashen_local='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
