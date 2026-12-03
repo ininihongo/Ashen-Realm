@@ -3,8 +3,8 @@ import {drawMarchPennant,marchBanners} from './march.mjs';
 import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque,addBridgeModel} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -389,7 +389,10 @@ function paintLand(s,p,cam,climate,region){
   model.layer=1;
   const tier=roadTier(s,x,y);
   const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
-  if(bridge){model.layer=2;addBridgeModel(model,bridge,(u,v)=>reliefHeight(s,u,v));}
+  if(bridge){
+   // The crossing is the same road finish with no sides, rails or supports.
+   for(const [a,b,c] of bridgeSurfaceFaces(bridge))model.tri(a,b,c,roadColors[bridge.kind]);
+  }
   else if(tier){
    const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
    for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){

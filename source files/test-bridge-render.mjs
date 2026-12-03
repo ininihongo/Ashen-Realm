@@ -1,49 +1,27 @@
 import assert from 'node:assert/strict';
-import {BRIDGE_TOP_BIAS,bridgeInk,bridgeHasCorner,addBridgeModel} from './public/realms/assets3d.mjs';
 import {drawRealm,drawClassicBridge} from './public/realms/render.mjs';
 import {createRealm3d,realmVisualHeight} from './public/realms/render3d.mjs';
-import {bridgeRenderCell,reliefHeight,reliefProject,reliefUnproject,reliefCenter} from './public/realms/terrain3d.mjs';
+import {BRIDGE_TOP_BIAS,bridgeSurfaceFaces,bridgeRenderCell,reliefHeight,reliefProject,reliefUnproject,reliefCenter} from './public/realms/terrain3d.mjs';
 import {createRealm,enableDirector} from './public/realms/sim.mjs';
-import {cellKey,chunkAt,terrain,addRoadLink} from './public/realms/world.mjs';
+import {cellKey,chunkAt,terrain,addRoadLink,realmClimate} from './public/realms/world.mjs';
 
-const meshProbe=()=>{
- const positions=[],faces=[],colors=new Set();
- return {positions,faces,colors,
-  tri(a,b,c,color){positions.push(a,b,c);faces.push([a,b,c]);colors.add(color);},
-  quad(a,b,c,d,color){this.tri(a,b,c,color);this.tri(a,c,d,color);},
-  box(x,y,h,w,d,z,color,angle=0){
-   const c=Math.cos(angle),s=Math.sin(angle),p=(u,v,up)=>[x+c*u-s*v,y+s*u+c*v,up+h];
-   this.quad(p(-w*.5,-d*.5,z),p(w*.5,-d*.5,z),p(w*.5,d*.5,z),p(-w*.5,d*.5,z),color);
-   this.quad(p(-w*.5,-d*.5,0),p(w*.5,-d*.5,0),p(w*.5,-d*.5,z),p(-w*.5,-d*.5,z),color);
-  }
- };
-};
+const woodRoadColor=s=>{const t=Math.round(realmClimate(s).snowCover*14)/14*.39;return '#'+[151,101,78].map((v,i)=>Math.round(v+( [215,223,225][i]-v)*t).toString(16).padStart(2,'0')).join('');};
 const flat={x:4.5,y:5.5,deck:true,height:3.4,width:.82,edges:[
  {x:4,y:5.5,width:.82,height:3.10},{x:5,y:5.5,width:.82,height:3.95}
 ]};
-assert(!bridgeHasCorner(flat));
-assert(bridgeHasCorner({...flat,edges:[flat.edges[0],{x:5,y:6,width:.77,height:3.95}]}));
-for(const kind of ['wood','stone']){
- const b={...flat,kind},m=meshProbe();
- addBridgeModel(m,b,()=>1.63);
- assert(m.faces.length>=33&&m.positions.every(p=>p.every(Number.isFinite)));
- assert(m.colors.has(bridgeInk(kind).top)&&m.colors.has(bridgeInk(kind).rail));
- assert(m.positions.some(p=>p[2]<1.65),'pier reaches below ground or water');
- assert(m.positions.some(p=>p[2]>4.17),'guardrail exists over the walking surface');
- for(const e of flat.edges)
-  assert(m.positions.some(p=>p[0]===e.x&&Math.abs(p[2]-e.height-BRIDGE_TOP_BIAS)<1e-8),'deck end joins exact neighbor height');
- if(kind==='stone'){
-  const opening=m.positions.filter(p=>p[0]===5&&Math.abs(p[1]-5.5)>.375&&p[2]<flat.edges[1].height);
-  assert(opening.length&&opening.every(p=>p[2]>3.72),'masonry spans across an arch opening near the middle, not a solid dam');
- }else assert(m.colors.size>=9,'individual wood boards have varied ink and edge seams');
- const strokes=[];
- const ctx=new Proxy({},{
-  get(o,k){if(k in o)return o[k];if(k==='stroke')return()=>strokes.push(o.strokeStyle);return()=>{};}
- });
- drawClassicBridge(ctx,b,x=>40*x,y=>40*y,40);
- assert(strokes.includes(bridgeInk(kind).rail)&&strokes.includes(bridgeInk(kind).joint));
+for(const kind of ["wood","stone"]){
+ const b={...flat,kind},faces=bridgeSurfaceFaces(b);
+ assert.equal(faces.length,4,"two top-only road ribbons, no model geometry");
+ for(const [x,,h] of faces.flat()){
+  const expected=x===b.x?b.height:b.edges.find(e=>e.x===x).height;
+  assert.equal(h,expected+BRIDGE_TOP_BIAS,"every vertex is on the walking surface");
+ }
+ const corner={...b,edges:[b.edges[0],{x:5,y:6,width:.77,height:3.95}]};
+ assert(bridgeSurfaceFaces(corner).some(f=>f[0][0]===b.x&&f[0][1]===b.y),"turns have a flush center join");
+ const strokes=[],ctx=new Proxy({}, {get(o,k){if(k in o)return o[k];if(k==="stroke")return()=>strokes.push(o.strokeStyle);return()=>{};}});
+ drawClassicBridge(ctx,{...b,hue:"#123456"},x=>40*x,y=>40*y,40);
+ assert.deepEqual(strokes,["#123456","#123456"],"Classic uses only the road ink");
 }
-
 // Additional integration checks run against a genuine save/terrain fixture.
 const scene=(s,p,cam)=>{
  let strokes=[],faces=0;
@@ -86,11 +64,11 @@ const scene=(s,p,cam)=>{
  const on={x:p.x+.18,y:p.y+.05},h=realmVisualHeight(s,on),point=reliefProject(cam,on.x,on.y,h),mapped=reliefUnproject(s,cam,point.x,point.y);
  assert(Math.hypot(mapped.x-on.x,mapped.y-on.y)<.003,'mouse ray hits the walkable deck rather than lower waterbed');
  const rel=scene(s,p,cam);
- assert(rel.strokes.includes(bridgeInk('wood').rail),'Classic draws the deck over the moving-water layer');
+ assert(rel.strokes.includes(woodRoadColor(s)),'Classic draws the deck over the moving-water layer');
  const dry=JSON.parse(JSON.stringify(s));dry.roadBridges={};for(let i=x-1;i<=x+2;i++)dry.roads[cellKey(i,y)]='dirt';dry.mapRevision++;
  const dryVisuals=scene(dry,dry.players[2],cam);
- assert(rel.faces>dryVisuals.faces+60,'software Relief draws additional solid planks, rails and pier faces');
- assert(!dryVisuals.strokes.includes(bridgeInk('wood').rail),'deleting the crossing removes its raised presentation');
+ assert(rel.faces>0&&dryVisuals.faces>0,'software Relief draws both crossings and ordinary roads');
+ assert(!dryVisuals.strokes.includes(woodRoadColor(s)),'deleting the crossing removes its raised presentation');
 }
 {
  const s=createRealm(123,4);enableDirector(s);
@@ -100,8 +78,8 @@ const scene=(s,p,cam)=>{
  assert.equal(terrain(s,x,y),'river');
  assert(!s.roadBridges?.[cellKey(x,y)],'ordinary world crossing has no explicit construction entry');
  const bridge=bridgeRenderCell(s,x,y);
- assert(bridge?.deck&&bridge.kind==='wood'&&bridge.edges.length>=2,'native road crossing has the same real deck model');
+ assert(bridge?.deck&&bridge.kind==='wood'&&bridge.edges.length>=2,'native road crossing has the same flat crossing surface');
  const cam={x:p.x,y:p.y,w:520,h:380,scale:26},visual=scene(s,p,cam);
- assert(visual.strokes.includes(bridgeInk('wood').rail),'existing roads across rivers show bridges, not paint on water');
+ assert(visual.strokes.includes(woodRoadColor(s)),'native crossings stay visible over water');
 }
-console.log('PASS: wood and stone bridges have distinct full-depth meshes and supports, share exact deck joints, rise under actors and camera, and remain visible above Classic water.');
+console.log("PASS: flat road-only bridges in Relief and Classic, native crossings, and matching travel height and picking.");

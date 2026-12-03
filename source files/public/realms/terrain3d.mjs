@@ -1,4 +1,3 @@
-import {BRIDGE_TOP_BIAS} from './assets3d.mjs';
 import {groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH,bridgeLaneWidth} from './world.mjs';
 
 export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
@@ -195,7 +194,8 @@ export function pointerWorldAim(cam,hero,height,px,py,relief){
  const l=Math.hypot(delta.x,delta.y);
  return [delta.x/l,delta.y/l];
 }
-// A common render adapter for static 3D meshes, Classic overhead and
+export const BRIDGE_TOP_BIAS=.059;
+// A common render adapter for flat road surfaces, Classic overhead and
 // orthographic picking; both half-spans use the same widths and elevations.
 export function bridgeRenderCell(s,x,y,see=null){
  const b=roadBridgeAt(s,x,y);
@@ -206,6 +206,24 @@ export function bridgeRenderCell(s,x,y,see=null){
   return {x:x+.5+e.dx*.5,y:y+.5+e.dy*.5,height:e.height*vertical,width};
  });
  return {x:x+.5,y:y+.5,height:b.height*vertical,kind:b.kind,deck:b.deck,width:w,edges};
+}
+// Only a top surface, shared with pointer picking. The level crossing and
+// bank transitions still come from the same travel geometry as before.
+export function bridgeSurfaceFaces({x,y,height,width,edges}){
+ const center=[x,y,height+BRIDGE_TOP_BIAS],faces=[];
+ if(edges.length!==2||Math.abs((edges[0].x-x)*(edges[1].y-y)-(edges[0].y-y)*(edges[1].x-x))>1e-8){
+  const r=Math.min(width,...edges.map(e=>e.width))*.5;
+  const rim=Array.from({length:12},(_,i)=>[x+r*Math.cos(i*Math.PI/6),y+r*Math.sin(i*Math.PI/6),center[2]]);
+  for(let i=0;i<rim.length;i++)faces.push([center,rim[i],rim[(i+1)%rim.length]]);
+ }
+ for(const edge of edges){
+  const dx=edge.x-x,dy=edge.y-y,r=edge.width*.5/Math.hypot(dx,dy);
+  if(!Number.isFinite(r))continue;
+  const a=[x-dy*r,y+dx*r,center[2]],b=[x+dy*r,y-dx*r,center[2]],
+   c=[edge.x+dy*r,edge.y-dx*r,edge.height+BRIDGE_TOP_BIAS],d=[edge.x-dy*r,edge.y+dx*r,c[2]];
+  faces.push([a,b,c],[a,c,d]);
+ }
+ return faces;
 }
 export function reliefTravelHeight(s,x,y){
  const h=roadSurfaceHeight(s,x,y);
@@ -244,17 +262,7 @@ export function reliefUnproject(s,cam,screenX,screenY,height=null){
   };
   for(let i=0;i<4;i++)triangle(pts[i],pts[(i+1)%4],pts[4],flat[i],flat[(i+1)%4],flat[4]);
   const deck=bridgeRenderCell(s,x,y);
-  if(deck){
-   for(const edge of deck.edges){
-    const dx=edge.x-deck.x,dy=edge.y-deck.y,r=edge.width*.5/Math.hypot(dx,dy);
-    if(!Number.isFinite(r))continue;
-    const q=[[-dy*r,dx*r], [dy*r,-dx*r]].map(([x,y])=>[deck.x+x,deck.y+y,deck.height+BRIDGE_TOP_BIAS]);
-    const e=[[dy*r,-dx*r],[-dy*r,dx*r]].map(([x,y])=>[edge.x+x,edge.y+y,edge.height+BRIDGE_TOP_BIAS]);
-    const points=[...q,...e],pane=points.map(v=>reliefProject(cam,...v));
-    triangle(...points.slice(0,3),...pane.slice(0,3));
-    triangle(points[0],points[2],points[3],pane[0],pane[2],pane[3]);
-   }
-  }
+  if(deck)for(const points of bridgeSurfaceFaces(deck))triangle(...points,...points.map(v=>reliefProject(cam,...v)));
   if(Number.isFinite(hit))return at(top-hit*depth);
   if(next===1)break;
   if(tx<=next+1e-10){x--;tx+=stepX;}

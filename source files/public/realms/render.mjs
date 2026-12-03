@@ -1,6 +1,6 @@
 import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque,bridgeInk,bridgeHasCorner} from './assets3d.mjs';
+import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
@@ -308,7 +308,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
     }
     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
-    if(bridge)bridges.push(bridge);
+    if(bridge)bridges.push({...bridge,hue:tier==='home'?(bridge.kind==='stone'?'#d6c6a4':'#c0a275'):roadPalette[bridge.kind]});
     else if(tier){
      const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
      const neighbors=[];
@@ -596,34 +596,11 @@ export function drawSky(ctx,s,c,cam,time,sheltered){
   ctx.stroke();
  }
 }
-export function drawClassicBridge(ctx,bridge,X,Y,z){
- const {x,y,kind,deck,width,edges}=bridge,ink=bridgeInk(kind),stone=kind==='stone';
- const cx=X(x),cy=Y(y);
- // In Classic the deck stays a distinct overpass even when moving water
- // paints over the ordinary terrain and roads earlier in the frame.
- for(const edge of edges){
-  const u=X(edge.x),v=Y(edge.y),w=edge.width*z,d=Math.hypot(u-cx,v-cy);
-  if(d<.1)continue;
-  stroke(ctx,cx,cy,u,v,ink.edge,Math.max(1,w+z*.11));
-  stroke(ctx,cx,cy,u,v,ink.top,Math.max(.7,w));
-  if(z<12)continue;
-  const dx=(u-cx)/d,dy=(v-cy)/d,r=w*.43;
-  if(!stone){
-   for(let i=1;i<4;i++){
-    const a=cx+(u-cx)*i/4,b=cy+(v-cy)*i/4;
-    stroke(ctx,a-dy*r,b+dx*r,a+dy*r,b-dx*r,ink.joint,Math.max(.65,z*.026));
-   }
-  }else if(deck){
-   const a=cx+(u-cx)*.66,b=cy+(v-cy)*.66;
-   stroke(ctx,a-dy*r*.73,b+dx*r*.73,a+dy*r*.73,b-dx*r*.73,ink.joint,Math.max(.55,z*.019));
-  }
-  for(const side of [-1,1]){
-   const a=dy*r*side,b=-dx*r*side;
-   stroke(ctx,cx+a,cy+b,u+a,v+b,ink.rail,Math.max(1,z*(stone?.067:.053)));
-   if(deck)dot(ctx,cx+a,cy+b,Math.max(.72,z*.074),ink.bearing);
-  }
- }
- if(bridgeHasCorner(bridge)||deck&&!edges.length){dot(ctx,cx,cy,Math.max(.62,width*z*.45),ink.top);}
+export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
+ const cx=X(x),cy=Y(y),color=hue??roads[kind];
+ // Water is animated separately; redraw the flat crossing above it.
+ dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
+ for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
 }
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
