@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "kiln-lot-1",
+  "revision": "night-bridge-toll-1",
   "quests": [
     {"id":"stones-for-the-crossing","title":"Stones for the Crossing","giver":"leader","kind":"supplies","item":"stone","quantity":5,"brief":"Wheel ruts are opening by the ford. Bring five stones so the road gang can shore up the crossing."},
     {"id":"lantern-mile","title":"The Lantern Mile","giver":"leader","kind":"scout","distance":23,"brief":"A lantern was set beyond the last milepost. Walk to the marked spot, then come back and tell us whether the route is clear."},
@@ -24,6 +24,7 @@
     {"id":"the-shale-stair","title":"The Shale Stair","giver":"leader","kind":"scout","distance":26,"brief":"A rockslide buried the steps to our old signal post. Reach the survey mark and report back so the watch can choose a safer ascent."},
     {"id":"the-weavers-water","title":"The Weaver’s Water","giver":"resident","kind":"supplies","item":"water","quantity":3,"brief":"The skeins are washed, but the dyer’s vat ran dry before the last batch. Bring three measures of water so the guild can finish its cloth."},
     {"id":"sling-for-the-springhouse","title":"A Sling for the Springhouse","giver":"resident","kind":"supplies","item":"fiber","quantity":2,"brief":"The springhouse flooded and took our clean buckets. Bring two bundles of fiber so I can hang the new buckets above the next high-water mark."},
-    {"id":"a-lot-for-the-kiln","title":"A Lot for the Kiln","giver":"resident","kind":"scout","distance":24,"brief":"The potter wants a firing site away from the thatch. Walk out to the marked glade, then tell me what the approach is like for a clay cart."}
+    {"id":"a-lot-for-the-kiln","title":"A Lot for the Kiln","giver":"resident","kind":"scout","distance":24,"brief":"The potter wants a firing site away from the thatch. Walk out to the marked glade, then tell me what the approach is like for a clay cart."},
+    {"id":"the-night-bridge-toll","title":"The Night Bridge Toll","giver":"leader","kind":"hunt","distance":19,"brief":"A goblin is charging travelers to use the plank bridge. Go to the marked approach, drive the goblin off, then report back so the ferrymen can reopen the road."}
   ]
 }
