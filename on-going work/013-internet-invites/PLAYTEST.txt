@@ -1,0 +1,41 @@
+NEW AGE NIGHTS: DEATH OF RETRIBUTION
+Windows x64 Portable Multiplayer Host | Preview 013: Internet Invites
+
+TO TEST FROM CELLULAR DATA OR ANOTHER HOUSE
+1. Close any older New Age Nights host console. Extract this whole ZIP to a
+   NEW writable folder. Do not move either launcher out of Host Tools.
+2. Open New Age Nights > Host Tools > Start Internet Host.exe. The browser opens
+   on this PC. Keep the console running. Wait for "Internet address verified".
+   It can take 45 seconds. No Node installation, account, or port forwarding.
+3. Choose Host a local realm. Inside the game go to Realm > Players, invites
+   and developer options > Copy player invite. Share the full HTTPS link
+   privately, including its #party= ending. Send a separate link to each friend.
+4. A friend opens it in a browser and clicks Accept invite. No download is
+   needed. To test from your own phone, turn off Wi-Fi and use mobile data.
+5. If you close the host or restart it, the temporary address expires. The
+   realm remains on your PC. Keep the same host browser to continue the realm
+   and generate new links. Guest identities are scoped to the temporary
+   address; don't rely on the same guest browser profile after a restart.
+
+If the console says the public link could not be verified, do NOT share a
+localhost or private-IP address over the internet. The helper needs working DNS
+and outbound connectivity to Cloudflare. Internet Host does not change Windows
+Firewall or open your router. This is a temporary playtest tunnel, not an
+always-on or production service. Cloudflare relays the game traffic.
+
+ON A TRUSTED WIFI/LAN WITHOUT A TUNNEL
+Use Start Multiplayer Host.exe instead. If Windows asks, allow Private networks
+only. Use the real private host address printed in the console, NOT localhost,
+and keep the #party= ending. The game selects the address if there is only one
+private IPv4 interface. Some guest Wi-Fi networks block device-to-device traffic.
+
+SAVES AND DISTRIBUTION
+- This fresh install writes New Age Nights/local-data-013. Older installs and
+  saves stay untouched. Do not distribute local-data-013 or token files.
+- For itch.io, upload this full ZIP as a separate Windows host download.
+  Guests use the invite URL, not the itch.io iframe.
+- Player-only invites can start a fresh hero. Player + world is still an
+  opt-in charted map annex: stage the signed transfer on the host first; the
+  guest uses the matching transfer code and the host must approve the annex.
+- Optional GitHub save settings and host admin credentials are private to
+  the local host. This package includes the 012 gameplay changes.
