@@ -533,7 +533,23 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  return distance(p,d)<.18;
 }
 export const REALM_MOTION_MS=4000;
-export function predictRealmStep(s,p,dx,dy,dt){
+const SPRINT_DRAIN=26,SPRINT_READY=20,REALM_STEP_LEASE=.12;
+export function stopRealmStride(p){delete p.strideLease;delete p.sprinting;}
+function noteRealmStride(s,p,sprinting){
+ p.strideLease=s.time+REALM_STEP_LEASE;
+ if(sprinting)p.sprinting=true;else delete p.sprinting;
+}
+function recoverRealmStamina(s,p,start,dt){
+ if(usesDuels(s)&&p.guardHeld)return;
+ // A brief lease covers the gap between movement packets. Releasing
+ // movement cancels it immediately, and a lost packet cannot latch it.
+ const moving=clamp((p.strideLease??0)-start,0,dt);
+ const recover=(dt-moving)*24+(p.sprinting?0:moving*12);
+ p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen'));
+ if(!moving)stopRealmStride(p);
+ if(p.sprintExhausted&&p.stamina>=SPRINT_READY)delete p.sprintExhausted;
+}
+export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  const length=Math.hypot(dx,dy);if(!length)return;
  if(p.rest)delete p.rest;
  const oldX=p.x,oldY=p.y;
@@ -541,7 +557,11 @@ export function predictRealmStep(s,p,dx,dy,dt){
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
  const pace=option(s,'playerSpeed');
  const rate=5.2*pace*((s.directed?roadPace(s,x,y):0)||(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
- let remaining=pace===1?Math.min(.22,dt*rate*(usesDuels(s)&&p.guardHeld?.62:1)):dt*rate*(usesDuels(s)&&p.guardHeld?.62:1);
+ const guarding=usesDuels(s)&&p.guardHeld;
+ const stamina=Number.isFinite(p.stamina)?p.stamina:100;
+ const running=sprint===true&&!guarding&&!p.ghost&&!p.sprintExhausted?Math.min(dt,Math.max(0,stamina)/SPRINT_DRAIN):0;
+ const stride=dt*rate*(guarding?.62:1);
+ let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt:0));
  while(remaining>1e-6){
   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
   const stepTo=(x,y)=>{
@@ -560,21 +580,30 @@ export function predictRealmStep(s,p,dx,dy,dt){
   };
   if(!stepTo(p.x+mx,p.y+my)&&!(mx&&stepTo(p.x+mx,p.y))&&my)stepTo(p.x,p.y+my);
  }
+ if(Math.hypot(p.x-oldX,p.y-oldY)>1e-7){
+  if(running>0){
+   p.stamina=Math.max(0,stamina-running*SPRINT_DRAIN);
+   if(p.stamina<1e-8){p.stamina=0;p.sprintExhausted=true;}
+  }else if(sprint===true&&stamina<=0)p.sprintExhausted=true;
+  noteRealmStride(s,p,running>0&&!p.sprintExhausted);
+ }
  rememberMarchBearing(p,p.x-oldX,p.y-oldY);
  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
  let used=0;
- for(const [dx,dy,ms] of path){
+ for(const [dx,dy,ms,sprint] of path){
   let rest=Math.min(ms,budget-used);if(rest<=0)break;
   used+=rest;
-  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000);rest-=step;}
+  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000,sprint===true);rest-=step;}
  }
  return used;
 }
 export function predictRealmGoal(s,p,dt){
  if(p.hp<=0||!p.goal)return;
+ const x=p.x,y=p.y;
  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
+ if(p.x!==x||p.y!==y)noteRealmStride(s,p,false);
 }
 const nodeOrders=new Map();
 function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null,eligible=null){
@@ -2979,8 +3008,8 @@ function moveDuringBattle(s,p,path,budget){
   get used(){return used;},
   next(ms){
    while(ms>1e-6&&used+1e-6<budget&&i<path.length&&p.hp>0){
-    const [x,y,n]=path[i],remain=n-offset,part=Math.min(remain,ms,budget-used);
-    replayRealmMotion(s,p,[[x,y,part]]);
+    const [x,y,n,sprint]=path[i],remain=n-offset,part=Math.min(remain,ms,budget-used);
+    replayRealmMotion(s,p,[[x,y,part,sprint]]);
     offset+=part;used+=part;ms-=part;
     if(n-offset<=1e-6){i++;offset=0;}
    }
@@ -3026,13 +3055,15 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   }
   for(const i of active){
    const p=s.players[i];if(!p)continue;
+   const strideX=p.x,strideY=p.y;
    if(p.rest)checkHeroRest(s,p,dt);
    if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
     p.goal=null;
     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
    }
    if(p.hp>0){
-    p.stamina=Math.min(100,p.stamina+(usesDuels(s)&&p.guardHeld?0:12)*dt*option(s,'staminaRegen'));p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen'));
+    if(p.x!==strideX||p.y!==strideY)noteRealmStride(s,p,false);
+    recoverRealmStamina(s,p,start,dt);p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen'));
     const need=p.stats.endurance>=4 ? .8 : 1;
     const elapsed=dt/realmClockPace(s);
     const hunger=option(s,'hunger'),thirst=option(s,'thirst');

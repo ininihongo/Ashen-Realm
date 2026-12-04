@@ -1,0 +1,275 @@
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -548,7 +548,23 @@
+  return distance(p,d)<.18;
+ }
+ export const REALM_MOTION_MS=4000;
+-export function predictRealmStep(s,p,dx,dy,dt){
++const SPRINT_DRAIN=26,SPRINT_READY=20,REALM_STEP_LEASE=.12;
++export function stopRealmStride(p){delete p.strideLease;delete p.sprinting;}
++function noteRealmStride(s,p,sprinting){
++ p.strideLease=s.time+REALM_STEP_LEASE;
++ if(sprinting)p.sprinting=true;else delete p.sprinting;
++}
++function recoverRealmStamina(s,p,start,dt){
++ if(usesDuels(s)&&p.guardHeld)return;
++ // A brief lease covers the gap between movement packets. Releasing
++ // movement cancels it immediately, and a lost packet cannot latch it.
++ const moving=clamp((p.strideLease??0)-start,0,dt);
++ const recover=(dt-moving)*24+(p.sprinting?0:moving*12);
++ p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen'));
++ if(!moving)stopRealmStride(p);
++ if(p.sprintExhausted&&p.stamina>=SPRINT_READY)delete p.sprintExhausted;
++}
++export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
+  const length=Math.hypot(dx,dy);if(!length)return;
+  if(p.rest)delete p.rest;
+  const oldX=p.x,oldY=p.y;
+@@ -556,7 +572,11 @@
+  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
+  const pace=option(s,'playerSpeed');
+  const rate=5.2*pace*((s.directed?roadPace(s,p.x,p.y):0)||(!s.directed&&road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
+- let remaining=pace===1?Math.min(.22,dt*rate*(usesDuels(s)&&p.guardHeld?.62:1)):dt*rate*(usesDuels(s)&&p.guardHeld?.62:1);
++ const guarding=usesDuels(s)&&p.guardHeld;
++ const stamina=Number.isFinite(p.stamina)?p.stamina:100;
++ const running=sprint===true&&!guarding&&!p.ghost&&!p.sprintExhausted?Math.min(dt,Math.max(0,stamina)/SPRINT_DRAIN):0;
++ const stride=dt*rate*(guarding?.62:1);
++ let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt:0));
+  while(remaining>1e-6){
+   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
+   const stepTo=(x,y)=>{
+@@ -575,21 +595,30 @@
+   };
+   if(!stepTo(p.x+mx,p.y+my)&&!(mx&&stepTo(p.x+mx,p.y))&&my)stepTo(p.x,p.y+my);
+  }
++ if(Math.hypot(p.x-oldX,p.y-oldY)>1e-7){
++  if(running>0){
++   p.stamina=Math.max(0,stamina-running*SPRINT_DRAIN);
++   if(p.stamina<1e-8){p.stamina=0;p.sprintExhausted=true;}
++  }else if(sprint===true&&stamina<=0)p.sprintExhausted=true;
++  noteRealmStride(s,p,running>0&&!p.sprintExhausted);
++ }
+  rememberMarchBearing(p,p.x-oldX,p.y-oldY);
+  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
+ }
+ export function replayRealmMotion(s,p,path,budget=Infinity){
+  let used=0;
+- for(const [dx,dy,ms] of path){
++ for(const [dx,dy,ms,sprint] of path){
+   let rest=Math.min(ms,budget-used);if(rest<=0)break;
+   used+=rest;
+-  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000);rest-=step;}
++  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000,sprint===true);rest-=step;}
+  }
+  return used;
+ }
+ export function predictRealmGoal(s,p,dt){
+  if(p.hp<=0||!p.goal)return;
++ const x=p.x,y=p.y;
+  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
++ if(p.x!==x||p.y!==y)noteRealmStride(s,p,false);
+ }
+ const nodeOrders=new Map();
+ function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null,eligible=null){
+@@ -3100,8 +3129,8 @@
+   get used(){return used;},
+   next(ms){
+    while(ms>1e-6&&used+1e-6<budget&&i<path.length&&p.hp>0){
+-    const [x,y,n]=path[i],remain=n-offset,part=Math.min(remain,ms,budget-used);
+-    replayRealmMotion(s,p,[[x,y,part]]);
++    const [x,y,n,sprint]=path[i],remain=n-offset,part=Math.min(remain,ms,budget-used);
++    replayRealmMotion(s,p,[[x,y,part,sprint]]);
+     offset+=part;used+=part;ms-=part;
+     if(n-offset<=1e-6){i++;offset=0;}
+    }
+@@ -3147,13 +3176,15 @@
+   }
+   for(const i of active){
+    const p=s.players[i];if(!p)continue;
++   const strideX=p.x,strideY=p.y;
+    if(p.rest)checkHeroRest(s,p,dt);
+    if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
+     p.goal=null;
+     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
+    }
+    if(p.hp>0){
+-    p.stamina=Math.min(100,p.stamina+(usesDuels(s)&&p.guardHeld?0:12)*dt*option(s,'staminaRegen'));p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen'));
++    if(p.x!==strideX||p.y!==strideY)noteRealmStride(s,p,false);
++    recoverRealmStamina(s,p,start,dt);p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen'));
+     const need=p.stats.endurance>=4 ? .8 : 1;
+     const elapsed=dt/realmClockPace(s);
+     const hunger=option(s,'hunger'),thirst=option(s,'thirst');
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -9,15 +9,15 @@
+ export function motionBuffer(){
+  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
+  const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+- function buffer(dx,dy,ms){
++ function buffer(dx,dy,ms,sprint=false){
+   const dir=realmMotionVector(dx,dy);
+   if(!dir||!Number.isFinite(ms))return 0;
+   [dx,dy]=dir;
+   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
+   if(n<.001)return 0;
+-  const last=pending.at(-1);
+-  if(last&&last[0]===dx&&last[1]===dy)last[2]+=n;
+-  else if(pending.length<144)pending.push([dx,dy,n]);
++  const last=pending.at(-1);sprint=sprint===true;
++  if(last&&last[0]===dx&&last[1]===dy&&(last[3]===true)===sprint)last[2]+=n;
++  else if(pending.length<144)pending.push(sprint?[dx,dy,n,true]:[dx,dy,n]);
+   else return 0;
+   active=true;spent+=n;
+   return n;
+@@ -31,8 +31,8 @@
+    if(!pending.length&&!stop)return null;
+    const path=[];let limit=REALM_MOTION_MS;
+    while(path.length<32&&limit>.001&&pending.length){
+-    const [dx,dy,ms]=pending[0],n=Math.min(limit,ms);
+-    path.push([dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
++    const [dx,dy,ms,sprint]=pending[0],n=Math.min(limit,ms);
++    path.push(sprint?[dx,dy,n,true]:[dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
+     if(ms-n<=.001)pending.shift();else pending[0][2]-=n;
+    }
+    packet={id:session+'-'+(++seq),path,active:active||pending.length>0};
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -15,7 +15,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -216,6 +216,9 @@
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+    const predicted=travel.replay(s,me());
++   for(const k of ['stamina','sprintExhausted','strideLease','sprinting']){
++    if(predicted[k]===undefined)delete localPose[k];else localPose[k]=predicted[k];
++   }
+    if(predicted.inside!==localPose.inside||
+       Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+       predicted.houseRamp!==localPose.houseRamp){
+@@ -231,6 +234,7 @@
+  return true;
+ }
+ let touchX=0,touchY=0;
++const shiftKeys=new Set();
+  const movingInput=()=>keys.size||touchX!==0||touchY!==0;
+  let resetTouch=()=>{},touchInspect=false;
+  function sample(now){
+@@ -241,16 +245,17 @@
+  const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
+  const direction=realmMotionVector(x,y);if(!direction)return;
+  const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
++ const run=!onTouch&&shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+  if(mode==='solo'){
+-  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs]]);
++  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
+   snapPanOnMove(ox,oy,p);return;
+  }
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+  localPose??={...me()};
+- const accepted=travel.buffer(...direction,travelMs);if(!accepted)return;
++ const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
+  localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+- replayRealmMotion(s,localPose,[[...direction,accepted]]);
++ replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+  snapPanOnMove(ox,oy,localPose);
+ }
+ function snapPanOnMove(ox,oy,pose){
+@@ -297,7 +302,8 @@
+ }
+ function stopMotion(){
+  if(movingInput()){sample(performance.now());if(mode==='live')travel.stop();}
+- resetTouch();keys.clear();inputClock=performance.now();
++ if(mode==='solo')stopRealmStride(me());
++ shiftKeys.clear();resetTouch();keys.clear();inputClock=performance.now();
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
+ }
+ function presentNewLife(){
+@@ -305,7 +311,7 @@
+  localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+  // Do not reconcile movement or a buffered swing from the previous body.
+- travel.reset();combatPresentation.clear();keys.clear();resetTouch();
++ travel.reset();combatPresentation.clear();shiftKeys.clear();keys.clear();resetTouch();
+  guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=p.x;cam.y=p.y;if(drawingRelief)cam.h3=reliefCenter(s,cam,p);
+ }
+@@ -1455,7 +1461,7 @@
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
++ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ 
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+@@ -1927,6 +1933,7 @@
+  if(revealFirst.key(e,true)){e.preventDefault();return;}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
++ if(k==='shift'){sample(performance.now());shiftKeys.add(e.code||'Shift');return;}
+  if(e.shiftKey&&/^Digit[1-7]$/.test(e.code??'')){
+   e.preventDefault();if(!e.repeat)useSpecial(Object.keys(STATS)[Number(e.code.at(-1))-1]);return;
+  }
+@@ -1987,13 +1994,15 @@
+  window.addEventListener('keydown',keydown);
+ window.addEventListener('keyup',e=>{
+  if(revealFirst.key(e,false)){e.preventDefault();return;}
+- const k=e.key.toLowerCase();if(k==='q')blockInput('key',false);
++ const k=e.key.toLowerCase();
++ if(k==='shift'){sample(performance.now());shiftKeys.delete(e.code||'Shift');return;}
++ if(k==='q')blockInput('key',false);
+  if(!keys.has(k))return;
+  sample(performance.now());keys.delete(k);
+- if(!movingInput()){if(mode==='live')travel.stop();}
++ if(!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
+ });
+-window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||guardKey||drag)stopMotion();});
+-document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||guardKey||drag))stopMotion();});
++window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
++document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
+ window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
+ function zoomScale(){
+  const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -24,6 +24,7 @@
+ })):row;
+ function worldView(s,g,role){
+  const {director:full,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
++ view.sprintVersion=1;
+  if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
+  if(view.waterMotion){
+   // Motion is already bounded by the wave solver. Filter by explored
+@@ -133,7 +134,7 @@
+  for(const t of o.path){
+   // Relative first-person motion uses fractional axes. The server still
+   // normalizes direction and enforces exactly the same elapsed-time budget.
+-  if(!Array.isArray(t)||t.length!==3||!Number.isFinite(t[0])||!Number.isFinite(t[1])||
++  if(!Array.isArray(t)||(t.length!==3&&(t.length!==4||t[3]!==true))||!Number.isFinite(t[0])||!Number.isFinite(t[1])||
+      Math.abs(t[0])>1||Math.abs(t[1])>1||Math.hypot(t[0],t[1])<.01||
+    !Number.isFinite(t[2])||t[2]<=0||t[2]>Realms.REALM_MOTION_MS)return null;
+   ms+=t[2];if(ms>Realms.REALM_MOTION_MS+.001)return null;
+@@ -154,6 +155,7 @@
+   if(duelTick)credit-=Realms.advanceRealmCombatMotion(g.world,duelTick.elapsed,duelTick.active,role,o.path,credit);
+   else credit-=Realms.replayRealmMotion(g.world,p,o.path,credit);
+  }else if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed*Realms.REALM_PLAY_RATE,duelTick.active);
++ if(!o.active)Realms.stopRealmStride(p);
+  g.motion[role]={id:o.id,at:now,credit,recent:[...(prior?.recent??[]),o.id].slice(-14)};
+ }
+ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){

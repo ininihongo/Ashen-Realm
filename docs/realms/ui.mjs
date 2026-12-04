@@ -15,7 +15,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
@@ -147,6 +147,9 @@ function receive(v,a={}){
   }
   if(localPose&&mode==='live'&&!clickPrediction){
    const predicted=travel.replay(s,me());
+   for(const k of ['stamina','sprintExhausted','strideLease','sprinting']){
+    if(predicted[k]===undefined)delete localPose[k];else localPose[k]=predicted[k];
+   }
    if(predicted.inside!==localPose.inside||
       Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
       predicted.houseRamp!==localPose.houseRamp){
@@ -162,6 +165,7 @@ function receive(v,a={}){
  return true;
 }
 let touchX=0,touchY=0;
+const shiftKeys=new Set();
  const movingInput=()=>keys.size||touchX!==0||touchY!==0;
  let resetTouch=()=>{},touchInspect=false;
  function sample(now){
@@ -172,16 +176,17 @@ let touchX=0,touchY=0;
  const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
  const direction=realmMotionVector(x,y);if(!direction)return;
  const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
+ const run=!onTouch&&shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
  if(mode==='solo'){
-  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs]]);
+  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
   snapPanOnMove(ox,oy,p);return;
  }
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
- const accepted=travel.buffer(...direction,travelMs);if(!accepted)return;
+ const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
  localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  const ox=localPose.x,oy=localPose.y;
- replayRealmMotion(s,localPose,[[...direction,accepted]]);
+ replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
  snapPanOnMove(ox,oy,localPose);
 }
 function snapPanOnMove(ox,oy,pose){
@@ -228,7 +233,8 @@ function blockInput(source,on){
 }
 function stopMotion(){
  if(movingInput()){sample(performance.now());if(mode==='live')travel.stop();}
- resetTouch();keys.clear();inputClock=performance.now();
+ if(mode==='solo')stopRealmStride(me());
+ shiftKeys.clear();resetTouch();keys.clear();inputClock=performance.now();
  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
 }
 function presentNewLife(){
@@ -236,7 +242,7 @@ function presentNewLife(){
  localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
  selected=null;placing=null;army=null;interpolated.delete(p.id);
  // Do not reconcile movement or a buffered swing from the previous body.
- travel.reset();combatPresentation.clear();keys.clear();resetTouch();
+ travel.reset();combatPresentation.clear();shiftKeys.clear();keys.clear();resetTouch();
  guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=p.x;cam.y=p.y;if(drawingRelief)cam.h3=reliefCenter(s,cam,p);
 }
@@ -1361,7 +1367,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
 
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
@@ -1781,6 +1787,7 @@ function keydown(e){
  if(revealFirst.key(e,true)){e.preventDefault();return;}
  if(e.ctrlKey||e.metaKey||e.altKey)return;
  const k=e.key.toLowerCase();
+ if(k==='shift'){sample(performance.now());shiftKeys.add(e.code||'Shift');return;}
  if(e.shiftKey&&/^Digit[1-7]$/.test(e.code??'')){
   e.preventDefault();if(!e.repeat)useSpecial(Object.keys(STATS)[Number(e.code.at(-1))-1]);return;
  }
@@ -1841,13 +1848,15 @@ const touchControls=attachTouchControls({
  window.addEventListener('keydown',keydown);
 window.addEventListener('keyup',e=>{
  if(revealFirst.key(e,false)){e.preventDefault();return;}
- const k=e.key.toLowerCase();if(k==='q')blockInput('key',false);
+ const k=e.key.toLowerCase();
+ if(k==='shift'){sample(performance.now());shiftKeys.delete(e.code||'Shift');return;}
+ if(k==='q')blockInput('key',false);
  if(!keys.has(k))return;
  sample(performance.now());keys.delete(k);
- if(!movingInput()){if(mode==='live')travel.stop();}
+ if(!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
 });
-window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||guardKey||drag)stopMotion();});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||guardKey||drag))stopMotion();});
+window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
 function zoomScale(){
  const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));

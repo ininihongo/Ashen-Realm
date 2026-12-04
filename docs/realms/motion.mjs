@@ -9,15 +9,15 @@ export function realmMotionVector(dx,dy){
 export function motionBuffer(){
  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
  const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
- function buffer(dx,dy,ms){
+ function buffer(dx,dy,ms,sprint=false){
   const dir=realmMotionVector(dx,dy);
   if(!dir||!Number.isFinite(ms))return 0;
   [dx,dy]=dir;
   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
   if(n<.001)return 0;
-  const last=pending.at(-1);
-  if(last&&last[0]===dx&&last[1]===dy)last[2]+=n;
-  else if(pending.length<144)pending.push([dx,dy,n]);
+  const last=pending.at(-1);sprint=sprint===true;
+  if(last&&last[0]===dx&&last[1]===dy&&(last[3]===true)===sprint)last[2]+=n;
+  else if(pending.length<144)pending.push(sprint?[dx,dy,n,true]:[dx,dy,n]);
   else return 0;
   active=true;spent+=n;
   return n;
@@ -31,8 +31,8 @@ export function motionBuffer(){
    if(!pending.length&&!stop)return null;
    const path=[];let limit=REALM_MOTION_MS;
    while(path.length<32&&limit>.001&&pending.length){
-    const [dx,dy,ms]=pending[0],n=Math.min(limit,ms);
-    path.push([dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
+    const [dx,dy,ms,sprint]=pending[0],n=Math.min(limit,ms);
+    path.push(sprint?[dx,dy,n,true]:[dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
     if(ms-n<=.001)pending.shift();else pending[0][2]-=n;
    }
    packet={id:session+'-'+(++seq),path,active:active||pending.length>0};
