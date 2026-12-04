@@ -282,7 +282,11 @@ function checkHeroRest(s,p,dt=0){
  }
  return !!p.rest.settled;
 }
-export function advanceRestingRealm(s,seconds,active=[2],frameDriven=false){
+// One pace for all realm activity. Save timestamps and event deadlines remain
+// in simulation seconds; only incoming real elapsed time is scaled.
+export const REALM_PLAY_RATE=.6;
+export function advanceRestingRealm(s,wallSeconds,active=[2],frameDriven=false){
+ const seconds=wallSeconds*REALM_PLAY_RATE;
  const who=s.retribution?active.map(id=>s.players[id]).filter(p=>alive(p)&&!p.offline&&!p.ghost):[];
  const boost=who.length&&who.every(p=>checkHeroRest(s,p));
  if(!boost)return advanceRealm(s,seconds,active,frameDriven);
@@ -562,13 +566,13 @@ export function replayRealmMotion(s,p,path,budget=Infinity){
  for(const [dx,dy,ms] of path){
   let rest=Math.min(ms,budget-used);if(rest<=0)break;
   used+=rest;
-  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step/1000);rest-=step;}
+  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000);rest-=step;}
  }
  return used;
 }
 export function predictRealmGoal(s,p,dt){
  if(p.hp<=0||!p.goal)return;
- if(walk(s,p,p.goal,dt,5.2))p.goal=null;
+ if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
 }
 const nodeOrders=new Map();
 function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null){
@@ -2711,7 +2715,7 @@ function moveDuringBattle(s,p,path,budget){
 }
 export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
  const p=s.players[role],moves=moveDuringBattle(s,p,path,budget);
- advanceRealm(s,seconds,active,false,moves);
+ advanceRealm(s,seconds*REALM_PLAY_RATE,active,false,moves);
  if(p.hp>0)moves.next(budget-moves.used);
  return moves.used;
 }
@@ -2724,7 +2728,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   if(duels&&(moves||s.shots.length||pending.length)){
    for(let tick=0;tick+.000001<dt;){
     const slice=Math.min(.045,dt-tick);tick+=slice;s.time=start+tick;
-    moves?.next(slice*1000);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
+    moves?.next(slice*1000/REALM_PLAY_RATE);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
    }
   }
   s.time=start+dt;

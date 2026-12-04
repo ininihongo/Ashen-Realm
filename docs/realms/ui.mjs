@@ -15,7 +15,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
@@ -62,7 +62,7 @@ const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-
 const nice=n=>Number(n.toFixed(1));
 let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
 let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
-const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback();
+const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback(REALM_PLAY_RATE);
 let catalogBusy=false,catalogLine='Rules bundled with the game';
 const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
 let connectionStatus=null,connectionError='',connectionBusy=false;
@@ -254,7 +254,7 @@ function action(a,quiet=false){
      if(combatPresentation.busy())return false;
      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
      setRealmFacing(actor,aim);
-     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)),mark);
+     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE),mark);
     }
     if(a.action==='move'&&!movingInput()){
      const visual=interpolated.get(me().id)??me();
@@ -2015,6 +2015,7 @@ function frame(t){
   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}
   else if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
   const combatClock=mode==='live'?renderTime:s.time;
+  const visualTime=t/1000*REALM_PLAY_RATE;
   const facing=Math.atan2(v.aimY??0,v.aimX??1);
   for(const o of impacts.read(s.fx,s.impactSerial,combatClock,{...p,...v},(x,y)=>explored(p,x,y))){
    if(!document.hidden)impactAudio.play(o.kind,(1-o.distance/14)**1.35,(o.x*Math.sin(facing)-o.y*Math.cos(facing))/7);
@@ -2038,10 +2039,10 @@ function frame(t){
    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
   };
   applyAim();
-  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock)){
+  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock)){
    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
   }
-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
+  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock);
   drawPlayerSpeech(t);
   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(cam.fp&&placing)cursor=screen({});

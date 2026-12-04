@@ -1,4 +1,4 @@
-import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
+import {REALM_MOTION_MS,REALM_PLAY_RATE,replayRealmMotion} from './sim.mjs';
 
 // Camera inversion describes a direction, not a packet magnitude. Keep
 // directions inside the same bounds for every renderer and zoom level.
@@ -57,7 +57,7 @@ export function createCombatPresentation(){
  let seq=0,note=null,awaiting=0,consumed=null;
  return {
   begin(cue,now){
-   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000))return null;
+   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000/REALM_PLAY_RATE))return null;
    const id=++seq;awaiting=id;note={cue,at:now,id};return id;
   },
   settle(id,ok,serverCue){
@@ -69,7 +69,7 @@ export function createCombatPresentation(){
   },
   frame(now,serverCue){
    if(note){
-    const at=note.cue.start+Math.max(0,now-note.at)/1000;
+    const at=note.cue.start+Math.max(0,now-note.at)*REALM_PLAY_RATE/1000;
     if(at<note.cue.end)return {cue:note.cue,time:at};
     note=null;
    }
@@ -92,11 +92,11 @@ export function realmPeerDelay(average,local,fight){
 // The world clock advances on accepted snapshots, not on every poll.
 // A quiet server may return the prior timestamp, especially for two clients
 // polling against one authoritative world. Buffer the *accepted* intervals.
-export function createRealmPlayback(){
- let latest=null,position=null,readAt=null,buffer=.028,rate=1;
+export function createRealmPlayback(pace=1){
+ let latest=null,position=null,readAt=null,buffer=.028,rate=pace;
  const gaps=[];
  return {
-  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=1;gaps.length=0;},
+  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=pace;gaps.length=0;},
   sample(time,now){
    if(!Number.isFinite(time)||!Number.isFinite(now))return;
    if(latest&&time<latest.time)this.reset();
@@ -110,7 +110,7 @@ export function createRealmPlayback(){
     }else{
      gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
      buffer=(Math.max(...gaps)+28)/1000;
-     rate=speed>2?Math.min(speed,12):1; // Sleep is deliberately accelerated.
+     rate=speed>pace*2?Math.min(speed,pace*12):pace; // Sleep is deliberately accelerated.
     }
    }
    latest={time,now};

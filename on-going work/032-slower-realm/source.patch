@@ -1,0 +1,181 @@
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -280,7 +280,11 @@
+  }
+  return !!p.rest.settled;
+ }
+-export function advanceRestingRealm(s,seconds,active=[2],frameDriven=false){
++// One pace for all realm activity. Save timestamps and event deadlines remain
++// in simulation seconds; only incoming real elapsed time is scaled.
++export const REALM_PLAY_RATE=.6;
++export function advanceRestingRealm(s,wallSeconds,active=[2],frameDriven=false){
++ const seconds=wallSeconds*REALM_PLAY_RATE;
+  const who=s.retribution?active.map(id=>s.players[id]).filter(p=>alive(p)&&!p.offline&&!p.ghost):[];
+  const boost=who.length&&who.every(p=>checkHeroRest(s,p));
+  if(!boost)return advanceRealm(s,seconds,active,frameDriven);
+@@ -577,13 +581,13 @@
+  for(const [dx,dy,ms] of path){
+   let rest=Math.min(ms,budget-used);if(rest<=0)break;
+   used+=rest;
+-  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step/1000);rest-=step;}
++  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000);rest-=step;}
+  }
+  return used;
+ }
+ export function predictRealmGoal(s,p,dt){
+  if(p.hp<=0||!p.goal)return;
+- if(walk(s,p,p.goal,dt,5.2))p.goal=null;
++ if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
+ }
+ const nodeOrders=new Map();
+ function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null){
+@@ -2832,7 +2836,7 @@
+ }
+ export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
+  const p=s.players[role],moves=moveDuringBattle(s,p,path,budget);
+- advanceRealm(s,seconds,active,false,moves);
++ advanceRealm(s,seconds*REALM_PLAY_RATE,active,false,moves);
+  if(p.hp>0)moves.next(budget-moves.used);
+  return moves.used;
+ }
+@@ -2845,7 +2849,7 @@
+   if(duels&&(moves||s.shots.length||pending.length)){
+    for(let tick=0;tick+.000001<dt;){
+     const slice=Math.min(.045,dt-tick);tick+=slice;s.time=start+tick;
+-    moves?.next(slice*1000);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
++    moves?.next(slice*1000/REALM_PLAY_RATE);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
+    }
+   }
+   s.time=start+dt;
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -1,4 +1,4 @@
+-import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
++import {REALM_MOTION_MS,REALM_PLAY_RATE,replayRealmMotion} from './sim.mjs';
+ 
+ // Camera inversion describes a direction, not a packet magnitude. Keep
+ // directions inside the same bounds for every renderer and zoom level.
+@@ -57,7 +57,7 @@
+  let seq=0,note=null,awaiting=0,consumed=null;
+  return {
+   begin(cue,now){
+-   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000))return null;
++   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000/REALM_PLAY_RATE))return null;
+    const id=++seq;awaiting=id;note={cue,at:now,id};return id;
+   },
+   settle(id,ok,serverCue){
+@@ -69,7 +69,7 @@
+   },
+   frame(now,serverCue){
+    if(note){
+-    const at=note.cue.start+Math.max(0,now-note.at)/1000;
++    const at=note.cue.start+Math.max(0,now-note.at)*REALM_PLAY_RATE/1000;
+     if(at<note.cue.end)return {cue:note.cue,time:at};
+     note=null;
+    }
+@@ -92,11 +92,11 @@
+ // The world clock advances on accepted snapshots, not on every poll.
+ // A quiet server may return the prior timestamp, especially for two clients
+ // polling against one authoritative world. Buffer the *accepted* intervals.
+-export function createRealmPlayback(){
+- let latest=null,position=null,readAt=null,buffer=.028,rate=1;
++export function createRealmPlayback(pace=1){
++ let latest=null,position=null,readAt=null,buffer=.028,rate=pace;
+  const gaps=[];
+  return {
+-  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=1;gaps.length=0;},
++  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=pace;gaps.length=0;},
+   sample(time,now){
+    if(!Number.isFinite(time)||!Number.isFinite(now))return;
+    if(latest&&time<latest.time)this.reset();
+@@ -110,7 +110,7 @@
+     }else{
+      gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
+      buffer=(Math.max(...gaps)+28)/1000;
+-     rate=speed>2?Math.min(speed,12):1; // Sleep is deliberately accelerated.
++     rate=speed>pace*2?Math.min(speed,pace*12):pace; // Sleep is deliberately accelerated.
+     }
+    }
+    latest={time,now};
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -15,7 +15,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -62,7 +62,7 @@
+ const nice=n=>Number(n.toFixed(1));
+ let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+ let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
+-const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback();
++const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback(REALM_PLAY_RATE);
+ let catalogBusy=false,catalogLine='Rules bundled with the game';
+ const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+ let connectionStatus=null,connectionError='',connectionBusy=false;
+@@ -323,7 +323,7 @@
+      if(combatPresentation.busy())return false;
+      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+      setRealmFacing(actor,aim);
+-     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)),mark);
++     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE),mark);
+     }
+     if(a.action==='move'&&!movingInput()){
+      const visual=interpolated.get(me().id)??me();
+@@ -2178,6 +2178,7 @@
+   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}
+   else if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
+   const combatClock=mode==='live'?renderTime:s.time;
++  const visualTime=t/1000*REALM_PLAY_RATE;
+   const facing=Math.atan2(v.aimY??0,v.aimX??1);
+   for(const o of impacts.read(s.fx,s.impactSerial,combatClock,{...p,...v},(x,y)=>explored(p,x,y))){
+    if(!document.hidden)impactAudio.play(o.kind,(1-o.distance/14)**1.35,(o.x*Math.sin(facing)-o.y*Math.cos(facing))/7);
+@@ -2201,10 +2202,10 @@
+    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+   };
+   applyAim();
+-  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock)){
++  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock)){
+    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
+   }
+-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
++  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock);
+   drawPlayerSpeech(t);
+   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+   if(cam.fp&&placing)cursor=screen({});
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -137,10 +137,10 @@
+  return o;
+ }
+ function applyRealmMotion(g,role,o,now,duelTick=null){
+- if(!o){if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed,duelTick.active);return;}
++ if(!o){if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed*Realms.REALM_PLAY_RATE,duelTick.active);return;}
+  g.motion??={};
+  const prior=g.motion[role];if(prior?.id===o.id||prior?.recent?.includes(o.id)){
+-  if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed,duelTick.active);return;
++  if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed*Realms.REALM_PLAY_RATE,duelTick.active);return;
+  }
+  const p=g.world.players[role];
+  // Give a modest first-packet allowance and replenish only with elapsed real time.
+@@ -149,7 +149,7 @@
+   if(o.path.length||o.active)p.goal=null;
+   if(duelTick)credit-=Realms.advanceRealmCombatMotion(g.world,duelTick.elapsed,duelTick.active,role,o.path,credit);
+   else credit-=Realms.replayRealmMotion(g.world,p,o.path,credit);
+- }else if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed,duelTick.active);
++ }else if(duelTick)Realms.advanceRealm(g.world,duelTick.elapsed*Realms.REALM_PLAY_RATE,duelTick.active);
+  g.motion[role]={id:o.id,at:now,credit,recent:[...(prior?.recent??[]),o.id].slice(-14)};
+ }
+ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){
