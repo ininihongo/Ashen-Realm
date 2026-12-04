@@ -14,6 +14,12 @@ for(const name of readdirSync(source).sort()){
   const match=" OFFLINE&&document.documentElement.dataset.release==='living-frontier'?";
   if(!data.includes(match))throw Error('Unexpected browser save configuration');
   data=data.replace(match," OFFLINE&&document.documentElement.dataset.release==='browser-preview'?'nan-browser-preview:':\n"+match);
+  const panelStart=data.indexOf(" if(OFFLINE)return '<h3>Offline play</h3>");
+  const panelEnd=data.indexOf(" if(!ON_HOST)return",panelStart);
+  if(panelStart<0||panelEnd<0||!data.slice(panelStart,panelEnd).includes('Open a running host on this PC'))
+   throw Error('Unexpected offline connections menu');
+  data=data.slice(0,panelStart)+" if(OFFLINE)return '<h3>Browser solo play</h3><p>This browser keeps your solo save. Export or import it from the title screen.</p><p>This preview does not host multiplayer or connect to GitHub backups.</p>'+back;\n"+data.slice(panelEnd);
+
  }
  files['realms/'+name]=data;
 }

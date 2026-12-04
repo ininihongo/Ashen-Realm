@@ -289,9 +289,7 @@ async function localSettings(path,payload){
 }
 function connectionsPanel(){
  const back=button('Back to Game options',{act:'gameOptions'});
- if(OFFLINE)return '<h3>Offline play</h3><p>This file plays solo immediately without installing anything. It keeps its own browser save. GitHub sync and multiplayer require the optional host to be running.</p>'+
-  '<h3>Play with friends or use GitHub</h3><p>Open <b>Host Tools</b> in the extracted release and double-click <b>Start Multiplayer Host</b>. It opens the game in your browser. Choose <b>Options → Connections &amp; saves</b> there. For a private, backed-up campaign, choose <b>Host a local realm</b> and play alone without sending invites.</p>'+
-  '<p><a href="http://localhost:4173/">Open a running host on this PC</a></p>'+back;
+ if(OFFLINE)return '<h3>Browser solo play</h3><p>This browser keeps your solo save. Export or import it from the title screen.</p><p>This preview does not host multiplayer or connect to GitHub backups.</p>'+back;
  if(!ON_HOST)return '<p>Only the person running the game on this PC can change GitHub settings or stage incoming transfers. On the host PC, open the localhost game address.</p>'+back;
  const v=connectionStatus,d=connectionBusy?' disabled':'';
  return '<h3>Private GitHub backups</h3><p>Back up realms created with <b>Host a local realm</b>. This is an optional one-way backup, not a restore or a sync between players. Browser-only solo saves are separate.</p>'+

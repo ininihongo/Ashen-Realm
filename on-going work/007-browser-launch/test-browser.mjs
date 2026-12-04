@@ -29,6 +29,11 @@ try{
  await call('Page.navigate',{url:site});
  await until('navigator.serviceWorker?.controller && document.getElementById("offlineStatus")?.textContent.includes("Ready for offline") && !!document.getElementById("solo")?.onclick');
  assert.equal(await ev('document.getElementById("live").hidden'),true);
+ await ev('document.getElementById("options").click()');
+ await ev('document.querySelector("[data-act=connections]").click()');
+ assert.equal(await ev('document.getElementById("body").textContent.includes("Browser solo play")'),true);
+ assert.equal(await ev('!!document.querySelector("#body a[href*=localhost]")'),false);
+ await ev('document.getElementById("close").click()');
  await ev('document.getElementById("solo").click()');
  await until('document.getElementById("lobby").hidden');
  await until('!!localStorage.getItem('+JSON.stringify(key)+')');
