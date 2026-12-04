@@ -1,0 +1,47 @@
+NEW AGE NIGHTS: DEATH OF RETRIBUTION
+Preview 016 | Windows Dedicated Host, detected IPv4 and compact invites
+
+1. Close the previous host. Extract the entire ZIP to a new writable folder.
+   Run Host Tools > Start Multiplayer Host.exe and leave the console open.
+   Save files are in Host Tools\host-data. The host's browser uses localhost.
+2. In your hosted realm, go to Realm > Players, invites and developer options.
+   Select Local network (LAN) for someone on the same trusted Wi-Fi/Ethernet.
+   Choose the adapter and copy a player invite or a player + world invite.
+3. For Internet play, forward TCP 443 on the router to TCP 443 on the host
+   PC. Do NOT forward 8443 or the LAN-only port 4182. If you used 015,
+   change the old forwarding rule. The host never changes router settings.
+4. Choose Internet (HTTPS). The panel displays the host PC's detected public
+   IPv4 and port 443. The IP check runs once at launch using ipify. If your
+   network needs a different address or lookup failed, select Use a
+   different IPv4 and enter the public override. Then click Start HTTPS.
+5. After the console says Trusted HTTPS is ready, copy the invite. Test it
+   on a phone with Wi-Fi off. The GitHub page shows the destination and
+   opens the host only when the guest clicks Open host. On the host's
+   page, the guest chooses Accept invite. No download is needed.
+
+LINKS
+An Internet invite looks like:
+https://ininihongo.github.io/New-Age-Nights--Death-of-Retribution/IPv4:443:#CODE
+The code follows # so it is not sent to GitHub as part of the HTTP request.
+It is not a reusable server password. Each code accepts one guest and
+expires after 48 hours. Copy address only gives the same URL with a blank
+code; the guest then enters a valid invite code on the host page.
+LAN invites use the private IPv4 and port 4182. For LAN without Internet,
+copy the Direct LAN link displayed below the generated GitHub link.
+
+PLAYTEST AND TROUBLESHOOTING
+- Test an invite on the same LAN and a separate one while using cellular.
+- Test auto IPv4 and manual override; check the shown address and port.
+- Check that private host settings never appear in the guest browser.
+- The detected IPv4 does not prove inbound reachability. If certificate
+  validation fails, check the router's WAN address, TCP 443 mapping and
+  Windows Firewall. Carrier-grade NAT or an ISP block can prevent it.
+  Stop HTTPS in the invite panel to change a saved address. The LAN host
+  keeps running.
+
+SAVES
+This ZIP contains no saves. To keep a 015 realm, close both versions and
+copy the entire old Host Tools\host-data folder to the same location in
+the new install. Keep the original intact. Reopen in the same browser.
+Older 013/014 backups are named local-data-013; copy their contents into
+Host Tools\host-data. Never share host-data or private resume codes.
