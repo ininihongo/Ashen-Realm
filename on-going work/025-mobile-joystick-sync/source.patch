@@ -1,0 +1,151 @@
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -1,18 +1,27 @@
+ import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
+ 
++// Camera inversion describes a direction, not a packet magnitude. Keep
++// directions inside the same bounds for every renderer and zoom level.
++export function realmMotionVector(dx,dy){
++ const length=Math.hypot(dx,dy);
++ return length>0&&Number.isFinite(length)?[dx/length,dy/length]:null;
++}
+ export function motionBuffer(){
+  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
+  const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  function buffer(dx,dy,ms){
+-  active=true;
++  const dir=realmMotionVector(dx,dy);
++  if(!dir||!Number.isFinite(ms))return 0;
++  [dx,dy]=dir;
+   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
+-  if(n<.001)return;
++  if(n<.001)return 0;
+   const last=pending.at(-1);
+   if(last&&last[0]===dx&&last[1]===dy)last[2]+=n;
+   else if(pending.length<144)pending.push([dx,dy,n]);
+-  else return;
+-  spent+=n;
++  else return 0;
++  active=true;spent+=n;
++  return n;
+  }
+  return {
+   buffer,
+   stop(){stop=true;active=false;},
+@@ -141,9 +150,14 @@
+       // including a null one. Select one routing identity for the whole session.
+       const {key:ignoredKey,room:ignoredRoom,...action}=a;
+       const body={...route,...action,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
+       const v=await request(body,gameplay);
+-      if(v?.ok)motion.ack(v.ack);
++      if(v?.ok){
++       motion.ack(v.ack);
++       // Only discard the exact terminally rejected packet. Timeouts and
++       // busy responses still retry, and newer input remains queued.
++       if(packet&&v.motionRejected===packet.id)motion.ack(packet.id);
++      }
+       if(running&&v)apply(v,a);
+       return v;
+      }catch(err){if(i+1===attempts)throw err;}
+     }
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -17,9 +17,9 @@
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
++import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+ const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
+@@ -215,18 +215,20 @@
+  if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
+  if(cam.fp&&document.pointerLockElement!==canvas)return;
+  const u=touchX||touchY?touchX:Number(keys.has('d'))-Number(keys.has('a')),v=touchX||touchY?touchY:Number(keys.has('s'))-Number(keys.has('w'));
+  const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
+- if(!x&&!y)return;
++ const direction=realmMotionVector(x,y);if(!direction)return;
++ const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
+  if(mode==='solo'){
+-  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[x,y,onTouch?ms*Math.min(1,Math.hypot(u,v)):ms]]);
++  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs]]);
+   snapPanOnMove(ox,oy,p);return;
+  }
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+  localPose??={...me()};
+- travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
++ const accepted=travel.buffer(...direction,travelMs);if(!accepted)return;
++ localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+- replayRealmMotion(s,localPose,[[x,y,ms]]);
++ replayRealmMotion(s,localPose,[[...direction,accepted]]);
+  snapPanOnMove(ox,oy,localPose);
+ }
+ function snapPanOnMove(ox,oy,pose){
+  if(!pan||Math.hypot(pose.x-ox,pose.y-oy)<1e-6)return;
+@@ -1793,9 +1795,13 @@
+  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ const touchControls=attachTouchControls({
+  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+- move(x,y){sample(performance.now());touchX=x;touchY=y;},
++ move(x,y){
++  const held=touchX!==0||touchY!==0;
++  sample(performance.now());touchX=x;touchY=y;
++  if(mode==='live'&&held&&!movingInput())travel.stop();
++ },
+  tap(e){drag={button:0,directTap:true};mapRelease(e);},
+  });
+  document.querySelectorAll('[data-touch-action]').forEach(button=>{
+   button.onclick=()=>{
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'024';
++const release=process.env.ASHEN_HOST_RELEASE??'025';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -209,14 +209,18 @@
+   const needsRiverSight=!!env?.ASHEN_SELF_HOSTED&&g.world.settlementGen>=3&&g.world.players[role].riverSight!==1;
+   const patched=basePatched||needsRiverSight;
+   const cached=!patched&&frameBaseline(row.id,role,a.revision);
+   const baseline=cached||( !patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null);
+-  const motion=readRealmMotion(a);g.receipts??={1:[],2:[]};g.receipts[role]??=[];
++  const motion=readRealmMotion(a);
++  // Keep validation and the elapsed-time budget unchanged. Signal a
++  // permanent rejection so that a single bad path cannot wedge input.
++  const motionFeedback=!motion&&typeof a.motion?.id==='string'&&/^[a-z0-9-]{1,60}$/.test(a.motion.id)?{motionRejected:a.motion.id}:{};
++  g.receipts??={1:[],2:[]};g.receipts[role]??=[];
+   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
+   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
+-  if(hit)return realmView(g,role,now,{...hit.result,modelReady:false},row.revision,baseline,identity,row.id);
++  if(hit)return realmView(g,role,now,{...hit.result,...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
+   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
+-  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{modelReady:false},row.revision,baseline,identity,row.id);
++  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
+   Realms.setRealmFacing(g.world.players[role],a.aim);
+   const active=partyMembers(g,now);
+   if(g.world.players[role].rest&&(motion?.path.length||['wake','leave'].includes(a.action)))delete g.world.players[role].rest;
+   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
+@@ -261,9 +265,9 @@
+   const save=await saveRealmState(g,codec);
+   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
+   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
+   if(res.meta.changes){
+-   return realmView(g,role,now,{...result,modelReady:false},row.revision+1,baseline,identity,row.id);
++   return realmView(g,role,now,{...result,...motionFeedback,modelReady:false},row.revision+1,baseline,identity,row.id);
+   }
+  }
+  return {ok:false,error:'Realm busy. Retry the action.'};
+ }

@@ -18,7 +18,7 @@ import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
-import {motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
@@ -147,16 +147,18 @@ let touchX=0,touchY=0;
  if(cam.fp&&document.pointerLockElement!==canvas)return;
  const u=touchX||touchY?touchX:Number(keys.has('d'))-Number(keys.has('a')),v=touchX||touchY?touchY:Number(keys.has('s'))-Number(keys.has('w'));
  const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
- if(!x&&!y)return;
+ const direction=realmMotionVector(x,y);if(!direction)return;
+ const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
  if(mode==='solo'){
-  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[x,y,onTouch?ms*Math.min(1,Math.hypot(u,v)):ms]]);
+  const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs]]);
   snapPanOnMove(ox,oy,p);return;
  }
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
- travel.buffer(x,y,ms);localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+ const accepted=travel.buffer(...direction,travelMs);if(!accepted)return;
+ localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  const ox=localPose.x,oy=localPose.y;
- replayRealmMotion(s,localPose,[[x,y,ms]]);
+ replayRealmMotion(s,localPose,[[...direction,accepted]]);
  snapPanOnMove(ox,oy,localPose);
 }
 function snapPanOnMove(ox,oy,pose){
@@ -1667,7 +1669,11 @@ function keydown(e){
 }
 const touchControls=attachTouchControls({
  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
- move(x,y){sample(performance.now());touchX=x;touchY=y;},
+ move(x,y){
+  const held=touchX!==0||touchY!==0;
+  sample(performance.now());touchX=x;touchY=y;
+  if(mode==='live'&&held&&!movingInput())travel.stop();
+ },
  tap(e){drag={button:0,directTap:true};mapRelease(e);},
  });
  document.querySelectorAll('[data-touch-action]').forEach(button=>{

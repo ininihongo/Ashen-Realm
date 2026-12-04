@@ -1,17 +1,26 @@
 import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
 
+// Camera inversion describes a direction, not a packet magnitude. Keep
+// directions inside the same bounds for every renderer and zoom level.
+export function realmMotionVector(dx,dy){
+ const length=Math.hypot(dx,dy);
+ return length>0&&Number.isFinite(length)?[dx/length,dy/length]:null;
+}
 export function motionBuffer(){
  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
  const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function buffer(dx,dy,ms){
-  active=true;
+  const dir=realmMotionVector(dx,dy);
+  if(!dir||!Number.isFinite(ms))return 0;
+  [dx,dy]=dir;
   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
-  if(n<.001)return;
+  if(n<.001)return 0;
   const last=pending.at(-1);
   if(last&&last[0]===dx&&last[1]===dy)last[2]+=n;
   else if(pending.length<144)pending.push([dx,dy,n]);
-  else return;
-  spent+=n;
+  else return 0;
+  active=true;spent+=n;
+  return n;
  }
  return {
   buffer,
@@ -139,7 +148,12 @@ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCo
       const aim=a.aim??getAim();
       const body={key,...a,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
       const v=await request(body,gameplay);
-      if(v?.ok)motion.ack(v.ack);
+      if(v?.ok){
+       motion.ack(v.ack);
+       // Only discard the exact terminally rejected packet. Timeouts and
+       // busy responses still retry, and newer input remains queued.
+       if(packet&&v.motionRejected===packet.id)motion.ack(packet.id);
+      }
       if(running&&v)apply(v,a);
       return v;
      }catch(err){if(i+1===attempts)throw err;}
