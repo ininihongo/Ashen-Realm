@@ -1,0 +1,134 @@
+--- a/public/realms/assets3d.mjs
++++ b/public/realms/assets3d.mjs
+@@ -166,7 +166,8 @@
+ // impact/release time. No hitboxes, missiles, cooldowns or world time move.
+ export function attackAnimationClock(cue,time){
+  if(!cue||!(cue.kind==='melee'||cue.kind==='ranged'||cue.kind==='magic'))return time;
+- return cue.impact+(time-cue.impact)*2;
++ const anchor=cue.hitAt??cue.impact;
++ return anchor+(time-anchor)*2;
+ }
+ function addBeastModel(mesh,o,h,spec,time,combatTime){
+  const x=o.x,y=o.y,yaw=actorForward(o),c=Math.cos(yaw),s=Math.sin(yaw);
+@@ -177,7 +178,8 @@
+  const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
+  if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
+  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
+- const snap=cue&&clock>=cue.start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.contactEnd-cue.start),0,1)):0;
++ const start=cue?.hitAt!=null?cue.impact:cue?.start;
++ const snap=cue&&clock>=start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-start)/(cue.contactEnd-start),0,1)):0;
+  const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
+  if(spec.shape==='ooze'){
+   const wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -2271,7 +2271,7 @@
+  const {w}=heroWeapon(n,n.weapon);
+  if(!w)return 'Repair or unequip your broken weapon before blocking.';
+  if(w.line!=='melee')return 'Use a melee weapon or empty hands to block.';
+- if(attackInProgress(n,s.time)||(n.stamina??0)<=0)return 'Recover before raising your guard.';
++ if(attackInProgress(n,s.time)||(n.combatCue?.kind==='melee'&&n.combatCue.contactEnd>s.time)||(n.stamina??0)<=0)return 'Recover before raising your guard.';
+  n.goal=null;
+  n.guardHeld=true;return null;
+ }
+@@ -2283,7 +2283,7 @@
+ }
+ function attackCue(s,n,k,w,at){
+  const {wind,cooldown,contact}=strikeTiming(s,n,k,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
+- return {kind:w.line,start:at,impact,contactEnd,end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
++ return {kind:w.line,start:at,impact,contactEnd,...(contact?{hitAt:impact+contact*.5}:{}),end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
+ }
+ export function previewCombatCue(s,p,a,at=s.time){
+  if(!usesDuels(s)||p.hp<=0||p.guardHeld||attackInProgress(p,at)||(p.nextHit??0)>at+.035)return null;
+@@ -2326,7 +2326,7 @@
+  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
+  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
+  n.nextHit=s.time+cooldown;
+- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
++ n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+  n.combatCue=cue;
+  return null;
+ }
+@@ -2396,7 +2396,7 @@
+  for(const n of actors){
+   if(n.hp<=0||n.dead)continue;
+   const a=n.combat;
+-  if(!a||a.impact>s.time)continue;
++  if(!a||(a.hitAt??a.impact)>s.time+1e-8)continue;
+   if(a.w.line==='melee'){
+    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
+    if(s.time>end+1e-7){
+@@ -2413,7 +2413,7 @@
+      eventPoint(s,'strike',n.x,n.y,d.x,d.y,null,'door');
+     }
+    }
+-   // During contact any body at this floor in the arc can be struck, once per turn.
++   // Check positions, cover and guarding at the middle of the displayed swing.
+    for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
+     if(target===n||(wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
+     hitIds.push(target.id);
+@@ -2422,6 +2422,11 @@
+      if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));}
+     }else duelHit(s,n,target,a.w,a.k,a.mult);
+    }
++   // Older in-flight swings can finish under their old rules.
++   if(a.hitAt!=null){
++    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
++    n.combat=null;
++   }
+    continue;
+   }
+   n.combat=null;
+@@ -2848,7 +2853,14 @@
+   const duels=usesDuels(s),f=duels?fieldCombat(s):null,pending=f?.actors.filter(n=>n.combat);
+   if(duels&&(moves||s.shots.length||pending.length)){
+    for(let tick=0;tick+.000001<dt;){
+-    const slice=Math.min(.045,dt-tick);tick+=slice;s.time=start+tick;
++    let slice=Math.min(.045,dt-tick);
++    const now=start+tick;
++    // Land on a scheduled strike rather than resolving on a later physics step.
++    for(const n of pending){
++     const at=n.combat?.hitAt;
++     if(at>now+1e-8&&at<now+slice)slice=at-now;
++    }
++    tick+=slice;s.time=start+tick;
+     moves?.next(slice*1000/REALM_PLAY_RATE);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
+    }
+   }
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -65,12 +65,20 @@
+    awaiting=0;
+    if(!ok){if(note?.id===id)note=null;return;}
+    // Compare authoritative starts, not references: snapshots may deserialize the same cue repeatedly.
+-   if(serverCue)consumed=serverCue.start;
++   if(serverCue){consumed=serverCue.start;if(note?.cue.hitAt!=null&&serverCue.hitAt!=null)note.confirmed=serverCue;}
+   },
+-  frame(now,serverCue){
++  frame(now,serverCue,renderTime){
+    if(note){
+     const at=note.cue.start+Math.max(0,now-note.at)*REALM_PLAY_RATE/1000;
+-    if(at<note.cue.end)return {cue:note.cue,time:at};
++    if(note.cue.hitAt!=null&&Number.isFinite(renderTime)){
++     // Predict the lead-in only. The actual stroke and confirmed hit FX
++     // use the same buffered clock as the server event.
++     const c=note.confirmed,prep=note.cue.hitAt-(note.cue.hitAt-note.cue.impact)*.5;
++     const shown=Math.min(at,prep);
++     if(!c)return {cue:note.cue,time:shown};
++     const visual=Math.max(renderTime,c.start+shown-note.cue.start);
++     if(visual<c.end)return {cue:c,time:visual};
++    }else if(at<note.cue.end)return {cue:note.cue,time:at};
+     note=null;
+    }
+    return serverCue?.start===consumed?{cue:null}:null;
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -2172,7 +2172,7 @@
+   canvas.dataset.distanceFog=cam.mist?.mode??'off';
+   canvas.dataset.nearbyActors=String(seen.size);
+   if(mode==='live'){
+-   v.presentation=combatPresentation.frame(t,p.combatCue);
++   v.presentation=combatPresentation.frame(t,p.combatCue,renderTime);
+    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
+   }
+   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}

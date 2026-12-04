@@ -2009,7 +2009,7 @@ function frame(t){
   canvas.dataset.distanceFog=cam.mist?.mode??'off';
   canvas.dataset.nearbyActors=String(seen.size);
   if(mode==='live'){
-   v.presentation=combatPresentation.frame(t,p.combatCue);
+   v.presentation=combatPresentation.frame(t,p.combatCue,renderTime);
    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;
   }
   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}

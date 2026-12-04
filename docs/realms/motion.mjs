@@ -65,12 +65,20 @@ export function createCombatPresentation(){
    awaiting=0;
    if(!ok){if(note?.id===id)note=null;return;}
    // Compare authoritative starts, not references: snapshots may deserialize the same cue repeatedly.
-   if(serverCue)consumed=serverCue.start;
+   if(serverCue){consumed=serverCue.start;if(note?.cue.hitAt!=null&&serverCue.hitAt!=null)note.confirmed=serverCue;}
   },
-  frame(now,serverCue){
+  frame(now,serverCue,renderTime){
    if(note){
     const at=note.cue.start+Math.max(0,now-note.at)*REALM_PLAY_RATE/1000;
-    if(at<note.cue.end)return {cue:note.cue,time:at};
+    if(note.cue.hitAt!=null&&Number.isFinite(renderTime)){
+     // Predict the lead-in only. The actual stroke and confirmed hit FX
+     // use the same buffered clock as the server event.
+     const c=note.confirmed,prep=note.cue.hitAt-(note.cue.hitAt-note.cue.impact)*.5;
+     const shown=Math.min(at,prep);
+     if(!c)return {cue:note.cue,time:shown};
+     const visual=Math.max(renderTime,c.start+shown-note.cue.start);
+     if(visual<c.end)return {cue:c,time:visual};
+    }else if(at<note.cue.end)return {cue:note.cue,time:at};
     note=null;
    }
    return serverCue?.start===consumed?{cue:null}:null;

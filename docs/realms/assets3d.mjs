@@ -157,7 +157,8 @@ function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o
 // impact/release time. No hitboxes, missiles, cooldowns or world time move.
 export function attackAnimationClock(cue,time){
  if(!cue||!(cue.kind==='melee'||cue.kind==='ranged'||cue.kind==='magic'))return time;
- return cue.impact+(time-cue.impact)*2;
+ const anchor=cue.hitAt??cue.impact;
+ return anchor+(time-anchor)*2;
 }
 function addBeastModel(mesh,o,h,spec,time,combatTime){
  const x=o.x,y=o.y,yaw=actorForward(o),c=Math.cos(yaw),s=Math.sin(yaw);
@@ -168,7 +169,8 @@ function addBeastModel(mesh,o,h,spec,time,combatTime){
  const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
  if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
- const snap=cue&&clock>=cue.start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.contactEnd-cue.start),0,1)):0;
+ const start=cue?.hitAt!=null?cue.impact:cue?.start;
+ const snap=cue&&clock>=start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-start)/(cue.contactEnd-start),0,1)):0;
  const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
  if(spec.shape==='ooze'){
   const wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);

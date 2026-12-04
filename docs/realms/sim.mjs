@@ -2150,7 +2150,7 @@ function setGuard(s,n,held){
  const {w}=heroWeapon(n,n.weapon);
  if(!w)return 'Repair or unequip your broken weapon before blocking.';
  if(w.line!=='melee')return 'Use a melee weapon or empty hands to block.';
- if(attackInProgress(n,s.time)||(n.stamina??0)<=0)return 'Recover before raising your guard.';
+ if(attackInProgress(n,s.time)||(n.combatCue?.kind==='melee'&&n.combatCue.contactEnd>s.time)||(n.stamina??0)<=0)return 'Recover before raising your guard.';
  n.goal=null;
  n.guardHeld=true;return null;
 }
@@ -2162,7 +2162,7 @@ function strikeTiming(s,n,k,w){
 }
 function attackCue(s,n,k,w,at){
  const {wind,cooldown,contact}=strikeTiming(s,n,k,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
- return {kind:w.line,start:at,impact,contactEnd,end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
+ return {kind:w.line,start:at,impact,contactEnd,...(contact?{hitAt:impact+contact*.5}:{}),end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
 }
 export function previewCombatCue(s,p,a,at=s.time){
  if(!usesDuels(s)||p.hp<=0||p.guardHeld||attackInProgress(p,at)||(p.nextHit??0)>at+.035)return null;
@@ -2205,7 +2205,7 @@ function startDuelAttack(s,n,k,w,options={}){
  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
  n.nextHit=s.time+cooldown;
- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+ n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
  n.combatCue=cue;
  return null;
 }
@@ -2275,7 +2275,7 @@ function finishDuelAttacks(s,actors){
  for(const n of actors){
   if(n.hp<=0||n.dead)continue;
   const a=n.combat;
-  if(!a||a.impact>s.time)continue;
+  if(!a||(a.hitAt??a.impact)>s.time+1e-8)continue;
   if(a.w.line==='melee'){
    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
    if(s.time>end+1e-7){
@@ -2292,7 +2292,7 @@ function finishDuelAttacks(s,actors){
      eventPoint(s,'strike',n.x,n.y,d.x,d.y,null,'door');
     }
    }
-   // During contact any body at this floor in the arc can be struck, once per turn.
+   // Check positions, cover and guarding at the middle of the displayed swing.
    for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
     if(target===n||(wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
     hitIds.push(target.id);
@@ -2300,6 +2300,11 @@ function finishDuelAttacks(s,actors){
     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
      if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));}
     }else duelHit(s,n,target,a.w,a.k,a.mult);
+   }
+   // Older in-flight swings can finish under their old rules.
+   if(a.hitAt!=null){
+    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
+    n.combat=null;
    }
    continue;
   }
@@ -2727,7 +2732,14 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   const duels=usesDuels(s),f=duels?fieldCombat(s):null,pending=f?.actors.filter(n=>n.combat);
   if(duels&&(moves||s.shots.length||pending.length)){
    for(let tick=0;tick+.000001<dt;){
-    const slice=Math.min(.045,dt-tick);tick+=slice;s.time=start+tick;
+    let slice=Math.min(.045,dt-tick);
+    const now=start+tick;
+    // Land on a scheduled strike rather than resolving on a later physics step.
+    for(const n of pending){
+     const at=n.combat?.hitAt;
+     if(at>now+1e-8&&at<now+slice)slice=at-now;
+    }
+    tick+=slice;s.time=start+tick;
     moves?.next(slice*1000/REALM_PLAY_RATE);duelProjectiles(s,slice);finishDuelAttacks(s,pending);
    }
   }
