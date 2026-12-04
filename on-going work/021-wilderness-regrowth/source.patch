@@ -1,0 +1,547 @@
+--- a/public/realms/assets3d.mjs
++++ b/public/realms/assets3d.mjs
+@@ -57,9 +57,9 @@
+ }
+ export const TREE_FALL_SECONDS=1.4;
+ export function resourceVisualScale(node){
+  const cap=node?.cap;
+- return Number.isFinite(cap)&&cap>0?minmax(.61+.067*cap,.68,1.35):1;
++ return (Number.isFinite(cap)&&cap>0?minmax(.61+.067*cap,.68,1.35):1)*(node?.form??1)*(node?.kind==='bush'&&node.form!=null?1.08:1);
+ }
+ export function treeFallPose(node,time,variation=.5){
+  if(node?.kind!=='stump'||!Number.isFinite(node.fellAt))return null;
+  const age=time-node.fellAt;
+@@ -83,9 +83,9 @@
+   quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
+  };
+  addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
+ }
+-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
++export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true,deposit=null){
+  if(!kind||kind==='clear')return;
+  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
+  if(kind==='spring'){
+   prism(mesh,x,y,h,.34,.29,.29,.24,.07,'#687873',8,angle,'#526e6a');
+@@ -96,8 +96,10 @@
+  if(kind==='stone'||kind==='rock'){
+   const a=rockColors[Math.floor(r*3)%3],k=(.82+r*.34)*sizeScale;
+   jewel(mesh,x-.06,y+.015,h,.29*k,.22*k,.51*k,a,7,angle);
+   jewel(mesh,x+.21*k,y+.085*k,h,.14*k,.15*k,.25*k,shade(a,-.12),5,angle+.6);
++  const vein=({ore:'#9c6548',gold:'#dec078',crystal:'#86dcdf'})[deposit];
++  if(vein)for(let i=0;i<3;i++)jewel(mesh,x+(.11*i-.15)*k,y-.11*k,h+(.16+i*.013)*k,.047*k,.048*k,.15*k,vein,5,angle+i);
+   if(snow>.32)jewel(mesh,x-.07,y+.005,h+.30*k,.21*k,.16*k,.16*k,mixColor(a,'#edf3ed',snow),6,angle);
+   return;
+  }
+  if(kind==='stump'){
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -198,9 +198,9 @@
+  shape(ctx,[pt(-.27,.42),pt(-.015,1.09),pt(.18,.39)],plants[1]);
+  if(snow>.18)shape(ctx,[pt(-.15,.69),pt(0,1.08),pt(.13,.65)],'rgba(237,248,250,'+snow*.88+')');
+  ctx.restore();
+ }
+-function nodeDraw(ctx,n,x,y,z,t,plants,snow,plant=null,hasFruit=true){
++function nodeDraw(ctx,n,x,y,z,t,plants,snow,plant=null,hasFruit=true,deposit=null){
+  if(n==='tree'){
+   z*=plant?.scale??1;
+   ellipse(ctx,x,y+z*.14,z*.29,z*.15,'#16251f88');
+   stroke(ctx,x,y+z*.2,x,y-z*.18,plant?.bark??(plant?.shape==='narrow'?'#b3a68a':'#71513a'),z*.095);
+@@ -217,9 +217,12 @@
+   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
+  }else if(n==='bush'){
+   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+   if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
+- }else if(n==='stone')shape(ctx,[[x-z*.27,y+z*.14],[x-z*.17,y-z*.12],[x+z*.10,y-z*.18],[x+z*.25,y+z*.10]],'#a1a39c');
++ }else if(n==='stone'){shape(ctx,[[x-z*.27,y+z*.14],[x-z*.17,y-z*.12],[x+z*.10,y-z*.18],[x+z*.25,y+z*.10]],'#a1a39c');
++  const vein=({ore:'#9c6548',gold:'#f9cb54',crystal:'#56cdd9'})[deposit];
++  if(vein)for(const [dx,dy] of [[-.1,.03],[.02,-.065],[.13,.01]])dot(ctx,x+z*dx,y+z*dy,z*.049,vein);
++ }
+  else if(n==='spring'){ellipse(ctx,x,y,z*.35,z*.23,'#224a58');ellipse(ctx,x,y-z*.015,z*.28,z*.18,'#73b1bf');}
+  else if(n==='stump')ellipse(ctx,x,y,z*.19,z*.135,'#c99764');
+  else if(n==='sapling'){stroke(ctx,x,y+z*.15,x,y-z*.19,'#745539',z*.06);dot(ctx,x,y-z*.17,z*.14,'#8abb63');}
+ }
+@@ -361,9 +364,11 @@
+      if(z>17&&tier==='major'&&!exact&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+     }
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind;
+-     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0);
++     if(n!=='sapling'||node.growth==null)nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0,node?.deposit);
++     if((n==='stump'||n==='sapling')&&node.growth>0)nodeDraw(ctx,'tree',tx+z*.5,ty+z*.5,
++      z*resourceVisualScale(node)*(.055+.945*node.growth),t,plants,snow,REALM_FLORA[node.species]);
+      if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:x+.5,y:y+.5,node});
+     }
+    }
+   }
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -1,9 +1,9 @@
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {exactRoadAt,REALM_FLORA,DAY,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+@@ -431,9 +431,13 @@
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
+    if(n&&n!=='clear'&&n!=='spring'){
+     const h=reliefHeight(s,x+.5,y+.5);
+-    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0);
++    if(n!=='sapling'||node.growth==null)addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit);
++    if((n==='stump'||n==='sapling')&&node.growth!=null&&node.growth>0){
++     const sprout=.055+.945*node.growth;
++     addLandscapeModel(model,'tree',x+.5,y+.5,h+(n==='stump'?.24*(1-node.growth):0),v,climate,resourceVisualScale(node)*sprout,REALM_FLORA[node.species]);
++    }
+     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
+    }
+    if(material==='rubble'){
+     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+@@ -679,9 +683,9 @@
+   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
+   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
+   const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
++  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+    const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
+    canvas.dataset.terrainVertices=String(land.model.values.length/6);
+    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -9,9 +9,9 @@
+ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+-import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+@@ -622,12 +622,32 @@
+  }
+  // Workers still deliver normal food; players can eat or trade named fruit
+  // or pack it as pantry rations for the same town and cooking loops.
+  const fruit=p.role&&s.biomeEcology===1?REALM_FLORA[q.species]?.fruit:null;
+- const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?(fruit??'food'):'fiber';
++ const modern=s.wildernessGrowth===1;
++ if(modern&&kind==='tree'&&mode==='bark'&&(!p.role||!['oak','birch','alder','willow'].includes(q.species)))return 'This tree has no usable tanning bark.';
++ if(modern&&kind==='tree'&&mode==='seed'&&(!p.role||amount<2))return 'Collect seeds from a standing tree with at least two units left.';
++ const item=kind==='tree'?modern&&['seed','bark'].includes(mode)?mode:'wood':kind==='stone'?q.deposit??'stone':q.food>0?(fruit??'food'):'fiber';
+  const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
+  if(tool)gearWear(gearEquippedItem(p,tool));
+  add(p.pack,item,1);
++ if(modern){
++  const plant=q.species?{species:q.species}:{};
++  if(amount>1){
++   if(kind==='stone')s.nodes[k]={kind,deposit:item,cap:q.cap,amount:amount-1,ready:0};
++   else s.nodes[k]={kind,cap:q.cap,amount:amount-1,...plant,
++    ...(kind==='bush'?{fiberReserve:q.fiberReserve,formStart:Math.max(.52,(q.form??1)-.07)}:{}),...wildernessGrowthClock(s,kind)};
++  }else if(kind==='tree'){
++   const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
++   s.nodes[k]={kind:'stump',...plant,cap:q.cap,...wildernessGrowthClock(s,'tree'),regrows:true,
++    fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
++  }else if(kind==='bush'&&mode!=='cut'&&!works){
++   s.nodes[k]={kind:'bushDormant',...plant,cap:q.cap,amount:0,fiberReserve:q.fiberReserve,...wildernessGrowthClock(s,'bush')};
++  }else s.nodes[k]={kind:'clear',ready:0};
++  // World geometry changes at depletion and when fruit is stripped, not every pick.
++  if(amount<=1||kind==='bush'&&q.food===1)bumpMap(s);
++  return null;
++ }
+  if(amount>1){
+   const {food,fiber,...record}=q;
+   const saved={...record,amount:amount-1};
+   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
+@@ -673,12 +693,19 @@
+  if(kind==='bush'){add(p.pack,'food',yieldCount(s,2*growth.food));add(p.pack,'fiber',yieldCount(s,2));s.nodes[k]={kind,ready:s.time+rate(s,18,'resourceRegrow')/growth.regrow};return null;}
+  if(kind==='stone'){add(p.pack,'stone',yieldCount(s,miningTool(p,'pick',3)));if(hash(s.seed,x,y,Math.floor(s.time/20))>.42)add(p.pack,'ore',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;}
+  return 'Nothing to gather here.';
+ }
++function plantedTree(s,x,y,delay){
++ if(s.wildernessGrowth!==1)return {kind:'sapling',ready:s.time+delay};
++ const trees=REALM_BIOMES[realmBiomeAt(s,x,y)]?.trees??[];
++ if(!trees.length||!['grass','forest','hill'].includes(terrain(s,x,y)))return null;
++ return {kind:'sapling',...wildernessGrowthClock(s,'tree')};
++}
+ function plant(s,p,x,y){
+  if(!p.pack.seed||wetPlacementTile(s,x,y)||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
+  const n=nodeAt(s,x,y);if(n&&n!=='clear'&&(s.settlementGen>=3||n!=='stump'))return false;
+- add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={kind:'sapling',ready:s.time+rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow};bumpMap(s);return true;
++ const planted=plantedTree(s,x,y,rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow);if(!planted)return false;
++ add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]=planted;bumpMap(s);return true;
+ }
+ const clearMode={tree:'cut',stump:'uproot',sapling:'uproot',bush:'cut',stone:'haul',spring:'cap'};
+ const plotAdvice={tree:'Cut the trees, then uproot the stumps.',stump:'Uproot the stumps.',sapling:'Uproot the saplings.',bush:'Cut the bushes.',stone:'Haul away the stones.',spring:'Cap the springs.'};
+ function buildObstruction(s,x,y,r,except=null){
+@@ -1977,8 +2004,9 @@
+  const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+  target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;}
+  if(target.hp===0&&s.foes[target.id]){
+   if(target.dead)return;target.dead=true;
++  if(s.wildernessGrowth===1&&wildType(target))target.wildFellDay=realmCalendarTime(s)/DAY;
+   const beast=wildType(target);
+   const loot=beast?{...beast.loot}:{gold:4+target.tier*2,food:1};
+   if(!beast&&target.tier>1)loot.crystal=1;
+   if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
+@@ -2768,9 +2796,9 @@
+    }
+   }
+   s.time=start+dt;
+   // Resolve delayed visual transitions once, not on every renderer frame.
+-  if((s.resourceMaturesAfter??0)<=s.time){
++  if(s.wildernessGrowth!==1&&(s.resourceMaturesAfter??0)<=s.time){
+    s.resourceMaturesAfter=s.time+.6;
+    for(const [k,n] of Object.entries(s.nodes)){
+     if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',ready:0};bumpMap(s);}
+     else if(n.kind==='stump'&&n.regrows&&n.ready<=s.time){
+@@ -4596,9 +4624,10 @@
+   n.task={kind:'planting',dest};
+  }
+  if(walk(s,n,dest,dt,2.9)){
+   const k=cellKey(Math.floor(dest.x),Math.floor(dest.y)),node=nodeAt(s,Math.floor(dest.x),Math.floor(dest.y));
+-  if((!node||node==='clear')&&!wetPlacementTile(s,dest.x,dest.y)){add(n.pack,'seed',-1);s.nodes[k]={kind:'sapling',ready:s.time+65};bumpMap(s);}
++  const planted=plantedTree(s,Math.floor(dest.x),Math.floor(dest.y),65);
++  if(planted&&(!node||node==='clear')&&!wetPlacementTile(s,dest.x,dest.y)){add(n.pack,'seed',-1);s.nodes[k]=planted;bumpMap(s);}
+   n.task=null;n.workAt=s.time+.8;
+  }
+ }
+ function dispatchMessenger(s,d,t,body,a={}){
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -9,9 +9,9 @@
+ import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {REALM_BIOMES,enableWildernessGrowth,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+ import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+@@ -451,9 +451,9 @@
+ if(!OFFLINE)setInterval(fetchCatalog,180000);
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
++ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);reveal(s,me());}
+  $('radio').textContent='Guide';
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+@@ -1427,19 +1427,23 @@
+   out=localResident(n,qs,p);
+  }
+  if(which==='node'){
+   const x=Math.floor(context.x),y=Math.floor(context.y),kind=nodeAt(s,x,y),stock=resourceNodeAt(s,x,y);
+-  const name=kind&&kind!=='clear'?kind:context.kind;
++  const name=stock?.deposit??(kind&&kind!=='clear'?kind:context.kind);
+   const stagedBush=s.settlementGen>=3&&kind==='bush'&&stock?.food!==undefined&&stock?.fiber!==undefined;
+   const quantity=stagedBush?' · '+stock.food+' food / '+stock.fiber+' fiber':
+-   ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
++   ['tree','bush','stone'].includes(kind)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+' available':'';
+   const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
+   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
+-   stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
++   stagedBush?(s.wildernessGrowth===1?'Gather fruit first, then fiber. New shoots take four in-game days to mature.':'Left-click for food first, then fiber. The bush disappears when stripped.'):
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
++   (stock?.remainingDays>0&&(stock?.growth!=null||kind==='bush'&&stock.form<1)?'<p>Full size in '+stock.remainingDays.toFixed(1)+' in-game days.</p>':'')+
++   (s.wildernessGrowth===1&&kind==='tree'&&stock?.amount>0?
++    (stock.amount>1?button('Gather 1 tree seed',{act:'gather',target:context.id,mode:'seed'})+' ':'')+
++    (['oak','birch','alder','willow'].includes(stock.species)?button('Strip 1 tanning bark',{act:'gather',target:context.id,mode:'bark'}):''):'')+
+    (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
+    (!stagedBush&&kind==='bush'&&stock?.amount>0?button('Gather 1 fiber',{act:'gather',target:context.id,mode:'fiber'})+' '+
+     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
+  }
+--- a/public/realms/wildlife.mjs
++++ b/public/realms/wildlife.mjs
+@@ -1,6 +1,6 @@
+ // Seeded wilderness ecology. Coordinates are stable across chart annexes.
+-import {SIDE,cellKey,chunkAt,terrain,hash,distance,sitesFor,wetPlacementTile,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {DAY,realmCalendarTime,SIDE,cellKey,chunkAt,terrain,hash,distance,sitesFor,wetPlacementTile,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ 
+ export const WILD_BEASTS=Object.freeze({
+  wolf:{label:'Ash wolf',shape:'hound',color:'#77798c',accent:'#d2bc89',hp:35,damage:7,time:.96,range:1.12,sight:8.2,speed:3.35,loot:{hide:1,food:1}},
+  tusker:{label:'Thornback tusker',shape:'tusk',color:'#815c47',accent:'#e6d3a3',hp:58,damage:13,time:1.53,range:1.3,sight:6,speed:2.75,loot:{hide:1,food:2}},
+@@ -30,21 +30,31 @@
+  // A hero can remain in a chunk while walking within spawn distance.
+  if(prev?.pos===at&&s.time<prev.next)return;
+  wildSpawnAudits.set(p,{pos:at,next:s.time+4});
+  const fauna=Object.values(s.foes).filter(n=>wildType(n));
+- const occupied=new Set(fauna.map(n=>n.packSite));let alive=fauna.filter(n=>!n.dead&&n.hp>0).length;
++ const occupied=new Map();let alive=fauna.filter(n=>!n.dead&&n.hp>0).length;
++ const currentDay=realmCalendarTime(s)/DAY;
++ for(const n of fauna){
++  let q=occupied.get(n.packSite);if(!q)occupied.set(n.packSite,q=[]);
++  if(s.wildernessGrowth===1&&n.dead&&!Number.isFinite(n.wildFellDay))n.wildFellDay=currentDay;
++  q.push(n);
++ }
+  if(alive>=packCount)return;
+  let found=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const h=wildHabitat(s,cx+dx,cy+dy);
+   if(!h||distance(p,h)<11||distance(p,h)>29||s.claims[cellKey(h.cx,h.cy)])continue;
+   const prefix='wild:'+cellKey(h.cx,h.cy)+':';
+-  if(s.foes[prefix+0]||occupied.has(cellKey(h.cx,h.cy)))continue;
++  const prior=occupied.get(cellKey(h.cx,h.cy));
++  if(prior?.length&&(s.wildernessGrowth!==1||prior.some(n=>!n.dead||currentDay-(n.wildFellDay??currentDay)<6)))continue;
++  if(!prior&&s.foes[prefix+0])continue;
++  if(prior&&Object.values(s.players??{}).some(a=>!a.offline&&distance(a,h)<11))continue;
+   const spots=Array.from({length:h.size},(_,i)=>{
+    const a=h.phase+i*2*Math.PI/h.size,r=1.05+i*.14;
+    return {x:h.x+Math.cos(a)*r,y:h.y+Math.sin(a)*r};
+   }).filter(q=>sameRealmLand(s,h,q)&&!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y)&&!s.claims[cellKey(...chunkAt(q.x,q.y))]);
+   if(spots.length<2||alive+spots.length>packCount)continue;
++  if(prior)for(const old of prior)delete s.foes[old.id];
+   for(const [i,q] of spots.entries()){
+    const id=prefix+i,n=spawn(id,q);
+    Object.assign(n,{wild:h.species,creature:WILD_BEASTS[h.species].label,hp:WILD_BEASTS[h.species].hp,maxHp:WILD_BEASTS[h.species].hp,
+     packSite:cellKey(h.cx,h.cy),den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.37});
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -8,9 +8,9 @@
+ export const REALM_OPTIONS=Object.freeze({
+  dayLengthMinutes:sandboxRule('Day length (minutes)','Time and environment',3,60,1,15,'Real minutes per in-game day. Changing this does not jump the time of day.'),
+  seasonLengthDays:sandboxRule('Season length (days)','Time and environment',1,30,1,4,'In-game days per season. Changes keep your current season and its progress.'),
+  weatherIntensity:scale('Weather intensity','Time and environment','Strength of rain, wind and snowfall. 0 switches off storms and precipitation without removing seasons.',0,2),
+- seasonalGrowth:scale('Seasonal plant effects','Time and environment','How strongly seasons change berry harvests and plant regrowth. 0 keeps the same growth all year.',0,2),
++ seasonalGrowth:scale('Seasonal plant effects','Time and environment','Seasonal forage effects for older realms. Wilderness regrowth uses fixed calendar cycles.',0,2),
+  hazards:scale('Natural hazards','Time and environment','Frequency of natural earthquakes and subsidence. 0 disables new natural incidents.'),
+  tideStrength:scale('Tide strength','Time and environment','Controls how far sea level rises and falls.'),
+  voxelDynamics:sandboxRule('Material flow','Time and environment',0,1,1,1,'Let water flow and quake-stressed ground settle or fracture. 0 pauses material flow without undoing edits.'),
+  rainfall:scale('Precipitation and recharge','Time and environment','How much ocean-fed rain and snow is deposited during wet weather.',0,3),
+@@ -340,8 +340,9 @@
+  alder:{name:'Alder',shape:'round',scale:.86,bark:'#696659'},willow:{name:'Willow',shape:'droop',scale:1.04},spruce:{name:'Spruce',shape:'cone',scale:1.11},
+  blackberry:{name:'Blackberry bramble',fruit:'blackberry',berry:'#3d294a',form:'bramble'},
+  salmonberry:{name:'Salmonberry shrub',fruit:'salmonberry',berry:'#f1a451',form:'canes'},
+  huckleberry:{name:'Huckleberry shrub',fruit:'huckleberry',berry:'#525b9b',form:'low'},
++ wildgrain:{name:'Wild rye',fruit:'grain',berry:'#e5bd5f',form:'canes'},
+  serviceberry:{name:'Serviceberry shrub',fruit:'serviceberry',berry:'#703d66',form:'upright'}
+ };
+ function ecologicalBed(seed,x,y,gen,kind){
+  if(kind==='ocean'||kind==='river')return kind==='ocean'?'water':'riparian';
+@@ -362,9 +363,12 @@
+  if(s.biomeEcology!==1||!['bush','tree','sapling','stump'].includes(kind))return null;
+  const existing=saved?.species;
+  if(typeof existing==='string'&&Object.hasOwn(REALM_FLORA,existing))return existing;
+  const region=realmBiomeAt(s,x,y),q=REALM_BIOMES[region];
+- if(kind==='bush')return q.shrub;
++ if(kind==='bush'){
++  const loc=realmLocalCoordinates(s,x,y);
++  return s.wildernessGrowth===1&&region==='meadow'&&hash(loc.seed,loc.x,loc.y,448)<.55?'wildgrain':q.shrub;
++ }
+  if(!q.trees.length)return null;
+  const loc=realmLocalCoordinates(s,x,y);
+  return q.trees[Number(hash(loc.seed,loc.x,loc.y,831)>(region==='montane'?.77:.63))];
+ }
+@@ -526,17 +530,63 @@
+  const source=plateSource(s,x,y);
+  return !source?[x,y]:Number.isFinite(source[0])?source:null;
+ }
+ const resourceRenewable=kind=>kind==='tree'||kind==='bush';
++export const WILDERNESS_GROWTH_DAYS=Object.freeze({tree:7,bush:4});
++export function wildernessGrowthClock(s,kind){
++ const growthStart=realmCalendarTime(s);
++ return {growthStart,growthEnd:growthStart+WILDERNESS_GROWTH_DAYS[kind]*DAY/realmOption(s,'resourceRegrow')};
++}
++function calendarGrowthAt(s,q){
++ if(!Number.isFinite(q?.growthStart)||!Number.isFinite(q?.growthEnd)||q.growthEnd<=q.growthStart)return 1;
++ return climateClamp((realmCalendarTime(s)-q.growthStart)/(q.growthEnd-q.growthStart)+1e-12);
++}
++function cycleKind(s,q){
++ if(s.wildernessGrowth!==1)return resourceMature(s,q)?'tree':q.kind;
++ if(!['stump','sapling','bushDormant'].includes(q.kind))return q.kind;
++ const f=calendarGrowthAt(s,q);
++ if(q.kind==='stump'&&q.regrows||q.kind==='sapling')return f>=1?'tree':q.kind;
++ if(q.kind==='bushDormant')return f>=.25?'bush':'clear';
++ return q.kind;
++}
++export function wildernessStone(s,x,y){
++ if(s.wildernessGrowth!==1)return 'stone';
++ const region=realmBiomeAt(s,x,y),loc=realmLocalCoordinates(s,x,y);
++ const roll=hash(loc.seed,loc.x,loc.y,460);
++ if((region==='alpine'||region==='montane')&&roll<.10)return 'crystal';
++ if((region==='alpine'||region==='montane'||region==='woodland')&&roll<.32)return 'ore';
++ if((region==='riparian'||region==='coast')&&roll<.12)return 'gold';
++ return 'stone';
++}
++export function enableWildernessGrowth(s){
++ if(s.settlementGen<3||s.wildernessGrowth===1)return false;
++ // Preserve existing stumps, stock and permanent clearings. Never infer
++ // that old 'clear' tiles were bushes rather than foundations or stumps.
++ for(const [k,n] of Object.entries(s.nodes??{})){
++  if(n.kind==='sapling'||n.kind==='stump'&&n.regrows){
++   if(n.kind==='sapling'&&n.ready<=s.time){s.nodes[k]={kind:'tree',...(n.species?{species:n.species}:{}),ready:0};continue;}
++   const [x,y]=k.split(',').map(Number),q=resourceNodeAt(s,x,y,{raw:true});
++   if(q?.kind==='tree'){s.nodes[k]={kind:'tree',cap:q.cap,amount:q.amount,...(q.species?{species:q.species}:{}),...wildernessGrowthClock(s,'tree')};continue;}
++   Object.assign(n,wildernessGrowthClock(s,'tree'));continue;
++  }
++  if(resourceRenewable(n.kind)){
++   const [x,y]=k.split(',').map(Number),q=resourceNodeAt(s,x,y,{raw:true});
++   if(q)Object.assign(n,{amount:q.amount,...wildernessGrowthClock(s,n.kind)});
++  }
++  if(n.kind==='stone')n.deposit??='stone'; // no change to already worked rock
++ }
++ s.biomeEcology=1;s.wildernessGrowth=1;s.mapRevision=(s.mapRevision??0)+1;
++ return true;
++}
+ const resourceMature=(s,n)=>n?.kind==='stump'&&n.regrows===true&&Number.isFinite(n.ready)&&n.ready<=s.time;
+ const bushStock=(stock,reserve=null)=>{
+  const fiberReserve=reserve??Math.max(1,Math.floor(stock.amount*.4));
+  const fiber=Math.min(stock.amount,fiberReserve);
+  return {...stock,fiberReserve,fiber,food:stock.amount-fiber};
+ };
+ export function resourceAt(s,x,y){
+  const changed=s.nodes?.[cellKey(x,y)];
+- if(changed)return resourceMature(s,changed)?'tree':changed.kind;
++ if(changed)return cycleKind(s,changed);
+  const source=plateSource(s,x,y);
+  return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
+ }
+ // Effective stock is evaluated from its saved clock; fog, render watches and
+@@ -554,15 +604,42 @@
+ export function resourceNodeAt(s,x,y,{raw=false}={}){
+  const saved=s.nodes?.[cellKey(x,y)];
+  const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+  if(!point)return null;
+- const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):baseNode(s,...point);
++ const kind=saved?cycleKind(s,saved):baseNode(s,...point);
+  if(!kind||kind==='clear')return null;
+- if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
++ if(!raw&&(resourceSetback(s,x,y)||(kind==='tree'||s.wildernessGrowth===1&&saved?.kind==='bushDormant')&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+  const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+-  kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
++  kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):['stump','sapling'].includes(kind)?4+Math.floor(variety*5):0;
++ if(s.wildernessGrowth===1){
++  const age=Number.isFinite(saved?.growthEnd)?calendarGrowthAt(s,saved):0;
++  if(kind==='stone'){
++   const deposit=saved?.deposit??wildernessStone(s,...point), capacity=saved?.cap??(deposit==='gold'||deposit==='crystal'?Math.max(1,Math.ceil(cap/3)):cap);
++   return {kind,deposit,cap:capacity,amount:Math.max(0,Math.min(capacity,saved?.amount??capacity)),ready:0};
++  }
++  const remainingDays=Math.max(0,((saved?.growthEnd??0)-realmCalendarTime(s))/DAY);
++  if(kind==='sapling'||kind==='stump')return {...saved,...plant,kind,cap,amount:0,remainingDays,
++   growth:saved?.regrows||kind==='sapling'?age:undefined};
++  if(resourceRenewable(kind)){
++   const mature=saved?.kind==='stump'||saved?.kind==='sapling',returning=saved?.kind==='bushDormant';
++   let base=mature?cap:Math.max(0,Math.min(cap,saved?.amount??cap));
++   const fiberReserve=kind==='bush'?Math.min(cap,Math.max(1,saved?.fiberReserve??Math.floor(cap*.4))):0;
++   // A stripped bush yields fiber until depleted; a surviving fruiting bush
++   // can refill. New shoots establish both stems and fruit from zero.
++   if(base>fiberReserve||kind==='tree'||returning)base+=Math.floor((cap-base)*age+1e-9);
++   const formStart=returning?.52:saved?.formStart??1;
++   const form=formStart+(1-formStart)*age;
++   const stock={...plant,kind,cap,amount:base,ready:0,remainingDays,form,
++    ...(Number.isFinite(saved?.growthStart)?{growthStart:saved.growthStart,growthEnd:saved.growthEnd}:{})};
++   if(kind==='bush'){
++    if(returning&&base<=fiberReserve&&age<1)return {...bushStock(stock,fiberReserve),amount:0,fiber:0,food:0};
++    return bushStock(stock,fiberReserve);
++   }
++   return stock;
++  }
++ }
+  if(!resourceRenewable(kind)){
+   const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+   return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
+  }
+@@ -636,9 +713,9 @@
+ export function nodeAt(s,x,y){
+  const kind=resourceAt(s,x,y);
+  if(!kind||kind==='clear')return kind;
+  if(resourceSetback(s,x,y))return null;
+- return kind==='tree'&&roadAt(s,x,y)?null:kind;
++ return (kind==='tree'||s.wildernessGrowth===1&&s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')&&roadAt(s,x,y)?null:kind;
+ }
+ export function nearSites(seed,x,y,r=5,gen=1){
+  if(typeof seed==='object'){
+   const host=seed,[cx,cy]=chunkAt(x,y);
+@@ -1636,9 +1713,9 @@
+   return z[1]+':'+cellKey(Number(z[2])+dx,Number(z[3])+dy);
+  };
+  const name=(k)=>typeof k==='string'&&Object.hasOwn(names,k)?names[k]:null;
+  const idList=xs=>(xs??[]).map(name).filter(Boolean);
+- const timeDelta=host.time-source.time;
++ const timeDelta=host.time-source.time, growthDelta=realmCalendarTime(host)-realmCalendarTime(source);
+  const clock=(o,ks)=>{for(const k of ks)if(Number.isFinite(o[k])&&o[k]>0)o[k]=Math.max(0,o[k]+timeDelta);};
+  const move=(v,key)=>{if(v[key])at(v[key]);};
+  const idFields=(obj,fields)=>{for(const k of fields)if(Object.hasOwn(obj,k))obj[k]=name(obj[k]);};
+  const stow=(field,key,value)=>{if(Object.hasOwn(host[field]??{},key)||Object.hasOwn(staged[field],key))throw Error('The new annex would overlap existing records. No changes were made.');staged[field][key]=value;};
+@@ -1655,8 +1732,9 @@
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
++    for(const key of ['growthStart','growthEnd'])if(Number.isFinite(value[key]))value[key]+=growthDelta;
+     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
+     else clock(value,['ready']);
+     // A full historical offset, including times at or below zero, keeps
+     // partial growth and active falls at the same age in the host realm.
+@@ -1714,8 +1792,9 @@
+     if(v.civic){idFields(v.civic,['bankBank','tavernSource','tavernInterest']);clock(v.civic,['buyAt','payRetry','tavernCheckAt','tavernTryAt']);if(v.civic.tavernCargo)idFields(v.civic.tavernCargo,['tavern']);}
+     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
+     if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
+     if(v.camp)v.camp=name(v.camp);
++    if(Number.isFinite(v.wildFellDay))v.wildFellDay+=growthDelta/DAY;
+     if(v.packSite&&atlasCoords.test(v.packSite))v.packSite=coord(v.packSite,SIDE);
+     move(v,'den');move(v,'wanderGoal');clock(v,['wanderAt','wanderLimit']);
+     if(v.campDuty){move(v.campDuty,'target');clock(v.campDuty,['after']);}
+     if(Number.isFinite(v.x0)&&Number.isFinite(v.y0)){v.x0+=dx;v.y0+=dy;}
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -8,5 +8,5 @@
+ const realm=['weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'020';
++const release=process.env.ASHEN_HOST_RELEASE??'021';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -146,9 +146,9 @@
+   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+    if(!adjusted.ok)return {ok:false,error:adjusted.message};
+@@ -176,9 +176,10 @@
+   const hydroPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableOceanCycle(g.world);
+   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
+   const hostilePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableHostileFrontier(g.world);
+   const buildingPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableRetribution(g.world);
+-  const basePatched=pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const growthPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableWildernessGrowth(g.world);
++  const basePatched=growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
+     if(!result.ok)return {ok:false,error:result.message};
