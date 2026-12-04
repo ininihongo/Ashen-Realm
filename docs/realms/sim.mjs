@@ -6,7 +6,7 @@ import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,
 import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
 import {advanceOceanCycle,prepareRiverChunk,riverStreaming} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
-import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes} from './industry.mjs';
+import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
@@ -215,13 +215,45 @@ export function heroBed(s,p){
  return {...roomWorld(b,cot.x,cot.y),floor,id:b.id};
 }
 const restUnsafe=(s,p)=>p.hp<=0||p.ghost||p.offline||p.combat||Object.values(s.foes).some(n=>alive(n)&&inSameSpace(s,p,n)&&distance(p,n)<4.5);
+// A banner grants authority over stock; housing allocated to residents is private.
+export function ownsProperty(s,p,b){
+ if(!b||!p?.role||b.generated)return false;
+ const f=s.buildings[b.flag??b.id];
+ if(f?.generated)return false;
+ if(f?.type==='flag')return (f.owner??2)===p.role;
+ return (b.owner??(b.flag===b.id?2:null))===p.role;
+}
+export function canUseBed(s,p,bed=heroBed(s,p)){
+ const b=bed&&s.buildings[bed.id];
+ if(!b||b.hp<=0)return false;
+ if(b.publicBeds===true)return true;
+ if(!ownsProperty(s,p,b)||b.reservedHome!=null&&b.reservedHome!==p.role)return false;
+ return !Object.values(s.people).some(n=>alive(n)&&n.home===b.id);
+}
+export function canTakeDrop(s,p,d){
+ if(!d||!p?.role)return false;
+ if(d.ownerRole!=null)return d.ownerRole===p.role;
+ if(d.ownerPerson)return false;
+ if(d.unclaimed===true)return true;
+ const b=s.buildings[d.flag??d.inside]??(s.directed?roomAt(s,d.x,d.y):null);
+ return !b||ownsProperty(s,p,b);
+}
+function canReachDrop(s,p,d){
+ if(!matchingHouseFloor(p,d)||distance(p,d)>1.7)return false;
+ if(!s.directed)return true;
+ const inside=d.inside??roomAt(s,d.x,d.y)?.id??null;
+ if((p.inside??null)===(inside??null))return true;
+ const room=s.buildings[p.inside??inside];
+ return Boolean(room&&passableDoor(room)&&distance(p,doorPoint(room))<=1.2&&distance(d,doorPoint(room))<=1.2);
+}
 function canRestAt(s,p,bed){
- return bed&&distance(p,bed)<=.83&&!Object.values(s.people).some(n=>alive(n)&&n.bed&&n.inside===bed.id&&houseLevel(n)===bed.floor)
+ return bed&&canUseBed(s,p,bed)&&distance(p,bed)<=.83&&!Object.values(s.people).some(n=>alive(n)&&n.bed&&n.inside===bed.id&&houseLevel(n)===bed.floor)
   &&!Object.values(s.players).some(n=>n!==p&&n.rest?.house===bed.id&&n.rest.floor===bed.floor&&!n.offline&&n.hp>0);
 }
 function startHeroRest(s,p,mode){
  const bed=heroBed(s,p);
  if(!s.retribution||!['dawn','hour'].includes(mode))return 'Choose how long to sleep.';
+ if(bed&&!canUseBed(s,p,bed))return 'That bed is private. Rest in your own unassigned housing.';
  if(!canRestAt(s,p,bed))return 'Stand next to an unoccupied bed.';
  if(restUnsafe(s,p))return 'It is not safe to sleep here.';
  const now=realmCalendarTime(s),today=Math.floor(now/DAY)*DAY,firstLight=today+17;
@@ -277,15 +309,70 @@ function inJamb(b,n){
  if(houseLevel(n))return false;
  const {u,v}=roomLocal(b,n.x,n.y);return Math.abs(u-roomBounds(b).w)<.24&&Math.abs(v)<.58;
 }
+function clearDoorKnock(s,b){
+ const q=b.door?.knock;if(!q)return;
+ const n=s.people[q.resident];
+ if(n?.answerDoor===b.id)delete n.answerDoor;
+ delete b.door.knock;
+}
+function activeDoorKnock(s,b,q){
+ const p=q&&s.players[q.role];
+ return p&&alive(p)&&!p.offline&&!p.ghost&&!p.inside&&!houseLevel(p)&&!p.rest&&
+  b?.hp>0&&b.door?.hp>0&&!b.door.open&&q.expires>s.time&&distance(p,doorPoint(b))<=1.6;
+}
+function doorAudience(s,p,n){
+ const b=n?.answerDoor&&s.buildings[n.answerDoor],q=b?.door?.knock;
+ return Boolean(q?.ready&&q.resident===n.id&&q.role===p.role&&activeDoorKnock(s,b,q)&&
+  n.inside===b.id&&!houseLevel(n)&&distance(n,doorPoint(b))<=.72);
+}
+export function canSpeakToCitizen(s,p,n){
+ return Boolean(n&&alive(n)&&distance(p,n)<=2.2&&
+  (((p.inside??null)===(n.inside??null)&&matchingHouseFloor(p,n))||doorAudience(s,p,n)));
+}
+function knockOnDoor(s,p,b){
+ if(p.ghost||p.inside||b.door.open||!b.door.locked)return msg(false,'Knock from outside on a closed, locked door.');
+ let q=b.door.knock;
+ if(q&&(!activeDoorKnock(s,b,q)||!alive(s.people[q.resident]))){clearDoorKnock(s,b);q=null;}
+ if(q){
+  if(q.role!==p.role)return msg(false,'Someone else is already waiting for the householder.');
+  const n=s.people[q.resident];
+  if(!doorAudience(s,p,n))return msg(true,'You hear footsteps. Give them a moment.');
+  return {...msg(true,n.name+' answers through the door.'),person:n.id};
+ }
+ const n=Object.values(s.people).filter(n=>alive(n)&&n.inside===b.id&&inRoom(b,n.x,n.y)&&!n.party&&!n.event&&!n.messenger&&
+  !n.campDuty&&!n.combat&&!n.construction&&!n.answerDoor&&!houseLevel(n)&&!citizenTalking(s,n))
+  .sort((a,c)=>distance(a,doorPoint(b))-distance(c,doorPoint(b))||a.id.localeCompare(c.id))[0];
+ if(!n)return msg(true,'You knock, but nobody answers.');
+ b.door.knock={role:p.role,resident:n.id,ready:false,expires:s.time+16};n.answerDoor=b.id;n.bed=false;
+ return msg(true,'You knock. Someone inside is coming to the door.');
+}
+function tickDoorAnswer(s,n,dt){
+ const b=s.buildings[n.answerDoor],q=b?.door?.knock,p=q&&s.players[q.role];
+ if(!q||q.resident!==n.id||!activeDoorKnock(s,b,q)||n.inside!==b.id||n.party||n.combat||houseLevel(n)){
+  if(q?.resident===n.id)clearDoorKnock(s,b);
+  delete n.answerDoor;return false;
+ }
+ n.bed=false;
+ if(q.ready){aimToward(n,p.x-n.x,p.y-n.y);return true;}
+ if(walk(s,n,doorPoint(b,-.37),dt,2.45)){
+  q.ready=true;q.expires=s.time+18;
+  aimToward(n,p.x-n.x,p.y-n.y);
+  pushReport(s,n.name,'Who’s there? Knock again to talk through the door.','dialogue',{person:n.id,town:n.flag,building:b.id,privateTo:p.role});
+ }
+ return true;
+}
 function updateDoors(s){
  const users=[...Object.values(s.players),...Object.values(s.people)];
  for(const b of Object.values(s.buildings)){
-  const d=b.door;if(!d||d.hp<=0||b.hp<=0)continue;
-  if(!isNight(s))d.locked=false;
+  const d=b.door;if(!d)continue;
+  if(d.knock&&(!activeDoorKnock(s,b,d.knock)||!alive(s.people[d.knock.resident])))clearDoorKnock(s,b);
+  if(d.hp<=0||b.hp<=0)continue;
+  const canLock=isNight(s)&&!(d.unlockedUntil>s.time);
+  if(!canLock)d.locked=false;
   if(d.open&&d.closeAt<=s.time&&!users.some(n=>inJamb(b,n))){
    d.open=false;delete d.closeAt;
-   if(isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
-  }else if(!d.open&&isNight(s)&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
+   if(canLock&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
+  }else if(!d.open&&canLock&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
  }
 }
 
@@ -305,8 +392,8 @@ function depositDrop(s,p,pack,flag,offset=0){
   if(!dry)return null;
   ({x,y}=dry);
  }
- const d={id:next(s,'d'),x,y,pack:bags(pack),flag:flag??null,reserved:null,
-  ...(houseLevel(p)?{inside:p.inside,houseHeight:houseLevel(p)}:{})};
+ const d={id:next(s,'d'),x,y,pack:bags(pack),flag:flag??null,reserved:null,...(p.role?{ownerRole:p.role}:{}),
+  ...(s.buildings[p.inside]&&inRoom(s.buildings[p.inside],x,y)?{inside:p.inside,...(houseLevel(p)?{houseHeight:houseLevel(p)}:{})}:{})};
  s.drops[d.id]=d;return d;
 }
 function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d){d.qualities={...p.quality};p.pack={};p.quality={};}return d;}
@@ -673,7 +760,7 @@ function plot(s,p,type,x,y,project=null){
  if(usesConstruction(s)&&!project)return stakeConstruction(s,p,{x,y,type,flag:flag??null,radius:def[2]},price);
  const payment=project?[]:constructionPayment(s,p,flag,{x,y},price);
  if(!payment)return 'Not enough materials in the settlement storehouses and your pack.';
- const id=next(s,'b'),b={id,x,y,type,flag:flag??id,...(type==='flag'?{owner:p.role}:{}),radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
+ const id=next(s,'b'),b={id,x,y,type,flag:flag??id,owner:p.role,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
  s.buildings[id]=b;resetBuildingQueries(s);
  if(s.directed&&!attachStreet(s,b)){delete s.buildings[id];resetBuildingQueries(s);return 'No open route from this door to a town road. Leave clear ground for an entrance or lay a street first.';}
  commitConstructionPayment(payment);claim(s,b,1);if(s.directed&&b.type==='flag')participantTown(s,b);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(s,p,10);log(s,display(type)+' built.');return null;
@@ -732,7 +819,7 @@ function releaseDuty(s,n){
  n.task=null;n.dest=null;n.workAt=0;n.customJob=null;delete n.nav;waypointCache.delete(n);
 }
 function chooseHousing(s,n){
- return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&Object.values(s.people).filter(p=>p.home===b.id).length<BUILD[b.type][3]),n);
+ return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&b.reservedHome==null&&Object.values(s.people).filter(p=>p.home===b.id).length<BUILD[b.type][3]),n);
 }
 function chooseWork(s,n){
  const work=buildingsOf(s,null,n.flag).filter(b=>own(JOBS,b.type));
@@ -836,7 +923,7 @@ function miner(s,n,b,dt){
 }
 function hauler(s,n,b,dt,isBank){
  const assigned=s.drops[n.task?.drop];
- const eligible=d=>d.flag===b.flag&&(!d.reserved||d.reserved===n.id)&&(isBank?d.pack.gold>0:things(d.pack).some(([k])=>k!=='gold'));
+ const eligible=d=>d.ownerRole==null&&!d.ownerPerson&&!d.unclaimed&&d.flag===b.flag&&(!d.reserved||d.reserved===n.id)&&(isBank?d.pack.gold>0:things(d.pack).some(([k])=>k!=='gold'));
  if(count(n.pack)){
   if(walk(s,n,atBuilding(b),dt)){for(const [k,c] of things(n.pack)){shift(n.pack,b.stock,k,c);if(n.quality[k])b.qualities[k]=Math.max(n.quality[k],b.qualities[k]??0);}n.quality={};n.task=null;civicWork(s,n,1);}
   return;
@@ -1662,8 +1749,9 @@ function smithWork(s,n,b,dt){
  const o=b.queue[0]??maybeCivicSmithOrder(s,n,b,{freeAt}), door=s.directed?{x:b.x-.5,y:b.y-.3}:atBuilding(b);
  if(!o){walk(s,n,door,dt);return;}
  if(!has(o.loaded,o.req)){
-  if(count(n.pack)){
-   if(walk(s,n,door,dt))for(const [k,c] of things(n.pack))shift(n.pack,o.loaded,k,c);
+  const carried=o.lockpickBatch?things(o.req).map(([k,c])=>[k,Math.min(n.pack[k]??0,Math.max(0,c-(o.loaded[k]??0)))]).filter(([,c])=>c>0):things(n.pack);
+  if(carried.length){
+   if(walk(s,n,door,dt))for(const [k,c] of carried)shift(n.pack,o.loaded,k,c);
    return;
   }
   const [k,c]=things(o.req).find(([k,v])=>v>(o.loaded[k]??0)&&findStock(s,b,k))??[];
@@ -1675,13 +1763,25 @@ function smithWork(s,n,b,dt){
  }
  if(!walk(s,n,door,dt))return;
  o.progress+=dt;
+ if(o.lockpickBatch){
+  const recipe=INDUSTRY_RECIPES.lockpick;
+  if(o.progress<rate(s,recipe.seconds,'workSpeed'))return;
+  // Drop the output by the forge so the usual porter carries it to the store.
+  const goods=depositDrop(s,atBuilding(b),{[recipe.item]:recipe.count},b.flag);
+  if(!goods)return;
+  b.civicForge.lockpickDrop=goods.id;b.queue.shift();civicWork(s,n,1);
+  return;
+ }
  if(o.civic){if(o.progress>=Math.min(65,realmCommissionSeconds(s))){civicForgeOutput(s,n,b,o);b.queue.shift();}return;}
  if(o.modular){
   if(!gearFinishCommission(s,b,o,realmCommissionSeconds(s)))return;
   b.queue.shift();civicWork(s,n,1);log(s,'Master '+display(o.item)+' finished at the forge.');return;
  }
  if(o.progress<realmCommissionSeconds(s))return;
- if(o.role){addProduct(b.stock,b.qualities,o.item,5);}
+ if(o.role){
+  addProduct(b.stock,b.qualities,o.item,5);
+  add((b.legacyOrders??={})[o.role]??={},o.item,1);
+ }
  else{
   const d=depositDrop(s,n,{[o.item]:1},b.flag);
   if(!d){addProduct(b.stock,b.qualities,o.item,5);}else d.qualities={[o.item]:5};
@@ -1828,7 +1928,7 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
   if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
   if(target.warKind)for(const [key,n] of things(target.pack??{}))add(loot,key,n);
   if(target.warKind)target.pack={};
-  depositDrop(s,target,realmCost(s,loot,'lootYield'),sector(s,target.x,target.y));
+  const pile=depositDrop(s,target,realmCost(s,loot,'lootYield'),null);if(pile)pile.unclaimed=true;
   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
  }
@@ -2454,7 +2554,7 @@ function peopleTick(s,dt){
   if(!option(s,'visitorRate')||(b.nextVisitor??0)>s.time)continue;
   const t=b.generated&&townFor(b.id);
   if(b.generated&&(!t||t.kind==='warcamp'))continue;
-  const rooms=buildingsOf(s,null,b.id).filter(k=>HOUSING.includes(k.type)).reduce((v,a)=>v+BUILD[a.type][3],0);
+  const rooms=buildingsOf(s,null,b.id).filter(k=>HOUSING.includes(k.type)&&k.reservedHome==null).reduce((v,a)=>v+BUILD[a.type][3],0);
   const residents=countResidents(b.id);
   if(residents<rooms&&residents<36&&(!t||buildingsOf(s,'store',b.id).some(d=>has(d.stock,{food:3,water:3}))))visitor(s,b,t);
   b.nextVisitor=s.time+rate(s,t?55:8,'visitorRate');
@@ -2462,12 +2562,15 @@ function peopleTick(s,dt){
  for(const n of npcs){
   if(n.hp<=0||n.event||n.messenger||n.campDuty||s.construction?.[n.construction])continue;
   if(citizenTalking(s,n))continue;
+  if(n.answerDoor&&tickDoorAnswer(s,n,dt))continue;
   if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
-  const f=s.buildings[n.flag];if(!f||f.hp<=0)continue;
   if(n.party){
-   const p=s.players[n.party],i=npcs.filter(a=>a.party===n.party).indexOf(n),d={x:p.x-(i%3)*.62-1.2,y:p.y+Math.floor(i/3)*.6+.5};
+   const p=s.players[n.party];
+   if(!p||p.offline)continue;
+   const i=npcs.filter(a=>a.party===n.party&&alive(a)).indexOf(n),d={x:p.x-(i%3)*.62-1.2,y:p.y+Math.floor(i/3)*.6+.5};
    if(distance(n,d)>1.15)walk(s,n,d,dt,3.6);npcAttack(s,n);continue;
   }
+  const f=s.buildings[n.flag];if(!f||f.hp<=0)continue;
   if(!n.settled){
    const dest=n.dest??=atBuilding(f);
    if(!walk(s,n,dest,dt))continue;
@@ -2654,6 +2757,79 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
  return s;
 }
 const msg=(ok,message)=>({ok,message});
+
+export const RESIDENT_GIFT_ITEMS=Object.freeze(['food','water','wood','fiber','gold']);
+const NPC_QUEST_FAVOR=30, ROYAL_REQUEST_FAVOR=15;
+function residentFavorEntry(p,n){
+ const k=typeof n==='string'?n:n?.id;
+ return typeof k==='string'&&p?.residentFavor&&own(p.residentFavor,k)?p.residentFavor[k]:null;
+}
+export function residentFavor(p,n){
+ const favor=residentFavorEntry(p,n)?.favor;
+ return Number.isFinite(favor)?clamp(favor,0,100):0;
+}
+export function residentGiftReadyAt(p,n){
+ const ready=residentFavorEntry(p,n)?.giftAt;
+ return Number.isFinite(ready)?ready:0;
+}
+function awardResidentFavor(s,p,n,amount,source,item){
+ const favor=clamp(residentFavor(p,n)+amount,0,100),ledger=p.residentFavor??={};
+ // Define an own key even for names shared with Object.prototype.
+ const entry={favor,...(source==='gift'?{giftAt:s.time+realmDayLength(s)}:
+  {giftAt:residentGiftReadyAt(p,n)})};
+ Object.defineProperty(ledger,n.id,{value:entry,configurable:true,writable:true,enumerable:true});
+ if(s.directed)noteWorld(s,'resident.favor',{hero:p.id,person:n.id,town:n.town??n.flag??null,source,favor,
+  ...(item?{item}:{})});
+ return favor;
+}
+function residentGift(s,p,n,item){
+ if(p.ghost||p.offline||n.mode==='leaving'||n.messenger)return msg(false,'They cannot accept a personal gift right now.');
+ if(!RESIDENT_GIFT_ITEMS.includes(item))return msg(false,'Choose a personal gift from your pack.');
+ if(residentGiftReadyAt(p,n)>s.time)return msg(false,'They have already accepted a gift from you today.');
+ const before=residentFavor(p,n);if(before>=100)return msg(false,'You already have their full trust.');
+ if(!has(p.pack,{[item]:1}))return msg(false,'Keep one '+display(item).toLowerCase()+' in your own pack.');
+ // Gifts become personal belongings, never settlement haul stock that
+ // would be returned to the player via a storehouse when a worker quits.
+ const goods=item==='gold'?((n.civic??={}).purse??={}):(n.householdGoods??={});
+ shift(p.pack,goods,item,1);
+ const favor=awardResidentFavor(s,p,n,item===persona(s,n).trade?18:12,'gift',item);
+ return msg(true,n.name+' appreciated the gift. Favor '+favor+'/100 (+'+(favor-before)+').');
+}
+function residentDuty(s,n,job){
+ if(n.leader)return 'I’m responsible for this settlement. I won’t leave it behind.';
+ if(n.unit||n.watch)return 'I’m sworn to guard this settlement.';
+ if(n.advisor)return 'The settlement needs its advisor. Relieve me of that post first.';
+ if(n.messenger||n.event||n.campDuty)return 'I can’t leave while I’m on an assignment.';
+ if(n.combat)return 'We can speak about travelling when we’re out of danger.';
+ if(n.civicStall||n.civic?.tavernCargo||count(n.civic?.bankCargo??{})||n.industryCargo)
+  return 'I must finish my work and return the goods I’m carrying.';
+ if(Object.values(s.markets??{}).some(o=>!['done','cancelled'].includes(o.phase)&&
+    (o.runner===n.id||own(o.errands??{},n.id))))return 'I’m committed to a caravan order.';
+ if([...Object.values(s.construction??{}),...Object.values(s.roadJobs??{})].some(j=>j.phase!=='complete'&&
+    (j.worker===n.id||j.haul?.courier===n.id)))return 'I’m committed to a construction or road order.';
+ if(job?.type==='smith'&&job.queue?.length)return 'I must fulfill my smithing orders first.';
+ if(job?.type==='tavern'&&Object.values(job.tavernGuests??{}).some(until=>until>s.time))
+  return 'The inn still has guests to look after.';
+ return null;
+}
+export function residentPartyReadiness(s,p,n){
+ const favor=residentFavor(p,n),job=s.buildings[n?.job],ownParty=n?.party===p?.role;
+ const employed=job?.hp>0||!!n?.customJob||!!n?.civicVocation;
+ const required=employed?65:30;
+ const result=reason=>({ok:!reason,favor,required,reason,employed});
+ if(!p||p.hp<=0||p.ghost||p.offline||!n||n.hp<=0||(!n.settled&&!ownParty)||n.mode==='leaving'||
+    (p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)
+  return result('Ask a nearby resident on the same floor.');
+ if(n.party&&!ownParty)return result('I already travel with another adventurer.');
+ if(ownParty)return result(null);
+ const duty=residentDuty(s,n,job);if(duty)return result(duty);
+ if(Object.values(s.people).filter(x=>x.party===p.role&&alive(x)).length>=4)return result('Your party already has four companions.');
+ if(favor<required)return result(employed
+  ?'I’m not ready to leave my work behind. Favor '+favor+'/'+required+' needed.'
+  :'I don’t know you well enough to travel together. Favor '+favor+'/'+required+' needed.');
+ return result(null);
+}
+
 export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
@@ -2667,20 +2843,34 @@ export function applyRealm(s,role,a){
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
  case 'door':{
-  if(!s.directed||!b||b.type==='flag'||b.hp<=0||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door.';break;}
+  if(!s.directed||!b||b.type==='flag'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
   const door=b.door??={hp:45,open:false,locked:false};
   if(door.hp<=0){err='The door has already been broken.';break;}
+  if(a.mode==='knock')return knockOnDoor(s,p,b);
+  if(a.mode==='pick'){
+   if(!door.locked||door.open){err='That door is not locked.';break;}
+   if(!pay(p.pack,{lockpick:1})){err='You need a lockpick in your pack.';break;}
+   door.locked=false;door.unlockedUntil=s.time+8;
+   clearDoorKnock(s,b);
+   noteWorld(s,'door.picked',{building:b.id,town:b.flag,actor:p.id});
+   return msg(true,'Unlocked. Open the door to enter.');
+  }
   if(a.mode==='strike'){
-   if(usesDuels(s)){err=playerDuelAttack(s,p,{door:b.id});break;}
+   if(usesDuels(s)){
+    const target=doorPoint(b),facing={x:p.aimX,y:p.aimY,face:p.face};aimToward(p,target.x-p.x,target.y-p.y);
+    err=playerDuelAttack(s,p,{door:b.id});
+    if(err){p.aimX=facing.x;p.aimY=facing.y;p.face=facing.face;}
+    break;
+   }
    if(p.stamina<4||p.nextHit>s.time){err='Catch your breath before striking again.';break;}
    p.stamina-=4;p.nextHit=s.time+.45*option(s,'attackRecovery');
    door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7)*option(s,'meleeDamage'));
    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
   }
-  if(door.locked){err='Locked for the night. Press Space to strike the door.';break;}
+  if(door.locked){err='Locked. Knock, use a lockpick, or strike the door.';break;}
   if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
-  door.open=!door.open;delete door.closeAt;
+  door.open=!door.open;delete door.closeAt;if(door.open)clearDoorKnock(s,b);
   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
  }
  case 'captureCamp':{
@@ -2699,7 +2889,7 @@ export function applyRealm(s,role,a){
  case 'speak':{
   if(!s.directed){err='NPC conversations are not active.';break;}
   const n=record(s.people,a.id);
-  if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2){err='Talk face to face or enter the same building.';break;}
+  if(!canSpeakToCitizen(s,p,n)){err='Talk face to face or wait for someone to answer the door.';break;}
   npcDialogue(s,p,n,a);break;
  }
  case 'keepSpeak':{
@@ -2718,13 +2908,31 @@ export function applyRealm(s,role,a){
   break;
  }
  case 'hubOffer':err=offerHubQuest(s,p,a);break;
- case 'npcQuest':err=advanceNpcQuest(s,p,a);if(!err&&s.localDialogue)dialogue=msg(true,a.choice==='accept'?'Quest accepted. Check the journal for the objective.':'Quest completed.');break;
+ case 'npcQuest':{
+  err=advanceNpcQuest(s,p,a);
+  if(!err&&s.localDialogue){
+   const gained=record(p.quests,a.id)?.favorGained??0;
+   dialogue=msg(true,a.choice==='accept'?'Quest accepted. Check the journal for the objective.':
+    'Quest completed.'+(gained?' Favor with the quest giver +'+gained+'.':''));
+  }
+  break;
+ }
  case 'earth':err=alterGround(s,p,a);break;
  case 'industry':{
   const result=workshopAction(s,p,b,a);
   if(!result.ok)err=result.message;
   else {if(a.mode==='claim')grant(s,p,4);dialogue=result;}
   break;
+ }
+ case 'reserveHome':{
+  if(!s.retribution||!b||b.hp<=0||!HOUSING.includes(b.type)||!ownsProperty(s,p,b)||p.ghost||houseLevel(p)||(!near()&&distance(p,doorPoint(b))>1.2))return msg(false,'Stand just inside or beside the door of housing you own.');
+  if(a.reserve===false){
+   if(b.reservedHome!==p.role)return msg(false,'You have not reserved this home.');
+   delete b.reservedHome;return msg(true,'This home is available to residents again.');
+  }
+  if(b.publicBeds||Object.values(s.people).some(n=>alive(n)&&n.home===b.id))return msg(false,'This home already belongs to its residents.');
+  if(Object.values(s.buildings).some(q=>q!==b&&q.hp>0&&q.reservedHome===p.role&&ownsProperty(s,p,q)))return msg(false,'Release your current home before reserving another.');
+  b.reservedHome=p.role;return msg(true,'This is now your private home.');
  }
  case 'sleep':err=startHeroRest(s,p,a.mode);if(!err)dialogue=msg(true,'Resting. In multiplayer, time speeds up when everyone is asleep.');break;
  case 'wake':delete p.rest;return msg(true,'You are awake.');
@@ -2763,16 +2971,23 @@ export function applyRealm(s,role,a){
  }
  case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
  case 'deposit':case 'withdraw':{
-  if(!item||!near()||b.generated&&!(s.localDialogue&&b.type==='smith'&&type==='withdraw'&&GEAR[item])||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+  if(!item||!near()||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+  const owned=ownsProperty(s,p,b),yourOrder=b.type==='smith'?(b.legacyOrders?.[p.role]?.[item]??0):0;
+  if(!owned&&!(type==='withdraw'&&yourOrder)){err='That settlement’s stock is private. Buy goods from one of its vendors.';break;}
   const from=type==='withdraw'?b.stock:p.pack,to=type==='withdraw'?p.pack:b.stock;
-  if(!shift(from,to,item,type==='withdraw'?Math.min(qty,freeAt(s,b,item)):qty)){err='None available here, or it is reserved for an order.';break;}
+  const earmarked=b.type==='smith'&&owned?Object.entries(b.legacyOrders??{}).reduce((sum,[r,bag])=>sum+(Number(r)!==p.role?(bag[item]??0):0),0):0;
+  const available=owned?Math.max(0,freeAt(s,b,item)-earmarked):Math.min(yourOrder,b.stock[item]??0);
+  const taken=shift(from,to,item,type==='withdraw'?Math.min(qty,available):qty);
+  if(!taken){err='None available here, or it is reserved for an order.';break;}
+  if(type==='withdraw'&&yourOrder){const bag=b.legacyOrders[p.role];add(bag,item,-Math.min(yourOrder,taken));if(!count(bag))delete b.legacyOrders[p.role];}
   if(type==='withdraw'&&b.qualities[item])p.quality[item]=b.qualities[item];
   if(type==='deposit'&&p.quality[item])b.qualities[item]=p.quality[item];
   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
  case 'pickup':{
-  const d=record(s.drops,a.id);if(!d||d.reserved||!matchingHouseFloor(p,d)||distance(p,d)>1.7){err='Walk to an unreserved pile.';break;}
+  const d=record(s.drops,a.id);if(!d||d.reserved||!canReachDrop(s,p,d)){err='Walk to an unreserved pile.';break;}
+  if(!canTakeDrop(s,p,d)){err='Those belongings are not yours to take.';break;}
   for(const [k,n] of things(d.pack)){shift(d.pack,p.pack,k,n);if(d.qualities?.[k])p.quality[k]=d.qualities[k];}
   delete s.drops[d.id];break;
  }
@@ -2780,7 +2995,9 @@ export function applyRealm(s,role,a){
   if(!houseLevel(p)&&wetPlacementTile(s,Math.floor(p.x+.27),Math.floor(p.y))){err='Move onto dry ground before dropping supplies.';break;}
   const bag={};
   if(!item||!shift(p.pack,bag,item,qty)){err='Nothing to drop.';break;}
-  const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);if(p.quality[item])d.qualities={[item]:p.quality[item]};
+  const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);
+  if(!d){shift(bag,p.pack,item,qty);err='No clear ground to set that down.';break;}
+  if(p.quality[item])d.qualities={[item]:p.quality[item]};
   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
@@ -2818,7 +3035,7 @@ export function applyRealm(s,role,a){
  case 'forge':
   if(!near()||b.type!=='smith')err='Walk into the blacksmith’s shop.';
   else if(s.settlementGen>=3&&a.self)err='Craft components first, then assemble them at the forge.';
-  else if(s.localDialogue&&b.generated&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
+  else if(!ownsProperty(s,p,b)&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
   else if(s.localDialogue&&!a.self&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='No smith is assigned here. You can still forge it yourself.';
   else {err=smithOrder(s,p,b,a);if(!err)dialogue=msg(true,a.self?'The item is in your pack.':'Order accepted. Check the forge again once the smith has finished.');}
   break;
@@ -2881,12 +3098,12 @@ export function applyRealm(s,role,a){
  case 'civicSmithBuy':return buyCivicSmithGear(s,p,b,a.gear,civicApi);
  case 'wall':err=planWall(s,p,a);break;
  case 'market':
-  if(!near()||b.type!=='market'||b.generated)err='Visit the settlement market.';
+  if(!near()||b.type!=='market'||!ownsProperty(s,p,b))err='Visit your settlement market to dispatch a caravan.';
   else if(s.localDialogue&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='Assign a merchant to this market before placing an order.';
   else err=openOrder(s,p,b,a);
   break;
  case 'cancel':{
-  const o=record(s.markets,a.id);if(!near()||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
+  const o=record(s.markets,a.id);if(!near()||!ownsProperty(s,p,b)||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
   o.abort=true;if(o.phase==='loading')o.phase='cancelling';break;
  }
  case 'visit':case 'quest':{
@@ -2898,6 +3115,7 @@ export function applyRealm(s,role,a){
  }
  case 'shopCheckout':return checkoutRealmShop(s,p,a,realmTradePrice);
  case 'barter':{
+  if(item==='lockpick'&&s.localDialogue){err='Buy lockpicks from a stocked market stall.';break;}
   const q=record(s.known,a.id);
   if(!q||(s.directed?!(p.inside&&s.buildings[p.inside]?.type==='market'&&s.buildings[p.inside]?.flag===stewardData(s).towns[q.id]?.flag):distance(p,q)>4)||!item||item==='gold'){err='Visit the trading post.';break;}
   const buy=a.mode==='buy', from=buy?q.stock:p.pack,to=buy?p.pack:q.stock;
@@ -2906,12 +3124,22 @@ export function applyRealm(s,role,a){
   shift(from,to,item,qty);shift(to,from,'gold',rate*qty);dialogue=msg(true,(buy?'Bought ':'Sold ')+qty+' '+display(item)+' for '+rate*qty+' gold.');break;
  }
  case 'party':{
-  const n=record(s.people,a.id);
-  if(!n||n.unit||n.messenger||n.event||!n.settled||n.hp<=0||!matchingHouseFloor(p,n)||distance(p,n)>1.9||n.party&&n.party!==role){err='Ask a nearby civilian resident.';break;}
-  if(n.party){n.party=null;n.job=null;break;}
-  if(n.civicStall||Object.values(s.people).filter(x=>x.party===role).length>=4||s.markets[n.job]?.runner===n.id||Object.values(s.markets).some(o=>own(o.errands,n.id))){err='Party full or the resident is working on a caravan.';break;}
-  if(count(n.pack))dropBag(s,n);
-  releaseDuty(s,n);n.party=role;n.job=null;break;
+  const n=record(s.people,a.id),check=residentPartyReadiness(s,p,n);
+  if(!check.ok)return msg(false,check.reason);
+  if(n.party===role){
+   n.party=null;releaseDuty(s,n);
+   if(s.directed)noteWorld(s,'party.left',{person:n.id,hero:p.id,town:n.town??n.flag});
+   return msg(true,n.name+' has left your party.');
+  }
+  // Complete critical deliveries before resigning. The old worker pack
+  // holds settlement supplies; leave and preserve them under its banner.
+  if(check.employed&&count(n.pack)&&!dropBag(s,n))return msg(false,'I need dry ground to leave these work supplies behind.');
+  releaseDuty(s,n);n.party=role;n.job=null;n.adventurer=null;n.bed=false;n.leisure=null;
+  // Clear the conversation hold rather than leaving a new companion
+  // unable to follow for the dialogue timeout.
+  delete n.talking;
+  if(s.directed)noteWorld(s,'party.joined',{person:n.id,hero:p.id,town:n.town??n.flag,resigned:check.employed});
+  return msg(true,n.name+(check.employed?' left their job and joined your party.':' joined your party.'));
  }
  case 'give':{
   const n=record(s.people,a.id);
@@ -2924,8 +3152,8 @@ export function applyRealm(s,role,a){
   if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
- case 'recruit':if(!near()||b.generated)err='Walk to the military building.';else err=recruit(s,p,b,a.person);break;
- case 'muster':if(!near()||b.generated||role>2&&b.owner!==role)err='Walk to the flag.';else err=muster(s,p,b);break;
+ case 'recruit':if(!near()||!ownsProperty(s,p,b))err='Walk to the military building.';else err=recruit(s,p,b,a.person);break;
+ case 'muster':if(!near()||!ownsProperty(s,p,b))err='Walk to the flag.';else err=muster(s,p,b);break;
  case 'order':
   if(!['melee','ranged','magic','all'].includes(a.kind)||!['charge','hold','follow'].includes(a.order)){err='Choose a formation and order.';break;}
   for(const f of Object.values(s.formations))if((a.kind==='all'||f.kind===a.kind)&&(!s.directed||f.role===role)){
@@ -3114,6 +3342,12 @@ function materializeTown(s,q,regional=false){
   const st=k==='store'?(q.kind==='camp'?{food:12,water:10,wood:6,stone:3}:{food:85,water:85,wood:26,stone:16,gold:4}):k==='bank'?{gold:95}:k==='market'?{food:12,water:12,wood:10}:{};
   const b=townHouse(s,t,k,x,y,st,facing,angle);
   if(b&&HOUSING.includes(k))houses.push(b);
+ }
+ // Established settlements can have a small stock made before the world starts.
+ // Never seed the market shelf, or give a new camp/empty town manufactured stock.
+ if(s.localDialogue&&['town','city'].includes(q.kind)&&q.stage!=='founding'&&t.structures.some(id=>s.buildings[id]?.type==='smith')){
+  const depot=t.structures.map(id=>s.buildings[id]).find(v=>v?.type==='store');
+  if(depot)Object.assign(depot.stock,{lockpick:q.kind==='city'?4:2,ore:4,charcoal:2});
  }
  if(!houses.length){const lot=findLot(s,t,'tent');if(lot){const h=townHouse(s,t,'tent',lot.x,lot.y,{},lot.facing,lot.angle);if(h)houses.push(h);}}
  ringWalls(s,t);
@@ -4122,8 +4356,9 @@ function townLeisure(s,n,dt){
  return false;
 }
 function holdCitizenTalk(s,n,other,duration=.8){
- if(!alive(n)||!alive(other)||n.role||n.combat||n.bed||!inSameSpace(s,n,other)||distance(n,other)>2.4)return;
+ if(!alive(n)||!alive(other)||n.role||n.combat||n.bed||(!inSameSpace(s,n,other)&&!doorAudience(s,other,n))||distance(n,other)>2.4)return;
  if(other.role&&n.talking?.role&&n.talking.role!==other.role&&citizenTalking(s,n))return;
+ if(other.role&&doorAudience(s,other,n))s.buildings[n.answerDoor].door.knock.expires=Math.max(s.buildings[n.answerDoor].door.knock.expires,s.time+duration);
  n.talking={until:s.time+duration,...(other.role?{role:other.role}:{person:other.id})};
  aimToward(n,other.x-n.x,other.y-n.y);
 }
@@ -4131,7 +4366,7 @@ function citizenTalking(s,n){
  const q=n.talking;if(!q)return false;
  const partner=q.role?s.players[q.role]:s.people[q.person];
  if(q.until<=s.time||!alive(partner)||partner.offline||partner.ghost||n.combat||
-    !inSameSpace(s,n,partner)||distance(n,partner)>2.4){delete n.talking;return false;}
+    (!inSameSpace(s,n,partner)&&!doorAudience(s,partner,n))||distance(n,partner)>2.4){delete n.talking;return false;}
  aimToward(n,partner.x-n.x,partner.y-n.y);return true;
 }
 function citizenExchange(s,a,b,duration){
@@ -4165,7 +4400,7 @@ function chooseDialogue(s,p,a){
  const n=record(s.people,a.banner?t?.leader:a.id);
  if(!n||n.hp<=0)return msg(false,'They are not available.');
  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
-  ((p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or inside the same building.');
+  !canSpeakToCitizen(s,p,n))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or wait for someone to answer the door.');
  if(!a.banner)holdCitizenTalk(s,n,p,35);
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
  const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
@@ -4192,7 +4427,9 @@ function chooseDialogue(s,p,a){
  }
  if(['royalCounsel','counsel'].includes(a.choice)&&n.advisor&&home&&!home.generated&&(home.owner??2)===p.role)return say(royalCounsel(s,n,home,advisorApi));
  if(['royalFavor','royalFavorHelp','royalFavorDecline'].includes(a.choice)){
-  const result=resolveRoyalFavor(s,p,n,a.choice,advisorApi);return result.ok?say(result.message):result;
+  const result=resolveRoyalFavor(s,p,n,a.choice,advisorApi);
+  if(result.ok&&a.choice==='royalFavorHelp')awardResidentFavor(s,p,n,ROYAL_REQUEST_FAVOR,'petition');
+  return result.ok?say(result.message):result;
  }
  if(a.choice==='civicMerchant'){
   const result=assignCivicMerchant(s,p,n);return result.ok?say(result.message):result;
@@ -4246,6 +4483,7 @@ function chooseDialogue(s,p,a){
   if(error){if(registered)delete d.jobs.planter;return msg(false,error);}
   return say('I’ll get to work as '+(a.job==='planter'?'a planter':'the '+JOBS[a.job].toLowerCase())+'.',true);
  }
+ if(!a.banner&&a.choice==='gift')return residentGift(s,p,n,a.item);
  if(t&&a.choice==='gift'){
   if((t.giftAgain??0)>s.time)return msg(false,'You’ve already presented a gift today.');
   const depot=buildingsOf(s,'store',t.flag)[0]??buildingsOf(s,'market',t.flag)[0];
@@ -4356,7 +4594,7 @@ function messengerTick(s,d,dt){
 }
 function offerHubQuest(s,p,a){
  const n=record(s.people,a.id);
- if(!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!canSpeakToCitizen(s,p,n))return 'Speak to the quest giver in person.';
  const q=hubQuestOffers(s,p,n).find(v=>v.id===a.quest);
  if(!q)return 'That Hub quest is not offered here.';
  const id='hub:'+q.id;
@@ -4429,7 +4667,7 @@ function advanceNpcQuest(s,p,a){
  if(q?.state==='failed'&&q.hubOutcome)return q.hubOutcome;
  if(q?.hubWaiting)return 'No one at the original settlement can take over yet.';
  const n=q&&record(s.people,q.person);
- if(!q||!n||n.hp<=0||(p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)return 'Speak to the quest giver in person.';
+ if(!q||!canSpeakToCitizen(s,p,n))return 'Speak to the quest giver in person.';
  if(a.choice==='accept'&&q.state==='offered'){
   q.state='active';
   if(q.kind==='hunt')enemy(s,q.foe,q.target.x,q.target.y,1);
@@ -4441,7 +4679,9 @@ function advanceNpcQuest(s,p,a){
   if(q.kind==='scout'&&!q.visited)return 'Walk to the marked survey location.';
   if(q.kind==='supplies')shift(p.pack,n.pack,q.item,q.qty);
   const reward=Math.min(6,n.pack.gold??0);if(reward)shift(n.pack,p.pack,'gold',reward);
-  grant(s,p,42);q.state='complete';noteWorld(s,'quest.completed',{quest:q.id,person:n.id});return null;
+  const before=residentFavor(p,n);
+  grant(s,p,42);q.state='complete';noteWorld(s,'quest.completed',{quest:q.id,person:n.id});
+  q.favorGained=awardResidentFavor(s,p,n,NPC_QUEST_FAVOR,'quest')-before;return null;
  }
  return 'That quest is not ready for this action.';
 }

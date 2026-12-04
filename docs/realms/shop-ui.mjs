@@ -35,6 +35,7 @@ export function moveRealmShopStack(session,source,item,amount=session.step){
 function stackGrid(kind,session){
  const buy=kind==='shelf',section=buy?'Merchant shelf':'Your pack',gold=counterNumber(buy?session.stock:session.pack,'gold');
  const html=counterItems.map(item=>{
+  if(session.stallOnlyLockpicks&&item==='lockpick')return '';
   const stagedBuy=counterNumber(session.draft.buy,item),stagedSell=counterNumber(session.draft.sell,item);
   const change=buy?stagedSell-stagedBuy:stagedBuy-stagedSell;
   const quantity=Math.max(0,counterNumber(buy?session.stock:session.pack,item)+change);
@@ -57,13 +58,14 @@ export function renderRealmShop(s,p,t,context,price){
  if(session.dragging&&session.markup)return session.markup;
  const stock=Object.hasOwn(s.known??{},t.id)?s.known[t.id]?.stock:null;
  if(!stock)return '<p>The merchant has not set out their stock.</p>';
- Object.assign(session,{stock,pack:p.pack,price:(k,side)=>price(s,k,side)});
+ Object.assign(session,{stock,pack:p.pack,stallOnlyLockpicks:s.localDialogue,price:(k,side)=>price(s,k,side)});
  const {draft,step,busy}=session;
  const dirty=counterCount(draft.buy)+counterCount(draft.sell)>0,status=inspectRealmShop(stock,p.pack,draft,session.price,session.quote);
  const rateChanged=['buy','sell'].some(side=>Object.keys(draft[side]).some(k=>session.quote[side][k]!==session.price(k,side)));
  const showSide=(side)=>Object.entries(draft[side]).map(([k,n])=>'<button type="button" data-rshop-command="less" data-rshop-side="'+side+'" data-rshop-item="'+k+'" aria-label="Undo 1 '+counterEsc(display(k))+'"'+(busy?' disabled':'')+'>'+counterEsc(display(k))+' × '+n+' <span aria-hidden="true">−</span></button>').join('');
  return session.markup='<section class="shop-counter" aria-label="Trading counter">'+
   '<p class="shop-intro">Trade with <strong>'+counterEsc(t.name??'the merchant')+'</strong>. Drag a stack to the other grid or press its tile. Nothing moves until you purchase.</p>'+
+  (s.localDialogue?'<p class="dim">Looking for lockpicks? Ask an open market stall. Its supply comes from the town storehouse.</p>':'')+
   '<div class="shop-tools" aria-label="Transfer amount"><b>Move:</b>'+['1','5','stack'].map(k=>'<button type="button" data-rshop-command="step" data-rshop-step="'+k+'" aria-pressed="'+(k===step)+'"'+(busy?' disabled':'')+'>'+(k==='stack'?'Stack':k)+'</button>').join('')+'</div>'+
   '<div class="shop-shelves">'+stackGrid('shelf',session)+stackGrid('pack',session)+'</div>'+
   '<div class="shop-checkout"><div class="shop-basket"><span>Buying</span><div>'+(showSide('buy')||'Nothing yet')+'</div><span>Selling</span><div>'+(showSide('sell')||'Nothing yet')+'</div></div>'+

@@ -53,6 +53,8 @@ export function realmShopStock(s,p,id){
 
 export function checkoutRealmShop(s,p,a,price){
  const stock=realmShopStock(s,p,a.id);
+ if(s.localDialogue&&['buy','sell'].some(side=>shopOwn(shopOwn(a.draft,side),'lockpick')!==undefined))
+  return shopError('Lockpicks are sold at stocked market stalls, not this counter.');
  if(!stock)return shopError('Enter the correct market before trading.');
  if(!shopObject(a.quote))return shopError('Review the current prices before purchasing.');
  const result=inspectRealmShop(stock,p.pack,a.draft,(k,side)=>price(s,k,side),a.quote);

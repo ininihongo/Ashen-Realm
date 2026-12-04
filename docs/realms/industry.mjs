@@ -19,6 +19,7 @@ const industrialRecipes=[
  ['ironBar','Iron bar',16,'smith','Hammer iron bars',{ironBloom:2,charcoal:1},2,12],
  ['ironFittings','Iron fittings',19,'smith','Forge fittings',{ironBar:2,charcoal:1},2,10],
  ['horseshoes','Horseshoes',12,'smith','Forge horseshoes',{ironBar:1,charcoal:1},2,8],
+ ['lockpick','Lockpick',15,'smith','Forge lockpicks',{ore:2,charcoal:1},2,14],
  ['plank','Sawn boards',2,'joinery','Saw boards',{wood:3},4,7],
  ['barrel','Barrel',10,'joinery','Cooper a barrel',{plank:3,ironFittings:1},2,12],
  ['wheel','Cart wheel',13,'joinery','Build wheels',{plank:4,ironFittings:1},2,13],
@@ -54,6 +55,11 @@ const industrialCanAdd=(pack,k,n)=>Number.isSafeInteger(industrialQty(pack,k)+n)
 const industrialPay=(pack,cost)=>{for(const [k,n] of Object.entries(cost))industrialSet(pack,k,industrialQty(pack,k)-n);};
 
 export const INDUSTRY_FOOD={bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
+export const LOCKPICK_SKILL_TEXT='Requires Perception 5, or Perception 3 and 6 crafted trigger assemblies.';
+export function lockpickCraftReady(p){
+ const perception=p.stats?.perception??1,practice=p.gearSkills?.latch??0;
+ return perception>=5||perception>=3&&practice>=6;
+}
 export const activeIndustryBatch=p=>p.industryBatch??null;
 const industryByStation=new Map();
 for(const r of Object.values(INDUSTRY_RECIPES)){
@@ -85,6 +91,7 @@ export function workshopAction(s,p,b,a){
  const rec=industrialLookup(INDUSTRY_RECIPES,a.item);
  if(a.mode!=='start'||!rec||rec.station!==b.type)return industrialBad('This workshop does not make that product.');
  if(q)return industrialBad('Collect your current batch first.');
+ if(rec.item==='lockpick'&&!lockpickCraftReady(p))return industrialBad(LOCKPICK_SKILL_TEXT);
  if(!industrialCanPay(p.pack,rec.inputs))return industrialBad('Bring the listed ingredients in your pack.');
  industrialPay(p.pack,rec.inputs);p.industryBatch={station:b.id,item:rec.item,ready:s.time+rec.seconds};
  return industrialOk(rec.label+' begun. Come back for the finished batch.');
@@ -102,7 +109,7 @@ const industrialRegional={
  farm:['meal','flour','dough','bread','stew'],
  village:['plank','yarn','cloth','canvas','charcoal','tannin','leather','strap','brick','pot','flour','meal','dough','bread','stew'],
  town:['charcoal','ironBloom','ironBar','ironFittings','horseshoes','plank','barrel','wheel','tannin','leather','strap','yarn','cloth','canvas','dye','dyedCloth','fullcloth','brick','pot','flour','meal','dough','bread','stew'],
- city:industrialRecipes.map(r=>r[0]).filter(k=>k!=='grain')
+ city:industrialRecipes.map(r=>r[0]).filter(k=>k!=='grain'&&k!=='lockpick')
 };
 export const industryRawStock=kind=>industrialRawStock[kind]??{};
 export function produceMarketGoods(kind,stock,days=1){

@@ -12,7 +12,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
@@ -783,7 +783,7 @@ function mapRelease(e){
  if(guardKey)return;
  const picked=targetAt(screen(e));
  selected=picked?.sel==='node'?null:picked;hud(true);
- if(['building','drop','ballista','site','project','bed'].includes(picked?.sel))void useSelected();
+ if(['building','drop','ballista','site','project','bed'].includes(picked?.sel)||picked?.sel==='door'&&s.buildings[picked.id]?.door?.locked)void useSelected();
  else if(!['door','person','partner'].includes(picked?.sel))void primaryAction(picked);
 }
 window.addEventListener('mouseup',e=>{if(e.button===2)blockInput('mouse',false);else mapRelease(e);});
@@ -863,7 +863,7 @@ function useSelected(){
  return useTarget(a);
 }
 async function useTarget(a){
- if(a.sel==='door')return action({action:'door',id:a.id});
+ if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
  if(a.sel==='building'){
   if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
@@ -873,7 +873,7 @@ async function useTarget(a){
  if(a.sel==='bed')return open('bed');
  if(a.sel==='enemy'){if(s.combatRules===2){hint('Left-click to attack, or press Space.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
- if(a.sel==='drop'){if(await action({action:'pickup',id:a.id}))selected=null;}
+ if(a.sel==='drop'){if(!canTakeDrop(s,me(),s.drops[a.id]))return hint('These belongings are not yours.');if(await action({action:'pickup',id:a.id}))selected=null;}
  if(a.sel==='person')await talkTo(a.id);
  if(a.sel==='partner'){if(s.players[a.role]?.hp<=0)return action({action:'aid'});open('radio');}
  if(a.sel==='ballista')open('ballista',a.id);
@@ -968,7 +968,7 @@ function storage(b){
  if(!items.length)return '<p>Inventory is empty.</p>';
  return items.map(k=>'<div class="row"><span>'+esc(display(k))+' · in storage '+(b.stock[k]??0)+' / in pack '+(p.pack[k]??0)+'</span>'+
   (p.pack[k]&&b.type!=='smith'?button('Deposit all',{act:'deposit',id:b.id,item:k,qty:Math.min(500,p.pack[k])}):'')+
-  (b.stock[k]?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
+  (b.stock[k]&&(!['store','bank'].includes(b.type)||ownsProperty(s,p,b))?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
 }
 function localForge(b){
  const old=(b.queue??[]).filter(o=>!o.modular),legacy=Object.entries(b.stock??{}).some(([key,n])=>n>0&&GEAR[key]);
@@ -1056,6 +1056,8 @@ function buildingPane(b){
  if(HOUSING.includes(b.type)){
   const t=HOUSING[HOUSING.indexOf(b.type)+1],project=Object.values(s.construction??{}).find(q=>q.target===b.id);
   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
+   (b.reservedHome===role?'<p>Reserved as your home.</p>'+button('Release my home',{act:'reserveHome',id:b.id,reserve:'no'}):
+    ownsProperty(s,me(),b)&&!n.some(v=>v.home===b.id&&v.hp>0)?button('Reserve as my home',{act:'reserveHome',id:b.id,reserve:'yes'}):'')+
    (project?button('View upgrade',{act:'viewConstruction',id:project.id}):
    t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
  }
@@ -1167,17 +1169,30 @@ function localResident(n,qs,p){
   (q.state==='offered'?button('Accept quest',{act:'npcQuest',id:q.id,choice:'accept'}):q.state==='active'?button('Turn in quest',{act:'npcQuest',id:q.id,choice:'finish'}):q.state==='failed'?'Failed':'Complete')+'</div>').join('')||'<p>They have no work for you right now.</p>')+
   button('Back to conversation',{act:'talkPage',kind:''});
  if(scope.page==='give')return Object.keys(p.pack).filter(k=>COMMODITIES.includes(k)).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'give',id:n.id,item:k})+'</div>').join('')+button('Back to conversation',{act:'talkPage',kind:''});
+ if(scope.page==='gift'){
+  if(residentGiftReadyAt(p,n)>s.time)return '<p>You already gave them a gift today. You can offer another tomorrow.</p>'+button('Back to conversation',{act:'talkPage',kind:''});
+  const items=Object.keys(p.pack).filter(k=>Array.from(RESIDENT_GIFT_ITEMS).includes(k)&&p.pack[k]>0);
+  return '<p>Give one item from your pack. Small gifts earn personal favor; completing their quests earns more.</p>'+
+   (items.map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'residentGift',id:n.id,item:k})+'</div>').join('')||'<p>No suitable gifts in your pack.</p>')+
+   button('Back to conversation',{act:'talkPage',kind:''});
+ }
  const canAssign=n.home&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+ const readiness=residentPartyReadiness(s,p,n);
+ const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
+ const invite=n.party===p.role?button('Release from party',{act:'party',id:n.id}):
+  n.party?'':readiness.ok?button('Invite to party',{act:'party',id:n.id}):
+  '<button type="button" disabled>Invite to party</button><small>'+esc(readiness.reason??'They are not ready to leave.')+'</small>';
+ 
  const services={tavern:'See the tavern menu',smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
  const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
- return b+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+ return b+trust+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
   (services[work?.type]||industryStation(work?.type)?button(services[work.type]??'Use the workshop',{act:'residentService',id:work.id,person:n.id})+' ':'')+
   button('Do you have a quest?',{act:'talkPage',kind:'quests'})+' '+
   (canAssign?button('I have a job for you',{act:'talkPage',kind:'jobs'})+' ':'')+
   (n.advisor&&govern?choice('What should I build next?',n.id,'royalCounsel')+' ':'')+
-  (n.settled&&!n.leader&&!n.unit&&!n.event&&(!n.party||n.party===p.role)?button(n.party?'Release from party':'Invite to party',{act:'party',id:n.id})+' ':'')+
+  invite+' '+button('Offer a gift',{act:'talkPage',kind:'gift'})+' '+
   (n.party===p.role?button('Give supplies or gear',{act:'talkPage',kind:'give'})+' ':'')+back+'</div>';
 }
 function mayEditGameRules(){
@@ -1228,7 +1243,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=title;
  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
@@ -1257,7 +1272,19 @@ function body(){
  if(which==='connections')out=connectionsPanel();
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
- if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
+ if(which==='lockedDoor'){
+  const lock=b?.door,call=lock?.knock,ready=call?.role===p.role&&call.ready&&call.expires>s.time&&s.people[call.resident];
+  dialogContext.knockMark=JSON.stringify([lock?.locked,lock?.hp,call?.resident,call?.ready,call?.expires]);
+  out=!lock?.locked||lock.hp<=0?'<p>This door is no longer locked.</p>':
+   '<p>'+esc(display(b.type))+' · Door health '+lock.hp+'</p>'+
+   (ready?'<p>'+esc(ready.name)+' has come to the door.</p>'+button('Talk to '+ready.name,{act:'converse',id:ready.id})+' ':
+    button('Knock',{act:'doorChoice',id:b.id,mode:'knock'})+' ')+
+   ((p.pack.lockpick??0)>0?button('Pick lock · uses one lockpick',{act:'doorChoice',id:b.id,mode:'pick'})+' ':
+    '<button type="button" disabled>Pick lock · no lockpicks</button> ')+
+   button('Break down door',{act:'doorChoice',id:b.id,mode:'strike'});
+ }
+ if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
+ else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
   button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'});
  if(which==='construction'){
   const q=s.retribution?workSite(s,context):s.construction?.[context];
@@ -1371,6 +1398,13 @@ $('body').addEventListener('click',async e=>{
  if(act==='hubOffer'){
   const previous=dialogContext;
   if(await action({action:'hubOffer',id:a.id,quest:a.quest})&&dialogContext===previous){previous.line='Quest added as an offer. Accept it below to begin.';previous.error=false;body();}
+  return;
+ }
+ if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}
+ if(act==='residentGift'){await action({action:'dialogue',id:a.id,choice:'gift',item:a.item});return;}
+ if(act==='doorChoice'){
+  const prior=dialogContext;
+  if(await action({action:'door',id:a.id,mode:a.mode})&&dialogContext===prior&&!s.buildings[a.id]?.door?.locked)$('dialog').close();
   return;
  }
  if(act==='localReply'){if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
@@ -1862,6 +1896,11 @@ function frame(t){
   hud();lastHud=t;updatePerformanceReadout();
   if(dialogContext&&!$('body').contains(document.activeElement))body();
   if(t>noticeUntil)$('notice').textContent='';
+  if(dialogContext?.which==='lockedDoor'){
+   const lock=s.buildings[dialogContext.context]?.door,call=lock?.knock;
+   const mark=JSON.stringify([lock?.locked,lock?.hp,call?.resident,call?.ready,call?.expires]);
+   if(mark!==dialogContext.knockMark||call?.ready&&call.expires<=s.time&&$('body').querySelector('[data-act=converse]'))body();
+  }
   if(dialogContext&&['radio','room'].includes(dialogContext.which)&&!$('dialog').contains(document.activeElement))body();
   if(dialogContext?.which==='building'&&s.buildings[dialogContext.context]?.type==='market'&&document.activeElement?.tagName!=='INPUT'){
    const status=s.markets[dialogContext.context]?.phase;

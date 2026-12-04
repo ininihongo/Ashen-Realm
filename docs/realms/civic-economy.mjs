@@ -1,4 +1,4 @@
-import {INDUSTRY_ITEMS} from './industry.mjs';
+import {INDUSTRY_ITEMS,INDUSTRY_RECIPES} from './industry.mjs';
 import {DAY,realmCalendarTime,realmDayLength,cellKey,chunkAt,hash,wetPlacementTile,wetPlacementFootprint,nodeAt,roadTier,wallBlocks} from './world.mjs';
 import {GEAR,display,itemPrice} from './rules.mjs';
 import {GEAR_BLUEPRINTS,gearBuild,gearCommissionCost,generateGearPart,gearEquippedItem} from './gear.mjs';
@@ -219,11 +219,24 @@ function civCreateGear(s,kind,rank){
  return gearBuild(kind,parts,civForgeId(s));
 }
 export function maybeCivicSmithOrder(s,n,b,h={}){
- if(!s.localDialogue||!b||!Array.isArray(b.queue)||b.queue.length||Object.keys(b.civicGear??{}).length>=8)return null;
+ if(!s.localDialogue||!b||!Array.isArray(b.queue)||b.queue.length)return null;
  const c=civEnsure(b,'civicForge');
  if(s.time<(c.next??0))return null;
  c.next=s.time+5;
- const m=civDistrict(s,{id:b.flag}),options=['hatchet','quarterstaff','leathers','pick','shovel','sword','bow','armor'];
+ const m=civDistrict(s,{id:b.flag});
+ const recipe=INDUSTRY_RECIPES.lockpick;
+ const town=s.director?.towns?.[n.town];
+ const trained=!!(b.generated&&['town','city'].includes(town?.kind))||(c.completed??0)>=3;
+ // Reserve only the materials already in this district; none are created by the shop.
+ if(trained&&m.stores.length&&!s.drops?.[c.lockpickDrop]&&
+  m.stores.reduce((sum,st)=>sum+civCoins(st.stock,'lockpick'),0)+m.pop.reduce((sum,v)=>sum+civCoins(v.civicStall?.stock,'lockpick')+civCoins(v.pack,'lockpick'),0)<4&&
+  Object.entries(recipe.inputs).every(([k,q])=>m.stores.reduce((sum,st)=>sum+civSpendable(s,st,k,h),0)>=q)){
+  const order={item:recipe.item,req:{...recipe.inputs},loaded:{},progress:0,civic:true,lockpickBatch:true};
+  b.queue.push(order);
+  return order;
+ }
+ if(Object.keys(b.civicGear??{}).length>=8)return null;
+ const options=['hatchet','quarterstaff','leathers','pick','shovel','sword','bow','armor'];
  const cycle=options.slice((c.index??0)%options.length).concat(options.slice(0,(c.index??0)%options.length));
  for(const kind of cycle){
   const req=gearCommissionCost(s,kind);if(!req||!Object.entries(req).every(([k,n])=>m.stores.reduce((a,st)=>a+civSpendable(s,st,k,h),0)>=n))continue;
@@ -338,7 +351,7 @@ function civicVendor(s,n,f,b,dt,h,m){
   if(civGap(n,q)>.22)h.walk(s,n,anchor,dt,2.8);
   if(s.time>=q.next){
    q.next=s.time+8;
-   if(['food','water','wood'].some(k=>civCoins(q.stock,k)<=2&&m.stores.some(st=>civSpendable(s,st,k,h)>0))){
+   if(['food','water','wood','lockpick'].some(k=>civCoins(q.stock,k)<=(k==='lockpick'?0:2)&&m.stores.some(st=>civSpendable(s,st,k,h)>0))){
     q.phase='fetch';
    }
   }

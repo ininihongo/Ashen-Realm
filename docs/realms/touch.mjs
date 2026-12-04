@@ -5,7 +5,7 @@ export function attachTouchControls({canvas,canPlay,move,tap,stop,shortcut,block
  layer.innerHTML=`<div class="touch-pad" hidden aria-hidden="true"><i></i></div>
  <button type="button" class="touch-menu-button" aria-label="Interaction menu" aria-controls="touch-menu" aria-expanded="false">☰</button>
  <section class="touch-menu" id="touch-menu" hidden aria-label="Interaction menu">
- <strong>Interaction menu</strong><p>Drag to move. Tap a target to act, or an empty tile to select it.</p>
+ <strong>Interaction menu</strong><p>Drag to move. Tap a target to act. While moving, tap with another finger.</p>
  <div class="touch-menu-grid"></div></section>`;
  const entries=[
   ['Use selection','useSelected'],['Use nearby / finish','e'],['Build','build'],['Spellbook','spellbook'],['Pack','pack'],
@@ -17,9 +17,10 @@ export function attachTouchControls({canvas,canPlay,move,tap,stop,shortcut,block
  ];
  const trigger=layer.querySelector('button'),menu=layer.querySelector('section'),grid=layer.querySelector('.touch-menu-grid'),pad=layer.querySelector('.touch-pad');
  root.append(layer);
- let finger=null;
+ let finger=null;const secondary=new Map();
  function closeMenu(){menu.hidden=true;trigger.setAttribute('aria-expanded','false');}
- function reset(){finger=null;pad.hidden=true;move(0,0);}
+ function clearStick(){finger=null;pad.hidden=true;move(0,0);}
+ function reset(){clearStick();secondary.clear();}
  for(const [label,key] of entries){
   const el=document.createElement('button');el.type='button';el.textContent=label;el.dataset.touchAction=key;
   el.onclick=()=>{closeMenu();if(canPlay())shortcut(key);};
@@ -39,14 +40,22 @@ export function attachTouchControls({canvas,canPlay,move,tap,stop,shortcut,block
   event.preventDefault();
   layer.hidden=false;
   if(!menu.hidden){closeMenu();return;}
-  if(finger)return;
-  const rect=root.getBoundingClientRect(),id=event.pointerId;
-  stop();
-  finger={id,x:event.clientX,y:event.clientY,dragged:false};
+  const id=event.pointerId;
+  if(finger||secondary.size){
+   if(secondary.size>=3)return;
+   if(finger)finger.usedForChord=true;
+   secondary.set(id,{x:event.clientX,y:event.clientY,dragged:false});
+   canvas.setPointerCapture(id);
+   return;
+  }
+  const rect=root.getBoundingClientRect();
+  finger={id,x:event.clientX,y:event.clientY,dragged:false,usedForChord:false};
   pad.style.left=(finger.x-rect.left)+'px';pad.style.top=(finger.y-rect.top)+'px';
   canvas.setPointerCapture(id);
  }
  function onMove(event){
+  const other=secondary.get(event.pointerId);
+  if(other){if(Math.hypot(event.clientX-other.x,event.clientY-other.y)>=9)other.dragged=true;return;}
   if(!finger||event.pointerId!==finger.id||!canPlay())return;
   const dx=event.clientX-finger.x,dy=event.clientY-finger.y,d=Math.hypot(dx,dy);
   if(d<9&&!finger.dragged)return;
@@ -57,9 +66,15 @@ export function attachTouchControls({canvas,canPlay,move,tap,stop,shortcut,block
   move(d<6?0:dx/scale,d<6?0:dy/scale);
  }
  function end(event){
+  const other=secondary.get(event.pointerId);
+  if(other){
+   secondary.delete(event.pointerId);
+   if(event.type==='pointerup'&&!other.dragged&&canPlay())tap(event);
+   return;
+  }
   if(!finger||event.pointerId!==finger.id)return;
-  const isTap=event.type==='pointerup'&&!finger.dragged;
-  reset();
+  const isTap=event.type==='pointerup'&&!finger.dragged&&!finger.usedForChord;
+  clearStick();
   if(isTap&&canPlay())tap(event);
  }
  canvas.addEventListener('pointerdown',start,{passive:false});

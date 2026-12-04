@@ -1,4 +1,4 @@
-import {activeIndustryBatch,INDUSTRY_RECIPES,industryRecipes} from './industry.mjs';
+import {activeIndustryBatch,INDUSTRY_RECIPES,industryRecipes,LOCKPICK_SKILL_TEXT,lockpickCraftReady} from './industry.mjs';
 
 export function industryPane(s,p,b,{button,esc,display}){
  const q=activeIndustryBatch(p),plans=industryRecipes(b.type);
@@ -16,5 +16,6 @@ export function industryPane(s,p,b,{button,esc,display}){
  if(b.type==='farmstead')out+='<p class="dim">Reserve a grain from your previous harvest for seed.</p>';
  return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
   esc(Object.entries(r.inputs).map(([k,n])=>n+' '+display(k)+' ('+(p.pack[k]??0)+' in pack)').join(' · ')+' · '+r.seconds+' s')+'</small>'+
-  button(r.label,{act:'industry',id:b.id,mode:'start',item:r.item})+'</article>').join('')+'</div>';
+  (r.item==='lockpick'?'<small>'+esc(LOCKPICK_SKILL_TEXT)+'</small>':'')+
+  (r.item!=='lockpick'||lockpickCraftReady(p)?button(r.label,{act:'industry',id:b.id,mode:'start',item:r.item}):'')+'</article>').join('')+'</div>';
 }
