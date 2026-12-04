@@ -1,0 +1,817 @@
+--- a/public/realms/civic-economy.mjs
++++ b/public/realms/civic-economy.mjs
+@@ -75,9 +75,9 @@
+  if(!Array.isArray(input)||input.length<3||input.length>12)return civicNo('Place between three and twelve flags to mark the market.');
+  const points=[];
+  for(const o of input){
+   if(!o||typeof o.x!=='number'||typeof o.y!=='number'||!Number.isFinite(o.x+o.y))return civicNo('Choose valid flag positions.');
+-  const q={x:Math.floor(o.x)+.5,y:Math.floor(o.y)+.5};
++  const q=s.floatObjects===1?{x:o.x,y:o.y}:{x:Math.floor(o.x)+.5,y:Math.floor(o.y)+.5};
+   if(wetPlacementTile(s,q.x,q.y)||!civOwns(s,f,q.x,q.y)||civGap(q,f)>18||points.some(a=>civGap(q,a)<.9))
+    return civicNo('Use separate flags on claimed tiles within 18 tiles of the banner.');
+   points.push(q);
+  }
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -363,13 +363,13 @@
+      }
+      if(z>17&&tier==='major'&&!exact&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+     }
+     if(z>=8){
+-     const node=resourceNodeAt(s,x,y),n=node?.kind;
+-     if(n!=='sapling'||node.growth==null)nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0,node?.deposit);
+-     if((n==='stump'||n==='sapling')&&node.growth>0)nodeDraw(ctx,'tree',tx+z*.5,ty+z*.5,
++     const node=resourceNodeAt(s,x,y),n=node?.kind,rx=node?.x??x+.5,ry=node?.y??y+.5;
++     if(n!=='sapling'||node.growth==null)nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,X(rx),Y(ry),z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0,node?.deposit);
++     if((n==='stump'||n==='sapling')&&node.growth>0)nodeDraw(ctx,'tree',X(rx),Y(ry),
+       z*resourceVisualScale(node)*(.055+.945*node.growth),t,plants,snow,REALM_FLORA[node.species]);
+-     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:x+.5,y:y+.5,node});
++     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:rx,y:ry,node});
+     }
+    }
+   }
+   const q=sitesFor(s,cx,cy,s.settlementGen);
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -428,17 +428,17 @@
+    }
+   }
+   model.layer=2;
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+-   const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
++   const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring'){native.push({x,y,t});if(s.floatObjects===1)addLandscapeModel(model,'spring',node.x,node.y,reliefHeight(s,node.x,node.y),v,climate);}
+    if(n&&n!=='clear'&&n!=='spring'){
+-    const h=reliefHeight(s,x+.5,y+.5);
+-    if(n!=='sapling'||node.growth==null)addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit);
++    const rx=node.x??x+.5,ry=node.y??y+.5,h=reliefHeight(s,rx,ry);
++    if(n!=='sapling'||node.growth==null)addLandscapeModel(model,n,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit);
+     if((n==='stump'||n==='sapling')&&node.growth!=null&&node.growth>0){
+      const sprout=.055+.945*node.growth;
+-     addLandscapeModel(model,'tree',x+.5,y+.5,h+(n==='stump'?.24*(1-node.growth):0),v,climate,resourceVisualScale(node)*sprout,REALM_FLORA[node.species]);
++     addLandscapeModel(model,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,resourceVisualScale(node)*sprout,REALM_FLORA[node.species]);
+     }
+-    if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
++    if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:rx,y:ry,v});
+    }
+    if(material==='rubble'){
+     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+    }
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -9,9 +9,9 @@
+ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+-import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+@@ -98,12 +98,9 @@
+ const nearest=(xs,p)=>xs.reduce((best,x)=>!best||distance(p,x)<distance(p,best)?x:best,null);
+ const buildingAt=(s,x,y,r=.2,except=null)=>nearbyBuildings(s,x,y,Math.max(0,r-.91)).find(b=>b.hp>0&&b.id!==except&&Math.hypot(b.x-x,b.y-y)<b.radius+r);
+ export function blocked(s,x,y,except=null,candidates=null){
+  if(s.directed&&wallBlocks(s,x,y))return true;
+- const u=Math.floor(x),v=Math.floor(y);
+- // Only the center circle of a tree blocks movement. Don’t look up the
+- // resource (and all its road/building setbacks) for probes outside it.
+- const tree=()=>Math.hypot(x-u-.5,y-v-.5)<.21&&nodeAt(s,u,v)==='tree';
++ const tree=()=>resourceTreeBlocks(s,x,y);
+  if(!s.directed)return tree()||!!buildingAt(s,x,y,.11,except);
+  const b=(candidates??nearbyBuildings(s,x,y)).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&(o.x-x)**2+(o.y-y)**2<(o.radius*1.09+.21)**2);
+  if(b&&b.type!=='flag'){
+   const bounds=roomBounds(b),{u,v}=roomLocal(b,x,y);
+@@ -376,11 +373,11 @@
+   }else if(!d.open&&canLock&&HOUSING.includes(b.type)&&users.some(n=>n.home===b.id&&n.inside===b.id&&n.bed))d.locked=true;
+  }
+ }
+ 
+-function depositDrop(s,p,pack,flag,offset=0){
++function depositDrop(s,p,pack,flag,offset=0,point=null){
+  if(!count(pack))return null;
+- let x=p.x+(houseLevel(p)?0:offset),y=p.y;
++ let x=point?.x??p.x+(houseLevel(p)?0:offset),y=point?.y??p.y;
+  if(!houseLevel(p)&&wetPlacementTile(s,x,y)){
+   // An automatic spill or delivery can strand cargo on the closest
+   // dry tile, but never create a pile underneath a body of water.
+   let dry=null,best=Infinity;
+@@ -396,8 +393,25 @@
+  const d={id:next(s,'d'),x,y,pack:bags(pack),flag:flag??null,reserved:null,...(p.role?{ownerRole:p.role}:{}),
+   ...(s.buildings[p.inside]&&inRoom(s.buildings[p.inside],x,y)?{inside:p.inside,...(houseLevel(p)?{houseHeight:houseLevel(p)}:{})}:{})};
+  s.drops[d.id]=d;return d;
+ }
++export function inspectLoosePlacement(s,p,type,x,y,gear=null){
++ const fail=reason=>({ok:false,reason});
++ if(!Number.isFinite(x)||!Number.isFinite(y)||distance(p,{x,y})>2)return fail('Choose a location within two tiles.');
++ if(!explored(p,x,y))return fail('Choose an explored location.');
++ if(type==='deploy'){
++  const modular=gear&&record(p.gearItems??{},gear);
++  if(!(gear?modular?.kind==='ballista'&&modular.durability>0:p.pack.ballista))return fail('Bring a working mini-ballista.');
++  if(p.inside||distance(p,{x,y})<.4||wetPlacementFootprint(s,x,y,.4)||blocked(s,x,y)||buildingAt(s,x,y,.32)||
++    Object.values(s.ballistae).some(o=>distance(o,{x,y})<.7))
++   return fail('Set up on clear dry ground away from other objects.');
++ }else{
++  const room=p.inside&&s.buildings[p.inside];
++  if(room?!inRoom(room,x,y)||blocked(s,x,y):wetPlacementTile(s,x,y)||blocked(s,x,y)||buildingAt(s,x,y,.05))
++   return fail('Set the supplies down on clear ground or inside your current room.');
++ }
++ return {ok:true,x,y};
++}
+ function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d){d.qualities={...p.quality};p.pack={};p.quality={};}return d;}
+ const wagonWaterBarrier=(s,x,y)=>(waterTile(terrain(s,x,y))||looseWaterAt(s,x,y)>=4)&&!roadBridgeAt(s,x,y)?.deck;
+ const waypointCache=new WeakMap();
+ class PathQueue {
+@@ -568,9 +582,9 @@
+  let points=nodeOrders.get(key);
+  if(!points){
+   points=[];
+   for(let y=Math.floor(fy-r);y<=Math.floor(fy+r);y++)for(let x=Math.floor(fx-r);x<=Math.floor(fx+r);x++){
+-   const d=Math.hypot(x+.5-fx,y+.5-fy);if(d<=r)points.push({x,y,d});
++   const d=Math.hypot(x+.5-fx,y+.5-fy);if(d<=r+.75)points.push({x,y,d});
+   }
+   points.sort((a,b)=>a.d-b.d);
+   if(nodeOrders.size>=90)nodeOrders.delete(nodeOrders.keys().next().value);
+   nodeOrders.set(key,points);
+@@ -585,9 +599,10 @@
+     const stock=resourceNodeAt(s,x,y);
+     if(!(stock?.amount>0)||kind==='bush'&&item==='food'&&!(stock.food>0))continue;
+    }else if(s.nodes[cellKey(x,y)]?.ready>s.time)continue;
+   }
+-  return {x:x+.5,y:y+.5};
++  const pt=kind==='water'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y);
++  if(distance(pos,pt)<=r)return pt;
+  }
+  return null;
+ }
+ function miningTool(p,kind,base,oldBonus=1){
+@@ -631,18 +646,19 @@
+  if(tool)gearWear(gearEquippedItem(p,tool));
+  add(p.pack,item,1);
+  if(modern){
+   const plant=q.species?{species:q.species}:{};
++  const position=s.floatObjects===1?resourceOffset(q.x,q.y):{};
+   if(amount>1){
+-   if(kind==='stone')s.nodes[k]={kind,deposit:item,cap:q.cap,amount:amount-1,ready:0};
+-   else s.nodes[k]={kind,cap:q.cap,amount:amount-1,...plant,
++   if(kind==='stone')s.nodes[k]={kind,deposit:item,cap:q.cap,amount:amount-1,ready:0,...position};
++   else s.nodes[k]={kind,cap:q.cap,amount:amount-1,...plant,...position,
+     ...(kind==='bush'?{fiberReserve:q.fiberReserve,formStart:Math.max(.52,(q.form??1)-.07)}:{}),...wildernessGrowthClock(s,kind)};
+   }else if(kind==='tree'){
+-   const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
+-   s.nodes[k]={kind:'stump',...plant,cap:q.cap,...wildernessGrowthClock(s,'tree'),regrows:true,
++   const dx=q.x-p.x,dy=q.y-p.y,length=Math.hypot(dx,dy);
++   s.nodes[k]={kind:'stump',...plant,...position,cap:q.cap,...wildernessGrowthClock(s,'tree'),regrows:true,
+     fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
+   }else if(kind==='bush'&&mode!=='cut'&&!works){
+-   s.nodes[k]={kind:'bushDormant',...plant,cap:q.cap,amount:0,fiberReserve:q.fiberReserve,...wildernessGrowthClock(s,'bush')};
++   s.nodes[k]={kind:'bushDormant',...plant,...position,cap:q.cap,amount:0,fiberReserve:q.fiberReserve,...wildernessGrowthClock(s,'bush')};
+   }else s.nodes[k]={kind:'clear',ready:0};
+   // World geometry changes at depletion and when fruit is stripped, not every pick.
+   if(amount<=1||kind==='bush'&&q.food===1)bumpMap(s);
+   return null;
+@@ -653,17 +669,18 @@
+   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
+   s.nodes[k]=saved;if(q.species&&kind==='bush'&&q.food===1)bumpMap(s);return null;
+  }
+  if(kind==='tree'){
+-  const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
++  const dx=q.x-p.x,dy=q.y-p.y,length=Math.hypot(dx,dy);
+   s.nodes[k]={kind:'stump',...(q.species?{species:q.species}:{}),cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
+    regrows:true,fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
+  }else s.nodes[k]={kind:'clear',ready:0};
+  bumpMap(s);return null;
+ }
+ function harvest(s,p,k,mode,works=false){
+  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+- const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
++ const [x,y]=k.split(',').map(Number),kindHere=resourceAt(s,x,y);
++ const pos=!kindHere||kindHere==='clear'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y);
+  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
+  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+  if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
+@@ -699,21 +716,40 @@
+  const trees=REALM_BIOMES[realmBiomeAt(s,x,y)]?.trees??[];
+  if(!trees.length||!['grass','forest','hill'].includes(terrain(s,x,y)))return null;
+  return {kind:'sapling',...wildernessGrowthClock(s,'tree')};
+ }
+-function plant(s,p,x,y){
+- if(!p.pack.seed||wetPlacementTile(s,x,y)||distance(p,{x:x+.5,y:y+.5})>2||blocked(s,x+.5,y+.5)||roadAt(s,x,y)||resourceSetback(s,x,y)||!['grass','forest'].includes(terrain(s,x,y)))return false;
+- const n=nodeAt(s,x,y);if(n&&n!=='clear'&&(s.settlementGen>=3||n!=='stump'))return false;
+- const planted=plantedTree(s,x,y,rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow);if(!planted)return false;
+- add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]=planted;bumpMap(s);return true;
++export function inspectSeedPlacement(s,p,px,py){
++ if(!Number.isFinite(px)||!Number.isFinite(py)||Math.abs(px)>1e8||Math.abs(py)>1e8)return {ok:false,reason:'Choose a point on the ground.'};
++ const x=Math.floor(px),y=Math.floor(py),at=s.floatObjects===1?{x:px,y:py}:{x:x+.5,y:y+.5};
++ const fail=reason=>({ok:false,reason});
++ if(!p.pack.seed||p.inside)return fail('Bring a tree seed outdoors.');
++ if(distance(p,at)>2||!explored(p,x,y))return fail('Choose explored ground within two tiles.');
++ const owner=sector(s,x,y),flag=s.buildings[owner];
++ if(flag&&(flag.generated||flag.owner&&flag.owner!==p.role))return fail('That soil belongs to another faction.');
++ if(wetPlacementTile(s,x,y)||!['grass','forest'].includes(terrain(s,x,y))||blocked(s,at.x,at.y)||roadAt(s,x,y)||resourceSetback(s,x,y,at))return fail('Plant on clear, dry grass or forest soil.');
++ const kind=nodeAt(s,x,y);
++ if((kind&&kind!=='clear'&&(s.settlementGen>=3||kind!=='stump'))||s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')return fail('This tile already supports a resource.');
++ if(s.floatObjects===1)for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++){
++  if(u===x&&v===y)continue;
++  if(distance(resourcePosition(s,u,v),at)<.42&&Object.hasOwn(clearMode,nodeAt(s,u,v)))return fail('Leave more room around the neighbouring resource.');
++ }
++ return {ok:true,x,y,at};
++}
++function plant(s,p,px,py){
++ const check=inspectSeedPlacement(s,p,px,py);if(!check.ok)return check.reason;
++ const {x,y,at}=check,planted=plantedTree(s,x,y,rate(s,40,'resourceRegrow')/realmPlantWeather(s).regrow);
++ if(!planted)return 'This ground cannot support a tree.';
++ add(p.pack,'seed',-1);s.nodes[cellKey(x,y)]={...planted,...(s.floatObjects===1?resourceOffset(at.x,at.y):{})};
++ bumpMap(s);return null;
+ }
+ const clearMode={tree:'cut',stump:'uproot',sapling:'uproot',bush:'cut',stone:'haul',spring:'cap'};
+ const plotAdvice={tree:'Cut the trees, then uproot the stumps.',stump:'Uproot the stumps.',sapling:'Uproot the saplings.',bush:'Cut the bushes.',stone:'Haul away the stones.',spring:'Cap the springs.'};
+ function buildObstruction(s,x,y,r,except=null){
+  for(let j=Math.floor(y-r);j<=Math.floor(y+r);j++)for(let i=Math.floor(x-r);i<=Math.floor(x+r);i++){
+-  if(Math.hypot(i+.5-x,j+.5-y)>r)continue;
++  const pt=resourcePosition(s,i,j);
++  if(distance(pt,{x,y})>r)continue;
+   const b=except&&s.buildings[except];
+-  if(b&&Math.hypot(i+.5-b.x,j+.5-b.y)<b.radius*1.09+.85)continue;
++  if(b&&distance(pt,b)<b.radius*1.09+.85)continue;
+   const n=nodeAt(s,i,j);
+   if(Object.hasOwn(clearMode,n))return plotAdvice[n]+' Clear all resources near the proposed foundation first.';
+  }
+  return null;
+@@ -787,9 +823,9 @@
+  if(s.directed&&builtRoadTouchesLot(s,x,y,reach))return 'Keep the foundation clear of roads and planned roads.';
+  if(Object.values(s.construction??{}).some(q=>q!==project&&distance(q,{x,y})<=reach+q.radius*1.09))return 'Leave more room between construction sites.';
+  const checkTile=(i,j)=>{
+   if(wetPlacementTile(s,i,j)||terrain(s,i,j)==='peak'||!s.directed&&roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
+-  if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
++  if(!(s.floatObjects===1&&s.directed)&&['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
+   return null;
+  };
+  if(foundation){
+   for(const {x:i,y:j} of foundation.tiles){const reason=checkTile(i,j);if(reason)return reason;}
+@@ -1381,10 +1417,9 @@
+  }
+ }
+ function wallNearLot(s,x,y,r){
+  return Object.values(s.walls??{}).some(w=>{
+-  const ax=Math.min(w.a.x,w.b.x),ay=Math.min(w.a.y,w.b.y),bx=Math.max(w.a.x,w.b.x),by=Math.max(w.a.y,w.b.y);
+-  return Math.hypot(x-clamp(x,ax,bx),y-clamp(y,ay,by))<r+.20;
++  return segmentGap({x,y},w.a,w.b)<r+.20;
+  });
+ }
+ function legalLot(s,x,y,r,prepare=false,flag=null){
+  if(!prepare&&s.frontier&&!foundationFootprint(s,x,y,r).flat)return false;
+@@ -1412,9 +1447,9 @@
+  const candidates=[],seen=new Set();
+  for(const q of roads.values())for(let i=0;i<12;i++){
+   const a=i*Math.PI/6,c=Math.cos(a),z=Math.sin(a);
+   for(const gap of [r+1.63,r+2.72]){
+-   const x=Math.floor(q.x-c*gap)+.5,y=Math.floor(q.y-z*gap)+.5,k=cellKey(x,y);
++   const x=s.floatObjects===1?q.x-c*gap:Math.floor(q.x-c*gap)+.5,y=s.floatObjects===1?q.y-z*gap:Math.floor(q.y-z*gap)+.5,k=cellKey(Math.floor(x),Math.floor(y));
+    if(seen.has(k)||distance(t,{x,y})>55)continue;
+    seen.add(k);
+    const actual=Math.atan2(q.y-y,q.x-x)+(hash(s.seed,Math.floor(x),Math.floor(y),343)-.5)*.23;
+    candidates.push({x,y,angle:actual,facing:(Math.round(actual/(Math.PI/2))+4)%4,score:distance(anchor,{x,y})+hash(s.seed,Math.floor(x),Math.floor(y),346)*2.3});
+@@ -1434,8 +1469,9 @@
+   for(let j=Math.floor(y-reach);j<=Math.floor(y+reach);j++)for(let i=Math.floor(x-reach);i<=Math.floor(x+reach);i++){
+    if((i+.5-x)**2+(j+.5-y)**2>reach*reach)continue;
+    const claim=sector(s,i+.5,j+.5);if(claim&&claim!==t.flag){foreign=true;continue;}
+    const q=resourceNodeAt(s,i,j,{raw:true});
++   if(q&&s.floatObjects===1&&distance(q,{x,y})>reach)continue;
+    work+=(q?.amount??0)+(q?.kind==='tree'||q?.kind==='stump'?2:0);
+   }
+   if(foreign)continue;
+   const projectScore=choice.score+work*1.65+Math.max(0,foundation.range-foundation.tolerance)*42;
+@@ -1528,13 +1564,15 @@
+  const b=record(s.buildings,a.flag);
+  if(!s.directed||b?.type!=='flag'||b.generated||b.owner&&b.owner!==p.role||distance(p,b)>8||!['wood','stone'].includes(a.kind))return 'Choose timber or stone at your own flag.';
+  const start={x:a.sx,y:a.sy},end={x:a.x,y:a.y};
+  if(!Number.isFinite(start.x+start.y+end.x+end.y)||distance(start,b)>95||distance(end,b)>95)return 'Choose a wall run within 95 tiles.';
+- const tiles=wallRun(start,end).filter(t=>!s.walls[t.id]&&!Object.values(s.roadJobs).some(j=>j.project==='wall'&&j.phase!=='complete'&&j.tiles.slice(j.i).some(w=>w.id===t.id)));
+- if(!tiles.length||tiles.length>48||tiles.some(t=>sector(s,t.x,t.y)!==b.id||!clearWall(s,t)))return 'Choose up to 48 snap sections on dry, claimed ground clear of buildings.';
+- if(tiles.some(t=>[-.71,0,.71].some(k=>{
+-  const hor=t.a.y===t.b.y;
+-  return [-.51,.51].every(v=>['major','town','home'].includes(roadTier(s,Math.floor(t.x+(hor?k:v)),Math.floor(t.y+(hor?v:k)))));
++ const tiles=placementWallRun(s,start,end).filter(t=>!s.walls[t.id]&&!Object.values(s.roadJobs).some(j=>j.project==='wall'&&j.phase!=='complete'&&j.tiles.slice(j.i).some(w=>w.id===t.id)));
++ if(!tiles.length||tiles.length>48||tiles.some(t=>[0,.25,.5,.75,1].some(f=>sector(s,t.a.x+(t.b.x-t.a.x)*f,t.a.y+(t.b.y-t.a.y)*f)!==b.id)||!clearWall(s,t)))return 'Choose up to 48 wall sections on dry, claimed ground clear of buildings.';
++ if(tiles.some(t=>[.18,.5,.82].some(f=>{
++  const x=t.a.x+(t.b.x-t.a.x)*f,y=t.a.y+(t.b.y-t.a.y)*f,
++   len=distance(t.a,t.b),nx=(t.b.y-t.a.y)/len,ny=-(t.b.x-t.a.x)/len;
++  if(t.shifted&&wallBlocks(s,x,y,.11))return true;
++  return [-.51,.51].every(v=>['major','town','home'].includes(roadTier(s,Math.floor(x+nx*v),Math.floor(y+ny*v))));
+  })))return 'Leave an opening where the wall crosses a street or doorway approach.';
+  const id=next(s,'wall');s.roadJobs[id]={id,flag:b.id,tiles,kind:a.kind,project:'wall',i:0,worker:null,phase:'waiting',material:{},due:null};return null;
+ }
+ function roadSiteError(s,x,y,material){
+@@ -1652,19 +1690,19 @@
+   .map(q=>({...q,kind:s.settlementGen>=3?resourceAt(s,q.x,q.y):nodeAt(s,q.x,q.y)}))
+   .find(q=>s.settlementGen>=3?Object.hasOwn(clearMode,q.kind):q.kind==='tree'||q.kind==='stump');
+  if(obstruction){
+   if(delivered&&n.role){r.phase='Clear nearby resources before building';return;}
+-  const {x,y,kind}=obstruction,target={x:x+.5,y:y+.5};
++  const {x,y,kind}=obstruction,target=resourcePosition(s,x,y);
+   if(distance(n,target)>1.35){walk(s,n,target,dt);return;}
+   if(r.phase!=='clearing'){r.due=s.time+rate(s,3,'workSpeed');r.phase='clearing';return;}
+   if(s.time>=r.due){harvest(s,n,cellKey(x,y),clearMode[kind],s.settlementGen>=3);r.due=null;r.phase='walking';}
+   return;
+  }
+  let workPoint=point;
+  if(isWall){
+-  const h=tile.a.y===tile.b.y,normal=h?n.y-point.y:n.x-point.x;
+-  const sign=Math.sign(normal)||1;
+-  workPoint={x:point.x+(h?0:.63*sign),y:point.y+(h?.63*sign:0)};
++  const length=distance(tile.a,tile.b),nx=(tile.b.y-tile.a.y)/length,ny=(tile.a.x-tile.b.x)/length;
++  const sign=Math.sign((n.x-point.x)*nx+(n.y-point.y)*ny)||1;
++  workPoint={x:point.x+.63*sign*nx,y:point.y+.63*sign*ny};
+  }
+  if(delivered){
+   if(n.role?!nearSiteWork(s,n,point):!moveWorkHand(s,n,r,point,dt)){r.phase='Walking to the site';return;}
+   const limit=r.kind==='stone'?4:2.5;
+@@ -1676,10 +1714,9 @@
+   if(!r.due){r.due=s.time+rate(s,r.kind==='stone'?4:2.5,'workSpeed');r.phase='laying '+r.kind;return;}
+   if(s.time<r.due)return;
+  }
+  if(isWall&&[...Object.values(s.players),...Object.values(s.people)].filter(v=>delivered||v!==n).some(o=>{
+-  const horizontal=tile.a.y===tile.b.y;
+-  return horizontal?Math.abs(o.y-tile.y)<.24&&Math.abs(o.x-tile.x)<1.15:Math.abs(o.x-tile.x)<.24&&Math.abs(o.y-tile.y)<1.15;
++  return segmentGap(o,tile.a,tile.b)<.24;
+  })){r.phase='waiting for a clear work area';return;}
+  if(req)add(r.material,req,-1);
+  if(isWall){s.walls[tile.id]={...tile,kind:r.kind,flag:r.flag};if(tile.shifted)s.movedWalls=true;bumpMap(s);}
+  else if(s.directed){
+@@ -3043,18 +3080,20 @@
+   dialogue=msg(true,'Construction cancelled. Recover the reserved materials at the site.');break;
+  }
+  case 'gather':{
+   const k=String(a.target),[x,y]=k.split(',').map(Number);
+-  const kind=/^-?\d+,-?\d+$/.test(k)&&distance(p,{x:x+.5,y:y+.5})<=1.7?nodeAt(s,x,y):null;
++  const position=/^-?\d+,-?\d+$/.test(k)?resourcePosition(s,x,y):null;
++  const kind=position&&distance(p,position)<=1.7?nodeAt(s,x,y):null;
+   err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
+   if(!err){
+    grant(s,p,2);
+    const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
+-   eventPoint(s,'gather',p.x,p.y,x+.5,y+.5,null,'gather',true,material);
++   const pt=kind&&kind!=='clear'?position:{x:x+.5,y:y+.5};
++   eventPoint(s,'gather',p.x,p.y,pt.x,pt.y,null,'gather',true,material);
+   }
+   break;
+  }
+- case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
++ case 'plant':err=houseLevel(p)?'Go outdoors to plant a tree.':plant(s,p,a.x,a.y);break;
+  case 'deposit':case 'withdraw':{
+   if(!item||!near()||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+   const owned=ownsProperty(s,p,b),yourOrder=b.type==='smith'?(b.legacyOrders?.[p.role]?.[item]??0):0;
+   if(!owned&&!(type==='withdraw'&&yourOrder)){err='That settlement’s stock is private. Buy goods from one of its vendors.';break;}
+@@ -3075,12 +3114,14 @@
+   for(const [k,n] of things(d.pack)){shift(d.pack,p.pack,k,n);if(d.qualities?.[k])p.quality[k]=d.qualities[k];}
+   delete s.drops[d.id];break;
+  }
+  case 'drop':{
+-  if(!houseLevel(p)&&wetPlacementTile(s,Math.floor(p.x+.27),Math.floor(p.y))){err='Move onto dry ground before dropping supplies.';break;}
++  const exact=s.floatObjects===1&&(Object.hasOwn(a,'x')||Object.hasOwn(a,'y'))?inspectLoosePlacement(s,p,'drop',a.x,a.y):null;
++  if(exact&&!exact.ok){err=exact.reason;break;}
++  if(!exact&&!houseLevel(p)&&wetPlacementTile(s,Math.floor(p.x+.27),Math.floor(p.y))){err='Move onto dry ground before dropping supplies.';break;}
+   const bag={};
+   if(!item||!shift(p.pack,bag,item,qty)){err='Nothing to drop.';break;}
+-  const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);
++  const d=depositDrop(s,p,bag,exact?sector(s,exact.x,exact.y):sector(s,p.x,p.y),.27,exact);
+   if(!d){shift(bag,p.pack,item,qty);err='No clear ground to set that down.';break;}
+   if(p.quality[item])d.qualities={[item]:p.quality[item]};
+   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
+   break;
+@@ -3131,12 +3172,14 @@
+   if(p.gearEquipped)delete p.gearEquipped[GEAR[item].slot];p[GEAR[item].slot]=item;break;
+  case 'deploy':{
+   const modular=a.gear?record(p.gearItems??{},a.gear):null;
+   if(a.gear&&(!modular||modular.kind!=='ballista'||!modular.durability)){err='Choose a working mini-ballista from your pack.';break;}
+-  if(houseLevel(p)||!modular&&!p.pack.ballista||blocked(s,p.x+.75,p.y)||wetPlacementFootprint(s,p.x+.75,p.y,.4)){err='You need a mini-ballista and clear dry ground.';break;}
++  const exact=s.floatObjects===1&&(Object.hasOwn(a,'x')||Object.hasOwn(a,'y'))?inspectLoosePlacement(s,p,'deploy',a.x,a.y,a.gear):null;
++  if(exact&&!exact.ok){err=exact.reason;break;}
++  if(!exact&&(houseLevel(p)||!modular&&!p.pack.ballista||blocked(s,p.x+.75,p.y)||wetPlacementFootprint(s,p.x+.75,p.y,.4))){err='You need a mini-ballista and clear dry ground.';break;}
+   if(modular)delete p.gearItems[modular.id];else add(p.pack,'ballista',-1);
+   if(p.weapon==='ballista'&&!p.pack.ballista)p.weapon=null;
+-  const id=next(s,'g');s.ballistae[id]={id,role,x:p.x+.75,y:p.y,aim:true,ready:0,...(modular?{gearItem:modular}:{})};break;
++  const id=next(s,'g');s.ballistae[id]={id,role,x:exact?.x??p.x+.75,y:exact?.y??p.y,aim:true,ready:0,...(modular?{gearItem:modular}:{})};break;
+  }
+  case 'ballista':{
+   const g=record(s.ballistae,a.id);if(!g||g.role!==role||distance(g,p)>1.5){err='Stand beside your deployed ballista.';break;}
+   if(a.mode==='pack'){
+@@ -4617,17 +4660,19 @@
+    if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
+    const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
+    if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
+    if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
+-   dest={x:u+.5,y:v+.5};break find;
++   const pt=s.floatObjects===1?{x:u+.23+.54*hash(s.seed,u,v,743),y:v+.23+.54*hash(s.seed,u,v,744)}:{x:u+.5,y:v+.5};
++   if(blocked(s,pt.x,pt.y)||resourceSetback(s,u,v,pt)||s.nodes[cellKey(u,v)]?.kind==='bushDormant')continue;
++   dest=pt;break find;
+   }
+   if(!dest){n.workAt=s.time+3;return;}
+   n.task={kind:'planting',dest};
+  }
+  if(walk(s,n,dest,dt,2.9)){
+   const k=cellKey(Math.floor(dest.x),Math.floor(dest.y)),node=nodeAt(s,Math.floor(dest.x),Math.floor(dest.y));
+   const planted=plantedTree(s,Math.floor(dest.x),Math.floor(dest.y),65);
+-  if(planted&&(!node||node==='clear')&&!wetPlacementTile(s,dest.x,dest.y)){add(n.pack,'seed',-1);s.nodes[k]=planted;bumpMap(s);}
++  if(planted&&(!node||node==='clear')&&s.nodes[k]?.kind!=='bushDormant'&&!wetPlacementTile(s,dest.x,dest.y)&&!resourceSetback(s,Math.floor(dest.x),Math.floor(dest.y),dest)){add(n.pack,'seed',-1);s.nodes[k]={...planted,...(s.floatObjects===1?resourceOffset(dest.x,dest.y):{})};bumpMap(s);}
+   n.task=null;n.workAt=s.time+.8;
+  }
+ }
+ function dispatchMessenger(s,d,t,body,a={}){
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -9,11 +9,11 @@
+ import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {REALM_BIOMES,enableWildernessGrowth,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {REALM_BIOMES,enableWildernessGrowth,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
++import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+@@ -451,9 +451,9 @@
+ if(!OFFLINE)setInterval(fetchCatalog,180000);
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);reveal(s,me());}
++ if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);reveal(s,me());}
+  $('radio').textContent='Guide';
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+@@ -626,13 +626,15 @@
+   if(nodes.has(id)||!explored(eye,u,v))return;nodes.add(id);
+   const n=nodeAt(s,u,v),wet=looseWaterAt(s,u,v);
+   if(n&&n!=='clear'||base&&(wet||waterTile(surfaceAt(s,u,v)))){
+    const kind=!n||n==='clear'?'water':n;
+-   candidates.push({x:u+.5,y:v+.5,id,sel:'node',label:display(kind),kind,r:.55,base});
++   const pos=kind==='water'?{x:u+.5,y:v+.5}:resourcePosition(s,u,v);
++   candidates.push({...pos,id,sel:'node',label:display(kind),kind,r:.55,base:base&&(!s.floatObjects||kind==='water')});
+   }
+  }
+  if(!houseLevel(eye)){
+   nodeCandidate(x,y,true);
++  if(s.floatObjects===1&&!cam.fp)for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++)nodeCandidate(u,v);
+   if(cam.fp){
+    const u=Math.floor(eye.x),v=Math.floor(eye.y);
+    for(let b=v-3;b<=v+3;b++)for(let a=u-3;a<=u+3;a++)nodeCandidate(a,b);
+   }else if(drawingRelief){
+@@ -735,14 +737,14 @@
+ function nearbyResources(eye,aim){
+  if(eye.inside||houseLevel(eye))return [];
+  const found=[],reach=1.7;
+  for(let y=Math.floor(eye.y-reach);y<=Math.floor(eye.y+reach);y++)for(let x=Math.floor(eye.x-reach);x<=Math.floor(eye.x+reach);x++){
+-  const d=inFront(eye,aim,x+.5,y+.5,reach);
+-  if(!Number.isFinite(d)||!explored(eye,x,y))continue;
++  if(!explored(eye,x,y))continue;
+   const id=cellKey(x,y),node=nodeAt(s,x,y),bare=!node||node==='clear';
+   const kind=bare?(waterAt(s,x,y)>0?'water':null):node;
+   if(!kind||!canGather(kind,x,y))continue;
+-  found.push({x:x+.5,y:y+.5,id,sel:'node',kind,label:display(kind),d});
++  const pt=kind==='water'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y),d=inFront(eye,aim,pt.x,pt.y,reach);
++  if(Number.isFinite(d))found.push({...pt,id,sel:'node',kind,label:display(kind),d});
+  }
+  return found;
+ }
+ function frontActor(eye,aim){
+@@ -795,10 +797,19 @@
+  canvas.focus({preventScroll:true});
+  if(placing){
+   const pt=screen(e);
+   if(cam.fp&&!pt.hit){hint('Look at the ground to place the project.');return;}
+-  const plan=placing,x=Math.floor(pt.x)+.5,y=Math.floor(pt.y)+.5;
++  const plan=placing,x=s.floatObjects===1?pt.x:Math.floor(pt.x)+.5,y=s.floatObjects===1?pt.y:Math.floor(pt.y)+.5;
+   if(plan.pending)return;
++  if(plan.single){
++   const test=plan.type==='plant'?inspectSeedPlacement(s,me(),x,y):inspectLoosePlacement(s,me(),plan.type,x,y,plan.gear);
++   if(!test.ok)return hint(test.reason);
++   plan.pending=true;
++   void action({action:plan.type,x,y,...(plan.item?{item:plan.item}:{}),...(plan.qty?{qty:plan.qty}:{}),...(plan.gear?{gear:plan.gear}:{})}).then(ok=>{
++    plan.pending=false;if(ok&&placing===plan){placing=null;hint(plan.type==='plant'?'Tree seed planted.':plan.type==='deploy'?'Mini-ballista placed.':'Supplies set down.');}
++   });
++   return;
++  }
+   if(plan.type==='marketZone'){
+    if(plan.points.length>=12){hint('A market zone can have up to 12 flags. Right-click removes the last one.');return;}
+    if(plan.points.some(p=>p.x===x&&p.y===y)){hint('That corner already has a flag. Press E to close the zone.');return;}
+    const banner=s.buildings[plan.id];
+@@ -1003,9 +1014,9 @@
+  html($('gear'),'<div class="hero-kit"><span><small>WEAPON</small>'+badge(kit[eq.weapon],p.weapon)+'</span><span><small>ARMOR</small>'+badge(kit[eq.armor],p.armor)+'</span></div>'+
+   '<div class="hero-coordinates"><b>Lv. '+(1+Math.floor(p.xp/50))+'</b><span>'+p.points+' SPECIAL pts</span><span>'+esc(nice(p.x)+', '+nice(p.y))+'</span></div>');
+  html($('events'),s.log.slice(-5).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join(''));
+  $('zoomLabel').textContent=cam.fp?'FIRST PERSON':drawingRelief?'3D RELIEF':cam.f<.14?'CLOUDMAP':cam.f>.69?'2D TACTICAL':'2D MAP';
+- const taskHint=placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
++ const taskHint=placing?.single?'Choose a nearby point · Esc cancels':placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
+   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+  $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Downed · open Pack to recover':'WASD moves · Left-click gathers or attacks · E talks / opens doors · Middle-drag pans.');
+ 
+@@ -1586,8 +1597,13 @@
+   const report={schema:1,seed:s.seed,gameTime:Math.floor(s.time),entries:s.director?.journal??[]};
+   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+   const download=document.createElement('a');download.href=url;download.download='ashen-realm-campaign.json';download.click();setTimeout(()=>URL.revokeObjectURL(url),5000);return;
+  }
++ if(s.floatObjects===1&&['plant','drop','deploy'].includes(act)){
++  if(act==='plant'&&!me().pack.seed){dialogContext.line='Gather a tree seed first.';dialogContext.error=true;body();return;}
++  cursor=null;placing={...a,type:act,single:true,qty:Number(a.qty)||undefined};$('dialog').close();
++  hint(act==='plant'?'Click or tap nearby ground to plant the seed.':act==='deploy'?'Click or tap dry ground to place the mini-ballista.':'Click or tap where to set the supplies down.');hud();return;
++ }
+  if(['placement','roadmode','wallmode','zoning'].includes(act)){
+   cursor=null;placementPreview=null;
+   if(act==='zoning')blockInput('mouse',false);
+   placing=act==='placement'?a:act==='zoning'?{id:a.id,type:'marketZone',points:[]}:{...a,type:act==='wallmode'?'wall':'road'};
+@@ -1807,29 +1823,35 @@
+   ctx.globalAlpha=opacity;ctx.strokeStyle='#f0c471';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x,q.y-19);ctx.stroke();
+   ctx.fillStyle='#efb95b';ctx.beginPath();ctx.moveTo(q.x,q.y-19);ctx.lineTo(q.x+11,q.y-16);ctx.lineTo(q.x,q.y-11);ctx.closePath();ctx.fill();ctx.globalAlpha=1;
+  };
+  ctx.save();
+- if(plan.type==='marketZone'){
++ if(plan.single){
++  if(pt&&explored(p,pt.x,pt.y)){
++   const test=plan.type==='plant'?inspectSeedPlacement(s,p,pt.x,pt.y):inspectLoosePlacement(s,p,plan.type,pt.x,pt.y,plan.gear);
++   const q=xy(pt.x,pt.y,.11);ctx.strokeStyle=test.ok?'#afe8aa':'#ff9395';ctx.lineWidth=2;
++   ctx.beginPath();ctx.arc(q.x,q.y,Math.max(5,z*.22),0,2*Math.PI);ctx.stroke();
++  }
++ }else if(plan.type==='marketZone'){
+   const points=plan.points;
+   if(points.length){
+    ctx.strokeStyle='#f2cb81';ctx.fillStyle='#ebaf5038';ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();
+    points.forEach((p,i)=>{const q=xy(p.x,p.y);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);});
+    if(points.length>=3){ctx.closePath();ctx.fill();}
+    ctx.stroke();ctx.setLineDash([]);
+    points.forEach(p=>marker(p));
+-   if(pt){const q=xy(points.at(-1).x,points.at(-1).y),v=xy(Math.floor(pt.x)+.5,Math.floor(pt.y)+.5);ctx.lineWidth=1;ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(v.x,v.y);ctx.stroke();ctx.setLineDash([]);}
++   if(pt){const q=xy(points.at(-1).x,points.at(-1).y),v=xy(s.floatObjects===1?pt.x:Math.floor(pt.x)+.5,s.floatObjects===1?pt.y:Math.floor(pt.y)+.5);ctx.lineWidth=1;ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(v.x,v.y);ctx.stroke();ctx.setLineDash([]);}
+   }
+-  if(pt)marker({x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5},.58);
++  if(pt)marker(s.floatObjects===1?pt:{x:Math.floor(pt.x)+.5,y:Math.floor(pt.y)+.5},.58);
+  }else if(plan.type==='wall'){
+   const a=plan.start??pt??p;
+   ctx.strokeStyle='#ffd28b';ctx.fillStyle='#ffd28b60';ctx.setLineDash([6,5]);ctx.lineWidth=2;
+   if(pt&&plan.start&&distance(a,pt)<160){
+-   for(const w of wallRun(a,pt)){
++   for(const w of placementWallRun(s,a,pt)){
+     const A=xy(w.a.x,w.a.y),B=xy(w.b.x,w.b.y);
+     ctx.lineWidth=Math.max(3,z*.22);ctx.beginPath();ctx.moveTo(A.x,A.y);ctx.lineTo(B.x,B.y);ctx.stroke();
+     ctx.fillRect(A.x-3,A.y-3,6,6);ctx.fillRect(B.x-3,B.y-3,6,6);
+    }
+-  }else {const q=xy(Math.round(a.x/2)*2,Math.round(a.y/2)*2);ctx.strokeRect(q.x-5,q.y-5,10,10);}
++  }else {const q=xy(s.floatObjects===1?a.x:Math.round(a.x/2)*2,s.floatObjects===1?a.y:Math.round(a.y/2)*2);ctx.strokeRect(q.x-5,q.y-5,10,10);}
+  }else{
+   const grid=placementCandidates(plan),area=grid.visible;
+   ctx.lineWidth=.6;
+   for(const t of area)paint(t.x,t.y,previewPalette[t.ok?'ok':'bad']);
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -529,8 +529,42 @@
+ function resourceNaturalPoint(s,x,y){
+  const source=plateSource(s,x,y);
+  return !source?[x,y]:Number.isFinite(source[0])?source:null;
+ }
++// A tile owns the stable stock ID and terrain; the object owns its position.
++export function enableFloatObjects(s){
++ if(s.settlementGen<3||s.floatObjects===1)return false;
++ s.floatObjects=1;s.mapRevision=(s.mapRevision??0)+1;
++ return true;
++}
++export function resourcePosition(s,x,y,saved=s.nodes?.[cellKey(x,y)],source=null){
++ if(s.floatObjects!==1)return {x:x+.5,y:y+.5};
++ if(saved){
++  const axis=v=>Number.isFinite(v)&&v>=0&&v<1?v:.5;
++  return {x:x+axis(saved.offsetU),y:y+axis(saved.offsetV)};
++ }
++ const here=realmLocalCoordinates(s,...(source??resourceNaturalPoint(s,x,y)??[x,y]));
++ // Reserve room around the tile edge for generated trunks; hand-planted
++ // nodes may sit closer to the edge and are checked across tile boundaries.
++ return {x:x+.23+hash(here.seed,here.x,here.y,491)*.54,
++  y:y+.23+hash(here.seed,here.x,here.y,492)*.54};
++}
++export function resourceOffset(x,y){
++ const u=Math.floor(x),v=Math.floor(y);
++ return {offsetU:x-u,offsetV:y-v};
++}
++export function resourceTreeBlocks(s,x,y,r=.21){
++ const i=Math.floor(x),j=Math.floor(y);
++ if(s.floatObjects!==1)return Math.hypot(x-i-.5,y-j-.5)<r&&nodeAt(s,i,j)==='tree';
++ for(let v=Math.floor(y-r);v<=Math.floor(y+r);v++)for(let u=Math.floor(x-r);u<=Math.floor(x+r);u++){
++  const saved=s.nodes?.[cellKey(u,v)];
++  // A generated centre always lies at least .23 inside its tile.
++  if(!saved&&(x<u+.23-r||x>u+.77+r||y<v+.23-r||y>v+.77+r))continue;
++  const pt=resourcePosition(s,u,v,saved);
++  if((x-pt.x)**2+(y-pt.y)**2<r*r&&nodeAt(s,u,v)==='tree')return true;
++ }
++ return false;
++}
+ const resourceRenewable=kind=>kind==='tree'||kind==='bush';
+ export const WILDERNESS_GROWTH_DAYS=Object.freeze({tree:7,bush:4});
+ export function wildernessGrowthClock(s,kind){
+  const growthStart=realmCalendarTime(s);
+@@ -606,21 +640,22 @@
+  const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+  if(!point)return null;
+  const kind=saved?cycleKind(s,saved):baseNode(s,...point);
+  if(!kind||kind==='clear')return null;
+- if(!raw&&(resourceSetback(s,x,y)||(kind==='tree'||s.wildernessGrowth===1&&saved?.kind==='bushDormant')&&roadAt(s,x,y)))return null;
++ const position=resourcePosition(s,x,y,saved,point);
++ if(!raw&&(resourceSetback(s,x,y,position)||(kind==='tree'||s.wildernessGrowth===1&&saved?.kind==='bushDormant')&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+  const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+   kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):['stump','sapling'].includes(kind)?4+Math.floor(variety*5):0;
+  if(s.wildernessGrowth===1){
+   const age=Number.isFinite(saved?.growthEnd)?calendarGrowthAt(s,saved):0;
+   if(kind==='stone'){
+    const deposit=saved?.deposit??wildernessStone(s,...point), capacity=saved?.cap??(deposit==='gold'||deposit==='crystal'?Math.max(1,Math.ceil(cap/3)):cap);
+-   return {kind,deposit,cap:capacity,amount:Math.max(0,Math.min(capacity,saved?.amount??capacity)),ready:0};
++   return {...position,kind,deposit,cap:capacity,amount:Math.max(0,Math.min(capacity,saved?.amount??capacity)),ready:0};
+   }
+   const remainingDays=Math.max(0,((saved?.growthEnd??0)-realmCalendarTime(s))/DAY);
+-  if(kind==='sapling'||kind==='stump')return {...saved,...plant,kind,cap,amount:0,remainingDays,
++  if(kind==='sapling'||kind==='stump')return {...saved,...plant,...position,kind,cap,amount:0,remainingDays,
+    growth:saved?.regrows||kind==='sapling'?age:undefined};
+   if(resourceRenewable(kind)){
+    const mature=saved?.kind==='stump'||saved?.kind==='sapling',returning=saved?.kind==='bushDormant';
+    let base=mature?cap:Math.max(0,Math.min(cap,saved?.amount??cap));
+@@ -629,9 +664,9 @@
+    // can refill. New shoots establish both stems and fruit from zero.
+    if(base>fiberReserve||kind==='tree'||returning)base+=Math.floor((cap-base)*age+1e-9);
+    const formStart=returning?.52:saved?.formStart??1;
+    const form=formStart+(1-formStart)*age;
+-   const stock={...plant,kind,cap,amount:base,ready:0,remainingDays,form,
++   const stock={...plant,...position,kind,cap,amount:base,ready:0,remainingDays,form,
+     ...(Number.isFinite(saved?.growthStart)?{growthStart:saved.growthStart,growthEnd:saved.growthEnd}:{})};
+    if(kind==='bush'){
+     if(returning&&base<=fiberReserve&&age<1)return {...bushStock(stock,fiberReserve),amount:0,fiber:0,food:0};
+     return bushStock(stock,fiberReserve);
+@@ -640,9 +675,9 @@
+   }
+  }
+  if(!resourceRenewable(kind)){
+   const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+-  return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
++  return {...saved,...plant,...position,kind,cap,amount,ready:saved?.ready??0};
+  }
+  const grewFromStump=resourceMature(s,saved);
+  const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
+   Number.isFinite(saved?.growEvery)&&saved.growEvery>0?saved.growEvery:resourceGrowthInterval(s,kind);
+@@ -650,10 +685,10 @@
+  let amount=Math.max(0,Math.min(cap,initial)),growAt=grewFromStump?saved.ready+growEvery:
+   Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
+  const reserve=kind==='bush'&&Number.isSafeInteger(saved?.fiberReserve)&&saved.fiberReserve>0?
+   Math.min(cap,saved.fiberReserve):null;
+- const stock=(ready=0)=>kind==='bush'?bushStock({...plant,kind,cap,amount,ready,growAt,growEvery},reserve):
+-  {...plant,kind,cap,amount,ready,growAt,growEvery};
++ const stock=(ready=0)=>kind==='bush'?bushStock({...plant,...position,kind,cap,amount,ready,growAt,growEvery},reserve):
++  {...plant,...position,kind,cap,amount,ready,growAt,growEvery};
+  if(saved?.ready>s.time&&!grewFromStump){amount=0;return stock(saved.ready);}
+  // Once stripped of fruit, the stems remain available but cannot regrow fruit.
+  // Reserve is fixed on the first pick, so the stage survives reload and annexes.
+  if(reserve!==null&&amount<=reserve)return stock();
+@@ -699,22 +734,23 @@
+   if(!seen.has(row)){seen.add(row);all.push(row);}
+  }
+  return all.sort((a,b)=>a.order-b.order).map(row=>row.b);
+ }
+-export function resourceSetback(s,x,y){
++export function resourceSetback(s,x,y,point=null){
+  if(!s.directed||s.settlementGen<3)return false;
+  for(const [dx,dy] of RESOURCE_VERGE)if(roadAt(s,x+dx,y+dy))return true;
+- for(const b of nearbyBuildings(s,x+.5,y+.5)){
++ const {x:px,y:py}=point??{x:x+.5,y:y+.5};
++ for(const b of nearbyBuildings(s,px,py)){
+   if(b.hp<=0)continue;
+   const r=b.radius*(Number.isFinite(b.angle)?1.09:1)+.85;
+-  if((b.x-x-.5)**2+(b.y-y-.5)**2<r*r)return true;
++  if((b.x-px)**2+(b.y-py)**2<r*r)return true;
+  }
+  return false;
+ }
+ export function nodeAt(s,x,y){
+  const kind=resourceAt(s,x,y);
+  if(!kind||kind==='clear')return kind;
+- if(resourceSetback(s,x,y))return null;
++ if(resourceSetback(s,x,y,s.floatObjects===1?resourcePosition(s,x,y):null))return null;
+  return (kind==='tree'||s.wildernessGrowth===1&&s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')&&roadAt(s,x,y)?null:kind;
+ }
+ export function nearSites(seed,x,y,r=5,gen=1){
+  if(typeof seed==='object'){
+@@ -1130,8 +1166,37 @@
+   out.push({id:wallKey(cur,n),a:cur,b:n,x:(cur.x+n.x)/2,y:(cur.y+n.y)/2});cur=n;
+  }
+  return out;
+ }
++const WALL_ID_SCALE=1000000;
++function floatWallKey(a,b){
++ const A=[a.x,a.y],B=[b.x,b.y],ordered=A[0]<B[0]||A[0]===B[0]&&A[1]<=B[1]?[...A,...B]:[...B,...A];
++ return 'f:'+ordered.map(v=>Math.round(v*WALL_ID_SCALE)).join(',');
++}
++export function placementWallRun(s,a,b){
++ if(s.floatObjects!==1)return wallRun(a,b);
++ const span=Math.hypot(b.x-a.x,b.y-a.y);
++ if(!Number.isFinite(span)||span>96)return [];
++ let start=a,end=b,da=.27,db=.27;
++ function snap(w){
++  for(const q of [w.a,w.b]){
++   if(!q)continue;
++   const u=distance(a,q),v=distance(b,q);
++   if(u<da){start=q;da=u;}
++   if(v<db){end=q;db=v;}
++  }
++ }
++ for(const w of Object.values(s.walls??{}))snap(w);
++ for(const j of Object.values(s.roadJobs??{}))if(j.project==='wall'&&j.phase!=='complete')for(let i=j.i;i<j.tiles.length;i++)snap(j.tiles[i]);
++ const length=distance(start,end),count=Math.ceil(length/WALL_STEP);
++ if(length<.4||count>48)return [];
++ const point=i=>i===0?{x:start.x,y:start.y}:i===count?{x:end.x,y:end.y}:
++  {x:start.x+(end.x-start.x)*i/count,y:start.y+(end.y-start.y)*i/count};
++ return Array.from({length:count},(_,i)=>{
++  const a=point(i),b=point(i+1);
++  return {id:floatWallKey(a,b),a,b,x:(a.x+b.x)*.5,y:(a.y+b.y)*.5,shifted:true};
++ });
++}
+ const offsetWallMaps=new WeakMap();
+ function wallOffsets(s){
+  if(!s.movedWalls)return null;
+  let cache=offsetWallMaps.get(s);
+@@ -1707,8 +1772,14 @@
+   if(!z)throw Error('A saved map key cannot be shifted.');
+   return cellKey(Number(z[1])+dx/m,Number(z[2])+dy/m);
+  };
+  const wallId=k=>{
++  const f=/^f:(-?\d+),(-?\d+),(-?\d+),(-?\d+)$/.exec(k);
++  if(f){
++   const [a,b,c,d]=f.slice(1).map(Number);
++   if(![a,b,c,d].every(Number.isSafeInteger))throw Error('A saved wall key is out of range.');
++   return 'f:'+ [a+dx*WALL_ID_SCALE,b+dy*WALL_ID_SCALE,c+dx*WALL_ID_SCALE,d+dy*WALL_ID_SCALE].join(',');
++  }
+   const z=atlasWall.exec(k);
+   if(!z)throw Error('A saved wall key cannot be shifted.');
+   return z[1]+':'+cellKey(Number(z[2])+dx,Number(z[3])+dy);
+  };
+@@ -1732,8 +1803,10 @@
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
++    for(const axis of ['offsetU','offsetV'])if(value[axis]!=null&&(!Number.isFinite(value[axis])||value[axis]<0||value[axis]>=1))
++     throw Error('A saved resource position is outside its tile.');
+     for(const key of ['growthStart','growthEnd'])if(Number.isFinite(value[key]))value[key]+=growthDelta;
+     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
+     else clock(value,['ready']);
+     // A full historical offset, including times at or below zero, keeps
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -8,5 +8,5 @@
+ const realm=['weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'021';
++const release=process.env.ASHEN_HOST_RELEASE??'022';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -146,9 +146,9 @@
+   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+    if(!adjusted.ok)return {ok:false,error:adjusted.message};
+@@ -177,9 +177,10 @@
+   if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;g.world.director.radioMode='local';}
+   const hostilePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableHostileFrontier(g.world);
+   const buildingPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableRetribution(g.world);
+   const growthPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableWildernessGrowth(g.world);
+-  const basePatched=growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const placementPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableFloatObjects(g.world);
++  const basePatched=placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
+     if(!result.ok)return {ok:false,error:result.message};
