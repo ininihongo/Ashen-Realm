@@ -44,6 +44,13 @@ if(mode==='test'){
   const fixture=join(root,'on-going work','031-invite-code','test-invite-code.mjs');
   execFileSync(process.execPath,[fixture,join(app,'public','realms')],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=32){
+  const testDir=join(root,'on-going work','032-slower-realm');
+  const fixture=join(testDir,'test-realm-pace.mjs'),rate=c.sequence>=33?'0.3':'0.6';
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[fixture,rooms,rate],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(testDir,'test-hosted-pace.mjs'),rate],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

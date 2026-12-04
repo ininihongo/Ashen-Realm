@@ -284,7 +284,7 @@ function checkHeroRest(s,p,dt=0){
 }
 // One pace for all realm activity. Save timestamps and event deadlines remain
 // in simulation seconds; only incoming real elapsed time is scaled.
-export const REALM_PLAY_RATE=.6;
+export const REALM_PLAY_RATE=.3;
 export function advanceRestingRealm(s,wallSeconds,active=[2],frameDriven=false){
  const seconds=wallSeconds*REALM_PLAY_RATE;
  const who=s.retribution?active.map(id=>s.players[id]).filter(p=>alive(p)&&!p.offline&&!p.ghost):[];

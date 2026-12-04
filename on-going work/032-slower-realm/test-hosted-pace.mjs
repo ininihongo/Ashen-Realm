@@ -25,6 +25,7 @@ try {
  const join=await request({action:'partyJoin',room,token,name:'Touch guest'},guest);assert(join.result.ok,join.error??join.result.message);
  const visitor=a=>request({...a,room},guest);
  await visitor({action:'status'});await owner({action:'status'});
+ const expected=Number(process.argv[2]??.6);
  const start=Date.now(),base=await owner({action:'status'});
  let last=base;
  for(let i=0;i<10;i++){
@@ -35,7 +36,7 @@ try {
   assert(last.world.time>=g.world.time);
  }
  const wall=(Date.now()-start)/1000,elapsed=last.world.time-base.world.time;
- assert(elapsed/wall>.46 && elapsed/wall<.73,{elapsed,wall});
+ assert(elapsed/wall>expected*.76 && elapsed/wall<expected*1.21, JSON.stringify({elapsed,wall,expected}));
  const p=last.world.players[2],path=[[1,0,100]];
  const moved=await owner({action:'status',motion:{id:'pace-1',active:true,path}});
  assert.equal(moved.ack,'pace-1');
