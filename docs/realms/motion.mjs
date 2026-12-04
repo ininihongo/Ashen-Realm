@@ -1,0 +1,162 @@
+import {REALM_MOTION_MS,replayRealmMotion} from './sim.mjs';
+
+export function motionBuffer(){
+ let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
+ const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+ function buffer(dx,dy,ms){
+  active=true;
+  const n=Math.min(ms,REALM_MOTION_MS*3-spent);
+  if(n<.001)return;
+  const last=pending.at(-1);
+  if(last&&last[0]===dx&&last[1]===dy)last[2]+=n;
+  else if(pending.length<144)pending.push([dx,dy,n]);
+  else return;
+  spent+=n;
+ }
+ return {
+  buffer,
+  stop(){stop=true;active=false;},
+  has(){return !!(packet||pending.length||stop);},
+  take(){
+   if(packet)return packet;
+   if(!pending.length&&!stop)return null;
+   const path=[];let limit=REALM_MOTION_MS;
+   while(path.length<32&&limit>.001&&pending.length){
+    const [dx,dy,ms]=pending[0],n=Math.min(limit,ms);
+    path.push([dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
+    if(ms-n<=.001)pending.shift();else pending[0][2]-=n;
+   }
+   packet={id:session+'-'+(++seq),path,active:active||pending.length>0};
+   if(!pending.length)stop=false;
+   return packet;
+  },
+  ack(id){if(packet&&packet.id===id)packet=null;},
+  replay(s,src){
+   const p={...src};
+   if(packet)replayRealmMotion(s,p,packet.path);
+   if(pending.length)replayRealmMotion(s,p,pending);
+   return p;
+  },
+  reset(){pending=[];spent=0;stop=false;active=false;packet=null;}
+ };
+}
+/**
+ * Client presentation has its own monotonic clock. No speculative health, ammo,
+ * mana, shielding or position changes; the realm still resolves every action.
+ */
+export function createCombatPresentation(){
+ let seq=0,note=null,awaiting=0,consumed=null;
+ return {
+  begin(cue,now){
+   if(!cue||awaiting||note&&now-note.at<Math.min(700,(note.cue.end-note.cue.start)*1000))return null;
+   const id=++seq;awaiting=id;note={cue,at:now,id};return id;
+  },
+  settle(id,ok,serverCue){
+   if(id==null||awaiting!==id)return;
+   awaiting=0;
+   if(!ok){if(note?.id===id)note=null;return;}
+   // Compare authoritative starts, not references: snapshots may deserialize the same cue repeatedly.
+   if(serverCue)consumed=serverCue.start;
+  },
+  frame(now,serverCue){
+   if(note){
+    const at=note.cue.start+Math.max(0,now-note.at)/1000;
+    if(at<note.cue.end)return {cue:note.cue,time:at};
+    note=null;
+   }
+   return serverCue?.start===consumed?{cue:null}:null;
+  },
+  busy(){return !!awaiting;},
+  clear(){note=null;awaiting=0;consumed=null;}
+ };
+}
+// Keep the write lane ordered, but don't defer a moving hero to the older
+// 340 ms or 675 ms idle schedule. At most one request is in flight per seat.
+export function realmPollInterval({local=false,combat=false,urgent=false,party=false,rtt=0}={}){
+ const base=local?(urgent?64:combat?82:party?115:320):(urgent?96:combat?120:party?160:340);
+ return Math.max(base, Math.min(510, rtt*.85));
+}
+export function realmPeerDelay(average,local,fight){
+ return local?Math.min(.19,Math.max(.035,average*.00068)):
+  Math.min(fight?.23:.32,Math.max(fight?.065:.075,average*.00072));
+}
+// The world clock advances on accepted snapshots, not on every poll.
+// A quiet server may return the prior timestamp, especially for two clients
+// polling against one authoritative world. Buffer the *accepted* intervals.
+export function createRealmPlayback(){
+ let latest=null,position=null,readAt=null,buffer=.028,rate=1;
+ const gaps=[];
+ return {
+  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=1;gaps.length=0;},
+  sample(time,now){
+   if(!Number.isFinite(time)||!Number.isFinite(now))return;
+   if(latest&&time<latest.time)this.reset();
+   if(latest&&time===latest.time)return;
+   if(latest){
+    const wall=Math.max(1,now-latest.now);
+    const speed=(time-latest.time)*1000/wall;
+    if(wall>=1800){
+     // Coming back from a hidden tab or an interrupted connection.
+     this.reset();
+    }else{
+     gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
+     buffer=(Math.max(...gaps)+28)/1000;
+     rate=speed>2?Math.min(speed,12):1; // Sleep is deliberately accelerated.
+    }
+   }
+   latest={time,now};
+  },
+  read(now,fallback,delayFloor=0){
+   if(!latest)return fallback;
+   const delay=Math.max(delayFloor,buffer);
+   const wanted=Math.min(latest.time,latest.time+(Math.max(0,now-latest.now)/1000-delay)*rate);
+   if(position===null)position=latest.time;
+   if(readAt!==null){
+    const dt=Math.min(.1,Math.max(0,now-readAt)/1000);
+    const correction=Math.max(.6,Math.min(1.38,1+(wanted-position)*3/Math.max(1,rate)));
+    position=Math.min(latest.time,position+dt*rate*correction);
+   }
+   readAt=now;
+   return position;
+  }
+ };
+}
+export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null,hasPeers=()=>false,local=false,getRtt=()=>0,clock=()=>performance.now()}){
+
+ let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
+ const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+ async function send(a,gameplay=false){
+  if(!running)return null;
+  const nonce=gameplay?id+'-'+(++seq):undefined;
+  queued++;
+  const exec=async()=>{
+   try{
+    const attempts=gameplay?2:1;
+    for(let i=0;i<attempts;i++){
+     if(!running)return null;
+     const packet=motion.take();
+     try{
+      const aim=a.aim??getAim();
+      const body={key,...a,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
+      const v=await request(body,gameplay);
+      if(v?.ok)motion.ack(v.ack);
+      if(running&&v)apply(v,a);
+      return v;
+     }catch(err){if(i+1===attempts)throw err;}
+    }
+   }finally{queued--;}
+  };
+  const out=serial.then(exec);serial=out.catch(()=>null);return out;
+ }
+ async function poll(){
+  if(!running||queued||!canPoll())return;
+  const now=clock(),urgent=motion.has()||!!getAim();
+  if(now-at<realmPollInterval({local,combat:inCombat(),urgent,party:hasPeers(),rtt:getRtt()}))return;
+  at=now;
+  try{await send({action:'status'});}catch{}
+ }
+ return {
+  start(k){running=true;key=k;timer=setInterval(poll,20);},
+  send,poll,close(){running=false;clearInterval(timer);}
+ };
+}

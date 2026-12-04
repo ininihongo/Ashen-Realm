@@ -1,0 +1,39 @@
+import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const [source,out]=process.argv.slice(2);
+if(!source||!out)throw Error('Usage: node build.mjs <public/realms folder> <empty output folder>');
+const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
+const realms=join(out,'realms');
+mkdirSync(realms,{recursive:true});
+const files={};
+for(const name of readdirSync(source).sort()){
+ if(!/^[\w-]+\.(mjs|css)$/.test(name))continue;
+ let data=readFileSync(join(source,name),'utf8');
+ if(name==='ui.mjs'){
+  const match=" OFFLINE&&document.documentElement.dataset.release==='living-frontier'?";
+  if(!data.includes(match))throw Error('Unexpected browser save configuration');
+  data=data.replace(match," OFFLINE&&document.documentElement.dataset.release==='browser-preview'?'nan-browser-preview:':\n"+match);
+ }
+ files['realms/'+name]=data;
+}
+let html=readFileSync(join(source,'index.html'),'utf8');
+html=html.replace('<html lang="en">','<html lang="en" data-edition="local" data-release="browser-preview">')
+ .replaceAll('"/realms/','"./realms/')
+ .replace('href="/"','href="./"')
+ .replace('id="live" class="prim"','id="live" hidden')
+ .replace('id="solo">Start solo realm','id="solo" class="prim">Start a Solo Realm')
+ .replace('Continue saved realm','Continue a Previous Realm')
+ .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Your solo realm stays in this browser. To join multiplayer, open a host’s invite link.')
+ .replace('<output id="lobbyStatus"', '<div class="join"><button id="exportRealm">Export Save</button><button id="importRealm">Import Save</button><input id="importRealmFile" type="file" accept=".json,application/json" hidden></div><p id="browserStatus" role="status"></p><output id="lobbyStatus"')
+ .replace('<a href="/expedition">Original island campaign</a>','<span id="offlineStatus" role="status">Preparing offline play…</span>')
+ .replace('</body>','<script type="module" src="./browser.mjs"></script></body>');
+if(!html.includes('id="offlineStatus"')||!html.includes('data-edition="local"'))throw Error('Unexpected game page');
+files['index.html']=html;
+files['browser.mjs']=read('browser.mjs');
+const sha=data=>createHash('sha256').update(data).digest('hex');
+const manifest=Object.entries(files).map(([path,data])=>[path,sha(data)]);
+for(const [path,data] of Object.entries(files))writeFileSync(join(out,path),data);
+writeFileSync(join(out,'.nojekyll'),'');
+const template=read('sw-template.js');
+writeFileSync(join(out,'sw.js'),template.replace('__CACHE__',JSON.stringify(sha(JSON.stringify([template,manifest])).slice(0,24))).replace('__FILES__',JSON.stringify(manifest)));
