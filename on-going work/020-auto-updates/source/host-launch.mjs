@@ -154,7 +154,7 @@ function takeLock(base){
  throw Error('The host or another update check is already running. Close its console before launching again.');
 }
 function startSlot(v,install,exe,args){
- return new Promise((resolve,reject)=>{
+ return new Promise((finish,reject)=>{
   const app=join(v.root,'app');
   const env={...process.env,ASHEN_HOST_RELEASE:flavor(v),ASHEN_DATA_DIR:resolve(process.env.ASHEN_DATA_DIR??join(install,'Host Tools','host-data')),
    ASHEN_HTTPS_BIN:resolve(process.env.ASHEN_HTTPS_BIN??join(install,'runtime',process.platform==='win32'?'caddy.exe':'caddy'))};
@@ -170,7 +170,7 @@ function startSlot(v,install,exe,args){
   cp.on('message',msg=>{if(msg?.ready&&msg.release===flavor(v)){ready=true;clearTimeout(alarm);}
    if(msg?.failure==='port-in-use')portInUse=true;});
   cp.once('error',e=>{clean();reject(e);});
-  cp.once('exit',(code,signal)=>{clean();resolve({ready,cancelled,portInUse,code:code??(signal?0:1)});});
+  cp.once('exit',(code,signal)=>{clean();finish({ready,cancelled,portInUse,code:code??(signal?0:1)});});
  });
 }
 export async function runHost(install,args,exe=process.execPath){
