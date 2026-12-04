@@ -5,10 +5,10 @@ export function attachTouchControls({canvas,canPlay,move,tap,stop,shortcut,block
  layer.innerHTML=`<div class="touch-pad" hidden aria-hidden="true"><i></i></div>
  <button type="button" class="touch-menu-button" aria-label="Interaction menu" aria-controls="touch-menu" aria-expanded="false">☰</button>
  <section class="touch-menu" id="touch-menu" hidden aria-label="Interaction menu">
- <strong>Interaction menu</strong><p>Drag to move. Tap a resource to gather, or tap a direction to attack.</p>
+ <strong>Interaction menu</strong><p>Drag to move. Tap a target to act, or an empty tile to select it.</p>
  <div class="touch-menu-grid"></div></section>`;
  const entries=[
-  ['Use / talk','e'],['Build','build'],['Spellbook','spellbook'],['Pack','pack'],
+  ['Use selection','useSelected'],['Use nearby / finish','e'],['Build','build'],['Spellbook','spellbook'],['Pack','pack'],
   ['Quests','quests'],['SPECIAL','special'],['Town ledger','ledger'],['Field guide','radio'],
   ['Realm','room'],['Game options','options'],['Display','display'],['Controls','help'],
   ['Melee formation','1'],['Ranged formation','2'],['Magic formation','3'],
