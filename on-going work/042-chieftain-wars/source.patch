@@ -1,0 +1,611 @@
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -2219,7 +2219,7 @@
+  if(a.creature||b.creature){
+   const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
+   if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
+-  if(a.warKind==='Orc'&&b.warKind==='Orc')return Boolean(from&&to&&orcChief(s,from)&&orcChief(s,to));
++  if(a.warKind==='Orc'&&b.warKind==='Orc')return Boolean(from&&to&&(orcPactAt(d,from.faction,to.faction)?.state==='feud'||orcChief(s,from)&&orcChief(s,to)));
+   if(a.warKind||b.warKind){
+    const raider=a.warKind?a:b,other=raider===a?b:a,origin=d?.towns[raider.camp];
+    const peer=d?.towns[other.camp??other.town]??(other.flag?knownBannerTown(s,other.flag):null);
+@@ -2468,7 +2468,7 @@
+    }
+    // Check positions, cover and guarding at the middle of the displayed swing.
+    for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
+-    if(target===n||(wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
++    if(target===n||(!n.role||wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
+     hitIds.push(target.id);
+     const tower=s.buildings[target.inside];
+     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
+@@ -4038,6 +4038,115 @@
+  if(!waiting){clearTavernStop(s,e);return false;}
+  e.at+=dt;return true;
+ }
++const townSorties=new Set(['patrol','adventure','relief']);
++const townMarches=new Set([...townSorties,'war']);
++const UNREACHABLE_CONTACT=26;
++function marchOpen(s,n,x,y){
++ return !blocked(s,x,y,n.inside??null)&&!wetPlacementTile(s,x,y);
++}
++function marchBreadCrumb(m,lead,back){
++ let x=lead.x,y=lead.y;
++ for(let i=m.trail.length-1;i>=0;i--){
++  const q=m.trail[i],gap=Math.hypot(q.x-x,q.y-y);
++  if(gap>=back&&gap>0)return {x:x+(q.x-x)*back/gap,y:y+(q.y-y)*back/gap};
++  back-=gap;x=q.x;y=q.y;
++ }
++ return {x:x-m.hx*back,y:y-m.hy*back};
++}
++function marchTownCompany(s,e,roster,point,dt,pace){
++ const lead=roster.find(n=>!n.frontierNeed);if(!lead)return 0;
++ const gap=distance(lead,point),key=e.stage+':'+point.x+','+point.y;
++ let m=e.march;
++ if(m?.key!==key||m.lead!==lead.id){
++  const length=Math.max(.001,gap);
++  m=e.march={key,lead:lead.id,hx:gap>.04?(point.x-lead.x)/length:1,hy:gap>.04?(point.y-lead.y)/length:0,trail:[],narrow:false};
++ }
++ const previous={x:lead.x,y:lead.y};
++ const gx=gap>.5?(point.x-lead.x)/gap:m.hx,gy=gap>.5?(point.y-lead.y)/gap:m.hy;
++ const flank=side=>marchOpen(s,lead,lead.x+m.hx*.60-m.hy*.90*side,lead.y+m.hy*.60+m.hx*.90*side);
++ const tight=!!lead.inside||(!flank(-1)&&!flank(1));
++ const slack=roster.some(n=>n!==lead&&!n.frontierNeed&&distance(n,lead)>3.5);
++ if(gap>.47&&!attackInProgress(lead,s.time))walk(s,lead,point,dt,pace*(slack&&!tight?.52:.84));
++ const step=distance(lead,previous);
++ if(step>.012){
++  const last=m.trail.at(-1);
++  if(!last||distance(last,previous)>.43){
++   m.trail.push(previous);if(m.trail.length>24)m.trail.shift();
++  }
++  m.hx=(lead.x-previous.x)/step;m.hy=(lead.y-previous.y)/step;
++ }else if(!m.trail.length){m.hx=gx;m.hy=gy;}
++ if(tight)m.squeezeUntil=s.time+.75;
++ m.narrow=(m.squeezeUntil??0)>s.time;
++ const arrived=distance(lead,point)<.58;
++ let ready=arrived?1:0,j=0;
++ for(const n of roster){
++  if(n===lead)continue;
++  const index=j++,side=index%2?1:-1,rank=Math.floor(index/2);
++  if(n.frontierNeed)continue;
++  const back=.39+rank*.79,offset=.91*side;
++  const flank={x:lead.x-m.hx*back-m.hy*offset,y:lead.y-m.hy*back+m.hx*offset};
++  let dest=flank;
++  // Keep ranks when space permits. At a doorway/bridge, follow steps
++  // already walked by the leader instead of pathing through a bank or wall.
++  if(m.narrow||!marchOpen(s,n,flank.x,flank.y)){
++   const file=marchBreadCrumb(m,lead,1.03+index*.72);
++   dest=marchOpen(s,n,file.x,file.y)?file:lead;
++  }
++  if(distance(n,dest)>.23&&!attackInProgress(n,s.time))walk(s,n,dest,dt,pace*1.09);
++  if(arrived&&(distance(n,dest)<.53||distance(n,lead)<1.55&&m.narrow))ready++;
++ }
++ return ready;
++}
++function expeditionTargets(s,roster,ids){
++ const out=new Map();
++ for(const id of ids??[]){
++  const n=s.foes[id]??s.people[id]??Object.values(s.players).find(p=>p.id===id);
++  if(alive(n)&&!n.ghost&&!n.offline&&!n.bed&&roster.some(a=>isEnemyOf(s,a,n)))out.set(n.id,n);
++ }
++ return out;
++}
++function campaignFightProgress(s,record,roster,targets){
++ let range=Infinity;
++ for(const f of targets)for(const n of roster)range=Math.min(range,distance(f,n));
++ const units=[...targets,...roster],health=units.map(n=>[n.id,n.hp]),prior=record.progress;
++ const previous=new Map(prior?.health??[]);
++ // A healer can offset damage to the party total. Individual damage
++ // still counts as active combat, and can't be dismissed by a march timer.
++ const injured=health.some(([id,hp])=>(previous.get(id)??0)>hp+.05);
++ const advancing=!prior||range<prior.range-.18||injured||health.length!==previous.size||health.some(([id])=>!previous.has(id));
++ record.progress={range:advancing?range:prior.range,health,at:advancing?s.time:prior.at};
++ return s.time-record.progress.at<UNREACHABLE_CONTACT;
++}
++function roadBattle(s,e,roster,dt){
++ let q=e.roadContact;
++ const targets=expeditionTargets(s,roster,q?.targets);
++ if(!q&&s.time<(e.roadContactAfter??0))return false;
++ if((e.roadSurveyAt??0)<=s.time&&(!q||targets.size)){
++  e.roadSurveyAt=s.time+.62;
++  for(const n of roster){
++   if(n.inside||n.frontierNeed)continue;
++   for(const f of nearCombat(s,n.x,n.y,8.25)){
++    if(targets.size>=12)break;
++    if(alive(f)&&!f.bed&&!f.offline&&!f.ghost&&distance(f,n)<=7.8&&sameRealmLand(s,n,f)&&
++       isEnemyOf(s,n,f)&&inSameSpace(s,n,f)&&(!q||distance(q,f)<15))targets.set(f.id,f);
++   }
++  }
++ }
++ if(!q&&targets.size){
++  const lead=roster[0];q=e.roadContact={x:lead.x,y:lead.y,targets:[...targets.keys()]};
++  noteWorld(s,'patrol.road_contact',{event:e.plan.id,town:e.plan.origin,enemies:q.targets.length,x:q.x,y:q.y});
++ }
++ if(!q)return false;
++ q.targets=[...targets.keys()];
++ const close=[...targets.values()].filter(n=>distance(n,q)<17&&roster.some(a=>distance(a,n)<15));
++ if(close.length&&campaignFightProgress(s,q,roster,close)){
++  engage(s,roster,close,q,dt);e.at+=dt;return true;
++ }
++ const outcome=targets.size?'the road contact disengaged':'the road contact was defeated';
++ noteWorld(s,'patrol.road_result',{event:e.plan.id,town:e.plan.origin,outcome});
++ delete e.roadContact;e.roadContactAfter=s.time+5;
++ return false;
++}
+ function runCampaignEvent(s,d,e,dt){
+  const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
+  const phase=EVENT_PLANS[plan.kind],depot=t&&buildingsOf(s,'store',t.flag)[0];
+@@ -4060,9 +4169,12 @@
+  }
+  if(plan.coalition&&e.stage==='outbound'&&orcColumnSkirmish(s,e,roster,dt))return;
+  if(plan.kind==='adventure')for(const n of roster)if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
++ if(usesDuels(s)&&t.kind!=='warcamp'&&townMarches.has(plan.kind)&&!e.tavernStop&&
++    ['outbound','return'].includes(e.stage)&&roadBattle(s,e,roster,dt))return;
+  if(plan.kind==='adventure'&&expeditionTavern(s,d,e,t,roster,dt))return;
+  function group(point,rate=3.2,cart=plan.kind==='trade'){
+-
++  if(t.kind!=='warcamp'&&townMarches.has(plan.kind)&&['outbound','return'].includes(e.stage))
++   return marchTownCompany(s,e,roster,point,dt,rate);
+   let count=0;
+   for(let i=0;i<roster.length;i++){
+    const n=roster[i];
+@@ -4085,7 +4197,9 @@
+   if(!has(depot.stock,plan.cargo)){e.outcome='unable to assemble supplies';stepTo('return');}
+   else{for(const [k,n] of Object.entries(plan.cargo))shift(depot.stock,e.cargo,k,n);stepTo('outbound');}
+  }else if(e.stage==='outbound'){
+-  if(group(plan.destination)===roster.length)stepTo('resolve');
++  const target=plan.destination.foe&&(s.foes[plan.destination.foe]??s.people[plan.destination.foe]);
++  if(townSorties.has(plan.kind)&&plan.destination.foe&&!alive(target))stepTo('resolve');
++  else if(group(plan.destination)===roster.length)stepTo('resolve');
+   else if(deadline>travelLimit){e.outcome='route blocked';stepTo('return');}
+  }else if(e.stage==='resolve'){
+   if(plan.kind==='raid'||plan.kind==='war'){
+@@ -4095,7 +4209,16 @@
+     if(e.cargo.water)add(e.cargo,'water',-Math.min(e.cargo.water,Math.ceil(roster.length/2)));
+    }
+    if(plan.kind==='raid')fightRaid(s,d,e,roster,dt);else territorialClash(s,d,e,roster,dt);
+-   if(e.outcome||deadline>phase.work+15){e.outcome??='the attackers withdrew';stepTo(e.occupied?'occupy':'return');}
++   const townBattle=plan.kind==='war'&&t.kind!=='warcamp';
++   if(!e.outcome&&townBattle){
++    const dst=knownTerritory(d,plan.destination.town),banner=s.buildings[dst?.flag];
++    const foes=dst?territorialDefenders(s,dst,t):[];
++    if(foes.length||banner){
++     const real=foes.length?foes:[banner];
++     if(!campaignFightProgress(s,e.objectiveFight??={},roster,real))e.outcome='the army could not reach the defended banner';
++    }
++   }
++   if(e.outcome||!townBattle&&!plan.coalition&&deadline>phase.work+15){e.outcome??='the attackers withdrew';stepTo(e.occupied?'occupy':'return');}
+    return;
+   }
+   if(plan.kind==='warband'){
+@@ -4118,15 +4241,24 @@
+    const objective=plan.destination.foe?(s.foes[plan.destination.foe]??s.people[plan.destination.foe]):null;
+    const camp=knownTerritory(d,plan.destination.town);
+    const foes=plan.destination.foe?(alive(objective)?[objective]:[]):camp?.kind==='warcamp'?campDefenders(s,camp):[];
+-   if(foes.length&&deadline<phase.work+35){engage(s,roster,foes,plan.destination,dt);return;}
+-   if(!foes.length){
++   // Resolve victories/casualties in the world. The old phase timer
++   // ordered the surviving party home even mid-fight.
++   if(foes.length){
++    const fight=e.objectiveFight??={};
++    if(campaignFightProgress(s,fight,roster,foes)){engage(s,roster,foes,plan.destination,dt);return;}
++    e.outcome='the party could not reach the remaining defenders';
++   }else{
+     if(!plan.destination.foe&&camp?.kind==='warcamp'){
+      const banner=s.buildings[camp.flag];
+-     if(banner?.hp>0&&!roster.some(n=>distance(n,banner)<2)){group(banner);if(deadline<phase.work+35)return;}
++     if(banner?.hp>0&&!roster.some(n=>distance(n,banner)<2)){
++      group(banner);const approach=e.bannerApproach??={};
++      if(campaignFightProgress(s,approach,roster,[banner]))return;
++      e.outcome='the party cleared the defenders but could not reach the banner';
++     }
+      if(banner?.hp>0&&roster.some(n=>distance(n,banner)<2))takeCamp(s,d,camp,t);
+     }
+-    e.outcome='the party cleared its objective';
+-   }else e.outcome='the surviving party withdrew';
++    e.outcome??='the party cleared its objective';
++   }
+    pay(e.cargo,{food:1,water:1});stepTo('return');return;
+   }
+   if(deadline<phase.work)return;
+@@ -5292,7 +5424,7 @@
+  finishEvent(s,e,outcome);
+ }
+ function armedResidents(s,t,deployed=false){
+- if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event)&&!n.arriving&&!n.chieftain&&n.militia);
++ if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event&&!n.orcChallenge)&&!n.arriving&&!n.chieftain&&n.militia);
+  return Object.values(s.people).filter(n=>n.flag===t.flag&&n.hp>0&&n.settled&&(deployed||!n.event)&&!n.party&&!n.messenger&&
+   (n.unit&&n.weapon||n.watch?.issued));
+ }
+@@ -5305,7 +5437,9 @@
+ function alliedTowns(s,d,a,b){
+  if(!a?.flag||!b?.flag)return false;
+  if(a.faction&&a.faction===b.faction)return true;
+- if(d.orcPacts?.[orcPairKey(a.faction,b.faction)]?.until>s.time)return true;
++ const pact=orcPactAt(d,a.faction,b.faction);
++ if(pact?.state==='feud')return false;
++ if(pact?.until>s.time)return true;
+  if(a.faction==='hero:2'&&!a.generated&&b.pact===true||b.faction==='hero:2'&&!b.generated&&a.pact===true)return true;
+  const p=d.alliances?.[warKey(a.flag,b.flag)];if(!p||p.until<=s.time)return false;
+  return d.towns[p.a]?.faction===p.originFaction&&d.towns[p.b]?.faction===p.targetFaction;
+@@ -5368,10 +5502,12 @@
+  log(s,origin.name+' declared war on '+target.name+'. Its banner has mustered.');
+  return true;
+ }
++const territorialDefenders=(s,dst,origin)=>dst.kind==='warcamp'?campDefenders(s,dst,origin):
++ Object.values(s.people).filter(n=>n.flag===dst.flag&&n.hp>0&&(n.unit||n.watch));
+ function territorialClash(s,d,e,army,dt){
+  const dst=knownTerritory(d,e.plan.destination.town),war=d.wars?.[e.plan.conflict],origin=knownTerritory(d,e.plan.origin);
+  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
+- const guard=dst.kind==='warcamp'?campDefenders(s,dst,origin):Object.values(s.people).filter(n=>n.flag===dst.flag&&n.hp>0&&(n.unit||n.watch));
++ const guard=territorialDefenders(s,dst,origin);
+  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
+  for(const n of army){
+   const k=n.weapon??n.watch?.issued??'quarterstaff',w=WEAPONS[k]??bareHand;
+@@ -5689,7 +5825,7 @@
+    delete t.recruiting;
+    return;
+   }
+-  if(worker.frontierNeed||attackInProgress(worker,s.time))return;
++  if(worker.frontierNeed||worker.orcChallenge||attackInProgress(worker,s.time))return;
+   if(distance(worker,stray)>1.4){walk(s,worker,stray,dt,2.7);return;}
+   prior.talk=(prior.talk??0)+dt;
+   if(prior.talk<1.6)return;
+@@ -5709,7 +5845,7 @@
+  const stray=nearest(free,t);if(!stray)return;
+  const depot=buildingsOf(s,'store',t.flag)[0];
+  if((depot.stock.food??0)<2||(depot.stock.water??0)<2)return;
+- const worker=live.find(n=>n.orcJob==='scout'&&!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.arriving)??live.find(n=>!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.militia&&!n.arriving);
++ const worker=live.find(n=>n.orcJob==='scout'&&!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.orcChallenge&&!n.arriving)??live.find(n=>!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.orcChallenge&&!n.militia&&!n.arriving);
+  // The farther ring requires a physical recruiter; a nearby willing Orc
+  // can see the lights and walk in themselves.
+  if(distance(stray,t)<=46&&!stray.chieftain){rallyOrc(s,t,stray);return;}
+@@ -5718,7 +5854,7 @@
+  noteWorld(s,'orc.recruiter_departed',{town:t.id,recruiter:worker.id,target:stray.id});
+ }
+ function orcBoundary(s,t,dt){
+- const chief=orcChief(s,t);if(!chief||chief.event||chief.frontierNeed||attackInProgress(chief,s.time))return;
++ const chief=orcChief(s,t);if(!chief||chief.event||chief.orcChallenge||chief.frontierNeed||attackInProgress(chief,s.time))return;
+  let q=t.claiming;
+  if(q&&(s.claims[q.key]||q.until<s.time)){delete t.claiming;return;}
+  if(!q){
+@@ -5798,7 +5934,7 @@
+    orcRecruit(s,d,t,live,capacity,dt);
+    orcBoundary(s,t,dt);
+   }
+-  const hands=live.filter(n=>!n.event&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
++  const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
+    n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+   t.basket??={};
+@@ -6142,16 +6278,196 @@
+  }
+  engage(s,roster,targets,lead,dt);e.at+=dt;return true;
+ }
++// A campaign counts banners actually occupied by its own columns. A raid
++// that merely arrived, looted a storehouse, or withdrew does not count.
++const orcPactState=p=>p?.state??'campaign';
++const orcPactAt=(d,a,b)=>d?.orcPacts?.[orcPairKey(a,b)];
++const orcPactForEvent=(d,e)=>e.plan.coalition&&Object.values(d.orcPacts??{}).find(p=>p.id===e.plan.coalition);
++function orcCampaignTargets(s,d,pact,excluded=[]){
++ const homes=pact.leaders.map(id=>d.towns[id]);
++ if(!homes.every(Boolean))return [];
++ return Object.values(d.towns).filter(t=>t.generated!==false&&t.stage!=='cleared'&&s.buildings[t.flag]?.hp>0&&
++  !pact.factions.includes(t.faction)&&!excluded.includes(t.id)&&homes.every(h=>distance(h,t)<=180&&sameRealmLand(s,h,t)&&!alliedTowns(s,d,h,t)))
++  .sort((a,b)=>homes.reduce((n,h)=>n+distance(h,a)-distance(h,b),0)||a.id.localeCompare(b.id));
++}
++function stopOrcColumns(s,d,pact,reason,except=null){
++ for(const e of Object.values(d.events)){
++  if(e===except||e.finished||e.plan.coalition!==pact.id||['occupy','return','unload'].includes(e.stage))continue;
++  e.outcome=reason;eventStage(e,'return',s.time);
++ }
++}
++function orcReleaseChallenge(s,pact){
++ for(const id of pact.challenge?.parties?.flat()??[]){
++  const n=s.foes[id];if(n?.orcChallenge!==pact.id)continue;
++  if(n.campDuty==='orcChallenge'){
++   n.campDuty=n.orcBeforeChallenge??null;
++   // Militia walk home under their normal guard orders after a challenge.
++   const flag=s.buildings[n.flag];
++   if(flag?.hp>0&&!n.campDuty){n.x0=flag.x;n.y0=flag.y;}
++  }
++  delete n.orcBeforeChallenge;delete n.orcChallenge;
++ }
++ delete pact.challenge;
++}
++function orcOpenFeud(s,d,pact,except=null){
++ if(pact.state==='feud')return;
++ stopOrcColumns(s,d,pact,'The coalition broke apart',except);
++ pact.chiefs??=pact.leaders.map(id=>d.towns[id]?.leader??null);
++ pact.state='feud';pact.until=0;pact.target=null;
++ pact.feudSince=s.time;pact.nextChallenge=s.time;
++ pact.nextTruceAt=s.time+realmDayLength(s);
++ pact.attempt=0;
++ noteWorld(s,'orc.coalition_broke',{coalition:pact.id,factions:pact.factions,chiefs:pact.chiefs,captures:pact.captures.slice()});
++ log(s,'The Orc chiefs quarreled over the captured banners. Their warbands are turning on each other.');
++}
++function orcRecordCapture(s,d,e,t){
++ const p=orcPactForEvent(d,e);
++ if(!p||orcPactState(p)!=='campaign'||p.target!==t.id||!p.factions.includes(t.faction))return;
++ p.captures??=[];
++ if(p.captures.includes(t.id))return;
++ p.captures.push(t.id);
++ noteWorld(s,'orc.coalition_capture',{coalition:p.id,town:t.id,faction:t.faction,n:p.captures.length,goal:p.goal??1});
++ const next=orcCampaignTargets(s,d,p,p.captures)[0];
++ if(p.captures.length>=(p.goal??1)||!next){orcOpenFeud(s,d,p,e);return;}
++ stopOrcColumns(s,d,p,'The alliance moved to its next objective',e);
++ p.target=next.id;p.sent={};
++ noteWorld(s,'orc.coalition_targeted',{coalition:p.id,target:next.id,n:p.captures.length+1});
++}
++function orcRallyPoint(s,a,b,attempt){
++ const mid={x:(a.x+b.x)*.5,y:(a.y+b.y)*.5},gap=distance(a,b);
++ const dx=gap?(a.y-b.y)/gap:1,dy=gap?(b.x-a.x)/gap:0;
++ const bends=[0,7,-7,14,-14,22,-22,30,-30];
++ for(let i=0;i<bends.length;i++){
++  const bend=bends[(i+attempt)%bends.length];
++  const q={x:Math.floor(mid.x+dx*bend)+.5,y:Math.floor(mid.y+dy*bend)+.5};
++  if(sameRealmLand(s,a,q)&&sameRealmLand(s,b,q)&&!blocked(s,q.x,q.y)&&!wetPlacementTile(s,q.x,q.y)&&
++   !buildingAt(s,q.x,q.y,1)&&terrain(s,q.x,q.y)!=='peak')return q;
++ }
++ return null;
++}
++function orcResolveSuccession(s,d,key,pact,winner,dead){
++ orcReleaseChallenge(s,pact);
++ stopOrcColumns(s,d,pact,'The coalition was dissolved by succession');
++ if(winner<0){
++  noteWorld(s,'orc.feud_ended',{coalition:pact.id,outcome:'Both chiefs fell; no one inherited their banners'});
++  delete d.orcPacts[key];return;
++ }
++ const taking=pact.factions[winner],taken=pact.factions[dead],chief=pact.chiefs[winner];
++ const towns=Object.values(d.towns).filter(t=>t.faction===taken),ids=new Set(towns.map(t=>t.id));
++ // Rebind ownership, never coordinates, rosters, building stocks or cargo.
++ // Every existing company takes its allegiance from its own home camp.
++ for(const t of towns){
++  t.faction=taking;t.overchief=chief;
++  if(t.leader===pact.chiefs[dead])t.leader=null;
++ }
++ for(const e of Object.values(d.events)){
++  if(e.finished||['return','unload'].includes(e.stage))continue;
++  const origin=d.towns[e.plan.origin],target=d.towns[e.plan.destination.town];
++  if(!origin||!target||!ids.has(origin.id)&&!ids.has(target.id)||origin.faction!==target.faction||!['raid','war'].includes(e.plan.kind))continue;
++  e.outcome='The successor took both banners';eventStage(e,'return',s.time);
++ }
++ for(const w of Object.values(d.wars??{})){
++  if(d.towns[w.origin]?.faction!==taking||d.towns[w.target]?.faction!==taking)continue;
++  w.state='truce';w.tension=0;w.outcome='The successor took both banners';
++ }
++ bumpMap(s);
++ noteWorld(s,'orc.succession',{coalition:pact.id,chief,faction:taking,absorbed:taken,settlements:towns.map(t=>t.id),
++  armies:towns.flatMap(t=>(t.roster??[]).filter(id=>s.foes[id]?.militia&&alive(s.foes[id])))});
++ log(s,(s.foes[chief]?.creature??'The surviving Orc chief')+' inherited the rival settlements and armies.');
++ delete d.orcPacts[key];
++}
++function orcTryRecoalition(s,d,pact){
++ if(!option(s,'diplomacy')||s.time<(pact.nextTruceAt??Infinity))return false;
++ pact.nextTruceAt=s.time+realmDayLength(s);
++ const homes=pact.leaders.map(id=>d.towns[id]);
++ if(!homes.every(Boolean))return false;
++ const [a,b]=homes,era=Math.floor(s.time/realmDayLength(s));
++ if(hash(s.seed,Math.floor(a.x)*251+Math.floor(b.y),Math.floor(b.x)*283+Math.floor(a.y),2671+era)>.008)return false;
++ const goals=orcCampaignTargets(s,d,pact,pact.captures??[]);
++ const old=pact.id;
++ orcReleaseChallenge(s,pact);
++ if(goals.length){
++  pact.id='orc-pact-'+(++d.serial);pact.state='campaign';pact.captures=[];pact.goal=goals.length>1&&hash(s.seed,a.x,b.y,2673+era)<.45?2:1;
++  pact.target=goals[0].id;pact.sent={};pact.until=s.time+realmDayLength(s)*2;
++  noteWorld(s,'orc.coalition_renewed',{coalition:pact.id,prior:old,chiefs:pact.chiefs,target:pact.target,goal:pact.goal});
++  log(s,'The rival Orc chiefs agreed to a rare new raid pact.');
++ }else{
++  pact.state='ceasefire';pact.until=s.time+realmDayLength(s)*.5;
++  noteWorld(s,'orc.feud_ceasefire',{coalition:old,chiefs:pact.chiefs,until:pact.until});
++  log(s,'The rival Orc chiefs called a temporary ceasefire.');
++ }
++ return true;
++}
++function advanceOrcRivalries(s,d,dt){
++ for(const [key,pact] of Object.entries(d.orcPacts??{})){
++  if(!['feud','ceasefire'].includes(pact.state))continue;
++  const chiefs=(pact.chiefs??[]).map(id=>s.foes[id]),live=chiefs.map(alive);
++  if(chiefs.length!==2||!live.every(Boolean)){
++   orcResolveSuccession(s,d,key,pact,chiefs.length===2?live.indexOf(true):-1,live.indexOf(false));
++   continue;
++  }
++  if(pact.state==='ceasefire'){
++   if(pact.until<=s.time){
++    pact.state='feud';pact.until=0;pact.nextChallenge=s.time;
++    noteWorld(s,'orc.feud_resumed',{coalition:pact.id,chiefs:pact.chiefs});
++   }
++   continue;
++  }
++  if(orcTryRecoalition(s,d,pact))continue;
++  if(pact.challenge&&pact.challenge.until<s.time){
++   orcReleaseChallenge(s,pact);pact.nextChallenge=s.time+6;
++  }
++  if(!pact.challenge){
++   if((pact.nextChallenge??0)>s.time||chiefs.some(n=>n.event||n.frontierNeed))continue;
++   const attempt=pact.attempt??0;
++   const rally=orcRallyPoint(s,chiefs[0],chiefs[1],attempt);
++   pact.attempt=attempt+1;
++   if(!rally){pact.nextChallenge=s.time+20;continue;}
++   const parties=chiefs.map(chief=>{
++    const home=d.towns[chief.camp];
++    const guards=(home?armedResidents(s,home):[]).filter(n=>!n.frontierNeed).sort((a,b)=>distance(a,chief)-distance(b,chief)).slice(0,2);
++    return [chief,...guards].map(n=>{
++     n.orcBeforeChallenge=n.campDuty??null;n.campDuty='orcChallenge';n.orcChallenge=pact.id;
++     return n.id;
++    });
++   });
++   pact.challenge={rally,parties,until:s.time+Math.min(170,Math.max(48,distance(chiefs[0],chiefs[1])*.71+38)),attempt};
++   noteWorld(s,'orc.challenge_mustered',{coalition:pact.id,rally,parties,attempt});
++  }
++  const {parties,rally}=pact.challenge;
++  for(const ids of parties)for(const id of ids){
++   const n=s.foes[id];
++   if(!alive(n)||n.event||n.frontierNeed||attackInProgress(n,s.time)||n.guardUntil>s.time||
++    nearCombat(s,n.x,n.y,7).some(o=>alive(o)&&!o.bed&&inSameSpace(s,n,o)&&distance(n,o)<6&&isEnemyOf(s,n,o)))continue;
++   if(distance(n,rally)>.75)walk(s,n,rally,dt,2.7);
++  }
++ }
++}
+ function orcCoalition(s,d,camps,towns){
+  const held=camps.filter(t=>t.flag&&t.warKind==='Orc'&&s.buildings[t.flag]?.hp>0);
+  const pacts=d.orcPacts??={};
+  for(const [key,pact] of Object.entries(pacts)){
+-  if(pact.until<=s.time){
+-   if(Object.values(d.events).some(e=>!e.finished&&e.plan.coalition===pact.id))continue;
++  if(orcPactState(pact)!=='campaign')continue;
++  pact.state='campaign';pact.captures??=[];
++  pact.chiefs??=pact.leaders.map(id=>d.towns[id]?.leader??null);
++  pact.goal??=1;
++  const chiefsAlive=pact.chiefs.every(id=>alive(s.foes[id]));
++  if(pact.until<=s.time&&chiefsAlive&&pact.captures.length){orcOpenFeud(s,d,pact);continue;}
++  if(pact.until<=s.time||!chiefsAlive){
++   stopOrcColumns(s,d,pact,'The raid pact expired');
++   noteWorld(s,'orc.coalition_ended',{coalition:pact.id,captures:pact.captures.slice()});
+    delete pacts[key];continue;
+   }
+-  const target=d.towns[pact.target];
+-  if(!target||target.stage==='cleared'||!s.buildings[target.flag]?.hp||pact.factions.includes(target.faction))continue;
++  let target=d.towns[pact.target];
++  if(!target||target.stage==='cleared'||!s.buildings[target.flag]?.hp||pact.factions.includes(target.faction)){
++   target=orcCampaignTargets(s,d,pact,pact.captures)[0];
++   if(!target){
++    if(pact.captures.length)orcOpenFeud(s,d,pact);
++    continue;
++   }
++   stopOrcColumns(s,d,pact,'The alliance changed its objective');
++   pact.target=target.id;pact.sent={};
++  }
+   // Every eligible hold sends its own provisioned column. Neither troops
+   // nor their supply stock are shared through teleporting.
+   const muster=held.filter(t=>pact.factions.includes(t.faction)&&!pact.sent[t.id]&&sameRealmLand(s,t,target)&&distance(t,target)<=225);
+@@ -6180,12 +6496,13 @@
+  for(let i=0;i<leaders.length;i++)for(let j=i+1;j<leaders.length;j++){
+   const a=leaders[i],b=leaders[j],key=orcPairKey(a.faction,b.faction);
+   if(a.faction===b.faction||pacts[key]||distance(a,b)>120||!sameRealmLand(s,a,b)||alliedTowns(s,d,a,b)||
+-     Object.values(pacts).some(p=>p.until>s.time&&(p.factions.includes(a.faction)||p.factions.includes(b.faction))))continue;
++     Object.values(pacts).some(p=>(p.state==='feud'||p.until>s.time)&&(p.factions.includes(a.faction)||p.factions.includes(b.faction))))continue;
+   const aCoord=Math.floor(a.x)*251+Math.floor(b.y),bCoord=Math.floor(b.x)*283+Math.floor(a.y);
+   if(hash(s.seed,aCoord,bCoord,1752+period)>.012)continue;
+-  const target=towns.filter(t=>distance(a,t)<=180&&distance(b,t)<=180&&sameRealmLand(s,a,t)&&!alliedTowns(s,d,a,t)&&!alliedTowns(s,d,b,t))
+-   .sort((m,n)=>distance(a,m)+distance(b,m)-distance(a,n)-distance(b,n))[0];
++  const pair={factions:[a.faction,b.faction],leaders:[a.id,b.id],chiefs:[a.leader,b.leader]};
++  const targets=orcCampaignTargets(s,d,pair),target=targets[0];
+   if(!target)continue;
++  const goal=targets.length>1&&hash(s.seed,aCoord,bCoord,2672+period)<.5?2:1;
+   const war=d.wars?.[warKey(a.flag,b.flag)];
+   if(war?.state==='active'){
+    const e=d.events[war.event];
+@@ -6195,8 +6512,8 @@
+    }
+   }
+   const id='orc-pact-'+(++d.serial);
+-  pacts[key]={id,factions:[a.faction,b.faction],leaders:[a.id,b.id],target:target.id,since:s.time,until:s.time+term,sent:{}};
+-  noteWorld(s,'orc.coalition_called',{coalition:id,factions:[a.faction,b.faction],chiefs:[a.leader,b.leader],target:target.id});
++  pacts[key]={id,...pair,state:'campaign',goal,captures:[],target:target.id,since:s.time,until:s.time+term,sent:{}};
++  noteWorld(s,'orc.coalition_called',{coalition:id,factions:pair.factions,chiefs:pair.chiefs,target:target.id,goal});
+   log(s,a.name+' and '+b.name+' formed a rare pact. Their raiders are gathering against '+target.name+'.');
+   return true;
+  }
+@@ -6204,7 +6521,7 @@
+ }
+ function evolutionTick(s,d,dt){
+  const hero=s.players[2];
+- if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));livingFactionWork(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
++ if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));advanceOrcRivalries(s,d,elapsed);livingFactionWork(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
+  if((d.nextEvolution??0)>s.time)return;
+  d.nextEvolution=s.time+6;
+  const all=Object.values(d.towns),towns=all.filter(t=>t.flag&&t.stage!=='cleared'&&t.kind!=='warcamp'&&s.buildings[t.flag]?.hp>0);
+@@ -6278,17 +6595,49 @@
+   wars[key]={origin:t.id,target:rival.id,state:'tension',tension:Math.min(1,next),after:0};
+  }
+ }
++function orcFightForBanner(s,d,e,t,origin,flag,roster,dt){
++ if(!t.generated||!flag?.hp){e.outcome='the coalition lacks a capturable banner';return;}
++ const rivals=Object.values(s.people).filter(n=>alive(n)&&n.flag===t.flag&&(n.unit||n.watch)&&
++  // Armies abroad do not magically defend home, but all local watch
++  // stations count, not just people already inside melee range.
++  distance(n,flag)<=75);
++ const volunteers=Object.values(s.players).filter(n=>alive(n)&&!n.ghost&&!n.offline&&distance(n,flag)<4.5);
++ const defenders=rivals.concat(volunteers);
++ if(!campaignFightProgress(s,e.objectiveFight??={},roster,defenders.length?defenders:[flag])){
++  e.outcome='the coalition could not reach the defended banner';return;
++ }
++ if(defenders.length){
++  e.bannerHold=0;engage(s,roster,defenders,flag,dt);
++  return;
++ }
++ if(!roster.some(n=>alive(n)&&!n.frontierNeed&&distance(n,flag)<2)){
++  e.bannerHold=0;engage(s,roster,[],flag,dt);return;
++ }
++ e.bannerHold=(e.bannerHold??0)+dt;
++ if(e.bannerHold<3)return;
++ t.faction=origin.faction;t.leader=roster[0].id;e.occupied=true;e.outcome=origin.name+' captured '+t.name;
++ noteWorld(s,'town.captured',{town:t.id,faction:t.faction,leader:t.leader,event:e.plan.id});
++ bumpMap(s);log(s,e.outcome);orcRecordCapture(s,d,e,t);
++}
+ function fightRaid(s,d,e,roster,dt){
+  const t=d.towns[e.plan.destination.town],origin=d.towns[e.plan.origin];
++ if(e.plan.coalition){
++  const pact=orcPactForEvent(d,e);
++  if(!pact||orcPactState(pact)!=='campaign'||pact.target!==t?.id){e.outcome='the coalition moved on';return;}
++ }
+  if(!t||!origin||alliedTowns(s,d,t,origin)){e.outcome='the target is already allied';return;}
+  const flag=s.buildings[t.flag];
+  if(t.kind==='warcamp'){
+   const defenders=campDefenders(s,t,origin);
++  if(e.plan.coalition&&(defenders.length||flag?.hp>0)&&!campaignFightProgress(s,e.objectiveFight??={},roster,defenders.length?defenders:[flag])){
++   e.outcome='the coalition could not reach the rival banner';return;
++  }
+   if(defenders.length){engage(s,roster,defenders,t,dt);return;}
+   if(!flag?.hp){e.outcome='the rival banner is gone';return;}
+   if(!roster.some(n=>distance(n,flag)<2)){engage(s,roster,[],flag,dt);return;}
+-  if(takeCamp(s,d,t,origin,null,roster)){e.occupied=true;e.outcome=origin.name+' captured '+t.name;}return;
++  if(takeCamp(s,d,t,origin,null,roster)){e.occupied=true;e.outcome=origin.name+' captured '+t.name;orcRecordCapture(s,d,e,t);}return;
+  }
++ if(e.plan.coalition){orcFightForBanner(s,d,e,t,origin,flag,roster,dt);return;}
+  const defenders=Object.values(s.people).filter(n=>n.hp>0&&(n.unit||n.party||n.watch)&&n.flag===t.flag);
+  const hero=s.players[2],depot=buildingsOf(s,'store',t.flag)[0];
+  for(const n of roster){
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -1291,12 +1291,22 @@
+  const wars=Object.values(s.director?.wars??{}).filter(w=>w.state==='active'||w.state==='truce').slice(-8);
+  const pacts=Object.values(s.director?.alliances??{}).filter(w=>w.until>s.time&&s.director.towns[w.a]?.faction===w.originFaction&&s.director.towns[w.b]?.faction===w.targetFaction).slice(-8);
+  const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
+- if(!places.length&&!wars.length)return '';
++ const orcCampaigns=Object.values(s.director?.orcPacts??{}).filter(q=>q.leaders?.some(id=>known(s.director.towns[id]))).slice(-6);
++ const coalitionLine=q=>{
++  const names=q.leaders.map(id=>{const t=s.director.towns[id];return known(t)?t.name:'Unknown hold';}).join(' / ');
++  const n=q.captured??q.captures?.length??0;
++  const text=q.state==='feud'?'Chieftains at war':q.state==='ceasefire'?'Chieftains in a temporary ceasefire':
++   Number.isInteger(q.goal)?'Joint campaign · '+n+'/'+q.goal+' settlements captured':'Joint campaign';
++  return '<p><b>'+esc(names)+'</b> · '+esc(text)+'</p>';
++ };
++
++ if(!places.length&&!wars.length&&!orcCampaigns.length)return '';
+  return '<hr><h3>World chronicle</h3>'+
+   places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?(t.warKind??'Goblin')+' camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
+    (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' members':
+    (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+-  missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage)))+'</p>').join('')+
++  missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+(e.roadContact?'Fighting on the road':({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage))))+'</p>').join('')+
++  orcCampaigns.map(coalitionLine).join('')+
+   pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
+   wars.map(w=>{const a=s.director.towns[w.origin],b=s.director.towns[w.target];return known(a)||known(b)?'<p>'+esc((a?.name??'Unknown')+' / '+(b?.name??'Unknown'))+' · '+(w.state==='active'?'At war':'Truce')+'</p>':'';}).join('');
+ }
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -36,6 +36,13 @@
+  }
+  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k))
+   .map(k=>[k,k==='reports'?full.reports.filter(r=>r.privateTo==null||r.privateTo===role):full[k]]));
++ if(full?.orcPacts){
++  const hero=s.players[role];
++  view.director.orcPacts=Object.fromEntries(Object.entries(full.orcPacts)
++   .filter(([,p])=>p.leaders?.some(k=>{
++    const town=full.towns?.[k];return !!town&&(!town.generated||hero&&Realms.explored(hero,town.x,town.y));
++   })).map(([id,p])=>[id,{leaders:p.leaders,state:p.state,goal:p.goal,captured:p.captures?.length??0}]));
++ }
+  view.players=partyPublicPlayers(g,role);
+  // Enrich only heroes who already passed the party visibility filter.
+  for(const [key,visible] of Object.entries(view.players)){
