@@ -5,8 +5,12 @@ A cumulative preview based on stable source commit `e671947c642590cb37f4a5a5ebec
 ## Run the preview
 
 - **Solo:** Download [001-spellbook-solo.zip](001-spellbook-solo.zip), extract it into a new folder and open **New Age Nights - 001 Spellbook.html**. No account, install or network required. Use a fresh test realm.
-- **Hosted co-op:** The [host overlay](001-spellbook-host-overlay.zip) reuses the runtime and host launcher from the Windows Portable build. Extract a fresh copy of the stable **Road Bridges** portable ZIP into a separate test folder. Extract the overlay into the top-level **New Age Nights** folder inside that copy (next to **Host Tools** and **runtime**) and allow it to replace the five test files. Start **Host Tools / Start Multiplayer Host.exe** in that test copy and use normal trusted LAN or private VPN invites. Do not apply the overlay to a live install or copy over your old `local-data`. The overlay is not a standalone download; no separate Node.js installation is needed with the base package.
+- **Hosted co-op:** The [host overlay](001-spellbook-host-overlay.zip) reuses the runtime and host launcher from the Windows Portable build. Extract a fresh copy of the stable **Road Bridges** portable ZIP into a separate test folder. Extract the overlay into the top-level **New Age Nights** folder inside that copy (next to **Host Tools** and **runtime**) and allow it to replace the matching test files. Start **Host Tools / Start Multiplayer Host.exe** in that test copy and use normal trusted LAN or private VPN invites. Do not apply the overlay to a live install or copy over your old `local-data`. The overlay is not a standalone download; no separate Node.js installation is needed with the base package.
 - **Source:** [spellbook-source.patch](spellbook-source.patch) applies at the repository root from the baseline above. The source patch includes the tests.
+
+## Hosted preview isolation
+
+This replacement overlay keeps the browser seat and Continue selection separate per installation, even on the same localhost port as the stable game. Use a fresh test extraction and discard the older host overlay. The solo ZIP is unchanged. The new overlay prevents future overwrites; it does not restore a browser sign-in previously replaced by the older overlay. Corrected host and source snapshot: `93f77541aabc611c9b6d281f89da3a8e2ddc5f79`.
 
 ## What to try
 
@@ -25,4 +29,4 @@ A cumulative preview based on stable source commit `e671947c642590cb37f4a5a5ebec
 ### Archive SHA-256
 
 - Solo: `e6d643b8dd43f503990f59748ca01047883ff06dde982ccfceb3ff7def8859f0`
-- Host overlay: `11f1524eb1c08b27d90e6725265211baf4eb1658186d3f179264a14264f6a749`
+- Host overlay: `186113bbdb4d335ac2f1c2cd38ee65f1148a41a8fe6b35f9ab1bfaf65ceed9ea`

@@ -1,0 +1,2181 @@
+diff --git a/source files/package.json b/source files/package.json
+index 57c07c8..484c2b5 100644
+--- a/source files/package.json	
++++ b/source files/package.json	
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "node worker/preview.mjs",
+     "build": "node worker/build.mjs",
+-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs",
++    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs && node test-tavern.mjs && node test-impact-audio.mjs",
+     "build:local": "node worker/build-local.mjs",
+     "start:local": "node worker/local-host.mjs",
+     "sync:local": "node worker/local-host.mjs --sync-now"
+diff --git a/source files/public/realms/architecture.mjs b/source files/public/realms/architecture.mjs
+index 70e3ce8..02f2b1a 100644
+--- a/source files/public/realms/architecture.mjs	
++++ b/source files/public/realms/architecture.mjs	
+@@ -13,6 +13,7 @@ const architectureStyles=Object.freeze({
+  store:['Storehouse','barn',0,'#b0946a','#7e7955'],
+  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
+  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
++ tavern:['Tavern','hall',.16,'#c49a70','#874931'],
+  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
+  builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
+  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
+@@ -93,6 +94,7 @@ export function residenceLayout(b,story,plan){
+  const variant=plan.variant??0,layout=(residenceFurniture[variant]??residenceFurniture[0])[Math.min(2,story)];
+  return plan.stories>1&&story===0?layout.filter(a=>a[0]!=='cot'):layout;
+ }
++export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
+ export function architectureBed(b,story,plan){
+  const layout=residenceLayout(b,story,plan),cot=layout?.find(row=>row[0]==='cot');if(!cot)return null;
+  const {w,h}=architectureBounds(b),x=cot[1]*w,y=cot[2]*h,half=.15*Math.max(.44,Math.min(1.35,w,h*1.24));
+diff --git a/source files/public/realms/assets3d.mjs b/source files/public/realms/assets3d.mjs
+index db80e63..96db739 100644
+--- a/source files/public/realms/assets3d.mjs	
++++ b/source files/public/realms/assets3d.mjs	
+@@ -1,3 +1,5 @@
++import {TAVERN_COTS} from './architecture.mjs';
++import {REALM_FLORA} from './world.mjs';
+ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
+ // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
+@@ -80,9 +82,9 @@ export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
+   tri(a,b,d,color){mesh.tri(swivel(a),swivel(b),swivel(d),color,opacity);},
+   quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
+  };
+- addLandscapeModel(tree,'tree',0,0,0,variation,climate,k);
++ addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
+ }
+-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1){
++export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
+  if(!kind||kind==='clear')return;
+  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
+  if(kind==='spring'){
+@@ -104,11 +106,13 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
+   return;
+  }
+  if(kind==='bush'){
++  const bushHeight=plant?.form==='low'?.64:plant?.form==='upright'?1.48:plant?.form==='canes'?1.25:1;
+   for(let i=0;i<3;i++){
+-   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale;
++   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale*bushHeight;
++   if(bushHeight>1.15)prism(mesh,x+dx*.6,y+dy*.6,h,.019,.017,.013,.013,z*.67,'#766744',5,a);
+    jewel(mesh,x+dx,y+dy,h,.22*sizeScale,.18*sizeScale,z,mixColor(i%2?q[1]:q[0],'#dce9e4',snow*.33),6,a);
+    const berries=climate?.index===3&&snow>.38?1:2;
+-   for(let b=0;b<berries;b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,q[3],5,a+b);
++   for(let b=0;b<(hasFruit?berries:0);b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,plant?.berry??q[3],5,a+b);
+   }
+   return;
+  }
+@@ -118,24 +122,26 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
+   return;
+  }
+  if(kind==='tree'){
+-  const size=(.82+r*.32)*sizeScale;
++  const size=(.82+r*.32)*sizeScale*(plant?.scale??1);
+   // Three recognizable silhouettes: spruce, round oak, and narrow birch.
+-  if(r<.34){
++  if(plant?plant.shape==='cone':r<.34){
+    prism(mesh,x,y,h,.105,.10,.067,.063,1.33*size,'#71545e',6,angle);
++   const evergreen=plant?['#365947','#476c51','#547f60']:q;
+    for(let n=0;n<3;n++){
+     const a=h+size*(.56+n*.39),radius=size*(.56-.13*n);
+-    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(q[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
+-    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(q[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
++    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(evergreen[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
++    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(evergreen[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
+    }
+-  }else if(r<.76){
+-   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,'#6d4e37',7,angle,'#9e7653',.045,-.035);
+-   const a=[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
++  }else if(plant?['round','droop'].includes(plant.shape):r<.76){
++   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,plant?.bark??'#6d4e37',7,angle,'#9e7653',.045,-.035);
++   const droop=plant?.shape==='droop';
++   const a=droop?[[0,0,.48,.98],[.36,.08,.27,.85],[-.34,-.13,.28,.83],[.02,.30,.29,.85]]:[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
+    for(let i=0;i<a.length;i++){
+     const [dx,dy,rad,tall]=a[i],cx=x+dx*size,cy=y+dy*size;
+-    jewel(mesh,cx,cy,h+size*(.61+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
++    jewel(mesh,cx,cy,h+size*((droop&&i ? .22 : .61)+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
+    }
+   }else{
+-   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,'#c6b292',6,angle,'#e0cfad',-.075,.019);
++   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,plant?.bark??'#c6b292',6,angle,'#e0cfad',-.075,.019);
+    for(let i=0;i<3;i++)prism(mesh,x-i*.017,y+.017,h+.24+i*.26,.077-i*.009,.07-i*.007,.074-i*.009,.067-i*.007,.033,'#6d5d4b',6,angle);
+    for(let i=0;i<3;i++)jewel(mesh,x+Math.cos(angle+i*2.1)*size*.21,y+Math.sin(angle+i*2.1)*size*.15,h+size*(.68+i*.26),size*(.29-i*.026),size*.24,size*.67,mixColor(q[(i+1)%3],'#e7efed',snow*.49),6,angle+i);
+   }
+@@ -235,11 +241,6 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
+   box(a,travel+.017,0,.119,.17,.105,boot);
+   joint(a,travel*.7,.08,.067,.069,.062,.061,.31,pants,5);
+  }
+- const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
+- joint(0,0,.33,.12,.158,.14,.217,.30,chestLow,7);
+- joint(0,0,.63,.14,.217,.084,.118,.10,chestTop,7);
+- box(0,0,.404,.314,.253,.045,'#544436');
+- box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
+  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=o.presentation?.time??combatTime;
+  const active=cue&&clock>=cue.start-.03&&clock<cue.end;
+  const guard=o.guardHeld||(o.guardUntil??0)>combatTime;
+@@ -253,12 +254,36 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
+  const dx=Math.sin(angle),dy=Math.cos(angle);
+  const handA=swing||guard?dx*(guard?.13:.22):.282,handB=swing||guard?(guard?.30:.12+dy*.22):.032;
+  const handH=guard?.58:swing?ratio(settle,ratio(contact,.66,.50),.51):.46;
++ // Shift the upper body into the actual contact phase while the feet stay
++ // planted. Bows and implements brace from the same cue, not a second clock.
++ const bowDraw=active&&cue.kind==='ranged',casting=active&&['magic','heal','shield'].includes(cue.kind);
++ const charge=(bowDraw||casting)?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
++ const lean=swing?clock<cue.impact?-.045*prepare:.12*Math.sin(contact*Math.PI*.75)*(1-settle):guard?.045:-.035*charge;
++ const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
++ joint(0,lean*.42,.33,.12,.158,.14,.217,.30,chestLow,7);
++ joint(0,lean,.63,.14,.217,.084,.118,.10,chestTop,7);
++ box(0,0,.404,.314,.253,.045,'#544436');
++ box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
++ if(o.armor==='armor'){
++  const breast=lean*.67;
++  for(let row=0;row<3;row++){
++   const high=.455+row*.052,span=.136+row*.023,depth=.123+breast+row*.006;
++   box(0,depth,high,span*2,.032,.040,row%2?'#9aa7ae':'#7b8d98');
++   for(const sign of [-1,1])box(sign*span*.70,depth+.024,high+.012,.023,.014,.019,'#c5b18b');
++  }
++ }else if(o.armor==='leathers'){
++  for(const a of [-1,1])box(a*.111,.132+lean*.55,.445,.063,.024,.16,a<0?'#70523d':'#866144',a*.12);
++  box(0,.149+lean*.60,.529,.097,.021,.063,'#b08453');
++ }else if(o.armor==='robes'){
++  for(const a of [-1,1])box(a*.052,.136+lean*.68,.46,.022,.019,.171,'#c5a565');
++  jewel(mesh,sx(0,.154+lean*.72),sy(0,.154+lean*.72),h+scale*.566,.041,.030,.06,'#81c6c3',5,yaw);
++ }
+  const armored=o.armor==='armor'||watch;
+  for(const a of [-1,1]){
+   const elbow=.226*a,relay=a*.022,travel=a*gait;
+   joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':shade(hue,a<0?-.05:.07),5);
+   if(a===1&&(guard||active)){
+-   const aa=(swing||guard)?handA:.22,bb=(swing||guard)?handB:.19,hh=(swing||guard)?handH:.53;
++   const aa=(swing||guard)?handA:.22-charge*.11,bb=(swing||guard)?handB:bowDraw?.25-charge*.15:.19,hh=(swing||guard)?handH:.53+charge*.1;
+    const a0=p(elbow,.02,.52),a1=p(aa,bb,hh);
+    const corners=(v,side,up)=>[v[0]+sideX*side,v[1]+sideY*side,v[2]+up];
+    mesh.quad(corners(a0,-.046,0),corners(a1,-.041,0),corners(a1,.041,0),corners(a0,.046,0),shade(hue,.12));
+@@ -267,26 +292,26 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
+   }else joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
+   if(armored)jewel(mesh,sx(elbow,.011),sy(elbow,.011),h+scale*.594,.085,.091*build,scale*.123,'#a7b1b8',5,yaw);
+  }
+- joint(0,0,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
+- joint(0,.017,.752,.091,.092,.103,.105,.153,face,8);
+- joint(0,.014,.905,.103,.105,.065,.072,.056,face,8);
++ joint(0,lean,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
++ joint(0,.017+lean,.752,.091,.092,.103,.105,.153,face,8);
++ joint(0,.014+lean,.905,.103,.105,.065,.072,.056,face,8);
+  if(armored&&!monster){
+-  joint(0,0,.874,.110,.115,.111,.117,.061,'#83949f',8);
+-  joint(0,0,.935,.111,.117,.081,.084,.065,'#9caab1',8);
+-  box(0,.118,.829,.145,.036,.041,'#526674');
++  joint(0,0+lean,.874,.110,.115,.111,.117,.061,'#83949f',8);
++  joint(0,0+lean,.935,.111,.117,.081,.084,.065,'#9caab1',8);
++  box(0,.118+lean,.829,.145,.036,.041,'#526674');
+  }else if(o.weapon==='wand'||o.weapon==='spellstaff'||wight){
+-  joint(0,0,.885,.135,.152,.089,.105,.071,shade(hue,-.16),8);
+-  joint(0,0,.956,.089,.105,.038,.043,.044,wight?'#797c9b':shade(hue,.08),8);
++  joint(0,0+lean,.885,.135,.152,.089,.105,.071,shade(hue,-.16),8);
++  joint(0,0+lean,.956,.089,.105,.038,.043,.044,wight?'#797c9b':shade(hue,.08),8);
+  }else{
+-  joint(0,0,.910,.106,.105,.078,.083,.090,monster?shade(face,-.23):hairColor,8);
+-  box(0,-.066,.842,.165,.072,.103,monster?shade(face,-.21):hairColor);
+-  if(!monster&&num%4===1)box(.061,-.083,.755,.074,.13,.11,hairColor,-.14);
+-  if(!monster&&num%5===0)joint(0,.075,.757,.031,.060,.04,.068,.061,shade(hairColor,.08),6);
++  joint(0,0+lean,.910,.106,.105,.078,.083,.090,monster?shade(face,-.23):hairColor,8);
++  box(0,-.066+lean,.842,.165,.072,.103,monster?shade(face,-.21):hairColor);
++  if(!monster&&num%4===1)box(.061,-.083+lean,.755,.074,.13,.11,hairColor,-.14);
++  if(!monster&&num%5===0)joint(0,.075+lean,.757,.031,.060,.04,.068,.061,shade(hairColor,.08),6);
+  }
+- for(const a of [-1,1])box(a*.043,.113,.842,.024,.023,.019,monster?(wight?'#e5b2ec':'#e8c66c'):'#423431');
++ for(const a of [-1,1])box(a*.043,.113+lean,.842,.024,.023,.019,monster?(wight?'#e5b2ec':'#e8c66c'):'#423431');
+  if(goblin||ogre){
+-  for(const a of [-1,1])mesh.tri(p(a*.089,.01,.872),p(a*.149,.005,.912),p(a*.088,.058,.798),face);
+-  if(ogre)for(const a of [-1,1])joint(a*.063,.115,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
++  for(const a of [-1,1])mesh.tri(p(a*.089,.01+lean,.872),p(a*.149,.005+lean,.912),p(a*.088,.058+lean,.798),face);
++  if(ogre)for(const a of [-1,1])joint(a*.063,.115+lean,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
+  }
+  if(role||o.party){
+   const cape=role===2?'#a94139':role?'#377e75':'#6e8277';
+@@ -316,7 +341,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
+   };
+   bar(a,staff||ax?len:.06,.024,.027,wood);
+   if(ax)bar(len-.14,len+.044,.10,.045,metal);
+-  else if(!staff){bar(.075,len,.043,.019,metal);bar(.05,.093,.10,.032,'#c49b62');}
++  else if(!staff){bar(.075,len,.043,.019,metal);bar(.11,len-.065,.012,.026,'#e0dfc7');bar(.05,.093,.10,.032,'#c49b62');}
+   return;
+  }
+  if(!weapon)return;
+@@ -364,6 +389,7 @@ const furnishingSets=Object.freeze({
+  store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
+  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
+  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
++ tavern:[['counter',.10,-.55],['barrel',.58,-.51],['hearth',-.66,0],['table',.21,.48],['bench',.57,.48],...TAVERN_COTS.map(([x,y])=>['cot',x,y])],
+  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
+  builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
+  barracks:[['cot',-.55,-.52],['cot',-.55,.55],['rack',.38,-.67],['chest',-.56,.03],['table',.18,.55]],
+diff --git a/source files/public/realms/civic-economy.mjs b/source files/public/realms/civic-economy.mjs
+index 00a3b02..e1fdc9b 100644
+--- a/source files/public/realms/civic-economy.mjs	
++++ b/source files/public/realms/civic-economy.mjs	
+@@ -7,6 +7,8 @@ const civicOk=message=>({ok:true,message});
+ const civicNo=message=>({ok:false,message});
+ const civicItems=['food','water','wood','fiber','stone','ore','crystal','seed','dirt',...Object.keys(INDUSTRY_ITEMS)];
+ const civForSale=new Set(civicItems);
++export const TAVERN_MENU=Object.freeze({food:3,water:5,bread:7,stew:9});
++const civTavernItems=Object.keys(TAVERN_MENU);
+ const civGap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+ const civCoins=(o,k='gold')=>Number.isSafeInteger(o?.[k])&&o[k]>0?o[k]:0;
+ const civEnsure=(o,k)=>o[k]??={};
+@@ -23,6 +25,8 @@ const civDayPhase=s=>((realmCalendarTime(s)%DAY)+DAY)%DAY;
+ const civDaylight=s=>civDayPhase(s)>=10&&civDayPhase(s)<140;
+ const civicShift=s=>civDayPhase(s)>=10&&civDayPhase(s)<134;
+ const civValidId=(o,k)=>typeof k==='string'&&o&&Object.hasOwn(o,k)?o[k]:null;
++// Mail, food and coins in a resident’s personal pack are not work freight.
++const civCountPackLoad=pack=>Object.keys(pack??{}).some(k=>!['gold','food','water'].includes(k)&&civCoins(pack,k)>0);
+ const civStalled=(n)=>n?.civicStall?.phase==='open';
+ 
+ export function civicWork(s,n,units=1){
+@@ -114,14 +118,14 @@ function civDistrict(s,f){
+   c={from:s.time,until:s.time+.65,rev:s.mapRevision,districts:new Map()};
+   const at=id=>{
+    let r=c.districts.get(id);
+-   if(!r){r={pop:[],banks:[],stores:[],smiths:[]};c.districts.set(id,r);}
++   if(!r){r={pop:[],banks:[],stores:[],smiths:[],levies:[]};c.districts.set(id,r);}
+    return r;
+   };
+-  for(const b of Object.values(s.buildings))if(b.hp>0&&['bank','store','smith'].includes(b.type))at(b.flag)[b.type==='smith'?'smiths':b.type+'s'].push(b);
++  for(const b of Object.values(s.buildings))if(b.hp>0&&['bank','store','smith','tavern'].includes(b.type))at(b.flag)[b.type==='tavern'?'levies':b.type+'s'].push(b);
+   for(const n of Object.values(s.people))if(n.hp>0)at(n.flag).pop.push(n);
+   civRealmCivicCache.set(s,c);
+  }
+- return c.districts.get(f.id)??{pop:[],banks:[],stores:[],smiths:[]};
++ return c.districts.get(f.id)??{pop:[],banks:[],stores:[],smiths:[],levies:[]};
+ }
+ function civPriceOf(s,k,h){return Math.max(1,Math.floor(h.price?.(s,k,'buy')??itemPrice(k)));}
+ const civHandoff=(s,n,b,dt,h,inside=false)=>h.walk(s,n,inside?b:h.atBuilding(b),dt,2.85);
+@@ -136,9 +140,60 @@ export function civicMarketSale(s,n,gross,units=1){
+ }
+ export function civicSmithSale(s,b,gross){
+  if(!s.localDialogue||b?.type!=='smith'||!Number.isSafeInteger(gross)||gross<1)return;
++ civRecordLevy(b,gross);
++}
++function civRecordLevy(b,gross){
+  const tax=(b.civicTaxRemainder??0)+gross;
+  b.civicTaxRemainder=tax%4;b.civicTaxDue=(b.civicTaxDue??0)+Math.floor(tax/4);
+ }
++export function buyTavernServing(s,p,b,k,h={}){
++ if(!s.localDialogue||b?.type!=='tavern'||b.hp<=0||p.hp<=0||p.ghost||p.inside!==b.id||civGap(p,b)>b.radius+1||!Object.hasOwn(TAVERN_MENU,k))return civicNo('Enter a tavern and choose an item on the menu.');
++ if(!civCoins(b.stock,k))return civicNo('The tavern is out of '+display(k).toLowerCase()+'.');
++ const staff=civDistrict(s,s.buildings[b.flag]??{id:b.flag}).pop.some(n=>n.hp>0&&n.job===b.id&&n.inside===b.id&&!n.event&&!n.party&&!n.unit);
++ if(!staff)return civicNo('The innkeeper is away. Try again after they return.');
++ const purse=p.role?p.pack:(civCoins(p.civic?.purse)>=TAVERN_MENU[k]?p.civic.purse:p.pack);
++ const cost=TAVERN_MENU[k];
++ if(civCoins(purse)<cost)return civicNo('You need '+cost+' gold.');
++ civMove(purse,b.stock,'gold',cost);
++ civMove(b.stock,p.role?p.pack:purse,k,1);
++ civRecordLevy(b,cost);
++ civSaleNote(s,h,'tavern.retail',{person:p.id,tavern:b.id,item:k,amount:cost,town:b.flag});
++ return civicOk('Bought '+display(k).toLowerCase()+' for '+cost+' gold.');
++}
++function civTavernWork(s,n,b,dt,h,m){
++ const c=civEnsure(n,'civic');
++ if(c.tavernCargo&&c.tavernCargo.tavern!==b?.id){
++  const old=s.buildings[c.tavernCargo.tavern];
++  const dest=old?.hp>0?old:civNearest(m.stores,n);
++  if(!dest)return false; // Keep carrying it until a valid depot exists.
++  if(!civHandoff(s,n,dest,dt,h,dest.type==='tavern'))return true;
++  for(const k of civTavernItems)civMove(c.tavernCargo.goods,dest.stock,k,civCoins(c.tavernCargo.goods,k));
++  delete c.tavernCargo;return true;
++ }
++ if(b?.type!=='tavern'||b.hp<=0)return false;
++ if(c.tavernCargo){
++  if(!civHandoff(s,n,b,dt,h,true))return true;
++  for(const k of civTavernItems)civMove(c.tavernCargo.goods,b.stock,k,civCoins(c.tavernCargo.goods,k));
++  delete c.tavernCargo;civicWork(s,n,1);
++ }
++ if(civicShift(s)&&(c.tavernCheckAt??0)<=s.time){
++  c.tavernCheckAt=s.time+3;
++  c.tavernSource=civNearest(m.stores.filter(st=>st.hp>0&&civTavernItems.some(k=>civCoins(b.stock,k)<=3&&civSpendable(s,st,k,h)>0)),n)?.id??null;
++ }
++ const src=civicShift(s)&&s.buildings[c.tavernSource];
++ if(src?.hp>0&&src.flag===b.flag){
++  if(!civHandoff(s,n,src,dt,h))return true;
++  const goods={};
++  for(const k of civTavernItems)civMove(src.stock,goods,k,Math.min(8-civCoins(b.stock,k),civSpendable(s,src,k,h)));
++  if(Object.keys(goods).length)c.tavernCargo={tavern:b.id,goods};
++  c.tavernSource=null;
++  return true;
++ }
++ if(civicShift(s)||Object.values(b.tavernGuests??{}).some(v=>v>s.time)){
++  civHandoff(s,n,b,dt,h,true);return true;
++ }
++ return false;
++}
+ function civBuyStall(s,p,n,k,h){
+  const q=n?.civicStall;
+  if(!q||q.phase!=='open'||!n.hp||!civForSale.has(k)||!civCoins(q.stock,k))return civicNo('This stall does not have that item.');
+@@ -334,13 +389,13 @@ function civicNightBank(s,n,f,b,dt,h,m){
+   delete c.bankCargo;delete c.bankBank;
+  }
+  if(official&&(phase>=135||phase<10)){
+-  const targets=m.smiths.filter(smith=>smith.civicTaxDue>0&&civCoins(smith.stock)>0);
++  const targets=[...m.smiths,...m.levies].filter(q=>q.hp>0&&q.civicTaxDue>0&&civCoins(q.stock)>0);
+   const target=civNearest(targets,n);
+   if(target){
+    if(!civHandoff(s,n,target,dt,h,true))return true;
+    const sum=civMove(target.stock,civEnsure(c,'bankCargo'),'gold',target.civicTaxDue);
+    target.civicTaxDue-=sum;c.bankBank=b.id;
+-   if(sum)civSaleNote(s,h,'bank.forge_collection',{person:n.id,smith:target.id,town:f.id,amount:sum});
++   if(sum)civSaleNote(s,h,target.type==='tavern'?'bank.tavern_collection':'bank.forge_collection',{person:n.id,[target.type==='tavern'?'tavern':'smith']:target.id,town:f.id,amount:sum});
+    return true;
+   }
+  }
+@@ -412,7 +467,8 @@ export function tickCivicResident(s,n,f,b,dt,h){
+  const phase=civDayPhase(s),afterHours=phase>=135||phase<10;
+  const bankWork=!!(civCoins(c.bankCargo)||afterHours&&(c.payDue||b?.type==='bank'));
+  const shopping=civicShift(s)&&(c.buyAt??0)<=s.time&&(civCoins(civicPurse(n))>0||civCoins(n.householdGoods,'wood')>0);
+- if(!marketWork&&!bankWork&&!shopping)return false;
++ const tavernWork=b?.type==='tavern'||!!c.tavernCargo;
++ if(!marketWork&&!bankWork&&!shopping&&!tavernWork&&!(b?.hp>0&&!n.adventurer&&civicShift(s)))return false;
+  const caravan=s.markets?.[n.job];
+  const shipping=caravan&&!['done','cancelled'].includes(caravan.phase);
+  if(shipping||h.urgent){
+@@ -424,7 +480,23 @@ export function tickCivicResident(s,n,f,b,dt,h){
+  const m=civDistrict(s,f);
+  if(n.bed&&civDaylight(s))n.bed=false;
+  if(marketWork&&civicVendor(s,n,f,b,dt,h,m))return true;
++ if(tavernWork&&Object.values(b?.tavernGuests??{}).some(v=>v>s.time)&&civTavernWork(s,n,b,dt,h,m))return true;
+  if(bankWork&&civicNightBank(s,n,f,b,dt,h,m))return true;
++ if(tavernWork&&civTavernWork(s,n,b,dt,h,m))return true;
++ if(b?.hp>0&&b.type!=='tavern'&&!n.leader&&!n.advisor&&!n.customJob&&!n.civicVocation&&!c.tavernCargo&&!civCoins(c.bankCargo)&&!civCountPackLoad(n.pack)&&n.task?.kind!=='road'&&!n.adventurer&&civicShift(s)){
++  if(c.tavernTryAt==null)c.tavernTryAt=s.time+35+hash(s.seed,n.x,n.y,882)*50;
++  if(c.tavernTryAt<=s.time){
++   const inn=civValidId(s.buildings,c.tavernInterest)??civNearest(m.levies.filter(v=>v.type==='tavern'&&v.hp>0&&m.pop.some(a=>a.job===v.id&&a.hp>0)),n);
++   if(!inn?.hp||!m.pop.some(a=>a.job===inn.id&&a.hp>0&&!a.unit&&!a.party&&!a.event)||m.pop.filter(a=>a.adventurer===inn.id).length>=4){c.tavernTryAt=s.time+36;delete c.tavernInterest;}
++   else{
++    c.tavernInterest=inn.id;
++    if(!civHandoff(s,n,inn,dt,h,true))return true;
++    n.adventurer=inn.id;delete c.tavernInterest;
++    civSaleNote(s,h,'tavern.adventurer_joined',{person:n.id,tavern:inn.id,town:f.id});
++    return true;
++   }
++  }
++ }
+  if(!shopping)return false;
+  return civicShopping(s,n,f,b,dt,h,m);
+ }
+@@ -441,11 +513,11 @@ export function sweepCivicResidents(s,drop){
+    continue;
+   }
+   const cargo={};
+-  for(const source of [q?.stock,q?.till,c?.bankCargo,...(n.hp<=0?[c?.purse,n.householdGoods]:[])]){
++  for(const source of [q?.stock,q?.till,c?.bankCargo,c?.tavernCargo?.goods,...(n.hp<=0?[c?.purse,n.householdGoods]:[])]){
+    if(!source)continue;
+    for(const [k,v] of Object.entries(source))civMove(source,cargo,k,v);
+   }
+   if(Object.keys(cargo).length)drop(s,n,cargo,n.flag);
+-  delete n.civicStall;if(c){delete c.bankCargo;delete c.bankBank;}
++  delete n.civicStall;if(c){delete c.bankCargo;delete c.bankBank;delete c.tavernCargo;delete c.tavernSource;}
+  }
+ }
+diff --git a/source files/public/realms/impact-audio.mjs b/source files/public/realms/impact-audio.mjs
+new file mode 100644
+index 0000000..8612753
+--- /dev/null
++++ b/source files/public/realms/impact-audio.mjs	
+@@ -0,0 +1,89 @@
++// Confirmed effects only. Input prediction, simulation, and save state do not
++// depend on this player-local channel.
++const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
++const level=o=>o.inside?Math.max(0,Math.round(o.houseHeight??0)):0;
++export const impactSpace=(a,b)=>(a.inside??null)===(b.inside??null)&&level(a)===level(b);
++export const impactKind=f=>{
++ if(f.sound===false||!f.impactId)return null;
++ if(f.contact==='guard'||f.contact==='shield')return f.k==='break'?'break':'block';
++ if(f.contact==='door'||f.contact==='cover')return 'wood';
++ if(f.contact==='gather')return f.material??'wood';
++ if(f.k==='burst'||f.k==='magic')return 'magic';
++ if(f.k==='heal'||f.k==='ward')return 'ward';
++ return f.contact==='actor'?'hit':null;
++};
++export function createImpactReader(){
++ let floor=0;
++ const consumed=new Set();
++ return {
++  reset(id=0){floor=id;consumed.clear();},
++  read(rows,latest,clock,eye,visible=()=>true){
++   const results=[];
++   // Keep a bounded watermark. Old network frames cannot replay after eviction.
++   floor=Math.max(floor,(latest??0)-96);
++   for(const id of consumed)if(id<=floor)consumed.delete(id);
++   for(const f of rows){
++    if(!f.impactId||f.impactId<=floor||consumed.has(f.impactId)||f.t>clock+.02)continue;
++    consumed.add(f.impactId);
++    const kind=impactKind(f),x=f.tx-eye.x,y=f.ty-eye.y;
++    const distance=Math.hypot(x,y);
++    if(kind&&clock-f.t<=.52&&distance<14&&impactSpace(f,eye)&&visible(f.tx,f.ty))
++     results.push({kind,f,distance,x,y});
++   }
++   return results;
++  }
++ };
++}
++const palette={
++ hit:[92,51,155,.13,'triangle',.66],wood:[167,56,420,.16,'triangle',.53],
++ stone:[310,130,980,.12,'triangle',.66],foliage:[151,53,1390,.15,'sine',.78],water:[520,180,760,.17,'sine',.33],
++ block:[770,370,1550,.20,'triangle',.42],break:[335,123,670,.18,'sawtooth',.40],
++ magic:[230,64,820,.31,'sine',.63],ward:[540,880,680,.24,'sine',.20]
++};
++export function impactSettings(raw){
++ return {muted:raw?.muted===true,volume:Number.isFinite(raw?.volume)?clamp(raw.volume,0,100):45};
++}
++export function createImpactAudio(Audio=globalThis.AudioContext??globalThis.webkitAudioContext){
++ let ctx=null,master=null,noise=null,settings=impactSettings(),budgetAt=0,budget=0;
++ return {
++  settings(v){
++   settings=impactSettings(v);
++   if(master)master.gain.setTargetAtTime(settings.muted?0:settings.volume*.0036,ctx.currentTime,.028);
++  },
++  unlock(){
++   if(!Audio||settings.muted)return;
++   try{
++    if(!ctx){
++     ctx=new Audio();
++     master=ctx.createGain();master.gain.value=settings.volume*.0036;master.connect(ctx.destination);
++     noise=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*.38),ctx.sampleRate);
++     const a=noise.getChannelData(0);let n=1359637;
++     for(let i=0;i<a.length;i++){n=(Math.imul(n,1664525)+1013904223)>>>0;a[i]=(n/4294967295-.5)*2;}
++    }
++    if(ctx.state==='suspended')void ctx.resume().catch(()=>{});
++   }catch{}
++  },
++  play(kind,strength=1,pan=0){
++   const preset=palette[kind];
++   if(!preset||ctx?.state!=='running'||settings.muted||settings.volume===0)return false;
++   const at=ctx.currentTime;
++   if(at-budgetAt>.12){budgetAt=at;budget=0;}
++   if(budget++>=6)return false;
++   const [pitch,tail,cut,life,type,mix]=preset;
++   const output=ctx.createGain(),stereo=ctx.createStereoPanner?.();
++   if(stereo){stereo.pan.value=clamp(pan,-.78,.78);output.connect(stereo);stereo.connect(master);}else output.connect(master);
++   output.gain.value=clamp(strength,0,1)*.7;
++   const osc=ctx.createOscillator(),tone=ctx.createGain();
++   osc.type=type;osc.frequency.setValueAtTime(pitch,at);osc.frequency.exponentialRampToValueAtTime(tail,at+life);
++   tone.gain.setValueAtTime(.25*(1-mix)+.04,at);tone.gain.exponentialRampToValueAtTime(.002,at+life);
++   osc.connect(tone);tone.connect(output);
++   const raw=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),grain=ctx.createGain();
++   raw.buffer=noise;filter.type='bandpass';filter.frequency.value=cut;filter.Q.value=.65;
++   grain.gain.setValueAtTime(.32*mix,at);grain.gain.exponentialRampToValueAtTime(.002,at+life*.75);
++   raw.connect(filter);filter.connect(grain);grain.connect(output);
++   osc.onended=()=>{output.disconnect();stereo?.disconnect();};
++   osc.start(at);raw.start(at);osc.stop(at+life);raw.stop(at+life);
++   return true;
++  }
++ };
++}
+diff --git a/source files/public/realms/index.html b/source files/public/realms/index.html
+index 770f333..452d682 100644
+--- a/source files/public/realms/index.html	
++++ b/source files/public/realms/index.html	
+@@ -14,7 +14,7 @@
+ </section>
+ <aside aria-label="Campaign panel">
+ <section class="panel character"><p class="caps">YOUR HERO</p><div class="herohead"><h2 id="heroTitle">Wayfarer</h2><span id="connection">LOBBY</span></div><div id="meters"></div><div class="equip" id="gear"></div><p id="nextStep" class="frontier-step"></p></section>
+-<div class="tabs"><button id="pack">Pack</button><button id="special">SPECIAL</button><button id="quests">Quests</button><button id="ledger">Town ledger</button><button id="radio">Radio</button></div>
++<div class="tabs"><button id="pack">Pack</button><button id="spellbook">Spellbook</button><button id="special">SPECIAL</button><button id="quests">Quests</button><button id="ledger">Town ledger</button><button id="radio">Radio</button></div>
+ <section class="panel log"><p class="caps">REALM CHRONICLE</p><ol id="events"></ol></section>
+ </aside></main>
+ <footer><span>NEW AGE NIGHTS: DEATH OF RETRIBUTION</span><a href="/expedition">Original island campaign</a><span>WASD · LEFT ATTACK / GATHER · HOLD RIGHT TO BLOCK</span></footer>
+diff --git a/source files/public/realms/industry.mjs b/source files/public/realms/industry.mjs
+index 23ea932..45db724 100644
+--- a/source files/public/realms/industry.mjs	
++++ b/source files/public/realms/industry.mjs	
+@@ -1,5 +1,10 @@
+ // Stock components shared by factories, stores, market baskets and wagon trade.
++export const REALM_FORAGE={
++ blackberry:['Blackberries',3,35],salmonberry:['Salmonberries',3,34],
++ huckleberry:['Huckleberries',4,38],serviceberry:['Serviceberries',3,36]
++};
+ export const INDUSTRY_RAW={
++ ...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[name,price]])=>[k,[name,price]])),
+  sand:['Sand',1],clay:['Clay',2],hide:['Raw hide',4],grain:['Grain',2],bark:['Tannin bark',2],ash:['Wood ash',1]
+ };
+ export const INDUSTRY_STATIONS={
+@@ -48,7 +53,7 @@ const industrialCanPay=(pack,cost)=>Object.entries(cost).every(([k,n])=>industri
+ const industrialCanAdd=(pack,k,n)=>Number.isSafeInteger(industrialQty(pack,k)+n);
+ const industrialPay=(pack,cost)=>{for(const [k,n] of Object.entries(cost))industrialSet(pack,k,industrialQty(pack,k)-n);};
+ 
+-export const INDUSTRY_FOOD={bread:46,stew:52};
++export const INDUSTRY_FOOD={bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
+ export const activeIndustryBatch=p=>p.industryBatch??null;
+ const industryByStation=new Map();
+ for(const r of Object.values(INDUSTRY_RECIPES)){
+diff --git a/source files/public/realms/render.mjs b/source files/public/realms/render.mjs
+index e092213..5fbf19b 100644
+--- a/source files/public/realms/render.mjs	
++++ b/source files/public/realms/render.mjs	
+@@ -2,7 +2,7 @@ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -33,7 +33,7 @@ export function makeGroundShading(s,climate,snow=Math.round(climate.snowCover*12
+   const id=cellKey(x,y);let q=cells.get(id);
+   if(!q){
+    const kind=terrain(s,x,y),material=voxelType(s,x,y),d=s.tileEarth?.[id]??0;
+-   q={kind,material,depth:d,height:tileElevation(s,x,y)};cells.set(id,q);
++   q={kind,material,depth:d,height:tileElevation(s,x,y),ecology:realmBiomeAt(s,x,y,kind)};cells.set(id,q);
+   }
+   return q;
+  };
+@@ -58,6 +58,14 @@ export function makeGroundShading(s,climate,snow=Math.round(climate.snowCover*12
+   const high=smooth(.95,2.16,h),alpine=smooth(1.59,2.78,h);
+   const rock=Math.max(.78*avg('material','stone'),.68*alpine+.26*smooth(.18,1.15,slope));
+   let rgb=blendVector(p.grass,p.forest,moisture);
++ if(s.biomeEcology===1){
++  const tint=[0,0,0];let weight=0;
++  for(const q of t){
++   const v=REALM_BIOMES[q.ecology]?.ground;
++   if(v){weight++;for(let k=0;k<3;k++)tint[k]+=v[k];}
++  }
++  if(weight)rgb=blendVector(rgb,tint.map(v=>v/weight),.38*weight/t.length);
++ }
+   rgb=blendVector(rgb,p.hill,high*.84);
+   rgb=blendVector(rgb,p.peak,alpine*.90);
+   rgb=blendVector(rgb,p.sand,coast*.97);
+@@ -79,8 +87,8 @@ function seasonColor(a,b,t){
+  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+ }
+-const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+-const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
++const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
++const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+ const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
+ function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+ function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
+@@ -189,16 +197,25 @@ function drawFallingTree(ctx,node,x,y,z,plants,snow,time,variation){
+  if(snow>.18)shape(ctx,[pt(-.15,.69),pt(0,1.08),pt(.13,.65)],'rgba(237,248,250,'+snow*.88+')');
+  ctx.restore();
+ }
+-function nodeDraw(ctx,n,x,y,z,t,plants,snow){
++function nodeDraw(ctx,n,x,y,z,t,plants,snow,plant=null,hasFruit=true){
+  if(n==='tree'){
++  z*=plant?.scale??1;
+   ellipse(ctx,x,y+z*.14,z*.29,z*.15,'#16251f88');
+-  stroke(ctx,x,y+z*.2,x,y-z*.18,'#71513a',z*.095);
++  stroke(ctx,x,y+z*.2,x,y-z*.18,plant?.bark??(plant?.shape==='narrow'?'#b3a68a':'#71513a'),z*.095);
++  if(plant&&plant.shape!=='cone'){
++   const narrow=plant.shape==='narrow',droop=plant.shape==='droop';
++   ellipse(ctx,x,y-z*.30,z*(narrow?.18:.34),z*(narrow?.42:.28),plants[0]);
++   ellipse(ctx,x-z*(narrow?.04:.11),y-z*.38,z*(narrow?.12:.23),z*(narrow?.31:.21),plants[1]);
++   if(droop){ellipse(ctx,x-z*.26,y-z*.11,z*.14,z*.29,plants[0]);ellipse(ctx,x+z*.24,y-z*.10,z*.13,z*.31,plants[0]);}
++   if(snow>.25)ellipse(ctx,x-z*.05,y-z*(narrow?.61:.48),z*(narrow?.10:.18),z*.08,'rgba(237,248,250,'+snow*.74+')');
++   return;
++  }
+   shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
+   shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
+   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
+  }else if(n==='bush'){
+   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+-  for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plants[3]);
++  if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
+  }else if(n==='stone')shape(ctx,[[x-z*.27,y+z*.14],[x-z*.17,y-z*.12],[x+z*.10,y-z*.18],[x+z*.25,y+z*.10]],'#a1a39c');
+  else if(n==='spring'){ellipse(ctx,x,y,z*.35,z*.23,'#224a58');ellipse(ctx,x,y-z*.015,z*.28,z*.18,'#73b1bf');}
+  else if(n==='stump')ellipse(ctx,x,y,z*.19,z*.135,'#c99764');
+@@ -336,7 +353,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
+     }
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind;
+-     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow);
++     nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0);
+      if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:x+.5,y:y+.5,node});
+     }
+    }
+@@ -745,6 +762,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
+   }else if(explored(p,shot.x,shot.y))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
+  }
+  for(const f of s.fx){
++  if(!visibleActor(f))continue;
+   if(f.k==='trace'){
+    if(combatTime>=f.born&&combatTime<=f.t+.065){
+     const n=Math.max(.01,Math.hypot(f.tx-f.x,f.ty-f.y)),t=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.13,f.t-f.born)));
+@@ -753,8 +771,8 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
+    continue;
+   }
+   if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime>f.t+.48)continue;
+-  if(['heal','ward','strike','block','break','burst','whiff'].includes(f.k)){
+-   const life=Math.max(0,Math.min(1,(combatTime-f.t)*2.5)),hue={heal:'#9fecba',ward:'#a597fc',strike:'#e9d0a2',block:'#d2eaf0',break:'#dfafb2',burst:'#ff9057',whiff:'#d5d2c1'}[f.k];
++  if(['heal','ward','strike','block','break','burst','whiff','gather','melee','ranged','magic'].includes(f.k)){
++   const life=Math.max(0,Math.min(1,(combatTime-f.t)*2.5)),hue={heal:'#9fecba',ward:'#a597fc',strike:'#e9d0a2',block:'#d2eaf0',break:'#dfafb2',burst:'#ff9057',whiff:'#d5d2c1',gather:'#bed29d',melee:'#e9d0a2',ranged:'#efdb9b',magic:'#9deae6'}[f.k];
+    ctx.globalAlpha=Math.max(.02,1-life);ctx.strokeStyle=hue;ctx.lineWidth=Math.max(1,z*.06);
+    ctx.beginPath();ctx.arc(X(f.tx),Y(f.ty),Math.max(2,z*(.2+life*(f.k==='burst'?1.0:.48))),0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
+   }else stroke(ctx,X(f.x),Y(f.y),X(f.tx),Y(f.ty),f.k==='magic'?'#83f9df':f.k==='ranged'?'#f1d088':'#f6a493',Math.max(1,z*.05));
+diff --git a/source files/public/realms/render3d.mjs b/source files/public/realms/render3d.mjs
+index 45b1351..9e52cb7 100644
+--- a/source files/public/realms/render3d.mjs	
++++ b/source files/public/realms/render3d.mjs	
+@@ -1,6 +1,6 @@
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+@@ -405,7 +405,7 @@ function paintLand(s,p,cam,climate,region){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
+    if(n&&n!=='clear'&&n!=='spring'){
+     const h=reliefHeight(s,x+.5,y+.5);
+-    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node));
++    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0);
+     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
+    }
+    if(material==='rubble'){
+@@ -786,10 +786,25 @@ export function createRealm3d(canvas){
+     }
+     continue;
+    }
+-   if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
+-   const q=reliefProject(cam,f.tx,f.ty,reliefHeight(s,f.tx,f.ty)+.6);
++   if(!same(f)||!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
++   const q=reliefProject(cam,f.tx,f.ty,realmVisualHeight(s,{...f,x:f.tx,y:f.ty},.6));
+    if(q.behind)continue;
+-   ring(ctx,q,3+(combatTime-f.t)*z*1.2,f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':'#ffe2a6');
++   const age=Math.max(0,(combatTime-f.t)/.43),size=Math.min(38,Math.max(4,(q.pixelScale??z)*.46));
++   const hue=f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':f.k==='burst'?'#ffab65':
++    f.contact==='guard'?'#d2ebff':f.material==='foliage'?'#a8cd78':f.material==='water'?'#9bd3ef':f.contact==='door'?'#d1a36f':'#ffe2a6';
++   ctx.globalAlpha=(1-age)*.78;
++   ring(ctx,q,3+age*size,hue);
++   if(f.contact&&size>6){
++    const n=f.k==='burst'?8:5,spin=(f.impactId??0)*2.39996;
++    ctx.strokeStyle=hue;ctx.lineWidth=f.k==='burst'?2.3:1.55;ctx.beginPath();
++    for(let i=0;i<n;i++){
++     const a=spin+i*Math.PI*2/n,dx=Math.cos(a),dy=Math.sin(a),r=size*(.21+age)*(.68+(i%3)*.14);
++     ctx.moveTo(q.x+dx*r,q.y+dy*r*.64-age*size*.36);
++     ctx.lineTo(q.x+dx*(r+size*.23*(1-age)),q.y+dy*(r+size*.23*(1-age))*.64-age*size*.36);
++    }
++    ctx.stroke();
++   }
++   ctx.globalAlpha=1;
+   }
+   return true;
+  }};
+diff --git a/source files/public/realms/rules.mjs b/source files/public/realms/rules.mjs
+index 61c7948..b291226 100644
+--- a/source files/public/realms/rules.mjs	
++++ b/source files/public/realms/rules.mjs	
+@@ -29,7 +29,11 @@ export const GEAR={
+  pick:{name:'Miner’s pick',slot:'tool',stat:'strength',cost:{wood:2,ore:2}},
+  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
+ };
+-export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS)];
++export const REALM_SPELLS={
++ ember:{name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
++ lance:{name:'Aether Lance',scroll:'scrollLance',price:16,mana:16,range:12,damage:23,time:1.10,blast:0,speed:12,description:'A precise bolt with no splash damage.'}
++};
++export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS),...Object.values(REALM_SPELLS).map(v=>v.scroll)];
+ export const COMMODITIES=[...MATERIALS,...Object.keys(GEAR)];
+ export const BUILD={
+  flag:['Claim flag',{wood:8,stone:4},.72],
+@@ -44,6 +48,7 @@ export const BUILD={
+  builder:['Construction Hut',{wood:6,stone:3,fiber:2},1.18],
+  market:['Market',{wood:10,stone:6},1.2],
+  bank:['Bank',{wood:7,stone:12},1.12],
++ tavern:['Tavern',{wood:14,stone:8,fiber:4},1.8],
+  smith:['Blacksmith',{wood:8,stone:12},1.2],
+  barracks:['Barracks',{wood:13,stone:11},1.2],
+  range:['Archery range',{wood:13,stone:7},1.2],
+@@ -61,13 +66,13 @@ export const BUILD={
+  farmstead:['Farmstead',{wood:10,stone:6},1.40]
+ };
+ // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
++const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+ export const structureLabor=type=>BUILD_LABOR[type]??16;
+ export const HOUSING=['tent','hovel','house','home'];
+-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
++export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+ export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
+  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
+  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
+-export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
+-export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
++export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??Object.values(REALM_SPELLS).find(v=>v.scroll===k)?.name?.concat(' scroll')??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
++export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.values(REALM_SPELLS).map(v=>[v.scroll,v.price])),...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
+ export function itemPrice(k){return PRICE[k]??Object.entries(GEAR[k].cost).reduce((n,[t,c])=>n+PRICE[t]*c,6);}
+diff --git a/source files/public/realms/sim.mjs b/source files/public/realms/sim.mjs
+index af2ed69..a7473bc 100644
+--- a/source files/public/realms/sim.mjs	
++++ b/source files/public/realms/sim.mjs	
+@@ -1,17 +1,18 @@
+ import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+-import {sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,civicEat,assignCivicMerchant} from './civic-economy.mjs';
++import {TAVERN_COTS} from './architecture.mjs';
++import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+ import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
+ import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
+ import {advanceOceanCycle,prepareRiverChunk,riverStreaming} from './hydrology.mjs';
+ import {advanceWeatherEvents} from './weather.mjs';
+-import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
++import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+-import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
++import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+ 
+ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+@@ -531,7 +532,10 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
+   if(mode==='seed')return 'Bushes yield food first, then fiber.';
+   if(mode==='food'&&!q.food)return 'This bush has no fruit left.';
+  }
+- const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?'food':'fiber';
++ // Workers still deliver normal food; players can eat or trade named fruit
++ // or pack it as pantry rations for the same town and cooking loops.
++ const fruit=p.role&&s.biomeEcology===1?REALM_FLORA[q.species]?.fruit:null;
++ const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?(fruit??'food'):'fiber';
+  const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
+  if(tool)gearWear(gearEquippedItem(p,tool));
+  add(p.pack,item,1);
+@@ -539,11 +543,11 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
+   const {food,fiber,...record}=q;
+   const saved={...record,amount:amount-1};
+   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
+-  s.nodes[k]=saved;return null;
++  s.nodes[k]=saved;if(q.species&&kind==='bush'&&q.food===1)bumpMap(s);return null;
+  }
+  if(kind==='tree'){
+   const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
+-  s.nodes[k]={kind:'stump',cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
++  s.nodes[k]={kind:'stump',...(q.species?{species:q.species}:{}),cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
+    regrows:true,fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
+  }else s.nodes[k]={kind:'clear',ready:0};
+  bumpMap(s);return null;
+@@ -687,10 +691,12 @@ function touchSite(s,q){
+    const qty=profiles[q.kind]??profiles.farm;
+   s.known[q.id]={...q,stock:{...qty,...(s.settlementGen>=3?industryRawStock(q.kind):{})},last:s.time};
+  }
+- const out=s.known[q.id], days=Math.floor((s.time-out.last)/realmDayLength(s));
++ const out=s.known[q.id],scrolls=q.kind==='farm'?{}:{scrollEmber:3,scrollLance:q.kind==='village'?1:3};
++ if(!out.spellShelf){for(const [k,n] of Object.entries(scrolls))if(out.stock[k]===undefined)out.stock[k]=n;out.spellShelf=true;}
++ const days=Math.floor((s.time-out.last)/realmDayLength(s));
+  if(days>0){
+   const rateScale=option(s,'marketRestock');
+-  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{})};
++  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{}),...scrolls};
+   for(const [k,baseline] of Object.entries(base)){
+    const rate=Math.round(Math.max(1,Math.floor(baseline*.12))*rateScale);
+    if((out.stock[k]??0)<baseline)add(out.stock,k,Math.min(days*rate,baseline-(out.stock[k]??0)));
+@@ -1809,7 +1815,7 @@ function quest(s,p,q,a){
+  }
+  return a.choice?'This quest is not ready for that action.':null;
+ }
+-function hit(s,attacker,target,w,k,mult=1){
++function hit(s,attacker,target,w,k,mult=1,sound=true){
+  const armorItem=gearEquippedItem(target,'armor'),armor=armorItem?gearStats(armorItem).defense:GEAR[target.armor]?.defense??0;
+  const guarded=(target.buffs?.guard??0)>s.time;
+  const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+@@ -1826,7 +1832,7 @@ function hit(s,attacker,target,w,k,mult=1){
+   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
+   log(s,target.creature+' defeated.');
+  }
+- s.fx.push({x:attacker.x,y:attacker.y,tx:target.x,ty:target.y,k:w.line,t:s.time});if(s.fx.length>45)s.fx.shift();
++ eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
+ }
+ function towerHit(s,tower,force){
+  tower.hp=Math.max(0,tower.hp-force);
+@@ -1959,21 +1965,33 @@ function isEnemyOf(s,a,b){
+  if(foe?.flag)return Object.values(s.director?.towns??{}).some(t=>t.flag===foe.flag&&(t.relation??0)<=-75);
+  return false;
+ }
+-function eventPoint(s,k,x,y,tx=x,ty=y){
+- s.fx.push({k,x,y,tx,ty,t:s.time});if(s.fx.length>45)s.fx.shift();
++function eventPoint(s,k,x,y,tx=x,ty=y,space=null,contact=null,sound=true,material=null){
++ // A dedicated sequence follows the authoritative presentation event, not
++ // world generation or rendering. Old saves simply start at the first ID.
++ s.impactSerial=(s.impactSerial??0)+1;
++ s.fx.push({k,x,y,tx,ty,t:s.time,impactId:s.impactSerial,inside:space?.inside??null,houseHeight:space?.houseHeight??0,...(contact?{contact}:{}),...(!sound?{sound}:{}),...(material?{material}:{})});
++ if(s.fx.length>45)s.fx.shift();
+ }
+ function healSpell(s,n,target){
+  const cost=manaCost(s,17);if((n.mana??0)<cost)return 'Healing needs '+cost+' mana.';
+  const max=maxHealth(s,target);
+  if(target.hp<=0||target.hp>=max)return 'That ally does not need healing.';
+  n.mana-=cost;target.hp=Math.min(max,target.hp+(27+(n.stats?.intelligence??1)*2)*option(s,'healingPower'));
+- eventPoint(s,'heal',n.x,n.y,target.x,target.y);return null;
++ eventPoint(s,'heal',n.x,n.y,target.x,target.y,target);return null;
+ }
+ function shieldSpell(s,n){
+  const cost=manaCost(s,21);if((n.mana??0)<cost)return 'Shield needs '+cost+' mana.';
+  if((n.wardHP??0)>0)return 'Your ward is already active.';
+  n.mana-=cost;n.wardHP=(28+(n.stats?.intelligence??1)*3)*option(s,'healingPower');
+- eventPoint(s,'ward',n.x,n.y);return null;
++ eventPoint(s,'ward',n.x,n.y,n.x,n.y,n);return null;
++}
++function learnedRealmSpells(raw){
++ return Array.isArray(raw)?Object.keys(REALM_SPELLS).filter(k=>raw.includes(k)):[];
++}
++function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
++function projectileSpell(w,spec){
++ // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
++ return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed};
+ }
+ function playerSpell(s,n,spell,target){
+  const {w,modular}=heroWeapon(n,n.weapon);
+@@ -1981,13 +1999,20 @@ function playerSpell(s,n,spell,target){
+  if(w.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
+  if(attackInProgress(n,s.time)||(n.nextHit??0)>s.time)return 'Your magic is recovering.';
+  if(n.guardHeld)return 'Lower your guard first.';
++ const spec=record(REALM_SPELLS,spell);
++ if(spec){
++  if(!learnsRealmSpell(n,spell))return 'Learn this spell from a scroll first.';
++  const err=startDuelAttack(s,n,n.weapon,projectileSpell(w,spec));
++  if(!err)gearWear(modular);
++  return err;
++ }
+  let err;
+  if(spell==='heal'){
+   const a=target?(record(s.people,target)??Object.values(s.players).find(x=>x.id===target)):n;
+   if(!a||isEnemyOf(s,n,a)||distance(n,a)>6||!inSameSpace(s,n,a))return 'Healing needs a living ally within six tiles.';
+   err=healSpell(s,n,a);
+  }else if(spell==='shield')err=shieldSpell(s,n);
+- else return 'Choose Heal or Shield.';
++ else return 'Choose a spell from your spellbook.';
+  if(!err){
+   gearWear(modular);supportTurn(s,n,spell);
+  }
+@@ -2027,7 +2052,10 @@ export function previewCombatCue(s,p,a,at=s.time){
+  if(a.action!=='attack'&&!meleeAbility&&!spell)return null;
+  const {x,y}=aimVector(p);
+  if(spell){
+-  if(!['heal','shield'].includes(spell)||heroWeapon(p,p.weapon).w?.line!=='magic')return null;
++  const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
++  if(w?.line!=='magic')return null;
++  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
++  if(!['heal','shield'].includes(spell))return null;
+   if(spell==='shield'?(p.mana??0)<manaCost(s,21)||p.wardHP>0:(p.mana??0)<manaCost(s,17))return null;
+   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
+  }
+@@ -2107,7 +2135,7 @@ function closeInArc(s,from,to,v,range,cos=.55){
+  if(to.inside&&s.buildings[to.inside]?.type==='tower'&&from.inside!==to.inside)return true;
+  return !firstCover(s,from.x,from.y,dx/len,dy/len,len-.12);
+ }
+-function duelHit(s,a,b,w,k,mult,incoming=null){
++function duelHit(s,a,b,w,k,mult,incoming=null,sound=true){
+  if(b.hp<=0)return;
+  if((b.stamina??90)>0&&(b.guardHeld||(b.guardUntil??0)>s.time)){
+   // Incoming direction points toward the source of the contact, which may no longer be where the shooter stands.
+@@ -2115,13 +2143,13 @@ function duelHit(s,a,b,w,k,mult,incoming=null){
+   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
+    b.stamina=Math.max(0,(b.stamina??90)-18);
+    gearWear(gearEquippedItem(b,'weapon'));
+-   if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y);}
+-   else eventPoint(s,'block',b.x,b.y);
++   if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
++   else eventPoint(s,'block',b.x,b.y,b.x,b.y,b,'guard');
+    // A guard that was up at contact protects HP, even if that contact empties the stamina bar.
+    return;
+   }
+  }
+- hit(s,a,b,w,k,mult);
++ hit(s,a,b,w,k,mult,sound);
+  loseSoldier(s,b);
+ }
+ function finishDuelAttacks(s,actors){
+@@ -2132,7 +2160,7 @@ function finishDuelAttacks(s,actors){
+   if(a.w.line==='melee'){
+    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
+    if(s.time>end+1e-7){
+-    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69);
++    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
+     n.combat=null;continue;
+    }
+    const door=a.door?record(s.buildings,a.door):null;
+@@ -2142,7 +2170,7 @@ function finishDuelAttacks(s,actors){
+      hitIds.push(door.id);
+      door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage)*damageScale(s,a.w));
+      if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
+-     eventPoint(s,'strike',n.x,n.y,d.x,d.y);
++     eventPoint(s,'strike',n.x,n.y,d.x,d.y,null,'door');
+     }
+    }
+    // During contact any body at this floor in the arc can be struck, once per turn.
+@@ -2159,7 +2187,7 @@ function finishDuelAttacks(s,actors){
+   n.combat=null;
+   const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
+   if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
+-  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
++  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:(a.w.speed??7.5),room=s.buildings[n.inside];
+   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
+    speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
+  }
+@@ -2182,19 +2210,20 @@ function freeShot(s,shot,dt){
+   if(d<range){target=o;range=d;}
+  }
+  const cover=firstCover(s,x,y,vx,vy,range,shot.skip,shot);
++ const blast=shot.w.blast??1.10,loud=shot.w.line!=='magic'||!(blast>0);
+  let center;
+  if(cover){
+   center={x:x+vx*cover.t,y:y+vy*cover.t};
+   if(cover.b?.type==='tower')towerHit(s,cover.b,shot.w.damage*shot.mult*damageScale(s,shot.w));
+-  else eventPoint(s,'strike',center.x,center.y);
++  else eventPoint(s,'strike',center.x,center.y,center.x,center.y,shot,'cover',loud);
+  }else if(target){
+   center={x:x+vx*range,y:y+vy*range};
+   if(target.wardHP>0){
+    target.wardHP=Math.max(0,target.wardHP-shot.w.damage*shot.mult*damageScale(s,shot.w));
+-   eventPoint(s,target.wardHP?'ward':'break',target.x,target.y);
++   eventPoint(s,target.wardHP?'ward':'break',target.x,target.y,target.x,target.y,target,'shield');
+    endShot(s,shot,x+vx*range,y+vy*range);return false;
+   }
+-  duelHit(s,n,target,shot.w,shot.k,shot.mult,{x:-vx,y:-vy});
++  duelHit(s,n,target,shot.w,shot.k,shot.mult,{x:-vx,y:-vy},loud);
+  }else{
+   shot.x=x+vx*run;shot.y=y+vy*run;shot.left-=run;
+   if(shot.left>.02)return true;
+@@ -2202,14 +2231,14 @@ function freeShot(s,shot,dt){
+   endShot(s,shot,shot.x,shot.y);return false;
+  }
+  endShot(s,shot,center.x,center.y);
+- if(shot.w.line==='magic'){
+-  eventPoint(s,'burst',center.x,center.y);
+-  for(const other of nearCombat(s,center.x,center.y,1.10))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
++ if(shot.w.line==='magic'&&blast>0){
++  eventPoint(s,'burst',center.x,center.y,center.x,center.y,target??shot,'magic');
++  for(const other of nearCombat(s,center.x,center.y,blast))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
+    const gap=distance(other,center);
+-   if(gap>1.10)continue;
++   if(gap>blast)continue;
+    if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
+    if(other.wardHP>0)other.wardHP=Math.max(0,other.wardHP-shot.w.damage*.42*damageScale(s,shot.w));
+-   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y});
++   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y},false);
+   }
+  }
+  return false;
+@@ -2242,6 +2271,12 @@ function aimNPC(s,n,target,w,k,bonus=1){
+  if(!target||distance(n,target)>w.range*bonus+.15||!inSameSpace(s,n,target))return false;
+  aimToward(n,target.x-n.x,target.y-n.y);const v=aimVector(n);
+  if(w.line!=='melee'&&allies.some(o=>rayCircle(n.x,n.y,v.x,v.y,Math.min(w.range*bonus,distance(n,target)),o,.43)<Infinity))return false;
++ if(w.line==='magic'){
++  const crowded=allies.some(o=>distance(o,target)<1.8);
++  const spec=crowded||distance(n,target)>REALM_SPELLS.ember.range*bonus?REALM_SPELLS.lance:REALM_SPELLS.ember;
++  if(distance(n,target)<=spec.range*bonus+.15&&(n.mana??0)>=manaCost(s,spec.mana))
++   return !startDuelAttack(s,n,k,projectileSpell(w,spec),{reach:bonus});
++ }
+  return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
+ }
+ function combatStamina(s,dt,actors){
+@@ -2348,7 +2383,7 @@ function watchAssignments(s){
+   const training=buildingsOf(s,'barracks',f.id).length+buildingsOf(s,'range',f.id).length+buildingsOf(s,'university',f.id).length;
+   const want=f.generated&&pop.length?Math.min(10,Math.max(1,Math.floor((pop.length+2)/5)+training)):Math.min(3,Math.floor(pop.length/4));
+   if(want<=active+standing)continue;
+-  const options=pop.filter(n=>!n.watch&&!n.customJob&&!n.civicVocation&&!n.civicStall&&n.task?.kind!=='road'&&!n.campDuty&&!Object.values(s.markets).some(a=>a.runner===n.id||own(a.errands,n.id)));
++  const options=pop.filter(n=>!n.watch&&!n.adventurer&&s.buildings[n.job]?.type!=='tavern'&&!n.customJob&&!n.civicVocation&&!n.civicStall&&n.task?.kind!=='road'&&!n.campDuty&&!Object.values(s.markets).some(a=>a.runner===n.id||own(a.errands,n.id)));
+   options.sort((a,b)=>Number(!!a.job)-Number(!!b.job)||a.id.localeCompare(b.id));
+   if(f.generated&&(f.nextWatchRecruit??0)>s.time)continue;
+   for(const [i,n] of options.slice(0,f.generated?1:want-active-standing).entries()){
+@@ -2690,7 +2725,17 @@ export function applyRealm(s,role,a){
+   if(!depositDrop(s,job,job.materials,job.flag)&&count(job.materials)){err='The site is flooded. Drain it or clear nearby dry ground before recovering its materials.';break;}clearConstruction(s,job);
+   dialogue=msg(true,'Construction cancelled. Recover the reserved materials at the site.');break;
+  }
+- case 'gather':err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,String(a.target),a.mode);if(!err)grant(s,p,2);break;
++ case 'gather':{
++  const k=String(a.target),[x,y]=k.split(',').map(Number);
++  const kind=/^-?\d+,-?\d+$/.test(k)&&distance(p,{x:x+.5,y:y+.5})<=1.7?nodeAt(s,x,y):null;
++  err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
++  if(!err){
++   grant(s,p,2);
++   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
++   eventPoint(s,'gather',p.x,p.y,x+.5,y+.5,null,'gather',true,material);
++  }
++  break;
++ }
+  case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
+  case 'deposit':case 'withdraw':{
+   if(!item||!near()||b.generated&&!(s.localDialogue&&b.type==='smith'&&type==='withdraw'&&GEAR[item])||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
+@@ -2714,6 +2759,10 @@ export function applyRealm(s,role,a){
+   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
+   break;
+  }
++ case 'packForage':{
++  if(!item||!own(REALM_FORAGE,item)||!pay(p.pack,{[item]:1}))return msg(false,'Gather fruit before packing provisions.');
++  add(p.pack,'food',1);return msg(true,'Packed one ration for cooking, trade or town stores.');
++ }
+  case 'eat':{
+   const meal=Object.hasOwn(INDUSTRY_FOOD,item)?INDUSTRY_FOOD[item]:null;
+   const need=item==='water'?'water':'food';
+@@ -2772,6 +2821,18 @@ export function applyRealm(s,role,a){
+  }
+  case 'attack':err=usesDuels(s)?playerDuelAttack(s,p,a):playerAttack(s,p,a.target);break;
+  case 'guard':err=usesDuels(s)&&typeof a.held==='boolean'?setGuard(s,p,a.held):'Guard is not available.';break;
++ case 'learnSpell':{
++  const spec=record(REALM_SPELLS,a.spell),known=learnedRealmSpells(p.learnedSpells);
++  if(!spec)return msg(false,'This scroll does not describe a known spell.');
++  if(known.includes(a.spell))return msg(false,'You already know '+spec.name+'.');
++  if(!pay(p.pack,{[spec.scroll]:1}))return msg(false,'Keep a '+spec.name+' scroll in your pack.');
++  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press C to open your spellbook.');
++ }
++ case 'readySpell':{
++  if(a.spell!==null&&!learnsRealmSpell(p,a.spell))return msg(false,'Learn this spell first.');
++  if(a.spell===null)delete p.readySpell;else p.readySpell=a.spell;
++  return msg(true,a.spell===null?'Primary attack restored.':REALM_SPELLS[a.spell].name+' ready on left click.');
++ }
+  case 'spell':err=usesDuels(s)?playerSpell(s,p,a.spell,a.target):'Combat spells are not available.';break;
+  case 'revive':
+   if(p.hp>0){err='You are already standing.';break;}
+@@ -2791,6 +2852,7 @@ export function applyRealm(s,role,a){
+  case 'market-zone':
+  case 'marketZone':return defineMarketZone(s,p,a.flag,a.points);
+  case 'civicStallBuy':return buyCivicStall(s,p,a.id,a.item,civicApi);
++ case 'tavernBuy':return buyTavernServing(s,p,b,a.item,civicApi);
+  case 'civicSmithBuy':return buyCivicSmithGear(s,p,b,a.gear,civicApi);
+  case 'wall':err=planWall(s,p,a);break;
+  case 'market':
+@@ -3004,8 +3066,8 @@ function materializeTown(s,q,regional=false){
+  const flag=townHouse(s,t,'flag',t.x,t.y);
+  if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);townLanes(s,flag,t.kind);t.streetPlan=2;
+  const types=q.kind==='camp'?['tent','gatherer','tent','store']:
+-  q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
+-  :q.kind==='town'?['market','store','bank','smith','gatherer','home','house','barracks','tower']
++  q.kind==='city'?['market','store','bank','smith','tavern','gatherer','home','home','house','barracks','range','university','tower']
++  :q.kind==='town'?['market','store','bank','smith','tavern','gatherer','home','house','barracks','tower']
+   :q.kind==='village'?['market','store','gatherer','home','house','smith','tower']
+   :['market','store','gatherer','house','tent'];
+  if(q.stage==='growing'&&q.kind==='town')types.splice(6);
+@@ -3132,6 +3194,72 @@ function leaveCampaignCargo(s,e,fallback){
+  depositDrop(s,point,e.cargo,sector(s,point.x,point.y));
+  e.cargo={};
+ }
++function clearTavernStop(s,e){
++ const q=e.tavernStop,inn=s.buildings[q?.inn];
++ if(q&&inn?.tavernGuests)delete inn.tavernGuests[e.plan.id];
++ for(const id of e.plan.participants){const n=s.people[id];if(n?.event===e.plan.id&&n.bed)n.bed=false;}
++ delete e.tavernStop;
++}
++function expeditionTavern(s,d,e,t,roster,dt){
++ if(!s.localDialogue||e.plan.kind!=='adventure'||!['outbound','return'].includes(e.stage))return false;
++ const calendar=realmCalendarTime(s),phase=((calendar%DAY)+DAY)%DAY;
++ let stop=e.tavernStop;
++ if(!stop){
++  if(phase<131||phase>154||e.lodgedDay===Math.floor(calendar/DAY)||(e.tavernRetry??0)>s.time)return false;
++  e.tavernRetry=s.time+6;
++  const inns=buildingsOf(s,'tavern').filter(b=>b.flag!==t.flag&&distance(roster[0],b)<14&&sameRealmLand(s,roster[0],b)&&
++   !Object.values(b.tavernGuests??{}).some(v=>v>s.time)&&
++   !Object.values(d.towns).some(other=>other.kind==='warcamp'&&other.flag===b.flag)&&
++   b.stock.water>=roster.length&&Math.max(0,b.stock.food??0)+Math.max(0,b.stock.bread??0)+Math.max(0,b.stock.stew??0)>=roster.length&&
++   Object.values(s.people).some(n=>alive(n)&&n.job===b.id&&!n.event&&!n.party&&!n.unit));
++  const inn=nearest(inns,roster[0]);if(!inn)return false;
++  stop=e.tavernStop={inn:inn.id,walkUntil:s.time+28,wake:(Math.floor(calendar/DAY)+1)*DAY+10,guests:{},slots:roster.map(n=>n.id)};
++  (inn.tavernGuests??={})[e.plan.id]=s.time+(stop.wake-calendar)*realmClockPace(s)+12;
++  e.lodgedDay=Math.floor(calendar/DAY);
++ }
++ const inn=s.buildings[stop.inn];
++ if(!alive(inn)||calendar>=stop.wake){clearTavernStop(s,e);return false;}
++ let waiting=false;
++ for(const n of roster){
++  const state=stop.guests[n.id];
++  if(state==='left')continue;
++  if(state==='resting'){waiting=true;continue;}
++  let arrival=n.inside===inn.id;
++  if(!arrival&&s.time<=stop.walkUntil){walk(s,n,inn,dt,2.9);arrival=n.inside===inn.id;}
++  if(!arrival){if(s.time<=stop.walkUntil)waiting=true;else stop.guests[n.id]='left';continue;}
++  if(!state){
++   // Check the wallets the two purchases will use before spending any gold.
++   const purse=n.civic?.purse?.gold??0,pack=n.pack?.gold??0,drinkCost=TAVERN_MENU.water;
++   const food=['stew','bread','food'].find(k=>{
++    const price=TAVERN_MENU[k];
++    if(!(inn.stock[k]>0))return false;
++    if(purse>=price)return purse-price>=drinkCost||pack>=drinkCost;
++    return pack>=price&&(purse>=drinkCost||pack-price>=drinkCost);
++   });
++   if(!food||!inn.stock.water){stop.guests[n.id]='left';continue;}
++   const sold=buyTavernServing(s,n,inn,food,civicApi);
++   if(!sold.ok){if(s.time<=stop.walkUntil)waiting=true;else stop.guests[n.id]='left';continue;}
++   // Consume the exact purchased unit. Pick the same purse used by the sale
++   // (its pre-purchase balance determines which wallet it debited).
++   const mealPack=purse>=TAVERN_MENU[food]?n.civic.purse:n.pack;
++   if(mealPack?.[food])add(mealPack,food,-1);
++   const cashBefore=n.civic?.purse?.gold??0;
++   const drink=buyTavernServing(s,n,inn,'water',civicApi);
++   if(drink.ok){
++    const drinkPack=cashBefore>=drinkCost?n.civic.purse:n.pack;
++    add(drinkPack,'water',-1);n.mealUntil=s.time+realmDayLength(s);
++   }
++   stop.guests[n.id]='fed';
++  }
++  const slot=TAVERN_COTS[stop.slots.indexOf(n.id)],{w,h}=roomBounds(inn);
++  if(!slot){stop.guests[n.id]='left';continue;}
++  const bed=roomWorld(inn,w*slot[0],h*slot[1]);
++  if(walk(s,n,bed,dt,2.5)){n.bed=true;stop.guests[n.id]='resting';}
++  waiting=true;
++ }
++ if(!waiting){clearTavernStop(s,e);return false;}
++ e.at+=dt;return true;
++}
+ function runCampaignEvent(s,d,e,dt){
+  const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
+  const phase=EVENT_PLANS[plan.kind],depot=t&&buildingsOf(s,'store',t.flag)[0];
+@@ -3152,6 +3280,8 @@ function runCampaignEvent(s,d,e,dt){
+   if(e.ambushedBy)delete e.ambushedBy;
+   if(resolveWarbandInterception(s,d,e,t,roster,dt)){e.at+=dt;return;}
+  }
++ if(plan.kind==='adventure')for(const n of roster)if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
++ if(plan.kind==='adventure'&&expeditionTavern(s,d,e,t,roster,dt))return;
+  function group(point,rate=3.2,cart=plan.kind==='trade'){
+ 
+   let count=0;
+@@ -4358,6 +4488,7 @@ function warKey(a,b){return [a,b].sort().join('|');}
+ const livingEvent=(d,check)=>Object.values(d.events).some(e=>!e.finished&&check(e.plan));
+ const knownTerritory=(d,id)=>typeof id==='string'&&own(d.towns,id)?d.towns[id]:null;
+ function closeCampaign(s,d,e,outcome){
++ if(e.tavernStop)clearTavernStop(s,e);
+  for(const id of e.plan.participants){const n=s.people[id]??s.foes[id];if(n?.event===e.plan.id)n.event=null;}
+  const war=e.plan.conflict&&d.wars?.[e.plan.conflict];
+  if(war?.state==='active'&&war.event===e.plan.id){
+@@ -4898,7 +5029,7 @@ function engage(s,army,targets,fallback,dt){
+   if(!alive(n)||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+   const rival=nearest(targets.filter(alive),n);
+   if(!rival){walk(s,n,fallback,dt,2.8);continue;}
+-  const k=n.weapon??n.watch?.issued??'quarterstaff',w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
++  const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff'),w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
+   if(distance(n,rival)<=w.range*.92&&inSameSpace(s,n,rival))aimNPC(s,n,rival,w,n.creature?'enemy':k);
+   else walk(s,n,rival,dt,3.04);
+  }
+@@ -4982,6 +5113,19 @@ function sendRoadWarband(s,d,t,army,depot){
+  if(event)noteWorld(s,'warband.departure_planned',{town:t.id,event:event.plan.id,members:idle.length,x:point.x,y:point.y});
+  return !!event;
+ }
++function tavernCompany(s,d,t,camps){
++ if(!s.localDialogue||!option(s,'expeditions')||isNight(s)||(t.tavernCompanyAt??0)>s.time||livingEvent(d,p=>p.origin===t.id))return false;
++ t.tavernCompanyAt=s.time+20;
++ const store=buildingsOf(s,'store',t.flag)[0];
++ if(!store||!has(store.stock,EVENT_PLANS.adventure.goods))return false;
++ const hands=Object.values(s.people).filter(n=>n.flag===t.flag&&n.settled&&alive(n)&&!n.event&&!n.messenger&&!n.unit&&!n.watch&&!n.party&&!n.task&&!n.construction&&
++  n.adventurer&&s.buildings[n.adventurer]?.hp>0&&!n.civic?.tavernCargo&&!n.civic?.bankCargo&&!n.civicStall);
++ if(hands.length<2)return false;
++ const camp=nearest(camps.filter(c=>c.flag&&c.stage!=='cleared'&&distance(c,t)<=115&&sameRealmLand(s,t,c)&&!alliedTowns(s,d,t,c)),t);
++ const wild=!camp&&nearest(Object.values(s.foes).filter(n=>alive(n)&&!n.camp&&distance(n,t)<82&&sameRealmLand(s,n,t)),t);
++ const target=camp||wild;
++ return !!target&&!!planEvent(s,t,'adventure',hands.slice(0,4),{x:target.x,y:target.y,...(camp?{town:camp.id}:{foe:wild.id})});
++}
+ function defenseMission(s,d,t,camps){
+  if(!usesDuels(s)||(t.defenseAt??0)>s.time||livingEvent(d,p=>p.origin===t.id))return false;
+  const military=armedResidents(s,t),store=buildingsOf(s,'store',t.flag)[0];
+@@ -5072,6 +5216,7 @@ function evolutionTick(s,d,dt){
+   const anchor=towns[Math.floor(hash(s.seed,Math.floor(s.time),0,656)*towns.length)]??hero;
+   const q=goblinLoc(s,d,anchor,36,75);if(q)startFounding(s,d,q,false);
+  }
++ for(const t of near.concat(far.slice(j,j+2)))if(tavernCompany(s,d,t,camps))return;
+  for(const t of working)if(defenseMission(s,d,t,camps))return;
+  if(option(s,'diplomacy')){
+   const traders=[...working,...camps.filter(t=>t.flag)];
+@@ -5147,7 +5292,12 @@ export function realmGuest(s,role,profile){
+  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
+   if(profile[k]!==undefined)p[k]=structuredClone(profile[k]);
+  }
+- if(profile)restoreModularGear(p,profile);
++ if(profile){
++  restoreModularGear(p,profile);
++  const spells=learnedRealmSpells(profile.learnedSpells);
++  if(spells.length)p.learnedSpells=spells;
++  if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
++ }
+  p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ }
+ 
+diff --git a/source files/public/realms/ui.mjs b/source files/public/realms/ui.mjs
+index c501589..3846997 100644
+--- a/source files/public/realms/ui.mjs	
++++ b/source files/public/realms/ui.mjs	
+@@ -1,13 +1,15 @@
++import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
++import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+-import {industryStation,INDUSTRY_FOOD} from './industry.mjs';
++import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
+ import {enableOceanCycle} from './hydrology.mjs';
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+ import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+-import {STATS,GEAR,WEAPONS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
++import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+ import {createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+@@ -22,8 +24,15 @@ const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.
+ const scripted=()=>true;
+ const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
+ const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
+-const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
+-const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
++const previewSeat=document.documentElement.dataset.previewStorage;
++const storageKey=k=>SELF&&/^ashen_preview_[a-f0-9]{16}$/.test(previewSeat??'')?previewSeat+':'+k:k;
++const get=k=>{try{return JSON.parse(localStorage.getItem(storageKey(k)));}catch{return null;}};
++const put=(k,v)=>{try{localStorage.setItem(storageKey(k),JSON.stringify(v));return true;}catch{return false;}};
++const AUDIO_PREF=KEY+'-audio';
++const impacts=createImpactReader(),impactAudio=createImpactAudio();
++let audioPref=impactSettings(get(AUDIO_PREF)),contactUntil=0,contactTone=null;
++impactAudio.settings(audioPref);
++for(const kind of ['pointerdown','keydown'])window.addEventListener(kind,e=>{if(e.isTrusted)impactAudio.unlock();},{capture:true,passive:true});
+ const VIEW_PREF=KEY+'-view-style';
+ let viewStyle=get(VIEW_PREF)==='flat'?'flat':'relief',drawingRelief=false;
+ const FIRST_VIEW_PREF=KEY+'-perspective-unlocked';
+@@ -361,6 +370,7 @@ async function fetchCatalog(){
+ }
+ if(!OFFLINE)setInterval(fetchCatalog,180000);
+ function begin(){
++ impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
+  $('radio').textContent='Guide';
+@@ -397,7 +407,7 @@ function removePartyFragment(){if(readPartyInvite(location.hash))window.history.
+ $('live').onclick=()=>live(null,true);
+ $('solo').onclick=()=>{
+  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
+- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);enableDirector(s).radioMode='local';
++ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
+  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
+  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
+ };
+@@ -429,7 +439,7 @@ function chooseArmy(k){if(mode){army=k===army?null:k;commands();}}
+ async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+-for(const id of ['help','pack','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
++for(const id of ['help','pack','spellbook','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
+ if($('options'))$('options').onclick=()=>open('gameOptions');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+ $('interact').onclick=()=>useSelected();
+@@ -659,6 +669,11 @@ async function gatherClick(node,aim){
+   if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
+  }finally{gatherPending=false;}
+ }
++function primaryCombat(aim){
++ const spell=me().readySpell;
++ const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
++ return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
++}
+ function primaryAction(picked){
+  if(guardKey||me().hp<=0)return;
+  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
+@@ -671,10 +686,10 @@ function primaryAction(picked){
+    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
+   }
+  }
+- if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return action({action:'attack',aim});
++ if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim);
+  const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
+  if(node&&(!foe||node.d<foe.d))return gatherClick(node,aim);
+- if(s.combatRules===2)return action({action:'attack',aim});
++ if(s.combatRules===2)return primaryCombat(aim);
+  if(foe)return action({action:'attack',target:foe.id,aim});
+ }
+ function mapRelease(e){
+@@ -808,6 +823,7 @@ function useSelected(){
+ async function useTarget(a){
+  if(a.sel==='door')return action({action:'door',id:a.id});
+  if(a.sel==='building'){
++  if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
+   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
+   return open('building',a.id);
+  }
+@@ -841,7 +857,8 @@ function hud(force=false){
+  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(time/DAY)+1)+' · '+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+  const climate=realmClimate(s);
+  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
+- const front=climate.front,climateElement=$('climate');
++ const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
++ if(biome)climateElement.textContent+=' · '+biome.name;
+  climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
+  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
+@@ -879,15 +896,25 @@ function inventory(p){
+  const t=dialogContext?.packTab??'supplies';
+  const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
+   '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
++ const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([id,v])=>[v.scroll,id]));
+  const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
+   (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
+   (['food','water'].includes(k)||Object.hasOwn(INDUSTRY_FOOD,k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
++  (Object.hasOwn(REALM_FORAGE,k)?button('Pack as provisions',{act:'packForage',item:k}):'')+
++  (Object.hasOwn(scrolls,k)&&!p.learnedSpells?.includes(scrolls[k])?button('Learn spell',{act:'learnSpell',spell:scrolls[k]}):'')+
+   button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
+  return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
+   (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
+   (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
+   (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
+ }
++function realmSpellbook(p){
++ const known=Object.entries(REALM_SPELLS).filter(([k])=>p.learnedSpells?.includes(k));
++ return '<p>Mana: '+Math.floor(p.mana??0)+' · Use a wand, runed staff or grimoire. A readied spell replaces the normal left-click attack, not gathering. Space still strikes or uses your equipped weapon.</p>'+
++ (known.length?known.map(([k,v])=>'<div class="row"><span><b>'+esc(v.name)+'</b><small>'+Math.round(v.mana*realmOption(s,'spellCost'))+' mana · '+esc(v.description)+'</small></span>'+
++ (p.readySpell===k?'<strong>Readied</strong>':button('Ready for left click',{act:'readySpell',spell:k}))+'</div>').join('')+
++ (p.readySpell?button('Restore normal left-click attack',{act:'clearSpell'}):''):'<p>No learned spells. Buy a scroll at a village, town or city market, then use Learn spell from your pack.</p>');
++}
+ function special(p){
+  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Each stat unlocks its named ability at 4 and caps at 7.</p>'+
+  Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
+@@ -991,6 +1018,7 @@ function buildingPane(b){
+    t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
+  }
+  const workshop=industryStation(b.type)?industryPane(s,me(),b,{button,esc,display}):'';
++ if(scripted()&&b.type==='tavern')return top+(me().inside!==b.id?'<p>Open the door and enter to see the menu.</p>':'<p>The innkeeper carries supplies from the storehouse. The banker collects a quarter of sales each evening.</p><h3>Food &amp; drink</h3>'+Object.entries(TAVERN_MENU).map(([k,price])=>'<div class="row"><span>'+esc(display(k))+' · '+(b.stock[k]??0)+' available</span>'+((b.stock[k]??0)>0?button('Buy · '+price+'g',{act:'tavernBuy',id:b.id,item:k}):'<small>Sold out</small>')+'</div>').join(''));
+  if(scripted()&&b.type==='smith')return top+(me().inside===b.id?civicForgeStock(b)+localForge(b)+workshop:'<p>Enter the forge to use the workbench or talk to the smith.</p>'+workshop);
+  if(b.type!=='smith'&&workshop)return top+workshop;
+  if(b.generated){
+@@ -1098,8 +1126,8 @@ function localResident(n,qs,p){
+   button('Back to conversation',{act:'talkPage',kind:''});
+  if(scope.page==='give')return Object.keys(p.pack).filter(k=>COMMODITIES.includes(k)).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'give',id:n.id,item:k})+'</div>').join('')+button('Back to conversation',{act:'talkPage',kind:''});
+  const canAssign=n.home&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+- const services={smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
+- const royal=(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
++ const services={tavern:'See the tavern menu',smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
++ const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
+   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
+    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
+  return b+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+@@ -1158,7 +1186,7 @@ async function saveGameOptions(settings){
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=title;
+  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+@@ -1175,13 +1203,14 @@ function body(){
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
++ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. <b>C</b> opens the spellbook to set a learned spell on left click. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>Shift+C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
+   '<p>Seed '+s.seed+' · Conversations use preset choices.</p>'+button(party.host?'Players & developer options':'Party information',{act:'partyOpen'})+'<p>The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
+   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
+- if(which==='gameOptions')out=((SELF||OFFLINE)?'<p>'+button('Connections & saves',{act:'connections'})+' '+button('Display settings',{act:'displayOptions'})+'</p>':'')+gameOptionsPanel();
++ if(which==='sound')out='<form class="display-settings" id="soundForm"><label><input name="muted" type="checkbox"'+(audioPref.muted?' checked':'')+'> Mute sound effects</label><label>Sound volume <input name="volume" type="range" min="0" max="100" value="'+audioPref.volume+'"></label><button class="prim" type="submit">Save sound settings</button><p class="dim">Applies to this browser, not the realm or other players.</p></form>';
++ if(which==='gameOptions')out='<p>'+button('Sound',{act:'soundOptions'})+'</p>'+((SELF||OFFLINE)?'<p>'+button('Connections & saves',{act:'connections'})+' '+button('Display settings',{act:'displayOptions'})+'</p>':'')+gameOptionsPanel();
+  if(which==='connections')out=connectionsPanel();
+  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
+  if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
+@@ -1209,6 +1238,7 @@ function body(){
+  }
+  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
+  if(which==='pack')out=inventory(p);
++ if(which==='spellbook')out=realmSpellbook(p);
+  if(which==='special')out=special(p);
+  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state)+(q.hubWaiting?' · Awaiting a successor at the original settlement.':q.hubOutcome?' · '+q.hubOutcome:''))+'</small></span>'+
+   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
+@@ -1250,11 +1280,13 @@ function body(){
+   const quantity=stagedBush?' · '+stock.food+' food / '+stock.fiber+' fiber':
+    ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+' available':'';
+-  out='<p>'+esc(display(name)+quantity)+'. '+(kind==='stump'?
++  const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
++  out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
+    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
++   (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
+    (!stagedBush&&kind==='bush'&&stock?.amount>0?button('Gather 1 fiber',{act:'gather',target:context.id,mode:'fiber'})+' '+
+     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
+  }
+@@ -1282,6 +1314,7 @@ $('body').addEventListener('click',async e=>{
+  if(act==='gameOptions')return open('gameOptions');
+  if(act==='connections')return open('connections');
+  if(act==='displayOptions')return open('display');
++ if(act==='soundOptions')return open('sound');
+  if(act==='backupRefresh')return refreshBackupStatus();
+  if(act==='backupSync')return localSettings('/api/local-settings',{action:'sync'});
+  if(act==='backupDisconnect'){
+@@ -1349,6 +1382,7 @@ $('body').addEventListener('click',async e=>{
+  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
+  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
+  if(act==='view')return open('building',a.id);
++ if(act==='clearSpell'){if(await action({action:'readySpell',spell:null}))body();return;}
+  if(act==='marchAll'){
+   if(await action({action:'order',kind:'all',order:'follow'})){$('dialog').close();hint('Your companies are forming up behind the banner.');}
+   return;
+@@ -1471,6 +1505,13 @@ $('body').addEventListener('submit',async e=>{
+   }
+  }
+ });
++$('body').addEventListener('submit',e=>{
++ if(e.target.id!=='soundForm')return;
++ e.preventDefault();const data=new FormData(e.target);
++ audioPref=impactSettings({muted:data.has('muted'),volume:Number(data.get('volume'))});
++ put(AUDIO_PREF,audioPref);impactAudio.settings(audioPref);impactAudio.unlock();
++ dialogContext.line='Sound settings saved.';body();
++});
+ function keydown(e){
+  const panel=['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open;
+  if(!mode||panel){revealFirst.reset();return;}
+@@ -1491,7 +1532,8 @@ function keydown(e){
+  }
+  if(k==='escape'){if(me().rest){void action({action:'wake'},true);return;}if(placing?.type==='marketZone'&&placing.pending)return;placing=null;army=null;selected=null;pan=false;}
+  if(/^[123]$/.test(k))chooseArmy({1:'melee',2:'ranged',3:'magic'}[k]);
+- if('cgf'.includes(k)&&k.length===1)order({c:'charge',g:'hold',f:'follow'}[k]);
++ if(k==='c'){if(e.shiftKey)order('charge');else if(!placing)open('spellbook');return;}
++ if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ window.addEventListener('keydown',keydown);
+ window.addEventListener('keyup',e=>{
+@@ -1703,6 +1745,14 @@ function frame(t){
+   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}
+   else if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
+   const combatClock=mode==='live'?renderTime:s.time;
++  const facing=Math.atan2(v.aimY??0,v.aimX??1);
++  for(const o of impacts.read(s.fx,s.impactSerial,combatClock,{...p,...v},(x,y)=>explored(p,x,y))){
++   if(!document.hidden)impactAudio.play(o.kind,(1-o.distance/14)**1.35,(o.x*Math.sin(facing)-o.y*Math.cos(facing))/7);
++   if(cam.fp&&(o.kind==='hit'||o.kind==='wood'||o.kind==='block'||o.kind==='magic')&&o.distance<3.1&&
++      (o.distance<.45||o.x*Math.cos(facing)+o.y*Math.sin(facing)>o.distance*.62)){
++    contactUntil=t+128;contactTone=o.kind==='magic'?'#ffd98e':o.kind==='block'?'#cdf5ff':'#f3ddbb';
++   }
++  }
+   // The input above samples the view already on screen. Switch every
+   // inverse transform together before drawing the next projection, so
+   // a held key starts its next sample in screen axes of that new view.
+@@ -1727,6 +1777,12 @@ function frame(t){
+   if(placing)drawPlacement(placing,cursor);
+   if(cam.fp&&document.pointerLockElement===canvas){
+    ctx.fillStyle='#ffe8ba';ctx.fillRect(cam.w*.5-1,cam.h*.5-1,3,3);
++   if(contactUntil>t){
++    const x=cam.w*.5,y=cam.h*.5,r=9+(128-(contactUntil-t))*.027;
++    ctx.globalAlpha=(contactUntil-t)/128;ctx.strokeStyle=contactTone;ctx.lineWidth=1.6;
++    ctx.beginPath();for(const i of [-1,1])for(const j of [-1,1]){ctx.moveTo(x+i*r,y+j*r);ctx.lineTo(x+i*(r-4),y+j*(r-4));}
++    ctx.stroke();ctx.globalAlpha=1;
++   }
+   }
+   frameMs+=.08*((performance.now()-frameStart)-frameMs);
+   maxFrameMs=Math.max(frameMs,maxFrameMs*.997,performance.now()-frameStart);
+diff --git a/source files/public/realms/world.mjs b/source files/public/realms/world.mjs
+index e493de7..db9bacc 100644
+--- a/source files/public/realms/world.mjs	
++++ b/source files/public/realms/world.mjs	
+@@ -324,6 +324,49 @@ function mountainBiome(s,x,y,kind){
+  if(h>3.18)return 'peak';
+  return h>2.05?'hill':kind;
+ }
++// A read-only ecological layer: existing maps and resource coordinates do not move.
++export const REALM_BIOMES={
++ meadow:{name:'Open meadow',ground:[.66,.58,.32],trees:['oak','aspen'],shrub:'serviceberry'},
++ woodland:{name:'Mixed woodland',ground:[.36,.43,.27],trees:['oak','birch'],shrub:'blackberry'},
++ riparian:{name:'Riverbank woodland',ground:[.27,.44,.33],trees:['alder','willow'],shrub:'salmonberry'},
++ montane:{name:'Montane forest',ground:[.37,.45,.42],trees:['spruce','aspen'],shrub:'huckleberry'},
++ alpine:{name:'Alpine rock',ground:[.49,.51,.49],trees:['spruce','aspen'],shrub:'huckleberry'},
++ coast:{name:'Coastal strand',ground:[.73,.64,.45],trees:['willow','alder'],shrub:'salmonberry'},
++ water:{name:'Open water',ground:null,trees:[],shrub:null}
++};
++export const REALM_FLORA={
++ oak:{name:'Oak',shape:'round',scale:1.10},birch:{name:'Birch',shape:'narrow',scale:1.03},aspen:{name:'Aspen',shape:'narrow',scale:.87,bark:'#d0c7ab'},
++ alder:{name:'Alder',shape:'round',scale:.86,bark:'#696659'},willow:{name:'Willow',shape:'droop',scale:1.04},spruce:{name:'Spruce',shape:'cone',scale:1.11},
++ blackberry:{name:'Blackberry bramble',fruit:'blackberry',berry:'#3d294a',form:'bramble'},
++ salmonberry:{name:'Salmonberry shrub',fruit:'salmonberry',berry:'#f1a451',form:'canes'},
++ huckleberry:{name:'Huckleberry shrub',fruit:'huckleberry',berry:'#525b9b',form:'low'},
++ serviceberry:{name:'Serviceberry shrub',fruit:'serviceberry',berry:'#703d66',form:'upright'}
++};
++function ecologicalBed(seed,x,y,gen,kind){
++ if(kind==='ocean'||kind==='river')return kind==='ocean'?'water':'riparian';
++ if(kind==='sand')return 'coast';
++ if(kind==='peak')return 'alpine';
++ const wet=worldWetness(seed,x,y,gen);
++ const chill=.67*perlinField(seed,x,y,620,832)+.33*perlinField(seed,x,y,190,834);
++ if(kind==='hill'||(kind==='forest'&&chill>.512))return 'montane';
++ if(wet>.48&&Math.abs(worldStream(seed,x,y,gen)-.49)<.040)return 'riparian';
++ return kind==='forest'||wet>.53?'woodland':'meadow';
++}
++export function realmBiomeAt(s,x,y,kind=null){
++ if(s.biomeEcology!==1)return null;
++ const a=atlasHere(s,x,y),q=a?atlasCell(a,x,y):{seed:s.seed,x,y},gen=(a?.gen??s.settlementGen)??1;
++ return ecologicalBed(q.seed,q.x,q.y,gen,kind??terrain(s,x,y));
++}
++function floraFor(s,x,y,kind,saved){
++ if(s.biomeEcology!==1||!['bush','tree','sapling','stump'].includes(kind))return null;
++ const existing=saved?.species;
++ if(typeof existing==='string'&&Object.hasOwn(REALM_FLORA,existing))return existing;
++ const region=realmBiomeAt(s,x,y),q=REALM_BIOMES[region];
++ if(kind==='bush')return q.shrub;
++ if(!q.trees.length)return null;
++ const loc=realmLocalCoordinates(s,x,y);
++ return q.trees[Number(hash(loc.seed,loc.x,loc.y,831)>(region==='montane'?.77:.63))];
++}
+ export const waterTile=k=>k==='ocean'||k==='river';
+ const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
+ const adj=['Ash','Willow','Briar','Fox','Iron','Moon','Thorn','Alder'];
+@@ -515,11 +558,12 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
+  if(!kind||kind==='clear')return null;
+  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
++ const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+  const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+   kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
+  if(!resourceRenewable(kind)){
+   const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+-  return {...saved,kind,cap,amount,ready:saved?.ready??0};
++  return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
+  }
+  const grewFromStump=resourceMature(s,saved);
+  const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
+@@ -529,8 +573,8 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
+   Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
+  const reserve=kind==='bush'&&Number.isSafeInteger(saved?.fiberReserve)&&saved.fiberReserve>0?
+   Math.min(cap,saved.fiberReserve):null;
+- const stock=(ready=0)=>kind==='bush'?bushStock({kind,cap,amount,ready,growAt,growEvery},reserve):
+-  {kind,cap,amount,ready,growAt,growEvery};
++ const stock=(ready=0)=>kind==='bush'?bushStock({...plant,kind,cap,amount,ready,growAt,growEvery},reserve):
++  {...plant,kind,cap,amount,ready,growAt,growEvery};
+  if(saved?.ready>s.time&&!grewFromStump){amount=0;return stock(saved.ready);}
+  // Once stripped of fruit, the stems remain available but cannot regrow fruit.
+  // Reserve is fixed on the first pick, so the stage survives reload and annexes.
+@@ -1524,6 +1568,7 @@ export function annexWorld(host,source){
+     for(const p of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])at(p);
+     if(v.door)clock(v.door,['closeAt']);
+     clock(v,['nextVisitor','closesAt']);delete v.nextRoyalFavor;
++    delete v.tavernGuests; // Annexes do not import active campaign trips.
+     // Existing paid orders finish into local cargo, never into a host player's pack.
+     for(const q of v.queue??[])q.role=null;
+    }
+@@ -1542,11 +1587,11 @@ export function annexWorld(host,source){
+     move(v,'base');v.anchored=Object.fromEntries(Object.entries(v.anchored??{}).flatMap(([key,pt])=>name(key)?[[name(key),at(pt)]]:[]));
+    }
+    if(field==='people'||field==='foes'){
+-    idFields(v,['home','job','town','inside','formerCivicJob']);
++    idFields(v,['home','job','town','inside','formerCivicJob','adventurer']);
+     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
+     delete v.counsel;delete v.royalFavor;delete v.talking;
+     if(v.civicStall){at(v.civicStall);idFields(v.civicStall,['source']);clock(v.civicStall,['next','ready']);}
+-    if(v.civic){idFields(v.civic,['bankBank']);clock(v.civic,['buyAt','payRetry']);}
++    if(v.civic){idFields(v.civic,['bankBank','tavernSource','tavernInterest']);clock(v.civic,['buyAt','payRetry','tavernCheckAt','tavernTryAt']);if(v.civic.tavernCargo)idFields(v.civic.tavernCargo,['tavern']);}
+     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
+     if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
+     if(v.camp)v.camp=name(v.camp);
+@@ -1560,6 +1605,7 @@ export function annexWorld(host,source){
+     const roadTask=v.task?.kind==='road'?name(v.task.road??v.task.id):null;
+     if(roadTask){if(v.task.road)v.task.road=roadTask;else v.task.id=roadTask;}
+     else v.task=null;
++    if(v.event&&source.director?.events?.[v.event]?.tavernStop)v.bed=false;
+     v.event=null;v.messenger=null;v.party=null;v.goal=null;v.dest=null;v.customJob=null;
+    }
+    stow(field,v.id,v);
+@@ -1589,7 +1635,7 @@ export function annexWorld(host,source){
+     if(v.project.haul)idFields(v.project.haul,['courier']);
+     clock(v.project,['started','nextWork','sourceAt']);
+    }
+-   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt']);
++   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt','tavernCompanyAt']);
+    // Separate campaigns cannot carry an existing diplomatic promise or hostile command into each other.
+    v.relation=0;
+    towns[v.id]=v;
+diff --git a/source files/test-biomes.mjs b/source files/test-biomes.mjs
+new file mode 100644
+index 0000000..cd6bbd9
+--- /dev/null
++++ b/source files/test-biomes.mjs	
+@@ -0,0 +1,70 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,applyRealm} from './public/realms/sim.mjs';
++import {terrain,groundHeight,resourceAt,resourceNodeAt,realmBiomeAt,REALM_BIOMES,REALM_FLORA,realmClimate} from './public/realms/world.mjs';
++import {REALM_FORAGE} from './public/realms/industry.mjs';
++import {addLandscapeModel} from './public/realms/assets3d.mjs';
++import {makeGroundShading} from './public/realms/render.mjs';
++const legacy=createRealm(1234,5),s=structuredClone(legacy);
++s.biomeEcology=1;const p=s.players[2];const herbs={},regions=new Set();
++for(let y=-1600;y<=1600;y+=11)for(let x=-1600;x<=1600;x+=11){
++ const geo=terrain(s,x,y),biome=realmBiomeAt(s,x,y,geo);
++ assert.equal(geo,terrain(legacy,x,y));
++ if((x+y)%160===0)assert.equal(groundHeight(s,x,y),groundHeight(legacy,x,y));
++ const type=resourceAt(s,x,y);assert.equal(type,resourceAt(legacy,x,y));
++ regions.add(biome);
++ if(type==='bush'||type==='tree'){
++  const node=resourceNodeAt(s,x,y,{raw:true}),raw=resourceNodeAt(legacy,x,y,{raw:true});
++  const {species,...same}=node;assert.deepEqual(same,raw);
++  const profile=REALM_BIOMES[biome];
++  if(type==='tree')assert.ok(profile.trees.includes(species));
++  if(type==='bush'){assert.equal(species,profile.shrub);herbs[species]??={x,y};}
++ }
++}
++assert.deepEqual(Object.keys(herbs).sort(),Object.keys(REALM_FORAGE).sort());
++assert.ok(regions.has('meadow')&&regions.has('montane')&&regions.has('riparian')&&regions.has('woodland'));
++assert.equal(realmBiomeAt(legacy,1,1),null);
++function setPatch(species,x=3,y=2){
++ s.nodes[x+','+y]={kind:'bush',amount:3,cap:4,fiberReserve:1,growAt:s.time+70,species};
++ Object.assign(p,{x:x-.2,y:y+.5,aimX:1,aimY:0});
++}
++const gather={action:'gather',target:'3,2'};
++setPatch('huckleberry');
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.huckleberry,1);
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.huckleberry,2);
++assert.equal(resourceNodeAt(s,3,2).food,0);
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.fiber,4);
++assert.equal(resourceAt(s,3,2),'clear');
++p.food=35;
++assert(applyRealm(s,2,{action:'eat',item:'huckleberry'}).ok);assert(p.food>35);
++assert.equal(p.pack.huckleberry,1);
++assert(applyRealm(s,2,{action:'packForage',item:'huckleberry'}).ok);
++assert.equal(p.pack.huckleberry,undefined);assert.equal(p.pack.food,6);
++assert(!applyRealm(s,2,{action:'packForage',item:'huckleberry'}).ok);
++setPatch('blackberry');
++assert(applyRealm(s,2,gather).ok);assert.equal(p.pack.blackberry,1);
++enableDirector(s);
++s.known.trade={stock:{gold:25}};s.director.towns.trade={flag:'v'};
++s.buildings.market={id:'market',type:'market',hp:100,flag:'v'};
++p.inside='market';const gold=p.pack.gold;
++const trade=applyRealm(s,2,{action:'shopCheckout',id:'trade',draft:{buy:{},sell:{blackberry:1}},quote:{buy:{},sell:{blackberry:2}}});
++assert(trade.ok,trade.message);assert.equal(s.known.trade.stock.blackberry,1);assert.equal(p.pack.gold,gold+2);
++delete p.inside;
++s.nodes['3,2']={kind:'tree',species:'spruce',amount:1,cap:5,growAt:s.time+70};
++assert(applyRealm(s,2,{...gather,mode:'cut'}).ok);
++const load=JSON.parse(JSON.stringify(s));
++assert.equal(load.nodes['3,2'].species,'spruce');
++load.time=load.nodes['3,2'].ready+.1;
++assert.equal(resourceNodeAt(load,3,2).species,'spruce');
++assert.equal(resourceNodeAt(load,3,2).kind,'tree');
++const shade=makeGroundShading(s,realmClimate(s)),oldShade=makeGroundShading(legacy,realmClimate(legacy));
++assert.notDeepEqual(shade(2,2),oldShade(2,2));
++function mesh(k,plant,fruit=true){
++ const rows=[],sink={tri(...a){rows.push(a);},quad(...a){rows.push(a);}};
++ addLandscapeModel(sink,k,0,0,0,.5,{index:1},1,REALM_FLORA[plant],fruit);
++ return rows;
++}
++assert.notDeepEqual(mesh('tree','spruce'),mesh('tree','willow'));
++assert.notDeepEqual(mesh('tree','oak'),mesh('tree','birch'));
++assert.notDeepEqual(mesh('bush','blackberry'),mesh('bush','huckleberry'));
++assert(mesh('bush','salmonberry',false).length<mesh('bush','salmonberry').length);
++console.log('PASS: deterministic regional plants and forage, stationary legacy geography, conserving harvest/eat/pantry/trade, save-stable stump species, and distinct terrain/plant rendering.');
+diff --git a/source files/test-camera-gather.mjs b/source files/test-camera-gather.mjs
+index d27f902..3aae357 100644
+--- a/source files/test-camera-gather.mjs	
++++ b/source files/test-camera-gather.mjs	
+@@ -53,6 +53,7 @@ export function setFixture(world,kind='solo'){
+  guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
+ }
+ export const generation=()=>s.settlementGen;
++export const selectedCompany=()=>army;
+ export const perspectiveState=()=>cam.fp&&{...cam.fp};
+ export const cameraState=()=>({x:cam.x,y:cam.y,pan});
+ export const aimState=()=>aimHero(me(),false);
+@@ -267,3 +268,14 @@ console.log('PASS: middle-only free pan, snap on real backpedaling with independ
+  controls.renderZoom(.72,'flat');assert(!controls.perspectiveState());assert.equal(doc.pointerLockElement,null);
+ }
+ console.log('PASS: hidden right-Ctrl keypad release sequence, mouse lock and freelook, facing-relative WASD, Escape unlock without exiting, V switching and Classic exclusion through actual UI listeners.');
++
++{
++ const {s,p}=make();controls.setFixture(s);p.learnedSpells=['lance'];
++ key('1');assert.equal(controls.selectedCompany(),'melee');
++ key('c');assert.match(doc.getElementById('body').innerHTML,/Aether Lance/);
++ assert.equal(controls.selectedCompany(),'melee','plain C never orders a charge');
++ doc.getElementById('dialog').close();
++ win.fire('keydown',{key:'C',shiftKey:true});
++ await tick();
++ assert.equal(controls.selectedCompany(),null,'Shift+C routes to the existing command');
++}
+diff --git a/source files/test-combat.mjs b/source files/test-combat.mjs
+index b5a43ab..4f3dfcc 100644
+--- a/source files/test-combat.mjs	
++++ b/source files/test-combat.mjs	
+@@ -204,3 +204,26 @@ console.log('PASS: directional wind-up/misses, cooldowns, player and enemy block
+  assert.ok(row.revision>=1);
+ }
+ console.log('PASS: immediate and non-mutating melee, ranged, and spell cues, no replay of confirmed art, and bundled cloud Worker dodge with once-only motion.');
++
++{
++ const {s,p}=arena();
++ const room=s.buildings.room={id:'room',type:'home',radius:2.45,x:0,y:0,angle:0,hp:100,door:{hp:45,open:false},flag:'camp'};
++ Object.assign(p,{x:-.55,y:0,inside:room.id,houseHeight:1});
++ const upstairs=foe(s,'upstairs',.51,0),downstairs=foe(s,'downstairs',.51,.21);
++ Object.assign(upstairs,{inside:room.id,houseHeight:1});
++ Object.assign(downstairs,{inside:room.id,houseHeight:0});
++ order(s,swing);advanceRealm(s,.4,[]);
++ assert.equal(downstairs.hp,150);assert(upstairs.hp<150);
++ const contact=s.fx.find(f=>f.contact==='actor');
++ assert.equal(contact.inside,room.id);assert.equal(contact.houseHeight,1);
++ assert(contact.impactId>0);
++ const copy=structuredClone(s),hero=copy.players[2];
++ advanceRealm(copy,1.5,[]);
++ Object.assign(hero,{x:3.15,y:0,inside:null,houseHeight:0,aimX:-1,aimY:0});
++ order(copy,{...swing,door:'room'});advanceRealm(copy,.4,[]);
++ const door=copy.fx.find(f=>f.contact==='door');
++ assert(door&&door.impactId>contact.impactId);
++ assert.equal(door.houseHeight,0);
++ assert(copy.buildings.room.door.hp<45);
++}
++console.log('PASS: confirmed contacts retain their floor and unique IDs across reload; doors have their own contact material.');
+diff --git a/source files/test-impact-audio.mjs b/source files/test-impact-audio.mjs
+new file mode 100644
+index 0000000..c5dd1ff
+--- /dev/null
++++ b/source files/test-impact-audio.mjs	
+@@ -0,0 +1,37 @@
++import assert from 'node:assert/strict';
++import {createImpactReader,impactKind,impactSettings,createImpactAudio} from './public/realms/impact-audio.mjs';
++const e=(impactId,extra={})=>({impactId,inside:'inn',houseHeight:1,k:'melee',contact:'actor',tx:5,ty:3,t:10,...extra});
++const eyes={x:4,y:3,inside:'inn',houseHeight:1};
++{
++ const queue=createImpactReader();queue.reset(3);
++ const rows=[e(2),e(3),e(4),e(5,{houseHeight:0}),e(6,{k:'whiff',contact:null}),e(7,{t:10.4}),e(8,{k:'burst',contact:'magic'}),e(9,{k:'magic',sound:false}),e(10,{k:'strike',contact:'door'})];
++ assert.deepEqual(queue.read(rows,10,10.01,eyes).map(o=>o.kind),['hit','magic','wood']);
++ assert.deepEqual(queue.read(rows,10,10.16,eyes),[]);
++ assert.deepEqual(queue.read(rows,10,10.4,eyes).map(o=>o.f.impactId),[7]);
++ assert.deepEqual(queue.read(rows,110,10.41,eyes),[],'stale snapshots stay silent after eviction');
++ queue.reset(5);assert.deepEqual(queue.read([e(6)],6,10.6,eyes),[],'old effect not replayed after resume');
++ assert.deepEqual(queue.read([e(7,{t:11})],7,11,{...eyes,inside:'other'}),[]);
++ assert.deepEqual(queue.read([e(8,{t:11})],8,11,eyes,()=>false),[]);
++ assert.equal(impactKind(e(8,{k:'gather',contact:'gather',material:'stone'})),'stone');
++}
++{
++ const params=()=>({value:0,setTargetAtTime(){},setValueAtTime(){},exponentialRampToValueAtTime(){}});
++ const node=()=>({gain:params(),frequency:params(),pan:params(),Q:params(),connect(){},disconnect(){},start(){},stop(){}});
++ class MockContext {
++  sampleRate=8000;state='running';currentTime=4;destination=node();
++  static cases=0;
++  constructor(){MockContext.cases++;}
++  createGain(){return node();}createStereoPanner(){return node();}
++  createBuffer(n,k){return {getChannelData:()=>new Float32Array(k)};}
++  createOscillator(){return node();}createBufferSource(){return node();}createBiquadFilter(){return node();}
++ }
++ const a=createImpactAudio(MockContext);
++ assert.deepEqual(impactSettings({muted:true,volume:130}),{muted:true,volume:100});
++ assert(!a.play('hit'));
++ a.settings({muted:true,volume:75});a.unlock();assert.equal(MockContext.cases,0);
++ a.settings({muted:false,volume:30});a.unlock();assert.equal(MockContext.cases,1);
++ for(const cue of ['hit','wood','magic','block','ward','stone'])assert(a.play(cue,.8,.3));
++ assert(!a.play('magic'),'per-frame mix is bounded');
++ a.settings({muted:true,volume:30});assert(!a.play('hit'));
++}
++console.log('PASS: confirmed sounds play once, old/reordered snapshots and wrong floors stay silent, and volume, mute and voice limits are local.');
+diff --git a/source files/test-local-host.mjs b/source files/test-local-host.mjs
+index a83890c..ca0c1e2 100644
+--- a/source files/test-local-host.mjs	
++++ b/source files/test-local-host.mjs	
+@@ -6,8 +6,9 @@ import {join} from 'node:path';
+ import {once} from 'node:events';
+ import {DatabaseSync} from 'node:sqlite';
+ import {createHash} from 'node:crypto';
+-import {gzipSync} from 'node:zlib';
++import {gzipSync,gunzipSync} from 'node:zlib';
+ import {syncCampaignSaves} from './worker/github-saves.mjs';
++import {createImpactReader} from './public/realms/impact-audio.mjs';
+ import {checkTransfer} from './worker/local-transfer.mjs';
+ 
+ const dir=mkdtempSync(join(tmpdir(),'ashen-host-test-')),other=mkdtempSync(join(tmpdir(),'ashen-other-host-'));
+@@ -29,6 +30,7 @@ try{
+  const cmd=(cookie,body)=>route(b,cookie,body);
+  const game=await cmd(host,{action:'create'}),source=await route(b2,foreign,{action:'create'});
+  assert(game.ok&&game.world.localDialogue&&game.party.canInvite&&!game.invite);
++ assert.equal(game.world.biomeEcology,1,'new hosted worlds enable the ecology layer');
+  assert(Object.keys(game.world.frontier?.sites??{}).length>=2&&Object.keys(game.world.roads).length>20,'standalone host includes starter communities and roads');
+  const settings=(cookie,body,origin=b)=>route(b,cookie,body,'/api/local-settings',origin);
+  const backupStatus=()=>fetch(b+'/api/local-settings',{headers:{cookie:host}}).then(r=>r.json());
+@@ -56,12 +58,31 @@ try{
+   assert.match(result.code,/^[a-f0-9]{32}$/);assert.equal((await stage(x.sender)).code,result.code);
+   return result.code;
+  }
++ assert((await foreignCmd('partyStock',{targetRole:2,item:'scrollLance',amount:1})).result.ok);
++ assert((await foreignCmd('partyStock',{targetRole:2,item:'wand',amount:1})).result.ok);
++ assert((await foreignCmd('learnSpell',{spell:'lance'})).result.ok);
++ assert((await foreignCmd('readySpell',{spell:'lance'})).result.ok);
++ assert((await foreignCmd('equip',{item:'wand'})).result.ok);
+  const pal=await transfer('player');
+  let invite=(await hostCmd('partyInvite',{kind:'player'})).result;
+  const inviteRequest={action:'partyJoin',room,token:invite.token,home:pal,name:'Friend'};
+  const joined=await cmd(guest,inviteRequest);assert(joined.ok,joined.error);
+  assert.equal(joined.world.players[joined.role].pack.wood,source.world.players[2].pack.wood+20);
+  assert(!(await cmd(stranger,inviteRequest)).ok);
++ assert.deepEqual(joined.world.players[joined.role].learnedSpells,['lance']);
++ assert.equal(joined.world.players[joined.role].readySpell,'lance');
++ const cast=await cmd(guest,{action:'spell',room,spell:'lance',aim:[0,1]});
++ assert(cast.ok&&cast.result.ok,cast.result?.message??cast.error);
++ assert.equal(cast.world.players[joined.role].combatCue.range,12);
++ assert(cast.world.players[joined.role].mana<90);
++ const watch=await hostCmd('status');
++ assert.equal(watch.world.players[joined.role].combatCue.range,12);
++ assert((await hostCmd('partyStock',{targetRole:joined.role,item:'salmonberry',amount:1})).result.ok);
++ const provisions=await cmd(guest,{action:'packForage',room,item:'salmonberry'});
++ assert(provisions.result.ok,provisions.result.message);
++ assert.equal(provisions.world.players[joined.role].pack.salmonberry,undefined);
++ assert.equal((await cmd(guest,{action:'status',room})).world.players[joined.role].pack.food,joined.world.players[joined.role].pack.food+1);
++
+  const look=await cmd(guest,{action:'status',room,aim:[-.6,.8]});
+  assert.equal(look.world.players[joined.role].aimX,-.6);
+  const remote=(await hostCmd('status')).world.players[joined.role];
+@@ -81,9 +102,53 @@ try{
+  assert(a.result.ok,a.result.message);assert(a.world.atlas.length===1);
+  assert(!(await cmd(stranger,{action:'status',key:world})).ok);
+  // Actual SQLite state and login survive process restart.
+- proc.kill();await once(proc,'exit');proc=launch(env);await ready(proc);
++ proc.kill();await once(proc,'exit');
++ {
++  // Seed only an inn and an innkeeper in this disposable server save. Keep
++  // the real joined profiles, cookies, and all original party authorization.
++  const seed=new DatabaseSync(join(dir,'worlds.sqlite'));
++  const row=seed.prepare('SELECT id,state FROM rooms WHERE p2=?').get(game.key);
++  const g=JSON.parse(row.state.startsWith('gz:')?gunzipSync(Buffer.from(row.state.slice(3),'base64')).toString():row.state);
++  const w=g.world,p=w.players[joined.role],host=w.players[2],x=p.x,y=p.y;
++  w.buildings.fixtureInn={id:'fixtureInn',type:'tavern',flag:'fixtureInnFlag',radius:2,x,y,hp:100,facing:0,stock:{food:1}};
++  w.buildings.fixtureInnFlag={id:'fixtureInnFlag',type:'flag',flag:'fixtureInnFlag',owner:2,radius:.5,x:x-5,y:y-5,hp:100,stock:{}};
++  w.people.fixtureKeeper={id:'fixtureKeeper',name:'Innkeeper',job:'fixtureInn',flag:'fixtureInnFlag',x:x-.3,y,inside:'fixtureInn',hp:100,settled:true,pack:{},mealUntil:w.time+120};
++  w.foes.fixtureTarget={id:'fixtureTarget',creature:'Test contact',event:'fixturePause',x:x+.68,y,inside:'fixtureInn',hp:300,maxHp:300,pack:{},buffs:{},quality:{},nextHit:0};
++  Object.assign(p,{ghost:false,inside:'fixtureInn',weapon:'quarterstaff',nextHit:0,combat:null,combatCue:null,aimX:1,aimY:0,pack:{...p.pack,gold:10}});host.inside=null;host.x=x-6;host.y=y;
++  g.at=Date.now();
++  seed.prepare('UPDATE rooms SET state=? WHERE id=?').run('gz:'+gzipSync(JSON.stringify(g)).toString('base64'),row.id);
++  seed.close();
++ }
++ proc=launch(env);await ready(proc);
+  const rejoined=await cmd(guest,{action:'status',room});assert(rejoined.ok,rejoined.error);
+  assert((await hostCmd('status')).world.atlas.length===1);
++ const sale={action:'tavernBuy',id:'fixtureInn',item:'food'};
++ assert(!(await hostCmd('tavernBuy',{id:'fixtureInn',item:'food'})).result.ok,'cannot buy from outside the tavern');
++ const foodBefore=rejoined.world.players[joined.role].pack.food;
++ const bought=await cmd(guest,{...sale,room});assert(bought.result.ok,bought.result.message);
++ assert.equal(bought.world.players[joined.role].pack.gold,7);
++ assert.equal(bought.world.players[joined.role].pack.food,foodBefore+1);
++ assert.equal((await hostCmd('status')).world.buildings.fixtureInn.stock.gold,3);
++ assert(!(await cmd(guest,{...sale,room})).result.ok,'sold-out purchase is not charged');
++ assert.equal((await cmd(guest,{action:'status',room})).world.players[joined.role].pack.gold,7);
++ console.log('PASS: Joined HTTP/SQLite player buys a serving, host sees the till, remote and sold-out sales are rejected.');
++ const gReader=createImpactReader(),hReader=createImpactReader();
++ gReader.reset(bought.world.impactSerial??0);hReader.reset(bought.world.impactSerial??0);
++ const swing=await cmd(guest,{action:'attack',room,aim:[1,0]});assert(swing.result.ok,swing.result.message);
++ assert.equal(swing.world.foes.fixtureTarget.hp,300,'wire action keeps authoritative wind-up');
++ let delivered;
++ for(let i=0;i<15&&!delivered?.world.fx.some(f=>f.contact==='actor'&&f.inside==='fixtureInn');i++){
++  await new Promise(r=>setTimeout(r,45));delivered=await cmd(guest,{action:'status',room});
++ }
++ const hit=delivered.world.fx.find(f=>f.contact==='actor'&&f.inside==='fixtureInn');assert(hit?.impactId>0);
++ assert(delivered.world.foes.fixtureTarget.hp<300);
++ const deliver=w=>gReader.read(w.fx,w.impactSerial,w.time,w.players[joined.role]).filter(q=>q.f.impactId===hit.impactId);
++ assert.equal(deliver(delivered.world).length,1);assert.equal(deliver(delivered.world).length,0);
++ const hFrame=(await hostCmd('status')).world;
++ assert(hFrame.fx.some(f=>f.impactId===hit.impactId));
++ assert.equal(hReader.read(hFrame.fx,hFrame.impactSerial,hFrame.time,hFrame.players[2]).length,0,'host outdoors does not hear the inn contact');
++ console.log('PASS: two HTTP seats receive one confirmed contact ID; only the player inside hears the impact.');
++
+  assert((await hostCmd('partyBan',{targetRole:joinedWorld.role})).result.ok);
+  assert(!(await cmd(stranger,{action:'status',room})).ok);
+  const db=new DatabaseSync(join(dir,'worlds.sqlite'));
+diff --git a/source files/test-local.mjs b/source files/test-local.mjs
+index d2aabe7..21a11bd 100644
+--- a/source files/test-local.mjs	
++++ b/source files/test-local.mjs	
+@@ -106,7 +106,7 @@ try{
+  assert.match(page,/data-edition="local"/);assert.match(page,/connect-src 'none'/);
+  assert.doesNotMatch(page,/<script[^>]+src=|<link[^>]+href=/);
+  const map=JSON.parse(page.match(/<script type="importmap">([^<]+)<\/script>/)[1]).imports;
+- assert.deepEqual(Object.keys(map).sort(),['assets3d','advisor','march','civic-economy','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world','wildlife','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','weather','hydrology','ocean-swell','detail-water','waves'].map(k=>'ashen-'+k).sort());
++ assert.deepEqual(Object.keys(map).sort(),['assets3d','advisor','march','civic-economy','campaign','display','motion','party-ui','radio','render','render3d','rules','sim','terrain3d','ui','voxels','world','wildlife','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','weather','hydrology','ocean-swell','detail-water','waves'].map(k=>'ashen-'+k).sort());
+  for(const [name,inline] of Object.entries(map)){
+   const code=Buffer.from(inline.split(',')[1],'base64').toString(),dependencies=[...code.matchAll(/^import .* from '([^']+)';$/gm)];
+   for(const path of dependencies)assert(Object.hasOwn(map,path[1]),name+' depends on missing '+path[1]);
+diff --git a/source files/test-spellbook.mjs b/source files/test-spellbook.mjs
+new file mode 100644
+index 0000000..0433eb7
+--- /dev/null
++++ b/source files/test-spellbook.mjs	
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,advanceRealm,applyRealm,previewCombatCue,realmGuest} from './public/realms/sim.mjs';
++import {REALM_SPELLS} from './public/realms/rules.mjs';
++const s=createRealm(1234,2);enableDirector(s,{combat:true});
++const p=s.players[2];
++Object.assign(p,{x:0,y:0,aimX:1,aimY:0});
++s.buildings.vendor={id:'vendor',type:'market',hp:100,flag:'v'};
++s.director.towns.v={flag:'v'};
++s.known.v={stock:{scrollEmber:2,scrollLance:1,gold:20}};
++p.inside='vendor';p.pack.gold=30;p.pack.wand=1;
++const act=(a,expect=true)=>{
++ const res=applyRealm(s,2,a);assert.equal(res.ok,expect,res.message);return res;
++};
++const draft={buy:{scrollEmber:2,scrollLance:1},sell:{}},quote={buy:{scrollEmber:9,scrollLance:16},sell:{}};
++act({action:'shopCheckout',id:'v',draft,quote},false);
++assert.equal(p.pack.gold,30);assert.equal(s.known.v.stock.scrollEmber,2);
++p.pack.gold=34;
++act({action:'shopCheckout',id:'v',draft,quote});
++assert.equal(p.pack.gold,undefined);assert.equal(s.known.v.stock.gold,54);
++act({action:'readySpell',spell:'ember'},false);
++act({action:'learnSpell',spell:'ember'});
++act({action:'learnSpell',spell:'ember'},false);
++assert.equal(p.pack.scrollEmber,1);
++act({action:'learnSpell',spell:'lance'});
++assert.equal(p.pack.scrollLance,undefined);
++act({action:'readySpell',spell:'lance'});
++const resumed=JSON.parse(JSON.stringify(s));
++assert.equal(resumed.players[2].readySpell,'lance');
++const join=realmGuest(s,3,{...p,learnedSpells:['lance','lance','__proto__','bad']});
++assert.deepEqual(join.learnedSpells,['lance']);assert.equal(join.readySpell,'lance');
++assert.equal(realmGuest(s,4,{...p,learnedSpells:['invalid']}).readySpell,undefined);
++delete p.inside;delete s.buildings.vendor;delete s.director.towns.v;
++act({action:'equip',item:'wand'});
++for(let y=-3;y<=3;y++)for(let x=-4;x<=13;x++)s.nodes[x+','+y]={kind:'clear'};
++function foe(id,x,y){
++ return s.foes[id]={id,x,y,x0:x,y0:y,hp:120,maxHp:120,creature:'Training foe',tier:1,dead:false,stats:{},mana:100,stamina:100,buffs:{},pack:{},quality:{},nextHit:0,event:'test-freeze'};
++}
++const main=foe('target',3,0),near=foe('near',3,.65);
++p.mana=15;
++const lance={action:'spell',spell:'lance'};
++assert.equal(previewCombatCue(s,p,lance),null);
++act(lance,false);assert.equal(p.mana,15);
++p.mana=100;
++assert.equal(previewCombatCue(s,p,lance).range,12);
++act(lance);assert.equal(p.mana,100-REALM_SPELLS.lance.mana);
++act(lance,false);assert.equal(p.mana,84);
++advanceRealm(s,1.35,[]);
++assert.ok(main.hp<120);assert.equal(near.hp,120,'lance never splashes');
++advanceRealm(s,.4,[]);act({action:'spell',spell:'ember'});
++advanceRealm(s,1.4,[]);
++assert.ok(near.hp<120,'ember splashes near an actual impact');
++act({action:'readySpell',spell:null});assert.equal(p.readySpell,undefined);
++
++function npcFixture(hostile){
++ const w=createRealm(1234,2);enableDirector(w,{combat:true});
++ for(let y=-5;y<=5;y++)for(let x=-5;x<=8;x++)w.nodes[x+','+y]={kind:'clear'};
++ const hero=w.players[2];Object.assign(hero,{x:0,y:0});
++ const hexer={id:'magic-foe',x:4,y:0,x0:4,y0:0,hp:120,maxHp:120,creature:'Ogre hexer',tier:3,dead:false,stats:{},mana:100,stamina:100,buffs:{},pack:{},quality:{},nextHit:0};
++ w.foes[hexer.id]=hexer;
++ if(hostile){
++  advanceRealm(w,.15,[]);
++  assert.equal(hexer.combat?.w?.mana,13,'enemy chooses a real mana spell');
++  assert.ok(hexer.mana<90);
++ }else{
++  hexer.nextHit=200;
++  w.buildings.flag={id:'flag',type:'flag',x:0,y:2,hp:100,flag:'flag',generated:true,radius:.7};
++  const npc={id:'mage',x:0,y:1,hp:100,stamina:100,mana:100,pack:{},buffs:{},flag:'flag',settled:true,mealUntil:100,watch:{issued:'wand'}};
++  w.people[npc.id]=npc;
++  advanceRealm(w,.15,[]);
++  assert.equal(npc.combat?.w?.mana,13,'settlement mage chooses a real mana spell');
++  assert.ok(npc.mana<90);
++ }
++}
++npcFixture(true);npcFixture(false);
++console.log('PASS: merchant purchase, one-time scroll learning, readiness, reload and guest copy, validated mana and cooldown, impact/splash, allied and hostile spellcasting.');
+diff --git a/source files/test-tavern.mjs b/source files/test-tavern.mjs
+new file mode 100644
+index 0000000..469779b
+--- /dev/null
++++ b/source files/test-tavern.mjs	
+@@ -0,0 +1,118 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,advanceRealm,applyRealm,roomAt} from './public/realms/sim.mjs';
++import {DAY,setRealmOptions,distance} from './public/realms/world.mjs';
++import {planEvent} from './public/realms/campaign.mjs';
++import {structureLabor} from './public/realms/rules.mjs';
++import {entranceSign,TAVERN_COTS} from './public/realms/architecture.mjs';
++
++export function tavernFixture(){
++ const s=createRealm(123,3),d=enableDirector(s);s.localDialogue=true;
++ assert(setRealmOptions(s,{worldEvents:0,townGrowth:0,raidFrequency:0,diplomacy:0,expeditions:0,visitorRate:0,hazards:0,weatherIntensity:0,warTension:0}).ok);
++ Object.assign(d,{lastSurvey:1e9,nextCampSeed:1e9,nextPioneers:1e9,nextWildSurvey:1e9,nextEvolution:1e9});
++ const b=(id,type,x,y,stock={},flag='flag')=>({id,type,x,y,flag,hp:100,radius:type==='tavern'?1.8:1,stock,qualities:{},queue:[],nextVisitor:1e9,facing:0});
++ s.buildings={
++  flag:{...b('flag','flag',2.5,5.5),owner:2},
++  store:b('store','store',-1.5,4.5,{food:14,water:14,bread:14,stew:14}),
++  bank:b('bank','bank',-4.5,7.5,{gold:40}),
++  inn:b('inn','tavern',-7.5,4.5),
++  home:b('home','tent',-1.5,8.5)
++ };
++ for(const k of ['0,0','-1,0'])s.claims[k]='flag';
++ const n=(id,x,y,job,extra={})=>({id,name:id,x,y,job,home:'home',flag:'flag',hp:100,settled:true,pack:{},quality:{},civic:{purse:{}},food:90,water:90,mana:0,mealUntil:1e9,...extra});
++ s.people={keeper:n('keeper',-7.5,2,'inn'),banker:n('banker',-4.5,8.8,'bank')};
++ for(let y=-3;y<=12;y++)for(let x=-11;x<=12;x++)s.nodes[x+','+y]={kind:'clear'};
++ Object.assign(s.players[2],{x:2.5,y:5.5,inside:null,pack:{gold:100}});
++ s.nextWatchAt=1e9;
++ return {s,b,n,d};
++}
++const tick=(s,n=.2)=>advanceRealm(s,n,[]);
++function until(s,check,reason,tries=170){
++ for(let i=0;i<tries&&!check();i++)tick(s);
++ assert(check(),reason+' at '+s.time+' / '+JSON.stringify(Object.values(s.people).map(n=>[n.id,n.x,n.y,n.inside,n.bed])));
++}
++function playerIn(s,b){Object.assign(s.players[2],{x:b.x,y:b.y,inside:b.id});}
++function total(s,item){
++ return [...Object.values(s.buildings).map(b=>b.stock),...Object.values(s.players).map(p=>p.pack),
++  ...Object.values(s.people).flatMap(n=>[n.pack,n.civic?.purse,n.civic?.bankCargo,n.civic?.tavernCargo?.goods])].reduce((a,b)=>a+(b?.[item]??0),0);
++}
++{
++ const {s}=tavernFixture(),p=s.players[2];
++ delete s.buildings.inn;delete s.people.keeper;
++ p.pack={wood:14,stone:8,fiber:4};
++ let site=null;
++ for(const [x,y] of [[2.5,.5],[5.5,.5],[8.5,2.5],[-7.5,4.5],[-5.5,11.5]]){
++  Object.assign(p,{x,y});
++  if(applyRealm(s,2,{action:'build',type:'tavern',x,y}).ok){site=Object.values(s.construction).find(b=>b.type==='tavern');break;}
++ }
++ assert(site,'terrain, ownership and materials permit a normal tavern plot');
++ assert.deepEqual(site.required,{wood:14,stone:8,fiber:4});
++ assert.equal(site.labor,26);assert.equal(structureLabor('tavern'),26);assert.deepEqual(p.pack,{});
++ advanceRealm(s,structureLabor('tavern')+2,[2]);
++ assert(Object.values(s.buildings).some(b=>b.type==='tavern'),'normal construction produced the signed and furnished building');
++}
++
++{
++ const {s}=tavernFixture(),inn=s.buildings.inn,store=s.buildings.store,bank=s.buildings.bank,n=s.people.keeper;
++ assert.equal(entranceSign(inn).label,'Tavern');assert.equal(TAVERN_COTS.length,4);
++ assert(!applyRealm(s,2,{action:'tavernBuy',id:inn.id,item:'food'}).ok);
++ tick(s);assert.equal(store.stock.food,14,'stock not teleported to the tavern');
++ until(s,()=>n.civic.tavernCargo,'keeper collected stock');assert.equal(inn.stock.food,undefined);
++ assert.equal(total(s,'food'),14);
++ until(s,()=>inn.stock.food===8,'stock physically delivered');
++ assert.equal(roomAt(s,n.x,n.y)?.id,inn.id);
++ playerIn(s,inn);
++ for(const item of ['food','water','bread','stew'])assert(applyRealm(s,2,{action:'tavernBuy',id:inn.id,item}).ok,item);
++ assert.equal(s.players[2].pack.gold,76);assert.equal(inn.stock.gold,24);assert.equal(inn.civicTaxDue,6);
++ assert(!applyRealm(s,2,{action:'tavernBuy',id:inn.id,item:'stone'}).ok);
++ delete inn.stock.bread;
++ assert(!applyRealm(s,2,{action:'tavernBuy',id:inn.id,item:'bread'}).ok);
++ assert.equal(s.players[2].pack.gold,76);
++ s.time=137;tick(s);assert.equal(bank.stock.gold,40);assert.equal(inn.civicTaxDue,6);
++ until(s,()=>s.people.banker.civic.bankCargo?.gold===6,'banker collected actual gold');
++ assert.equal(bank.stock.gold,40);assert.equal(inn.stock.gold,18);
++ const copy=structuredClone(s);
++ until(copy,()=>!copy.people.banker.civic.bankCargo,'banker delivered after reload');
++ advanceRealm(copy,12,[]);
++ assert.equal(total(copy,'gold'),140);assert.equal(copy.buildings.inn.stock.gold,18);
++ assert.equal(copy.director.journal.filter(e=>e.type==='bank.tavern_collection').length,1);
++}
++{
++ const {s,d,b,n}=tavernFixture(),inn=s.buildings.inn;
++ const town=d.towns.road={id:'road',flag:'road',x:4,y:3,name:'March',kind:'town',generated:true,roster:[],structures:[]};
++ s.buildings.road=b('road','flag',4,3,{},'road');
++ s.buildings.roadStore=b('roadStore','store',8,3,{food:9,water:9},'road');
++ const walkers=[n('sage',-2.7,5.5,null,{pack:{gold:8},flag:'road',home:null}),n('guard',-2.7,6.0,null,{pack:{gold:8},flag:'road',home:null})];
++ for(const w of walkers)s.people[w.id]=w;
++ const e=planEvent(s,town,'adventure',walkers,{x:8.5,y:8.0,foe:'fixture-beast'});e.stage='outbound';e.cargo={food:3,water:2};
++ s.time=137;e.at=s.time;
++ inn.stock={food:5,water:5};
++ const before=walkers.map(w=>({x:w.x,y:w.y}));
++ tick(s);
++ assert(e.tavernStop,'planned real route detours to a stocked inn at dusk');
++ assert(walkers.every((w,i)=>distance(w,before[i])<1),'no teleport when booking a room');
++ until(s,()=>walkers.every(w=>w.bed),'the party physically reached separate cots');
++ assert(walkers.every(w=>w.inside===inn.id&&w.pack.gold==null&&w.mana>0));
++ assert.equal(inn.stock.food,3);assert.equal(inn.stock.water,3);
++ assert.equal((inn.stock.gold??0)+(s.people.banker.civic.bankCargo?.gold??0)+(s.buildings.bank.stock.gold-40),16);
++ assert.equal(e.stage,'outbound');
++ const copy=structuredClone(s),saved=copy.director.events[e.plan.id];
++ copy.time=DAY+10.1;
++ until(copy,()=>saved.stage!=='outbound','guests departed through the door and resumed the route',260);
++ assert(!saved.tavernStop&&!Object.keys(copy.buildings.inn.tavernGuests).length);
++ assert(walkers.every(w=>!copy.people[w.id].bed&&copy.people[w.id].inside!==inn.id));
++ assert.equal(copy.director.journal.filter(q=>q.type==='tavern.retail').length,4,'reload does not repeat the meal');
++}
++{
++ const {s,d,n}=tavernFixture();
++ const t=d.towns.flag={id:'flag',flag:'flag',x:2.5,y:5.5,name:'Frontier',kind:'settlement',faction:'hero:2',generated:false};
++ const a=s.people.a=n('a',-2.5,7.5,'store'),b=s.people.b=n('b',-2.5,7.2,'store');
++ for(const w of [a,b])w.civic.tavernTryAt=0;
++ until(s,()=>a.adventurer&&b.adventurer,'workers physically enlisted at the inn');
++ assert(a.job&&b.job,'joining the company does not erase day jobs');
++ const w=s.foes.wolf=n('wolf',8.5,8,null,{creature:'Wolf',wild:'wolf',x0:8.5,y0:8,hp:40});
++ d.nextEvolution=s.time;assert(setRealmOptions(s,{expeditions:1}).ok);
++ until(s,()=>Object.values(d.events).some(q=>q.plan?.origin===t.id&&q.plan.kind==='adventure'),'player town scheduled a real company expedition');
++ const e=Object.values(d.events).find(q=>q.plan?.origin===t.id&&q.plan.kind==='adventure');
++ assert.deepEqual(e.plan.participants,[a.id,b.id]);assert.equal(e.plan.destination.foe,w.id);
++}
++console.log('PASS: buildable tavern, real innkeeper stock, purchase authorization, physical 25% levy and reload, separate beds and paid meals for real travellers, enlistment and player-town expeditions.');
+diff --git a/source files/worker/build-local.mjs b/source files/worker/build-local.mjs
+index c2cd536..8ad5971 100644
+--- a/source files/worker/build-local.mjs	
++++ b/source files/worker/build-local.mjs	
+@@ -4,7 +4,7 @@ import {join} from 'node:path';
+ const out=process.argv[2]??'dist/local';
+ const directory=new URL('../public/realms/',import.meta.url);
+ const read=name=>readFileSync(new URL(name,directory),'utf8');
+-const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','ui'];
++const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','ui'];
+ // Native ESM still resolves dependencies and checks exports. Embed rewritten
+ // modules via an import map so opening the result from file: needs no CORS server.
+ const imports=Object.fromEntries(names.map(name=>{
+diff --git a/source files/worker/build.mjs b/source files/worker/build.mjs
+index f763c6a..570a7a5 100644
+--- a/source files/worker/build.mjs	
++++ b/source files/worker/build.mjs	
+@@ -2,7 +2,7 @@ import {existsSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['weather','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+diff --git a/source files/worker/local-host.mjs b/source files/worker/local-host.mjs
+index 75116a9..671a165 100644
+--- a/source files/worker/local-host.mjs	
++++ b/source files/worker/local-host.mjs	
+@@ -22,6 +22,9 @@ const secret=readFileSync(keyPath);
+ if(secret.length!==32)throw Error('The installation key is damaged.');
+ const mac=s=>createHmac('sha256',secret).update(s).digest('hex');
+ const installation=mac('campaign save bucket').slice(0,24);
++// Preview installations never replace the stable browser seat (cookies are not port scoped).
++const seatCookie='ashen_preview_'+mac('preview browser seat name').slice(0,16);
++const seatPattern=new RegExp('(?:^|;\\s*)'+seatCookie+'=([a-f0-9]{48})\\.([a-f0-9]{64})(?:;|$)');
+ const sqlite=new DatabaseSync(join(directory,'worlds.sqlite'));
+ sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+ sqlite.exec(readFileSync('drizzle/0000_live.sql','utf8').replace('CREATE TABLE ','CREATE TABLE IF NOT EXISTS ').replace('CREATE INDEX ','CREATE INDEX IF NOT EXISTS '));
+@@ -64,7 +67,7 @@ const localCodec={encode(raw){
+ },decode(base64){return gunzipSync(Buffer.from(base64,'base64')).toString('utf8');}};
+ const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer','/api/local-settings','/api/local-stage']);
+ const browserIdentity=cookie=>{
+- const alias=cookie?.match(/(?:^|;\s*)ashen_local=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
++ const alias=cookie?.match(seatPattern);
+  if(alias&&timingSafeEqual(Buffer.from(alias[2]),Buffer.from(mac(alias[1]))))return {id:alias[1]};
+  const id=randomBytes(24).toString('hex');return {id,cookie:id+'.'+mac(id)};
+ };
+@@ -140,11 +143,11 @@ createServer(async(req,res)=>{
+   const result=await handler.fetch(new Request(url,{method:req.method,headers,body:length?Buffer.concat(chunks):undefined}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_LOCAL_CODEC:localCodec});
+   const render=path==='/'&&result.ok&&req.method==='GET';
+   const out=Object.fromEntries(result.headers);
+-  if(cookie&&render)out['Set-Cookie']='ashen_local='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
++  if(cookie&&render)out['Set-Cookie']=seatCookie+'='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('<html lang="en">','<html lang="en" data-edition="self-hosted">')
++  const html=(await result.text()).replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+seatCookie+'">')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host on this PC, invite friends over a private network, and talk to NPCs using preset replies. No GPT login.')
+diff --git a/source files/worker/local-transfer.mjs b/source files/worker/local-transfer.mjs
+index 3794b9b..8c1c045 100644
+--- a/source files/worker/local-transfer.mjs	
++++ b/source files/worker/local-transfer.mjs	
+@@ -16,7 +16,7 @@ export const fingerprint=k=>sha(createPublicKey(k).export({type:'spki',format:'d
+ export function makeTransfer(world,kind,key){
+  if(!['player','world'].includes(kind)||!world?.players?.[2])throw Error('Choose a valid owned profile and transfer type.');
+  const {director={},...main}=world, {reports,...campaign}=director, hero=world.players[2];
+- const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped'].includes(k))),vision:{}}}};
++ const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped','learnedSpells','readySpell'].includes(k))),vision:{}}}};
+  const encoded=gzipSync(JSON.stringify({schema:1,kind,data})).toString('base64');
+  if(encoded.length>2_000_000)throw Error('The charted world exceeds the transfer limit.');
+  const pub=createPublicKey(key).export({type:'spki',format:'der'});
+diff --git a/source files/worker/realm-server.mjs b/source files/worker/realm-server.mjs
+index 5eaeabb..d071278 100644
+--- a/source files/worker/realm-server.mjs	
++++ b/source files/worker/realm-server.mjs	
+@@ -147,7 +147,7 @@ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=nul
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);

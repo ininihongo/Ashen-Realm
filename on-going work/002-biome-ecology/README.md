@@ -6,7 +6,11 @@ A cumulative preview that includes **001 Spellbook**. Create a new test realm to
 
 - **Solo:** Download [002-biome-ecology-solo.zip](002-biome-ecology-solo.zip), extract to a separate folder, then open **New Age Nights - 002 Biome Ecology.html**. No account, install or network required.
 - **Hosted co-op:** [002 host overlay](002-biome-ecology-host-overlay.zip) includes both previews' changes. Extract a fresh copy of the stable Road Bridges portable ZIP. Extract this overlay into that copy's **New Age Nights** folder, beside **Host Tools** and **runtime**, and replace matching files in the test copy. Use **Host Tools / Start Multiplayer Host.exe**, create a new local realm, then invite via trusted LAN or private VPN. This overlay expects the stable portable runtime, not a separately installed Node.js. Do not overlay a live copy or move over its `local-data`.
-- **Source:** [biome-ecology-source.patch](biome-ecology-source.patch) applies at the repository root against the stable `source files/` from commit `e671947c642590cb37f4a5a5ebecffb13150054c`. Do not apply 001 first: this patch contains both milestones. Development source snapshot: `a15388096ced9753aa27657dfc89da9730ff44a6`.
+- **Source:** [biome-ecology-source.patch](biome-ecology-source.patch) applies at the repository root against the stable `source files/` from commit `e671947c642590cb37f4a5a5ebecffb13150054c`. Do not apply 001 first: this patch contains both milestones. Original solo source snapshot: `a15388096ced9753aa27657dfc89da9730ff44a6`.
+
+## Hosted preview isolation
+
+This replacement overlay keeps the browser seat and Continue selection separate per installation, even on the same localhost port as the stable game. Use a fresh test extraction and discard the older host overlay. The solo ZIP is unchanged. The new overlay prevents future overwrites; it does not restore a browser sign-in previously replaced by the older overlay. Corrected host and source snapshot: `618f13db115da7c48a531558fc65dc6412904677`.
 
 ## What to try
 
@@ -26,4 +30,4 @@ The habitat choices are game approximations of temperate vegetation, not a field
 ### SHA-256
 
 - Solo: `c54d97d94b04edf29f68d154c750f464350ed61b65b4c52e8a8c6121c0a2dbf3`
-- Host overlay: `e4744afc7a0e3c1215bd08572e34e7777d82d29da709ff1d71bb06272925b1b0`
+- Host overlay: `8e580f2549e423c5516a40e4e53d2dd34ed57e85755f1950cd50fa915dfd8dcf`
