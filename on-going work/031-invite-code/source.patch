@@ -1,0 +1,99 @@
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -10,7 +10,7 @@
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+ import {renderRealmForge} from './gear-ui.mjs';
+ import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
+-import {partyPanel,readPartyInvite} from './party-ui.mjs';
++import {partyPanel,readPartyInvite,shortInviteCode,partyInviteOutput} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+@@ -1440,7 +1440,8 @@
+  if(which==='talk')out='<form id="talkForm" class="talk-compose" autocomplete="off"><input id="talkInput" name="message" maxlength="360" enterkeyhint="send" aria-label="Message" placeholder="Say something…" required><button class="prim" type="submit">Send</button></form>'+
+   '<p id="talkStatus" class="talk-status dim" role="status"></p>';
+  if(which==='chronicle')out=s.log.length?'<ol class="chronicle-list">'+s.log.slice(-20).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol>':'<p>No events yet.</p>';
+- if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true,ON_HOST&&party.host?networkHelp():'')+(SELF&&mode&&role===2?hubSettings():'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>'+(inviteVia==='lan'&&directPartyLink!==createdPartyLink&&directPartyLink?'<p>Direct LAN link (works without GitHub): <input aria-label="Direct LAN invite" readonly value="'+esc(directPartyLink)+'"></p>':''):'');
++ if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true,ON_HOST&&party.host?networkHelp():'',
++  partyInviteOutput(createdPartyLink,directPartyLink,inviteVia==='lan'))+(SELF&&mode&&role===2?hubSettings():'');
+  if(which==='lockedDoor'){
+   const lock=b?.door,call=lock?.knock,ready=call?.role===p.role&&call.ready&&call.expires>s.time&&s.people[call.resident];
+   dialogContext.knockMark=JSON.stringify([lock?.locked,lock?.hp,call?.resident,call?.ready,call?.expires]);
+@@ -1643,6 +1644,24 @@
+   if(result.state==='unavailable'){hint(result.reason);return;}
+   inviteNetwork=result;createdPartyLink='';body();observeHostNetwork();return;
+  }
++ if(act==='copyInviteCode'){
++  if(!party.host||!party.canInvite||!createdPartyLink)return;
++  const code=shortInviteCode(directPartyLink);
++  if(!code)return;
++  const field=$('inviteCodeOnly'),fallback=$('manualInviteCopy');
++  try{
++   await navigator.clipboard.writeText(code);hint('Invite code copied.');
++  }catch{
++   if(!field?.isConnected||!fallback)return;
++   fallback.hidden=false;field.focus();field.select();
++   field.setSelectionRange(0,field.value.length);
++   try{
++    if(document.execCommand('copy')){fallback.hidden=true;b.focus({preventScroll:true});hint('Invite code copied.');return;}
++   }catch{}
++   hint('Clipboard unavailable. Copy the selected invite code.');
++  }
++  return;
++ }
+  if(act==='copyHostAddress'&&ON_HOST&&party.host){
+   inviteNetwork=await hostNetwork();
+   const origin=selectedHostOrigin(),url=origin&&hostedInviteUrl(origin);
+@@ -1672,7 +1691,7 @@
+   }
+   if(act==='partyApprove'&&!confirm('Add the charted region of this source world to your campaign? The original source world stays unchanged.'))return;
+   if(act==='partyBan'&&!confirm('Ban this player from your realm?'))return;
+-  if(act==='partyRevoke'){createdPartyLink='';}
++  if(act==='partyRevoke'){createdPartyLink='';directPartyLink='';}
+   const annex=['partyApprove','partyDecline'].includes(act);
+   if(await action({action:annex?'partyAnnex':act,targetRole:Number(a.targetRole)||undefined,...(annex?{approve:act==='partyApprove'}:{})}))body();
+   return;
+--- a/public/realms/party-ui.mjs
++++ b/public/realms/party-ui.mjs
+@@ -9,13 +9,28 @@
+  const m=/^#party=(r[0-9a-f]{32})\.([0-9a-f]{32})\.(player|world)$/.exec(hash);
+  return m?{room:m[1],token:m[2],kind:m[3]}:null;
+ }
+-export function partyPanel(p,world,role,solo,hasCode=false,selfHosted=false,networkControl=''){
++// Only the compact capability accepted by Join by invite code may be copied.
++export function shortInviteCode(link){
++ try{
++  const url=new URL(link);
++  if(url.protocol!=='http:'&&url.protocol!=='https:')return '';
++  return readPartyInvite(url.hash)?.short??'';
++ }catch{return '';}
++}
++export function partyInviteOutput(link,direct,showLan){
++ if(!link)return '';
++ const code=shortInviteCode(direct);
++ return '<div class="rpg-invite-output"><label>Invite link <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(link)+'"></label>'+
++  (code?'<button type="button" data-act="copyInviteCode">Copy invite code</button><label id="manualInviteCopy" hidden>Invite code <input id="inviteCodeOnly" aria-label="Invite code only" readonly value="'+esc(code)+'"></label>':'')+
++  (showLan&&direct&&direct!==link?'<label>Direct LAN link <input aria-label="Direct LAN invite" readonly value="'+esc(direct)+'"></label>':'')+'</div>';
++}
++export function partyPanel(p,world,role,solo,hasCode=false,selfHosted=false,networkControl='',inviteOutput=''){
+  const opts=Object.values(world.director?.towns??{}).filter(x=>x.kind!=='warcamp').slice(-90).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join('');
+  const can=v=>solo||p.host||p.permissions?.includes(v);
+  const players=(p.players??[]).filter(x=>x.role!==role);
+  let out='';
+  if(p.host&&!solo)out=(selfHosted?'<p>Invite players who can reach this PC. Play from the same browser and address each time. A player invite can copy a hero. A world invite can propose a charted map annex. The host approves every annex.</p>':'<p>Only invited, signed-in players can join. A player invite imports a copy of their cloud hero. A world invite can also propose a charted map annex; it never changes the map without your approval.</p>')+
+-  (p.canInvite?networkControl+'<div class="join">'+action('Copy player invite','partyLinkPlayer')+action('Copy player + world invite','partyLinkWorld')+action('Revoke invite links','partyRevoke')+(!p.room?action('Link this cloud realm to my account','partyClaim'):'')+'</div><p class="dim">'+(selfHosted?'Use LAN for friends on your network and Internet for everyone else. Each guest needs a fresh invite.':'This Site is private. Each guest must also have access to the Site.')+' <button data-act="resumeCopy">Copy my private resume code</button> (keep private).</p><div id="partyLink"></div>':'<p>Sign in to link and invite players.</p>');
++  (p.canInvite?networkControl+'<div class="join">'+action('Copy player invite','partyLinkPlayer')+action('Copy player + world invite','partyLinkWorld')+action('Revoke invite links','partyRevoke')+(!p.room?action('Link this cloud realm to my account','partyClaim'):'')+'</div><p class="dim">'+(selfHosted?'Use LAN for friends on your network and Internet for everyone else. Each guest needs a fresh invite.':'This Site is private. Each guest must also have access to the Site.')+' <button data-act="resumeCopy">Copy my private resume code</button> (keep private).</p><div id="partyLink">'+inviteOutput+'</div>':'<p>Sign in to link and invite players.</p>');
+  for(const a of world.atlas??[])out+='<p class="dim">Annex '+esc(a.id.replace('annex-',''))+' · eastern atlas at '+Math.round((a.l+a.r)/2)+', '+Math.round((a.t+a.b)/2)+'.</p>';
+  if(!solo&&p.host&&!p.identified)return out+'<p>Sign in on the hosted Site to use cloud developer controls.</p>';
+  if(can('ghost'))out+='<p>'+action(world.players[role]?.ghost?'Turn off ghost mode':'Enable ghost mode','partyGhost')+'</p>';
+--- a/public/realms/rpg-menu.css
++++ b/public/realms/rpg-menu.css
+@@ -161,3 +161,8 @@
+ @media(prefers-reduced-motion:reduce) {
+  .minimal-shell dialog,.minimal-shell .game-menu {scroll-behavior:auto;}
+ }
++
++.minimal-shell .rpg-invite-output {display:grid;gap:.45rem;margin:.65rem 0 1.05rem;min-width:0;}
++.minimal-shell .rpg-invite-output label {display:grid;gap:.22rem;color:var(--soft);}
++.minimal-shell .rpg-invite-output input {width:100%;min-width:0;}
++.minimal-shell .rpg-invite-output button {justify-self:start;}
