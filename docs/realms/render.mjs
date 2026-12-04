@@ -1,5 +1,5 @@
 import {fogShown,fogStamp} from './distance-fog.mjs';
-import {wildType} from './wildlife.mjs';
+import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {attackAnimationClock,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
@@ -102,7 +102,8 @@ function label(ctx,msg,x,y,font=12,col='#eee3c9',alignment='center'){
 function person(ctx,o,x,y,z,color,combatTime){
  const beast=wildType(o);
  if(beast){
-  const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29;
+  const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29*(beast.shape==='ooze'?oozeMass(o):1);
+  const tone=beast.shape==='ooze'?oozeTint(beast.color,o):beast.color;
   ctx.save();ctx.translate(x,y);ctx.rotate(a);
   const size=beast.shape==='stinger'||beast.shape==='shell'?1.23:1;
   const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.19;
@@ -117,8 +118,8 @@ function person(ctx,o,x,y,z,color,combatTime){
   }else if(beast.shape!=='ooze'){
    for(const side of [-1,1])for(const fore of [-.54,.22])dot(ctx,(fore*r)+side*stride,side*r*.50,r*.19,beast.accent);
   }
-  ellipse(ctx,-r*.16,0,r*.89*size,r*.59*size,beast.color);
-  dot(ctx,r*.67+leap,0,r*.38,beast.shape==='ooze'?beast.color:beast.accent);
+  ellipse(ctx,-r*.16,0,r*.89*size,r*.59*size,tone);
+  dot(ctx,r*.67+leap,0,r*.38,beast.shape==='ooze'?tone:beast.accent);
   if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
   ctx.restore();return;
  }
@@ -775,9 +776,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const x=X(selection.x),y=Y(selection.y);
   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
  }
- const drawMissile=(x,y,vx,vy,magic)=>{
+ const drawMissile=(x,y,vx,vy,magic,spit)=>{
   if(!visible({x,y}))return;
   const px=X(x),py=Y(y),shade=magic?'#ff9959':'#f5db9d';
+  if(spit){
+   const c=spit==='blue'?'#76ceff':'#ff9d48';
+   stroke(ctx,px,py,px-z*vx*.34,py-z*vy*.34,c,Math.max(1.5,z*.078));
+   dot(ctx,px,py,Math.max(2,z*.12),c);dot(ctx,px-z*.035,py-z*.035,Math.max(1,z*.052),'#fff3ca');return;
+  }
   stroke(ctx,px,py,px-z*vx*(magic?.72:.48),py-z*vy*(magic?.72:.48),shade,Math.max(1.4,z*(magic?.077:.044)));
   if(magic){dot(ctx,px,py,Math.max(2,z*.14),'#f17845ab');dot(ctx,px,py,Math.max(1.5,z*.08),'#ffdc9b');}
  };
@@ -787,7 +793,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    if(combatTime<shot.born)continue;
    const age=combatTime-shot.born,travel=age*shot.speed;
    const max=Math.hypot(shot.x-shot.x0,shot.y-shot.y0)+Math.min(shot.left,shot.speed*.2),d=Math.min(travel,max);
-   drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic');
+   drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic',shot.w.spit);
   }else if(visible(shot))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
  }
  for(const f of s.fx){
@@ -795,7 +801,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   if(f.k==='trace'){
    if(combatTime>=f.born&&combatTime<=f.t+.065){
     const n=Math.max(.01,Math.hypot(f.tx-f.x,f.ty-f.y)),t=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.13,f.t-f.born)));
-    drawMissile(f.x+(f.tx-f.x)*t,f.y+(f.ty-f.y)*t,(f.tx-f.x)/n,(f.ty-f.y)/n,f.line==='magic');
+    drawMissile(f.x+(f.tx-f.x)*t,f.y+(f.ty-f.y)*t,(f.tx-f.x)/n,(f.ty-f.y)/n,f.line==='magic',f.spit);
    }
    continue;
   }

@@ -880,15 +880,16 @@ export function createRealm3d(canvas){
   }
   if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
-  const drawMissile=(o,vx=0,vy=0,magic=false)=>{
+  const drawMissile=(o,vx=0,vy=0,magic=false,spit=o.w?.spit??o.spit)=>{
    if(!visible(o))return;
-   const h=realmVisualHeight(s,o,.58),q=reliefProject(cam,o.x,o.y,h);if(q.behind)return;
+   const h=realmVisualHeight(s,o,spit?.32:.58),q=reliefProject(cam,o.x,o.y,h);if(q.behind)return;
+   const slime=spit==='blue'?'#76ceff':spit==='orange'?'#ff9d48':null;
    if(vx||vy){
-    const size=magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
-    if(!tail.behind){ctx.strokeStyle=magic?'#ff9a5e':'#f5db9d';ctx.lineWidth=Math.max(1.4,z*(magic?.085:.046));
+    const size=slime?.34:magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
+    if(!tail.behind){ctx.strokeStyle=slime??(magic?'#ff9a5e':'#f5db9d');ctx.lineWidth=Math.max(1.4,z*((magic||slime)?.085:.046));
     ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
    }
-   ctx.fillStyle=magic?'#ffd09b':'#eddfa3';ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(magic?.09:.035)),0,Math.PI*2);ctx.fill();
+   ctx.fillStyle=slime??(magic?'#ffd09b':'#eddfa3');ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(slime?.112:magic?.09:.035)),0,Math.PI*2);ctx.fill();
   };
   for(const shot of s.shots??[]){
    if(!same(shot))continue;

@@ -15,7 +15,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
@@ -126,7 +126,7 @@ function receive(v,a={}){
  if(v.party)party=v.party;
  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
  if(v.world||v.patch){
-  const t=s.time;
+  const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
   if(v.patch){
    if(v.from!==revision){revision=null;return false;}
    for(const k of v.patch.unset??[])delete s[k];
@@ -137,7 +137,9 @@ function receive(v,a={}){
   }else s=v.world;
   revision=v.revision??null;role=v.role;active=v.active;
   const mark=performance.now();
-  if(t>s.time){history=[];worldPlayback.reset();interpolated.clear();}
+  const changed=Object.values(s.players).filter(o=>lives.has(o.id)&&lives.get(o.id)!==(o.life??0));
+  if(t>s.time||changed.length){history=[];worldPlayback.reset();interpolated.clear();}
+  if(changed.some(o=>o.id===me().id))presentNewLife();
   if(!history.length||history.at(-1).time<s.time){
    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
@@ -229,6 +231,15 @@ function stopMotion(){
  resetTouch();keys.clear();inputClock=performance.now();
  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
 }
+function presentNewLife(){
+ const p=me();
+ localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
+ selected=null;placing=null;army=null;interpolated.delete(p.id);
+ // Do not reconcile movement or a buffered swing from the previous body.
+ travel.reset();combatPresentation.clear();keys.clear();resetTouch();
+ guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+ cam.x=p.x;cam.y=p.y;if(drawingRelief)cam.h3=reliefCenter(s,cam,p);
+}
 function action(a,quiet=false){
  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
  return (async()=>{
@@ -244,6 +255,7 @@ function action(a,quiet=false){
     else if(a.action==='partyEvent'&&a.mode==='direct')res=realmCustomEvent(s,me(),a.kind,a.town,a.rival);
     else if(['chat','speak','parley','dmMode'].includes(a.action))res={ok:false,message:'Use the conversation choices in a local realm.'};
     else res=applyRealm(s,role,a);
+    if(a.action==='succession'&&res?.ok)presentNewLife();
    }
    else{
     const mark=performance.now();
@@ -508,13 +520,15 @@ function open(which,context=null,back=false,restore=null){
   else if(dialogContext?.which!==which||dialogContext?.context!==context)pageTrail.push(dialogContext);
  }
  interactiveMenu();stopMotion();dialogContext=restore??{which,context};
- $('menuBack').hidden=!pageTrail.length;
+ $('menuBack').hidden=which==='fallen'||!pageTrail.length;
+ $('close').hidden=which==='fallen';
  $('dialog').scrollTop=0;
  if(!$('dialog').open)$('dialog').showModal();
  body();
  if(which==='connections')void refreshBackupStatus();
 }
 $('close').onclick=()=>$('dialog').close();
+$('dialog').addEventListener('cancel',e=>{if(dialogContext?.which==='fallen')e.preventDefault();});
 $('dialog').addEventListener('close',()=>{if($('dialog').open)return;endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
 function commands(){
  for(const el of document.querySelectorAll('[data-kind]'))el.setAttribute('aria-pressed',el.dataset.kind===army?'true':'false');
@@ -962,7 +976,7 @@ async function useTarget(a){
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(!canTakeDrop(s,me(),s.drops[a.id]))return hint('These belongings are not yours.');if(await action({action:'pickup',id:a.id}))selected=null;}
  if(a.sel==='person')await talkTo(a.id);
- if(a.sel==='partner'){if(s.players[a.role]?.hp<=0)return action({action:'aid'});open('radio');}
+ if(a.sel==='partner'){if(s.players[a.role]?.hp<=0){hint('That character has fallen.');return;}open('radio');}
  if(a.sel==='ballista')open('ballista',a.id);
  if(a.sel==='node')open('node',a);
 }
@@ -1003,7 +1017,7 @@ function hud(force=false){
  const taskHint=placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
- $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Downed · open Pack to recover':'');
+ $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Game over · choose who continues':'');
 
  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
@@ -1179,8 +1193,8 @@ function worldLedger(){
  const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
  if(!places.length&&!wars.length)return '';
  return '<hr><h3>World chronicle</h3>'+
-  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
-   (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' goblins':
+  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?(t.warKind??'Goblin')+' camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
+   (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' members':
    (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
   missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage)))+'</p>').join('')+
   pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
@@ -1313,9 +1327,9 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=which==='pack'?'Inventory':title;
- const sections={pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+ const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
   lockedDoor:'Interaction',bed:'Interaction',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
   party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
@@ -1325,6 +1339,14 @@ function body(){
  shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
   which==='building'&&['market','smith'].includes(b?.type));
  let out='';
+ if(which==='fallen'){
+  const advisors=successionAdvisors(s,p);
+  out='<p>'+esc(p.name??'Your wayfarer')+' has fallen. This life and its carried belongings are over. The realm and its settlements remain.</p>'+
+   (advisors.length?'<p>Take control of a living advisor as they are, or begin with a new character.</p>'+
+    advisors.map(n=>button('Continue as '+(n.name??'advisor'),{act:'succession',choice:'advisor',id:n.id})).join(' '):
+    '<p>No living advisor from your settlements is available.</p>')+' '+
+   button('Start a new character',{act:'succession',choice:'new'});
+ }
  if(which==='display'){
   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
   const status=screenSettings.status();
@@ -1467,6 +1489,12 @@ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,check
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
+  const context=dialogContext;context.successionBusy=true;b.disabled=true;
+  try{if(await action({action:'succession',choice:a.choice,id:a.id}))$('dialog').close();}
+  finally{context.successionBusy=false;b.disabled=false;}
+  return;
+ }
  if(act==='rpgFocus'&&['inventory','spellbook','build','quests','forgeParts','storage'].includes(a.section)){
   const list=b.closest('.rpg-list'),scroll=list?.scrollTop??0;
   (dialogContext.rpgFocus??={})[a.section]=a.id;body();
@@ -1956,6 +1984,7 @@ function frame(t){
   }
   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
  }
+ if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
  sample(t);
  if(t-renderAt>=1000/72){
   if(document.hidden){requestAnimationFrame(frame);return;}

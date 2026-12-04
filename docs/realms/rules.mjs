@@ -30,7 +30,7 @@ export const GEAR={
  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
 };
 export const REALM_SPELLS={
- ember:{name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
+ ember:{element:'fire',name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
  lance:{name:'Aether Lance',scroll:'scrollLance',price:16,mana:16,range:12,damage:23,time:1.10,blast:0,speed:12,description:'A precise bolt with no splash damage.'}
 };
 export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS),...Object.values(REALM_SPELLS).map(v=>v.scroll)];

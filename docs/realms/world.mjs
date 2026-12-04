@@ -1053,27 +1053,28 @@ function wallOffsets(s){
  }
  offsetWallMaps.set(s,{revision:s.mapRevision,grid});return grid;
 }
-export function wallBlocks(s,x,y,tolerance=.20){
- if(!s.walls)return false;
+export function wallContactAt(s,x,y,tolerance=.20){
+ if(!s.walls)return null;
  // A displaced segment keeps its ID but uses its real endpoints for cover.
  const index=wallOffsets(s);
  for(const w of index?.get(cellKey(Math.floor(x/4),Math.floor(y/4)))??[]){
   const dx=w.b.x-w.a.x,dy=w.b.y-w.a.y;
   const t=Math.max(0,Math.min(1,((x-w.a.x)*dx+(y-w.a.y)*dy)/Math.max(.0001,dx*dx+dy*dy)));
-  if(Math.hypot(x-w.a.x-dx*t,y-w.a.y-dy*t)<=tolerance)return true;
+  if(Math.hypot(x-w.a.x-dx*t,y-w.a.y-dy*t)<=tolerance)return w;
  }
- const staticWall=id=>{const w=s.walls[id];return w&&!w.shifted;};
+ const staticWall=id=>{const w=s.walls[id];return w&&!w.shifted?w:null;};
  let gx=Math.round(x/WALL_STEP)*WALL_STEP,gy=Math.round(y/WALL_STEP)*WALL_STEP;
  if(Math.abs(y-gy)<=tolerance){
   const u=Math.floor(x/WALL_STEP)*WALL_STEP;
-  if(staticWall('h:'+u+','+gy)||x-u<tolerance&&staticWall('h:'+(u-WALL_STEP)+','+gy)||u+WALL_STEP-x<tolerance&&staticWall('h:'+(u+WALL_STEP)+','+gy))return true;
+  const wall=(staticWall('h:'+u+','+gy)||x-u<tolerance&&staticWall('h:'+(u-WALL_STEP)+','+gy)||u+WALL_STEP-x<tolerance&&staticWall('h:'+(u+WALL_STEP)+','+gy));if(wall)return wall;
  }
  if(Math.abs(x-gx)<=tolerance){
   const v=Math.floor(y/WALL_STEP)*WALL_STEP;
-  if(staticWall('v:'+gx+','+v)||y-v<tolerance&&staticWall('v:'+gx+','+(v-WALL_STEP))||v+WALL_STEP-y<tolerance&&staticWall('v:'+gx+','+(v+WALL_STEP)))return true;
+  const wall=(staticWall('v:'+gx+','+v)||y-v<tolerance&&staticWall('v:'+gx+','+(v-WALL_STEP))||v+WALL_STEP-y<tolerance&&staticWall('v:'+gx+','+(v+WALL_STEP)));if(wall)return wall;
  }
- return false;
+ return null;
 }
+export function wallBlocks(s,x,y,tolerance=.20){return !!wallContactAt(s,x,y,tolerance);}
 
 const terrainFade=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
 export function elevation(seed,x,y,gen=1){

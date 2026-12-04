@@ -1,6 +1,6 @@
 import {TAVERN_COTS} from './architecture.mjs';
 import {REALM_FLORA} from './world.mjs';
-import {wildType} from './wildlife.mjs';
+import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
 // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
 const tau=Math.PI*2;
@@ -172,17 +172,21 @@ function addBeastModel(mesh,o,h,spec,time,combatTime){
  const box=(a,b,z,w,d,t,color)=>{const q=at(a,b);mesh.box(...q,h+z,w,d,t,color,yaw);};
  const gem=(a,b,z,w,d,t,color,n=7)=>{const q=at(a,b);jewel(mesh,...q,h+z,w,d,t,color,n,yaw);};
  const limb=(a,b,z,w,d,t,color)=>{const q=at(a,b);prism(mesh,...q,h+z,w,d,w*.63,d*.70,t,color,5,yaw);};
- const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
+ const color=spec.shape==='ooze'?oozeTint(spec.color,o):spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
  if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
  const start=cue?.hitAt!=null?cue.impact:cue?.start;
  const snap=cue&&clock>=start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-start)/(cue.contactEnd-start),0,1)):0;
  const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
  if(spec.shape==='ooze'){
-  const wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
-  gem(.12+snap,0,0,.31,.32,.31+wobble,color,7);gem(-.21,0,0,.30,.25,.15-wobble,shadow,6);
-  for(const d of [-1,1])eye(.26,d*.099,.149);
-  gem(-.05,0,.17,.075,.09,.10,light,5);return;
+  const k=oozeMass(o),wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
+  const spit=cue?.kind==='ranged'&&clock>=cue.start&&clock<=cue.end;
+  const brace=spit?.08*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.end-cue.start),0,1)):0;
+  const gel=(a,b,z,w,d,t,hue,n)=>gem(a*k,b*k,z*k,w*k,d*k,t*k,hue,n);
+  gel(.12+snap,0,0,.31+brace,.32,.31+wobble-brace*.32,color,7);
+  gel(-.21,0,0,.30,.25,.15-wobble,shadow,6);
+  for(const d of [-1,1])eye(.26*k,d*.099*k,.149*k);
+  gel(-.05,0,.17,.075,.09,.10,light,5);return;
  }
  if(spec.shape==='spider'){
   gem(-.144,0,.16,.31,.29,.39,color);gem(.195+snap,0,.14,.17,.16,.22,shadow);
@@ -225,7 +229,7 @@ function addBeastModel(mesh,o,h,spec,time,combatTime){
 }
 export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const beast=wildType(o);if(beast){addBeastModel(mesh,o,h,beast,time,combatTime);return;}
- const x=o.x,y=o.y,num=idNumber(o.id??o.name),yaw=actorForward(o),skinColor=skin[num%skin.length];
+ const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o),skinColor=skin[num%skin.length];
  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
  const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';

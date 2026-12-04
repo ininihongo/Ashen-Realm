@@ -1,5 +1,5 @@
 // Seeded wilderness ecology. Coordinates are stable across chart annexes.
-import {SIDE,cellKey,chunkAt,terrain,hash,distance,sitesFor,wetPlacementTile,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,realmCalendarTime,SIDE,cellKey,chunkAt,terrain,hash,distance,sitesFor,wetPlacementTile,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 
 export const WILD_BEASTS=Object.freeze({
  wolf:{label:'Ash wolf',shape:'hound',color:'#77798c',accent:'#d2bc89',hp:35,damage:7,time:.96,range:1.12,sight:8.2,speed:3.35,loot:{hide:1,food:1}},
@@ -10,47 +10,141 @@ export const WILD_BEASTS=Object.freeze({
  manticore:{label:'Cinder manticore',shape:'stinger',color:'#a9624e',accent:'#e5a66f',hp:78,damage:16,time:1.47,range:1.4,sight:8.5,speed:3.0,loot:{hide:2,crystal:1}},
  raptor:{label:'Reed raptor',shape:'raptor',color:'#608284',accent:'#e3b76a',hp:33,damage:9,time:.78,range:1.08,sight:7.2,speed:3.6,loot:{hide:1,food:1}},
 });
-const wildBiomes={forest:['wolf','tusker','spider','raptor'],grass:['wolf','tusker','raptor','slime'],hill:['wolf','crawler','manticore'],peak:['crawler','manticore'],sand:['crawler','slime','raptor']};
-const packCount=224, wildPacksPerSurvey=2;
-const wildSpawnAudits=new WeakMap();
-export const wildType=n=>n?.wild&&Object.hasOwn(WILD_BEASTS,n.wild)?WILD_BEASTS[n.wild]:null;
-export const wildFoes=(a,b)=>((!!wildType(a)||!!wildType(b))&&a.wild!==b.wild);
+// Ooze colors are separate ecologies. A saved old dross ooze is green.
+export const OOZE_PROFILES=Object.freeze({
+ green:{label:'Green ooze',shape:'ooze',color:'#739b54',accent:'#c5de7f',hp:31,damage:7,time:1.32,speed:1.48,line:'melee',fire:1.55,melee:1,loot:{fiber:1}},
+ orange:{label:'Orange ooze',shape:'ooze',color:'#bd6b31',accent:'#ffc36c',hp:40,damage:11,time:1.45,speed:1.54,line:'ranged',fire:1,melee:1,loot:{fiber:1}},
+ red:{label:'Red ooze',shape:'ooze',color:'#a84942',accent:'#ffa185',hp:62,damage:23,time:.94,speed:2.25,line:'melee',fire:1.20,melee:1,loot:{fiber:2}},
+ blue:{label:'Blue ooze',shape:'ooze',color:'#488fb4',accent:'#9de9f7',hp:23,damage:21,time:1.70,speed:1.72,line:'ranged',fire:0,melee:1.65,loot:{fiber:1}}
+});
+export const oozeType=n=>n?.wild==='slime'?(Object.hasOwn(OOZE_PROFILES,n.oozeColor)?OOZE_PROFILES[n.oozeColor]:OOZE_PROFILES.green):null;
+export const oozeMass=n=>1+Math.min(8,Math.max(0,n?.oozeAbsorbed??0))*.055;
+export const oozeStrength=n=>1+Math.min(8,Math.max(0,n?.oozeAbsorbed??0))*.075;
+export function oozeTint(hex,n){
+ const dark=Math.min(.35,(Number.isFinite(n?.oozeAbsorbed)?n.oozeAbsorbed:0)*.04);
+ if(dark<=0)return hex;
+ return '#'+[1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*(1-dark)+21*dark).toString(16).padStart(2,'0')).join('');
+}
+export function configureOoze(s,n,color='green'){
+ if(!Object.hasOwn(OOZE_PROFILES,color))color='green';
+ const q=OOZE_PROFILES[color];
+ return Object.assign(n,{wild:'slime',oozeColor:color,oozeAbsorbed:0,creature:q.label,hp:q.hp,maxHp:q.hp,
+  food:100,water:100,stamina:100,nextHit:0});
+}
+const wildBiomes={forest:['wolf','tusker','spider','raptor','orc','goblin'],
+ grass:['wolf','tusker','raptor','green','red','orc','goblin'],
+ hill:['wolf','crawler','manticore','orc','orange','hobgoblin'],
+ peak:['crawler','manticore','red'],sand:['crawler','green','orange','raptor','goblin'],
+ river:['blue','blue','raptor']};
+export const HOSTILE_GROUP_RANGES=Object.freeze({
+ wolf:[2,5],tusker:[2,4],spider:[3,6],crawler:[2,5],manticore:[1,3],raptor:[2,5],
+ green:[5,9],orange:[3,6],red:[1,3],blue:[3,6],
+ orc:[4,8],goblin:[3,7],hobgoblin:[3,5],raid:[3,6],war:[4,10]
+});
+const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
+const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
+export function seededHostileSize(seed,x,y,kind,salt=0){
+ const [min,max]=HOSTILE_GROUP_RANGES[kind]??[2,5];
+ return min+Math.min(max-min,Math.floor(hash(seed,x,y,999+wildNameSeed(kind)+salt)*(max-min+1)));
+}
+export const wildType=n=>oozeType(n)??(n?.wild&&Object.hasOwn(WILD_BEASTS,n.wild)?WILD_BEASTS[n.wild]:null);
+export const wildFoes=(a,b)=>a!==b&&(!!oozeType(a)||!!oozeType(b)||((!!wildType(a)||!!wildType(b))&&a.wild!==b.wild));
 export const wildWeapon=beast=>({damage:beast.damage,time:beast.time,line:'melee',stat:'strength',range:beast.range});
 export function wildHabitat(s,cx,cy){
  const ox=cx*SIDE,oy=cy*SIDE,h=realmLocalCoordinates(s,ox,oy),[a,b]=chunkAt(h.x,h.y);
- if(Math.abs(a)+Math.abs(b)<2||sitesFor(s,cx,cy,s.settlementGen)||hash(h.seed,a,b,995)<.69)return null;
- const x=ox+5.5+Math.floor(hash(h.seed,a,b,996)*6),y=oy+5.5+Math.floor(hash(h.seed,a,b,997)*6);
- const types=wildBiomes[terrain(s,x,y)];
- if(!types||wetPlacementTile(s,x,y))return null;
+ if(Math.abs(a)+Math.abs(b)<2||sitesFor(s,cx,cy,s.settlementGen)||hash(h.seed,a,b,995)<.65)return null;
+ const x=ox+4.5+Math.floor(hash(h.seed,a,b,996)*7),y=oy+4.5+Math.floor(hash(h.seed,a,b,997)*7);
+ const biome=terrain(s,x,y);
+ const coast=biome==='sand'&&[[0,-3],[0,3],[-3,0],[3,0]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
+ const types=coast?[...wildBiomes.sand,'blue','blue']:wildBiomes[biome];
+ if(!types)return null;
  const species=types[Math.floor(hash(h.seed,a,b,998)*types.length)];
- return {x,y,cx,cy,species,size:2+Math.floor(hash(h.seed,a,b,999)*3),phase:hash(h.seed,a,b,1000)*2*Math.PI};
+ const size=seededHostileSize(h.seed,a,b,species);
+ return {x,y,cx,cy,species,size,min:HOSTILE_GROUP_RANGES[species][0],max:HOSTILE_GROUP_RANGES[species][1],
+  phase:hash(h.seed,a,b,1000)*2*Math.PI,chief:species==='orc'&&hash(h.seed,a,b,1001)<.42};
 }
 export function scoutWildPacks(s,p,blocked,spawn){
  const [cx,cy]=chunkAt(p.x,p.y),at=cellKey(cx,cy),prev=wildSpawnAudits.get(p);
- // A hero can remain in a chunk while walking within spawn distance.
  if(prev?.pos===at&&s.time<prev.next)return;
  wildSpawnAudits.set(p,{pos:at,next:s.time+4});
- const fauna=Object.values(s.foes).filter(n=>wildType(n));
- const occupied=new Set(fauna.map(n=>n.packSite));let alive=fauna.filter(n=>!n.dead&&n.hp>0).length;
- if(alive>=packCount)return;
+ const fauna=Object.values(s.foes).filter(n=>wildType(n)||n.bandId);
+ const bands=s.hostileBands??={},occupied=new Map();
+ let live=0;
+ for(const n of fauna){
+  if(!n.dead&&n.hp>0)live++;
+  if(!n.packSite)continue;
+  let group=occupied.get(n.packSite);
+  if(!group)occupied.set(n.packSite,group=[]);
+  if(n.dead&&!Number.isFinite(n.wildFellDay))n.wildFellDay=realmCalendarTime(s)/DAY;
+  group.push(n);
+ }
+ if(live>=packCount)return;
+ const now=realmCalendarTime(s)/DAY;
  let found=0;
  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
   const h=wildHabitat(s,cx+dx,cy+dy);
   if(!h||distance(p,h)<11||distance(p,h)>29||s.claims[cellKey(h.cx,h.cy)])continue;
-  const prefix='wild:'+cellKey(h.cx,h.cy)+':';
-  if(s.foes[prefix+0]||occupied.has(cellKey(h.cx,h.cy)))continue;
-  const spots=Array.from({length:h.size},(_,i)=>{
-   const a=h.phase+i*2*Math.PI/h.size,r=1.05+i*.14;
-   return {x:h.x+Math.cos(a)*r,y:h.y+Math.sin(a)*r};
-  }).filter(q=>sameRealmLand(s,h,q)&&!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y)&&!s.claims[cellKey(...chunkAt(q.x,q.y))]);
-  if(spots.length<2||alive+spots.length>packCount)continue;
-  for(const [i,q] of spots.entries()){
-   const id=prefix+i,n=spawn(id,q);
-   Object.assign(n,{wild:h.species,creature:WILD_BEASTS[h.species].label,hp:WILD_BEASTS[h.species].hp,maxHp:WILD_BEASTS[h.species].hp,
-    packSite:cellKey(h.cx,h.cy),den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.37});
+  const site=cellKey(h.cx,h.cy),id='wild:'+site,prior=occupied.get(site);
+  if(prior?.some(n=>!n.dead||now-(n.wildFellDay??now)<6)||bands[id]?.members.some(key=>s.foes[key]?.hp>0))continue;
+  if(bands[id]?.settled||prior?.some(n=>n.camp))continue;
+  if(prior?.length&&Object.values(s.players).some(a=>!a.offline&&distance(a,h)<11))continue;
+  const spots=[];
+  // Try a deterministic fan of nearby legal locations. Do not shrink the
+  // seeded group just because some of its first positions fall in a river.
+  for(let i=0;i<72&&spots.length<h.size;i++){
+   const a=h.phase+i*2.399963229728653,r=1.10+Math.sqrt(i)*.72;
+   const q={x:h.x+Math.cos(a)*r,y:h.y+Math.sin(a)*r};
+   if(sameRealmLand(s,h,q)&&!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y)&&
+      !s.claims[cellKey(...chunkAt(q.x,q.y))]&&spots.every(t=>distance(t,q)>.78))spots.push(q);
   }
-  alive+=spots.length;if(++found>=wildPacksPerSurvey)return;
+  if(spots.length!==h.size||live+spots.length>packCount)continue;
+  if(prior)for(const old of prior)delete s.foes[old.id];
+  const band=bands[id]={id,kind:h.species,min:h.min,max:h.max,seededSize:h.size,members:[],x:h.x,y:h.y,turn:0,moveAt:s.time+.6};
+  for(const [i,q] of spots.entries()){
+   const key=id+':'+i,n=spawn(key,q);
+   const kin={orc:'Orc',goblin:'Goblin',hobgoblin:'Hobgoblin'}[h.species],beast=WILD_BEASTS[h.species];
+   Object.assign(n,{bandId:id,packSite:site,den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.22});
+   if(kin){
+    const chief=kin==='Orc'&&h.chief&&i===0,job=chief?'chieftain':i%3===1?'forager':i%3===2?'scout':'warrior';
+    Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
+     hp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,maxHp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,
+     tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
+   }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
+   else configureOoze(s,n,h.species);
+   band.members.push(key);
+  }
+  live+=spots.length;if(++found>=wildPacksPerSurvey)return;
  }
+}
+export function hostileBandWalk(s,n,dt,blocked,walk){
+ const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+ let memo=bandCircles.get(band);
+ if(memo?.time!==s.time){
+  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
+  const lead=units.find(o=>o.chieftain)??units[0];
+  memo={time:s.time,units,lead};bandCircles.set(band,memo);
+ }
+ const {units,lead}=memo;if(!lead)return false;
+ const roving=band.kind==='orc',period=roving?24:10;
+ if(s.time>=band.moveAt){
+  band.turn++;band.moveAt=s.time+period;band.goal=null;
+  const cell=realmLocalCoordinates(s,lead.x,lead.y);
+  for(let i=0;i<15;i++){
+   const a=hash(cell.seed,Math.floor(band.x)+i,Math.floor(band.y)+band.turn,1123)*Math.PI*2;
+   const r=(roving?10:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:7);
+   const spot={x:lead.x+Math.cos(a)*r,y:lead.y+Math.sin(a)*r};
+   if(distance(spot,band)>(roving?80:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
+     !sameRealmLand(s,lead,spot)||s.claims[cellKey(...chunkAt(spot.x,spot.y))])continue;
+   band.goal=spot;break;
+  }
+ }
+ if(!band.goal)return false;
+ const i=units.indexOf(n),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+ const center=i&&distance(n,lead)>8?lead:band.goal;
+ const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
+ const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
+ if(distance(n,at)>.24)walk(s,n,at,dt,roving?2.45:1.65);
+ return true;
 }
 export function wildIdle(s,e,dt,blocked,walk){
  if(e.wanderGoal&&s.time<(e.wanderLimit??0)){

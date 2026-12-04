@@ -57,9 +57,9 @@ export function planEvent(s,town,kind,workers,target){
  // The plan records exact participants, cargo, destination and the ordered execution phases before it can run.
  const themes=d.catalog?.hooks?.filter(h=>h.kind===kind)??[];
  const theme=themes[Math.floor(hash(s.seed,d.serial,workers.length,287)*themes.length)];
- const plan={id,version:1,kind,title:theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
+ const plan={id,version:1,kind,title:target.coalition?'The Orc Coalition Raid':theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
   destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{}),...(target.foe?{foe:target.foe}:{})},
-  ...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:target.exactCargo?{...target.cargo}:{...p.goods,...target.cargo},...(target.exchange?{exchange:{...target.exchange}}:{}),
+  ...(target.coalition?{coalition:target.coalition}:{}),...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:target.exactCargo?{...target.cargo}:{...p.goods,...target.cargo},...(target.exchange?{exchange:{...target.exchange}}:{}),
   script:['assemble','load','outbound','resolve','return','unload'],...(kind==='raid'?{alternate:{capture:['occupy']}}:{}),plannedAt:s.time};
  d.events[id]={plan,stage:'assemble',cargo:{},finished:false,at:s.time,phaseHistory:['assemble'],arrived:[],outcome:null};
  for(const n of workers)n.event=id;

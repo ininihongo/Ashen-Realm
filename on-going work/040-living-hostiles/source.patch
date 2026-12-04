@@ -1,0 +1,1545 @@
+--- a/public/realms/assets3d.mjs
++++ b/public/realms/assets3d.mjs
+@@ -1,7 +1,7 @@
+ import {resourceBundle,sculptBundle,sculptResource} from './resource-art.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {REALM_FLORA} from './world.mjs';
+-import {wildType} from './wildlife.mjs';
++import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
+ // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
+ const tau=Math.PI*2;
+@@ -181,17 +181,21 @@
+  const box=(a,b,z,w,d,t,color)=>{const q=at(a,b);mesh.box(...q,h+z,w,d,t,color,yaw);};
+  const gem=(a,b,z,w,d,t,color,n=7)=>{const q=at(a,b);jewel(mesh,...q,h+z,w,d,t,color,n,yaw);};
+  const limb=(a,b,z,w,d,t,color)=>{const q=at(a,b);prism(mesh,...q,h+z,w,d,w*.63,d*.70,t,color,5,yaw);};
+- const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
++ const color=spec.shape==='ooze'?oozeTint(spec.color,o):spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
+  if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
+  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
+  const start=cue?.hitAt!=null?cue.impact:cue?.start;
+  const snap=cue&&clock>=start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-start)/(cue.contactEnd-start),0,1)):0;
+  const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
+  if(spec.shape==='ooze'){
+-  const wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
+-  gem(.12+snap,0,0,.31,.32,.31+wobble,color,7);gem(-.21,0,0,.30,.25,.15-wobble,shadow,6);
+-  for(const d of [-1,1])eye(.26,d*.099,.149);
+-  gem(-.05,0,.17,.075,.09,.10,light,5);return;
++  const k=oozeMass(o),wobble=.04*Math.sin(1.6*time+idNumber(o.id)%17);
++  const spit=cue?.kind==='ranged'&&clock>=cue.start&&clock<=cue.end;
++  const brace=spit?.08*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.end-cue.start),0,1)):0;
++  const gel=(a,b,z,w,d,t,hue,n)=>gem(a*k,b*k,z*k,w*k,d*k,t*k,hue,n);
++  gel(.12+snap,0,0,.31+brace,.32,.31+wobble-brace*.32,color,7);
++  gel(-.21,0,0,.30,.25,.15-wobble,shadow,6);
++  for(const d of [-1,1])eye(.26*k,d*.099*k,.149*k);
++  gel(-.05,0,.17,.075,.09,.10,light,5);return;
+  }
+  if(spec.shape==='spider'){
+   gem(-.144,0,.16,.31,.29,.39,color);gem(.195+snap,0,.14,.17,.16,.22,shadow);
+@@ -234,7 +238,7 @@
+ }
+ export function addActorModel(mesh,o,h,time=0,combatTime=time){
+  const beast=wildType(o);if(beast){addBeastModel(mesh,o,h,beast,time,combatTime);return;}
+- const x=o.x,y=o.y,num=idNumber(o.id??o.name),yaw=actorForward(o),skinColor=skin[num%skin.length];
++ const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o),skinColor=skin[num%skin.length];
+  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
+  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
+  const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';
+--- a/public/realms/campaign.mjs
++++ b/public/realms/campaign.mjs
+@@ -57,9 +57,9 @@
+  // The plan records exact participants, cargo, destination and the ordered execution phases before it can run.
+  const themes=d.catalog?.hooks?.filter(h=>h.kind===kind)??[];
+  const theme=themes[Math.floor(hash(s.seed,d.serial,workers.length,287)*themes.length)];
+- const plan={id,version:1,kind,title:theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
++ const plan={id,version:1,kind,title:target.coalition?'The Orc Coalition Raid':theme?.title??p.title,premise:theme?.premise??null,source:d.catalog?.revision??null,origin:town.id,participants:workers.map(n=>n.id),
+   destination:{x:target.x,y:target.y,...(target.town?{town:target.town}:{}),...(target.foe?{foe:target.foe}:{})},
+-  ...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:target.exactCargo?{...target.cargo}:{...p.goods,...target.cargo},...(target.exchange?{exchange:{...target.exchange}}:{}),
++  ...(target.coalition?{coalition:target.coalition}:{}),...(target.project?{project:target.project}:{}),...(target.conflict?{conflict:target.conflict}:{}),cargo:target.exactCargo?{...target.cargo}:{...p.goods,...target.cargo},...(target.exchange?{exchange:{...target.exchange}}:{}),
+   script:['assemble','load','outbound','resolve','return','unload'],...(kind==='raid'?{alternate:{capture:['occupy']}}:{}),plannedAt:s.time};
+  d.events[id]={plan,stage:'assemble',cargo:{},finished:false,at:s.time,phaseHistory:['assemble'],arrived:[],outcome:null};
+  for(const n of workers)n.event=id;
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -1,6 +1,6 @@
+ import {drawResourceSprite,resourceBundle} from './resource-art.mjs';
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+-import {wildType} from './wildlife.mjs';
++import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {attackAnimationClock,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+@@ -104,7 +104,8 @@
+ function person(ctx,o,x,y,z,color,combatTime){
+  const beast=wildType(o);
+  if(beast){
+-  const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29;
++  const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29*(beast.shape==='ooze'?oozeMass(o):1);
++  const tone=beast.shape==='ooze'?oozeTint(beast.color,o):beast.color;
+   ctx.save();ctx.translate(x,y);ctx.rotate(a);
+   const size=beast.shape==='stinger'||beast.shape==='shell'?1.23:1;
+   const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.19;
+@@ -119,8 +120,8 @@
+   }else if(beast.shape!=='ooze'){
+    for(const side of [-1,1])for(const fore of [-.54,.22])dot(ctx,(fore*r)+side*stride,side*r*.50,r*.19,beast.accent);
+   }
+-  ellipse(ctx,-r*.16,0,r*.89*size,r*.59*size,beast.color);
+-  dot(ctx,r*.67+leap,0,r*.38,beast.shape==='ooze'?beast.color:beast.accent);
++  ellipse(ctx,-r*.16,0,r*.89*size,r*.59*size,tone);
++  dot(ctx,r*.67+leap,0,r*.38,beast.shape==='ooze'?tone:beast.accent);
+   if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
+   ctx.restore();return;
+  }
+@@ -804,9 +805,14 @@
+   const x=X(selection.x),y=Y(selection.y);
+   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
+  }
+- const drawMissile=(x,y,vx,vy,magic)=>{
++ const drawMissile=(x,y,vx,vy,magic,spit)=>{
+   if(!visible({x,y}))return;
+   const px=X(x),py=Y(y),shade=magic?'#ff9959':'#f5db9d';
++  if(spit){
++   const c=spit==='blue'?'#76ceff':'#ff9d48';
++   stroke(ctx,px,py,px-z*vx*.34,py-z*vy*.34,c,Math.max(1.5,z*.078));
++   dot(ctx,px,py,Math.max(2,z*.12),c);dot(ctx,px-z*.035,py-z*.035,Math.max(1,z*.052),'#fff3ca');return;
++  }
+   stroke(ctx,px,py,px-z*vx*(magic?.72:.48),py-z*vy*(magic?.72:.48),shade,Math.max(1.4,z*(magic?.077:.044)));
+   if(magic){dot(ctx,px,py,Math.max(2,z*.14),'#f17845ab');dot(ctx,px,py,Math.max(1.5,z*.08),'#ffdc9b');}
+  };
+@@ -816,7 +822,7 @@
+    if(combatTime<shot.born)continue;
+    const age=combatTime-shot.born,travel=age*shot.speed;
+    const max=Math.hypot(shot.x-shot.x0,shot.y-shot.y0)+Math.min(shot.left,shot.speed*.2),d=Math.min(travel,max);
+-   drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic');
++   drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic',shot.w.spit);
+   }else if(visible(shot))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
+  }
+  for(const f of s.fx){
+@@ -824,7 +830,7 @@
+   if(f.k==='trace'){
+    if(combatTime>=f.born&&combatTime<=f.t+.065){
+     const n=Math.max(.01,Math.hypot(f.tx-f.x,f.ty-f.y)),t=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.13,f.t-f.born)));
+-    drawMissile(f.x+(f.tx-f.x)*t,f.y+(f.ty-f.y)*t,(f.tx-f.x)/n,(f.ty-f.y)/n,f.line==='magic');
++    drawMissile(f.x+(f.tx-f.x)*t,f.y+(f.ty-f.y)*t,(f.tx-f.x)/n,(f.ty-f.y)/n,f.line==='magic',f.spit);
+    }
+    continue;
+   }
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -948,15 +948,16 @@
+   }
+   if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
+-  const drawMissile=(o,vx=0,vy=0,magic=false)=>{
++  const drawMissile=(o,vx=0,vy=0,magic=false,spit=o.w?.spit??o.spit)=>{
+    if(!visible(o))return;
+-   const h=realmVisualHeight(s,o,.58),q=reliefProject(cam,o.x,o.y,h);if(q.behind)return;
++   const h=realmVisualHeight(s,o,spit?.32:.58),q=reliefProject(cam,o.x,o.y,h);if(q.behind)return;
++   const slime=spit==='blue'?'#76ceff':spit==='orange'?'#ff9d48':null;
+    if(vx||vy){
+-    const size=magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
+-    if(!tail.behind){ctx.strokeStyle=magic?'#ff9a5e':'#f5db9d';ctx.lineWidth=Math.max(1.4,z*(magic?.085:.046));
++    const size=slime?.34:magic?.65:.43,tail=reliefProject(cam,o.x-vx*size,o.y-vy*size,h);
++    if(!tail.behind){ctx.strokeStyle=slime??(magic?'#ff9a5e':'#f5db9d');ctx.lineWidth=Math.max(1.4,z*((magic||slime)?.085:.046));
+     ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(q.x,q.y);ctx.stroke();}
+    }
+-   ctx.fillStyle=magic?'#ffd09b':'#eddfa3';ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(magic?.09:.035)),0,Math.PI*2);ctx.fill();
++   ctx.fillStyle=slime??(magic?'#ffd09b':'#eddfa3');ctx.beginPath();ctx.arc(q.x,q.y,Math.max(1.5,z*(slime?.112:magic?.09:.035)),0,Math.PI*2);ctx.fill();
+   };
+   for(const shot of s.shots??[]){
+    if(!same(shot))continue;
+--- a/public/realms/rpg-menu.mjs
++++ b/public/realms/rpg-menu.mjs
+@@ -97,6 +97,5 @@
+  return '<div class="rpg-inventory-bar">'+rpgTabs(tabs,t,'gearPackTab','Inventory sections')+'<span class="rpg-balance">'+rpgGlyph('coin')+' '+rpgEsc(p.pack?.gold??0)+' <small>gold</small></span></div>'+
+   (t==='supplies'?rpgTabs({all:'All',...materialNames},filter,'packFilter','Supply types'):'')+
+   renderRpgDossier(items,state.rpgFocus?.inventory,{section:'inventory',empty:filter==='all'?'Nothing in this part of your pack.':'No '+(materialNames[filter]??'matching supplies').toLowerCase()+' in your pack.',name:'Inventory items'})+
+-  (t==='supplies'?'<details class="rpg-fieldcraft"><summary>Fieldcraft</summary><div class="rpg-actions">'+rpgButton('Make 8 arrows','ammo',{item:'arrows'})+rpgButton('Make 8 bolts','ammo',{item:'bolts'})+rpgButton('Plant tree seed','plant')+'</div></details>':'')+
+-  (p.hp<=0?'<div class="rpg-actions">'+rpgButton('Recover here','revive',{},true)+'</div>':'');
++  (t==='supplies'?'<details class="rpg-fieldcraft"><summary>Fieldcraft</summary><div class="rpg-actions">'+rpgButton('Make 8 arrows','ammo',{item:'arrows'})+rpgButton('Make 8 bolts','ammo',{item:'bolts'})+rpgButton('Plant tree seed','plant')+'</div></details>':'');
+ }
+--- a/public/realms/rules.mjs
++++ b/public/realms/rules.mjs
+@@ -30,7 +30,7 @@
+  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
+ };
+ export const REALM_SPELLS={
+- ember:{name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
++ ember:{element:'fire',name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
+  lance:{name:'Aether Lance',scroll:'scrollLance',price:16,mana:16,range:12,damage:23,time:1.10,blast:0,speed:12,description:'A precise bolt with no splash damage.'}
+ };
+ export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS),...Object.values(REALM_SPELLS).map(v=>v.scroll)];
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -1,4 +1,4 @@
+-import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks} from './wildlife.mjs';
++import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -10,7 +10,7 @@
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+-import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -50,13 +50,15 @@
+  return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
+   weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
+ }
++function starterCharacter(role,x,y){
++ const p=actor('p'+role,x,y,role);
++ p.pack={wood:13,stone:7,fiber:3,food:5,water:5,gold:10,quarterstaff:1};
++ p.weapon='quarterstaff';p.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
++ p.points=8;p.xp=0;p.vision={};p.quests={};p.lastAbility=0;
++ return p;
++}
+ export function createRealm(seed,settlementGen=1){
+- const p=actor('p2',-.2,0,2),a=actor('p1',1.4,0,1);
+- for(const x of [p,a]){
+-  x.pack={wood:13,stone:7,fiber:3,food:5,water:5,gold:10,quarterstaff:1};
+-  x.weapon='quarterstaff';x.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
+-  x.points=8;x.xp=0;x.vision={};x.quests={};x.lastAbility=0;
+- }
++ const p=starterCharacter(2,-.2,0),a=starterCharacter(1,1.4,0);
+  const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=5?{basinRelief:1}:{}),...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
+  // Both adventurers arrive with a locally surveyed starting clearing.
+@@ -590,7 +592,7 @@
+  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
+ }
+ const nodeOrders=new Map();
+-function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null){
++function nearNode(s,pos,kind,r=12,flag=null,access=null,item=null,eligible=null){
+  const x0=Math.floor(pos.x),y0=Math.floor(pos.y),fx=pos.x-x0,fy=pos.y-y0,key=r+':'+fx+':'+fy;
+  let points=nodeOrders.get(key);
+  if(!points){
+@@ -614,7 +616,7 @@
+    }else if(s.nodes[cellKey(x,y)]?.ready>s.time)continue;
+   }
+   const pt=kind==='water'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y);
+-  if(distance(pos,pt)<=r)return pt;
++  if(distance(pos,pt)<=r&&(!eligible||eligible(pt,x,y)))return pt;
+  }
+  return null;
+ }
+@@ -2057,10 +2059,21 @@
+ function hit(s,attacker,target,w,k,mult=1,sound=true){
+  const armorItem=gearEquippedItem(target,'armor'),armor=armorItem?gearStats(armorItem).defense:GEAR[target.armor]?.defense??0;
+  const guarded=(target.buffs?.guard??0)>s.time;
+- const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
++ const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
++ const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+  target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;}
+  if(target.hp===0&&s.foes[target.id]){
+   if(target.dead)return;target.dead=true;
++  if(oozeType(attacker)&&slime&&w.oozeBite&&oozeTouches(attacker,target)){
++   const count=Math.min(8,(attacker.oozeAbsorbed??0)+1),gain=count>(attacker.oozeAbsorbed??0)?5:0;
++   attacker.oozeAbsorbed=count;attacker.maxHp=(attacker.maxHp??oozeType(attacker).hp)+gain;
++   attacker.hp=Math.min(attacker.maxHp,attacker.hp+gain+3);
++   attacker.food=Math.min(100,(attacker.food??100)+30);
++   attacker.water=Math.min(100,(attacker.water??100)+20);
++   eventPoint(s,'melee',attacker.x,attacker.y,target.x,target.y,target,'absorb');
++   log(s,attacker.creature+' absorbed '+target.creature.toLowerCase()+'.');return;
++  }
++  if(oozeType(attacker))attacker.food=Math.min(100,(attacker.food??100)+15);
+   if(s.wildernessGrowth===1&&wildType(target))target.wildFellDay=realmCalendarTime(s)/DAY;
+   const beast=wildType(target);
+   const loot=beast?{...beast.loot}:{gold:4+target.tier*2,food:1};
+@@ -2068,7 +2081,7 @@
+   if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
+   if(target.warKind)for(const [key,n] of things(target.pack??{}))add(loot,key,n);
+   if(target.warKind)target.pack={};
+-  const pile=depositDrop(s,target,realmCost(s,loot,'lootYield'),null);if(pile)pile.unclaimed=true;
++  const pile=depositDrop(s,target,realmCost(s,loot,'lootYield'),null);if(pile){pile.unclaimed=true;if(beast&&loot.food>0)pile.wildPrey=target.wild;}
+   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
+   log(s,target.creature+' defeated.');
+  }
+@@ -2177,6 +2190,7 @@
+  if(a.creature||b.creature){
+   const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
+   if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
++  if(a.warKind==='Orc'&&b.warKind==='Orc')return Boolean(from&&to&&orcChief(s,from)&&orcChief(s,to));
+   if(a.warKind||b.warKind){
+    const raider=a.warKind?a:b,other=raider===a?b:a,origin=d?.towns[raider.camp];
+    const peer=d?.towns[other.camp??other.town]??(other.flag?knownBannerTown(s,other.flag):null);
+@@ -2231,7 +2245,7 @@
+ function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
+ function projectileSpell(w,spec){
+  // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
+- return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed};
++ return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed,element:spec.element};
+ }
+ function playerSpell(s,n,spell,target){
+  const {w,modular}=heroWeapon(n,n.weapon);
+@@ -2402,6 +2416,11 @@
+   if(n.hp<=0||n.dead)continue;
+   const a=n.combat;
+   if(!a||(a.hitAt??a.impact)>s.time+1e-8)continue;
++  if(a.oozeTarget&&a.w.line==='melee'){
++   n.combat=null;
++   finishOozeBite(s,n,a);
++   continue;
++  }
+   if(a.w.line==='melee'){
+    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
+    if(s.time>end+1e-7){
+@@ -2437,14 +2456,14 @@
+   n.combat=null;
+   const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
+   if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
+-  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:(a.w.speed??7.5),room=s.buildings[n.inside];
++  const speed=a.k==='ballista'?18:a.w.line==='ranged'?(a.w.speed??12):(a.w.speed??7.5),room=s.buildings[n.inside];
+   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
+    speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
+  }
+ }
+ function endShot(s,q,x,y){
+  // A short terminal trace allows the client to animate fast shots between cloud snapshots.
+- s.fx.push({k:'trace',ref:q.ref,x:q.x0,y:q.y0,tx:x,ty:y,t:s.time,born:q.born,line:q.w.line,inside:q.inside,houseHeight:q.houseHeight});
++ s.fx.push({k:'trace',ref:q.ref,x:q.x0,y:q.y0,tx:x,ty:y,t:s.time,born:q.born,line:q.w.line,...(q.w.spit?{spit:q.w.spit}:{}),inside:q.inside,houseHeight:q.houseHeight});
+  if(s.fx.length>45)s.fx.shift();
+ }
+ function freeShot(s,shot,dt){
+@@ -2456,7 +2475,7 @@
+   if(o.hp<=0||o.dead||o.id===n.id||n.warKind&&!isEnemyOf(s,n,o)||!matchingHouseFloor(shot,o)||shot.skip&&o.inside===shot.skip)continue;
+   const building=s.buildings[o.inside];
+   if(building?.type==='tower'&&building.hp>0)continue;
+-  const d=rayCircle(x,y,vx,vy,run,o,(o.wardHP??0)>0?.61:.35);
++  const d=rayCircle(x,y,vx,vy,run,o,(o.wardHP??0)>0?.61:oozeType(o)?oozeRadius(o):.35);
+   if(d<range){target=o;range=d;}
+  }
+  const cover=firstCover(s,x,y,vx,vy,range,shot.skip,shot);
+@@ -2597,15 +2616,141 @@
+ const enemyStyle=e=>wildType(e)?wildWeapon(wildType(e)):e.tier===1?{damage:9,time:1.03,line:'melee',stat:'strength',range:1.2}
+  :e.tier===2?{damage:13,time:1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
+  :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13};
++const oozeRadius=e=>.37*oozeMass(e);
++const oozeTouches=(a,b)=>distance(a,b)<=oozeRadius(a)+(oozeType(b)?oozeRadius(b):.32)+.025;
++function oozeActorContact(s,a,b){
++ if(!inSameSpace(s,a,b)||!oozeTouches(a,b))return false;
++ const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
++ return d<.12||!firstCover(s,a.x,a.y,dx/d,dy/d,d-.12);
++}
++function oozeBuildingContact(s,e,b){
++ if(!b||b.hp<=0||b.type==='tower'&&e.inside===b.id)return null;
++ const q=roomLocal(b,e.x,e.y),r=roomBounds(b),pad=oozeRadius(e);
++ if(b.type==='flag')return distance(e,b)<=.23+pad?{x:b.x,y:b.y}:null;
++ const u=Math.max(-r.w,Math.min(r.w,q.u)),v=Math.max(-r.h,Math.min(r.h,q.v));
++ const outside=Math.hypot(q.u-u,q.v-v);
++ if(outside>pad)return null;
++ if(e.inside===b.id&&Math.min(r.w-Math.abs(q.u),r.h-Math.abs(q.v))>pad)return null;
++ // The open doorway itself is not a collision; the adjacent shell is.
++ if(!b.door?.hp||b.door.open){
++  const door=doorPoint(b);
++  if(distance(e,door)<pad+.13)return null;
++ }
++ return {x:b.x,y:b.y};
++}
++function oozeTerrainContact(s,e){
++ const r=oozeRadius(e);
++ const wall=wallContactAt(s,e.x,e.y,r+.14);
++ if(wall)return {kind:'wall',id:wall.id,x:(wall.a.x+wall.b.x)/2,y:(wall.a.y+wall.b.y)/2};
++ for(const b of nearbyBuildings(s,e.x,e.y,r))if(oozeBuildingContact(s,e,b))
++  return {kind:'building',id:b.id,x:b.x,y:b.y};
++ if(e.inside)return null;
++ for(let y=Math.floor(e.y-r-.26);y<=Math.floor(e.y+r+.26);y++)
++  for(let x=Math.floor(e.x-r-.26);x<=Math.floor(e.x+r+.26);x++){
++   const q=resourcePosition(s,x,y);
++   if(distance(e,q)>r+.23)continue;
++   const kind=resourceAt(s,x,y);
++   if(['tree','bush','stone','stump','sapling'].includes(kind))return {kind:'node',id:cellKey(x,y),x:q.x,y:q.y};
++  }
++ return null;
++}
++function oozeMeleeTouch(s,n,target){
++ const {kind,id}=target,r=oozeRadius(n);
++ if(kind==='actor'){
++  const q=record(s.foes,id)??record(s.people,id)??Object.values(s.players).find(o=>o.id===id);
++  return q?.hp>0&&!q.dead&&oozeActorContact(s,n,q)?q:null;
++ }
++ if(kind==='building')return oozeBuildingContact(s,n,record(s.buildings,id))?s.buildings[id]:null;
++ if(kind==='wall'){
++  const wall=wallContactAt(s,n.x,n.y,r+.14);
++  return wall?.id===id?wall:null;
++ }
++ if(kind==='node'&&!n.inside){
++  const [x,y]=id.split(',').map(Number),q=resourcePosition(s,x,y);
++  return distance(n,q)<=r+.23?{x,y,at:q,kind:resourceAt(s,x,y)}:null;
++ }
++ return null;
++}
++function finishOozeBite(s,n,a){
++ const t=a.oozeTarget,q=oozeMeleeTouch(s,n,t);
++ if(!q)return;
++ if(t.kind==='actor'){duelHit(s,n,q,a.w,a.k,a.mult);return;}
++ const force=a.w.damage*damageScale(s,a.w);
++ if(force<=0)return;
++ if(t.kind==='building'){
++  const d=q.door&&!passableDoor(q)&&distance(n,doorPoint(q))<oozeRadius(n)+.22?q.door:null;
++  if(d){d.hp=Math.max(0,d.hp-force);if(d.hp<=0){d.open=true;d.locked=false;bumpMap(s);}}
++  else{if(q.type==='tower')towerHit(s,q,force);else q.hp=Math.max(0,q.hp-force);if(q.hp<=0)bumpMap(s);}
++ }else if(t.kind==='wall'){
++  q.hp=(q.hp??(q.kind==='stone'?85:45))-force;
++  if(q.hp<=0){delete s.walls[q.id];bumpMap(s);}
++ }else{
++  const pocket={...n,pack:{},quality:{}};
++  const mode=q.kind==='stone'?'haul':q.kind==='stump'||q.kind==='sapling'?'uproot':'cut';
++  if(harvest(s,pocket,t.id,mode))return;
++  n.food=Math.min(100,(n.food??100)+(pocket.pack.food??0)*18+(q.kind==='tree'?4:0));
++ }
++ eventPoint(s,'strike',n.x,n.y,t.x,t.y,n,t.kind,true,t.kind==='node'?'foliage':null);
++}
++function oozeTick(s,e,dt){
++ const type=oozeType(e),r=oozeRadius(e),hungry=(e.food??100)<35,thirsty=(e.water??100)<35;
++ if(attackInProgress(e,s.time))return;
++ // Touch, never sight, acquires a target. A ranged glob is committed at
++ // that touch, but travels with its own speed after the wind-up.
++ const touch=nearest(nearCombat(s,e.x,e.y,r+1).filter(a=>a!==e&&a.hp>0&&!a.dead&&oozeActorContact(s,e,a)),e);
++ if(touch){
++  if(e.nextHit>s.time)return;
++  const spit=type.line==='ranged'&&!oozeType(touch);
++  const w={damage:type.damage*oozeStrength(e),time:type.time,line:spit?'ranged':'melee',range:spit?6.2:1.5,
++   stat:'strength',...(spit?{speed:8,spit:e.oozeColor,element:'acid'}:{oozeBite:true})};
++  aimToward(e,touch.x-e.x,touch.y-e.y);
++  if(!startDuelAttack(s,e,spit?'oozeSpit':'oozeBite',w,{unlimited:true}))
++   e.combat.oozeTarget={kind:'actor',id:touch.id};
++  return;
++ }
++ if(e.nextHit<=s.time&&(e.oozeTouchAt??0)<=s.time){
++  e.oozeTouchAt=s.time+.34;
++  const target=oozeTerrainContact(s,e);
++  if(target){
++   const w={damage:type.damage*oozeStrength(e),time:type.time,line:'melee',range:1.5,stat:'strength',oozeBite:true};
++   aimToward(e,target.x-e.x,target.y-e.y);
++   if(!startDuelAttack(s,e,'oozeBite',w))e.combat.oozeTarget=target;
++   return;
++  }
++ }
++ // Blind drift. Reds roam faster and more often, not farther by sight.
++ if(!e.wanderGoal&&s.time>=(e.wanderAt??0)){
++  const phase=Math.floor(s.time/2),a=hash(s.seed,Math.floor(e.x*3),Math.floor(e.y*3),phase+981)*Math.PI*2;
++  const distance=(e.oozeColor==='red'?5:3)+(hungry||thirsty?1:0);
++  e.wanderGoal={x:e.x+Math.cos(a)*distance,y:e.y+Math.sin(a)*distance};
++  e.wanderLimit=s.time+4.5;e.wanderAt=s.time+(e.oozeColor==='red'?2:3.8);
++ }
++ if(e.wanderGoal&&(s.time>=e.wanderLimit||walk(s,e,e.wanderGoal,dt,type.speed)))delete e.wanderGoal;
++}
+ function duelFoes(s,dt){
+  for(const e of Object.values(s.foes)){
+-  if(e.dead||e.hp<=0||e.event&&stewardData(s).events[e.event]?.stage!=='resolve')continue;
++  if(e.dead||e.hp<=0)continue;
++  if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve'){
++   if(realmWildHostiles(s))hostileNeeds(s,e,dt);
++   continue;
++  }
++  if(oozeType(e)){oozeTick(s,e,dt);continue;}
+   e.mana=Math.min(100,(e.mana??100)+2.7*dt*option(s,'manaRegen'));
+-  const beast=wildType(e),w=enemyStyle(e),reach=beast?.sight??(e.event?10:7.4);
+-  const danger=nearest(nearCombat(s,e.x,e.y,Math.max(10,reach)).filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
++  const beast=wildType(e),w=enemyStyle(e),sustained=realmWildHostiles(s);
++  const desperate=sustained&&Math.min(e.food??100,e.water??100)<24;
++  const sight=beast?.sight??(e.event?10:7.4),reach=desperate?Math.min(sight,3.4):sight;
++  const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
++  let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
++  if(sustained&&(!danger||distance(e,danger)>1.5)&&!attackInProgress(e,s.time)&&hostileNeeds(s,e,dt))continue;
++  if(sustained&&hostileDiet(e)==='meat'&&e.food<46&&(e.water??100)>20){
++   const prey=nearest(nearby.filter(p=>p!==e&&hostilePrey.has(p.wild)&&p.wild!==e.wild&&distance(e,p)<sight&&inSameSpace(s,e,p)),e);
++   if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
++  }
+   if(!danger){
++   if(sustained)shareBandRations(s,e);
++   if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
+-   if(distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);
++   if(!e.bandId&&distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);
+    continue;
+   }
+   if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||!beast&&perhapsGuard(s,e,w))continue;
+@@ -2794,7 +2939,126 @@
+   }
+  }
+ }
++const hostileCarnivores=new Set(['wolf','spider','manticore','raptor']);
++const hostilePrey=new Set(['tusker','raptor','wolf']);
++function hostileDiet(e){
++ return e.wild==='slime'?'contact':hostileCarnivores.has(e.wild)?'meat':e.wild==='crawler'?'minerals':'fruit';
++}
++function nibbleSupplies(s,e,source=e.pack){
++ let used=false;
++ for(const [kind,restore] of [['water',36],['food',32]]){
++  if(e[kind]>73||(source?.[kind]??0)<1)continue;
++  add(source,kind,-1);e[kind]=Math.min(100,e[kind]+restore);used=true;
++ }
++ if(used)e.nextMeal=s.time+1.5;
++ return used;
++}
++function hostileCorpse(s,e,r){
++ return nearest(Object.values(s.drops).filter(d=>d.wildPrey&&d.pack.food>0&&!d.reserved&&
++  distance(d,e)<=r&&(d.inside??null)===(e.inside??null)),e);
++}
++function drinkablePool(s,x,y){
++ const t=terrain(s,x,y);return t!=='ocean'&&!marineWaterAt(s,x,y,t)&&waterAt(s,x,y)>=1;
++}
++function hostileEatAtContact(s,e){
++ const body=hostileCorpse(s,e,.84);
++ if(body&&e.food<74){
++  add(body.pack,'food',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;
++  if(!count(body.pack))delete s.drops[body.id];
++ }
++ const x=Math.floor(e.x),y=Math.floor(e.y);
++ if(e.water<74&&drinkablePool(s,x,y)){harvest(s,e,cellKey(x,y),'scoop');nibbleSupplies(s,e);}
++}
++function hostileMetabolism(s,e,dt){
++ if(e.dead||e.hp<=0)return;
++ const elapsed=dt/realmClockPace(s),hunger=option(s,'hunger'),thirst=option(s,'thirst');
++ e.food=Math.max(0,(e.food??100)-elapsed*(e.wild==='slime'?.115:.245)*hunger);
++ e.water=Math.max(0,(e.water??100)-elapsed*(e.wild==='slime'?.15:.335)*thirst);
++ if((e.nextMeal??0)<=s.time&&(e.food<=73||e.water<=73)){
++  if(!nibbleSupplies(s,e)&&e.wild==='slime')hostileEatAtContact(s,e);
++ }
++ const pressure=Number(e.food<=0&&hunger>0)+Number(e.water<=0&&thirst>0);
++ if(!pressure)return;
++ e.hp=Math.max(0,e.hp-elapsed*pressure*.6*option(s,'starvationDamage'));
++ if(e.hp>0)return;
++ e.dead=true;e.wildFellDay=realmCalendarTime(s)/DAY;e.frontierNeed=null;e.combat=null;e.guardHeld=false;
++ const pack=e.pack??{};e.pack={};
++ const pile=depositDrop(s,e,pack,null);if(pile){pile.unclaimed=true;if(hostilePrey.has(e.wild)){pile.wildPrey=e.wild;}}
++ if(Object.values(s.players).some(p=>!p.offline&&distance(p,e)<18))log(s,e.creature+(e.water<=0?' died of thirst.':' starved.'));
++}
++function shareBandRations(s,e){
++ if(e.bandJob!=='forager'||!e.bandId||e.camp||e.event)return;
++ const band=s.hostileBands?.[e.bandId];
++ for(const id of band?.members??[]){
++  const peer=s.foes[id];
++  if(peer===e||!peer?.hp||distance(e,peer)>1.7)continue;
++  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<46)shift(e.pack,peer.pack,k,1);
++ }
++}
++function hostileNeeds(s,e,dt){
++ const diet=hostileDiet(e);
++ if(diet==='contact')return false;
++ const hungry=e.food<46,thirsty=e.water<50;
++ if(!hungry&&!thirsty){e.frontierNeed=null;return false;}
++ let goal=e.frontierNeed;
++ if(goal&&(s.time>=goal.until||goal.stock&&!(s.buildings[goal.stock]?.stock?.[goal.kind]>0)||goal.kind==='water'&&!goal.stock&&!drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))||
++  goal.pile&&!s.drops[goal.pile]?.pack?.food)){
++  e.frontierNeed=null;goal=null;
++ }
++ if(!goal&&(e.nextNeedSearch??0)<=s.time){
++  const q={x:Math.floor(e.x)+.5,y:Math.floor(e.y)+.5};
++  e.nextNeedSearch=s.time+3+hash(s.seed,Math.floor(e.x),Math.floor(e.y),2291)*3;
++  const order=thirsty&&(!hungry||e.water<=e.food+8)?['water','food']:['food','water'];
++  const access=e.warKind?(e.flag??'wild-hostile'):null;
++  for(const kind of order){
++   if(kind==='water'&&!thirsty||kind==='food'&&!hungry)continue;
++   let source=null;
++   if(e.flag){
++    const depot=buildingsOf(s,'store',e.flag).find(b=>(b.stock[kind]??0)>0);
++    const at=depot&&atBuilding(depot);
++    if(at&&distance(e,at)<21)source={...at,stock:depot.id};
++   }
++   if(!source&&kind==='water'){
++    source=nearNode(s,q,'water',15,null,access,null,(_point,x,y)=>drinkablePool(s,x,y));
++    if(source){
++     const {x,y}=source,candidates=[[0,-1],[1,0],[0,1],[-1,0],[1,1],[-1,1],[1,-1],[-1,-1]]
++      .map(([dx,dy])=>({x:x+dx,y:y+dy})).filter(p=>!blocked(s,p.x,p.y)&&!wetPlacementTile(s,p.x,p.y)&&sameRealmLand(s,e,p));
++     const approach=nearest(candidates,e);
++     if(approach)source={...source,approach};else if(distance(e,source)>1.45)source=null;
++    }
++   }else if(!source&&kind==='food'){
++    if(diet==='meat'){
++     const carcass=hostileCorpse(s,e,14);if(carcass)source={x:carcass.x,y:carcass.y,pile:carcass.id};
++    }else source=nearNode(s,q,diet==='minerals'?'stone':'bush',13,null,access,'food');
++   }
++   if(source){goal=e.frontierNeed={...source,kind,until:s.time+25};break;}
++  }
++
++ }
++ if(!goal)return false;
++ const at=goal.approach??goal;
++ if(distance(e,goal)>(goal.approach?1.59:1.25)){walk(s,e,at,dt,2.35);return true;}
++ if((e.nextMeal??0)>s.time)return true;
++ const key=cellKey(Math.floor(goal.x),Math.floor(goal.y));
++ let success=false;
++ if(goal.stock){
++  const b=s.buildings[goal.stock];if(b?.hp>0&&(b.stock[goal.kind]??0)>0){shift(b.stock,e.pack,goal.kind,1);success=nibbleSupplies(s,e);}
++ }else if(goal.pile){
++  const pile=s.drops[goal.pile];
++  if(pile?.pack?.food>0){shift(pile.pack,e.pack,'food',1);success=nibbleSupplies(s,e);if(!count(pile.pack))delete s.drops[pile.id];}
++ }else if(goal.kind==='water'){
++  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop'))success=nibbleSupplies(s,e);
++ }else if(diet==='minerals'){
++  const prior=e.pack.stone??0;if(!harvest(s,e,key,'stone')&&(e.pack.stone??0)>prior){
++   add(e.pack,'stone',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;success=true;
++  }
++ }else if(!harvest(s,e,key,'food'))success=nibbleSupplies(s,e);
++ e.frontierNeed=null;
++ if(!success)e.nextNeedSearch=s.time+2;
++ return true;
++}
+ function foesTick(s,dt){
++ if(realmWildHostiles(s))for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
+  if(usesDuels(s)){duelFoes(s,dt);return;}
+  for(const e of Object.values(s.foes)){
+   if(e.dead)continue;
+@@ -2894,8 +3158,9 @@
+     const elapsed=dt/realmClockPace(s);
+     const hunger=option(s,'hunger'),thirst=option(s,'thirst');
+     p.food=Math.max(0,p.food-elapsed*.053*need*hunger);p.water=Math.max(0,p.water-elapsed*.077*need*thirst);
+-    if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(1,p.hp-elapsed*.35*option(s,'starvationDamage'));
++    if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(0,p.hp-elapsed*.35*option(s,'starvationDamage'));
+    }
++   if(p.hp<=0){p.goal=null;p.task=null;p.guardHeld=false;delete p.rest;continue;}
+    reveal(s,p);
+    if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
+   }
+@@ -2988,13 +3253,78 @@
+  return result(null);
+ }
+ 
++// A life belongs to the character, not the co-op seat. The existing seat
++// retains its invitations, permissions, banner claims and campaign identity.
++export function successionAdvisors(s,p){
++ return Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0&&!f.generated&&(f.owner??2)===p.role)
++  .flatMap(f=>{
++   const n=record(s.people,f.advisor);
++   return n&&n.hp>0&&!n.dead&&n.advisor&&n.settled&&n.flag===f.id&&!n.unit&&!n.party&&!n.event&&!n.messenger?[n]:[];
++  }).sort((a,b)=>distance(p,a)-distance(p,b)||a.id.localeCompare(b.id));
++}
++function freshArrival(s,role){
++ const x=role===1?1.4:-.2,y=0;
++ const dry=(x,y)=>!wetPlacementTile(s,Math.floor(x),Math.floor(y))&&!blocked(s,x,y)&&!roomAt(s,x,y);
++ const threats=Object.values(s.foes).filter(n=>alive(n)&&Math.hypot(n.x-x,n.y-y)<28);
++ const safe=(x,y)=>dry(x,y)&&threats.every(n=>(n.x-x)**2+(n.y-y)**2>5**2);
++ if(safe(x,y))return {x,y};
++ let dryFallback=null;
++ for(let r=1;r<=18;r++)for(let i=0;i<8;i++){
++  const a=i*Math.PI/4,u=x+Math.cos(a)*r,v=y+Math.sin(a)*r;
++  if(safe(u,v))return {x:u,y:v};
++  if(!dryFallback&&dry(u,v))dryFallback={x:u,y:v};
++ }
++ return dryFallback;
++}
++function continueAfterDeath(s,p,a){
++ if(p.hp>0)return msg(false,'Your current character is still alive.');
++ const role=p.role;
++ const advisor=a.choice==='advisor'?successionAdvisors(s,p).find(n=>n.id===a.id):null;
++ if(a.choice==='advisor'&&!advisor)return msg(false,'That advisor is no longer available.');
++ if(a.choice!=='advisor'&&a.choice!=='new')return msg(false,'Choose a new character or an available advisor.');
++ const spawn=advisor??freshArrival(s,role);
++ if(!spawn)return msg(false,'No dry arrival point is available for a new character.');
++ const replacement=starterCharacter(role,spawn.x,spawn.y);
++ replacement.life=(p.life??0)+1;
++ if(advisor){
++  const home=advisor.flag;
++  for(const k of ['hp','mana','stamina','food','water','name','face','aimX','aimY','inside','houseHeight','houseRamp','home'])
++   if(advisor[k]!==undefined)replacement[k]=advisor[k];
++  if(!s.buildings[replacement.inside]?.hp){delete replacement.inside;delete replacement.houseHeight;delete replacement.houseRamp;}
++  replacement.hp=Math.min(maxHealth(s,replacement),advisor.hp);
++  replacement.food=Math.min(option(s,'heroNeeds'),replacement.food);
++  replacement.water=Math.min(option(s,'heroNeeds'),replacement.water);
++  replacement.stats={...replacement.stats,...advisor.stats};
++  replacement.pack=bags(advisor.pack);replacement.quality=bags(advisor.quality);
++  replacement.weapon=advisor.weapon??null;replacement.armor=advisor.armor??null;
++  restoreModularGear(replacement,advisor);
++  replacement.learnedSpells=learnedRealmSpells(advisor.learnedSpells);
++  replacement.points=0;replacement.vision=p.vision;replacement.fogRevision=(p.fogRevision??0)+1;
++  replacement.succeededAdvisor=advisor.id;
++  releaseDuty(s,advisor);
++  for(const town of Object.values(s.director?.towns??{}))if(town.flag===home&&Array.isArray(town.roster))
++   town.roster=town.roster.filter(id=>id!==advisor.id);
++  delete s.people[advisor.id];
++ }else{
++  replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
++  replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
++ }
++ s.players[role]=replacement;
++ reveal(s,replacement,8);
++ const line=advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
++ log(s,line);
++ if(s.directed)noteWorld(s,'hero.succession',{hero:replacement.id,life:replacement.life,advisor:advisor?.id??null});
++ return msg(true,line);
++}
++
+ export function applyRealm(s,role,a){
+  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
+  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
++ if(type==='succession')return continueAfterDeath(s,p,a);
+  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type))delete p.rest;
+  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
+- if(p.hp<=0&&type!=='revive')return msg(false,'You are downed. Recover here to stand back up.');
++ if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
+  let dialogue=null;
+  const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:!houseLevel(p)&&distance(p,b)<b.radius+r);
+  const item=COMMODITIES.includes(a.item)?a.item:null;
+@@ -3241,13 +3571,7 @@
+  }
+  case 'spell':err=usesDuels(s)?playerSpell(s,p,a.spell,a.target):'Combat spells are not available.';break;
+  case 'revive':
+-  if(p.hp>0){err='You are already standing.';break;}
+-  if(!pay(p.pack,{food:1,water:1})){err='Recover with one food and one water in your pack.';break;}
+-  p.hp=Math.min(maxHealth(s,p),36);delete p.plateStrain;break;
+- case 'aid':{
+-  const q=Object.values(s.players).find(v=>v!==p&&!v.offline&&v.hp<=0&&matchingHouseFloor(p,v)&&distance(p,v)<=1.5);if(!q||q.hp>0||distance(p,q)>1.5||!pay(p.pack,{food:1,water:1})){err='Stand beside a downed partner with food and water.';break;}
+-  q.hp=Math.min(maxHealth(s,q),36);delete q.plateStrain;break;
+- }
++ case 'aid':err='Fallen characters do not revive. Continue with a new character or advisor.';break;
+  case 'road':err=planRoad(s,p,a);if(!err&&s.retribution)dialogue=msg(true,'Road staked for free. Start at the first marker.');break;
+  case 'cancelRoad':{
+   const job=record(s.roadJobs,a.id),point=job&&draftRoad(s,job),flag=s.buildings[job?.flag];
+@@ -3390,7 +3714,7 @@
+   if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
+   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];resetBuildingQueries(s);t.structures.pop();return null;}
+  }
+- claim(s,b,1);return b;
++ claim(s,b,t.warKind==='Orc'?0:1);return b;
+ }
+ // The continental atlas remains untouched. The local frontier adds a compact
+ // settled district and actual roads around the starting clearing once per save.
+@@ -3703,13 +4027,19 @@
+   if(e.ambushedBy)delete e.ambushedBy;
+   if(resolveWarbandInterception(s,d,e,t,roster,dt)){e.at+=dt;return;}
+  }
++ if(plan.coalition&&e.stage==='outbound'&&orcColumnSkirmish(s,e,roster,dt))return;
+  if(plan.kind==='adventure')for(const n of roster)if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
+  if(plan.kind==='adventure'&&expeditionTavern(s,d,e,t,roster,dt))return;
+  function group(point,rate=3.2,cart=plan.kind==='trade'){
+ 
+   let count=0;
+   for(let i=0;i<roster.length;i++){
+-   const n=roster[i],dest={x:point.x+(i%3-1)*.38,y:point.y+Math.floor(i/3)*.37};
++   const n=roster[i];
++   if(n.frontierNeed)continue;
++   const cols=plan.coalition?Math.min(5,Math.ceil(Math.sqrt(roster.length))):3;
++   const row=Math.floor(i/cols),colCount=Math.min(cols,roster.length-row*cols);
++   const spacing=plan.coalition?.73:.38;
++   const dest={x:point.x+(i%cols-(plan.coalition?(colCount-1)/2:1))*spacing,y:point.y+row*(plan.coalition?.68:.37)};
+    if(distance(n,dest)<.50||walk(s,n,dest,dt,rate,cart&&e.stage!=='assemble'))count++;
+   }
+   return count;
+@@ -4931,7 +5261,7 @@
+  finishEvent(s,e,outcome);
+ }
+ function armedResidents(s,t,deployed=false){
+- if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event)&&n.militia);
++ if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event)&&!n.arriving&&!n.chieftain&&n.militia);
+  return Object.values(s.people).filter(n=>n.flag===t.flag&&n.hp>0&&n.settled&&(deployed||!n.event)&&!n.party&&!n.messenger&&
+   (n.unit&&n.weapon||n.watch?.issued));
+ }
+@@ -4944,6 +5274,7 @@
+ function alliedTowns(s,d,a,b){
+  if(!a?.flag||!b?.flag)return false;
+  if(a.faction&&a.faction===b.faction)return true;
++ if(d.orcPacts?.[orcPairKey(a.faction,b.faction)]?.until>s.time)return true;
+  if(a.faction==='hero:2'&&!a.generated&&b.pact===true||b.faction==='hero:2'&&!b.generated&&a.pact===true)return true;
+  const p=d.alliances?.[warKey(a.flag,b.flag)];if(!p||p.until<=s.time)return false;
+  return d.towns[p.a]?.faction===p.originFaction&&d.towns[p.b]?.faction===p.targetFaction;
+@@ -5099,6 +5430,7 @@
+  if(hostile){
+   const kind=smartCampLabel(t),role=order===0?'trail-chief':order===1&&t.warKind?'scout':'forager';
+   n.creature=kind+' '+role;
++  if(kind==='Orc')Object.assign(n,{orcJob:order===0?'chieftain':order===1?'scout':'forager',chieftain:order===0,advisor:order===0});
+   if(t.warKind){
+    n.warKind=t.warKind;
+    n.hp=n.maxHp=kind==='Orc'?56:kind==='Hobgoblin'?49:42;
+@@ -5120,6 +5452,7 @@
+  const t={...loc,id,kind:hostile?'warcamp':'camp',faction:hostile?hostileClans[roll%hostileClans.length]:name,name,flag:null,
+   stage:'gathering',generated:true,roster:[],structures:[],streetPlan:2,count:0,basket:{},setupAt:s.time+5,started:s.time};
+  if(hostile&&realmWildHostiles(s))t.warKind=clanKin[t.faction];
++ if(t.warKind==='Orc'){t.faction='orc:'+id;t.orcSociety=1;}
+  const start=t.warKind?outskirts(s,loc,17,25,39+roll):null;
+  if(start){
+   t.stage='scouting';
+@@ -5130,11 +5463,20 @@
+   }).filter(q=>!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y));
+   t.scoutStops=[...trailheads.reverse(),loc];t.scoutIndex=0;t.scoutDeadline=s.time+130;
+  }
+- for(let i=0;i<(hostile?3:4);i++){
+-  const positions=[{x:start?.x??0,y:start?.y??0},{x:(start?.x??0)+.8,y:(start?.y??0)+.3},{x:(start?.x??0)-.3,y:(start?.y??0)+.8}];
+-  const pos=positions[i];
+-  const spot=t.scoutStops?(pos&&!blocked(s,pos.x,pos.y)&&!wetPlacementTile(s,pos.x,pos.y)?pos:outskirts(s,start,.8,2,16+i)):outskirts(s,loc,7,13,i+Math.floor(s.time));
+-  if(spot)newWanderer(s,t,i,spot,hostile);
++ const kind=t.warKind==='Orc'?'orc':t.warKind==='Hobgoblin'?'hobgoblin':'goblin',min=kind==='orc'?4:3;
++ const size=hostile?seededHostileSize(s.seed,Math.floor(loc.x),Math.floor(loc.y),kind,1638):4;
++ const used=new Set();
++ for(let i=0;i<size;i++){
++  let spot=null;
++  for(let j=0;j<6&&!spot;j++){
++   const q=outskirts(s,start??loc,start?.x==null?7:.8,start?.x==null?13:4,16+i*7+j);
++   if(q&&!used.has(cellKey(q.x,q.y)))spot=q;
++  }
++  if(spot){used.add(cellKey(spot.x,spot.y));newWanderer(s,t,i,spot,hostile);}
++ }
++ if(hostile&&t.roster.length<min){
++  for(const id of t.roster)delete s.foes[id];
++  return null;
+  }
+  if(t.roster.length<2){for(const k of t.roster){delete s.foes[k];delete s.people[k];}return null;}
+  d.towns[id]=t;noteWorld(s,'faction.founders_departed',{town:id,x:t.x,y:t.y,hostile,members:t.roster.slice()});return t;
+@@ -5181,6 +5523,7 @@
+   for(const b of Object.values(s.buildings))if(b.flag===t.flag){b.generated=false;b.owner=role;}
+   banner.captured=true;banner.nextVisitor=s.time+20;
+  }else if(winner.kind==='warcamp'){
++  t.warKind=winner.warKind;if(t.warKind==='Orc')t.orcSociety=1;
+   const n=army.find(n=>alive(n)&&n.camp===winner.id&&distance(n,banner)<3);
+   if(n){winner.roster=winner.roster.filter(id=>id!==n.id);Object.assign(n,{camp:t.id,flag:t.flag,x0:n.x,y0:n.y});t.roster.push(n.id);t.leader=n.id;}
+   t.nextRecruit=s.time+36;
+@@ -5265,30 +5608,172 @@
+   noteWorld(s,'camp.road_ordered',{town:t.id,peer:other.id,tiles:tiles.length});return;
+  }
+ }
++// A living chief and actual travelling units are the only source of a new
++// independent Orc hold. A save keeps its party, projects and previous rolls.
++const orcPairKey=(left,right)=>[left??'',right??''].sort().join('|');
++function orcChief(s,t){
++ const n=t&&s.foes[t.leader];
++ return alive(n)&&!n.arriving&&n.chieftain&&n.camp===t.id?n:null;
++}
++function orcFoundFromBand(s,d,camps){
++ if((d.nextOrcFounding??0)>s.time)return false;
++ d.nextOrcFounding=s.time+12;
++ const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
++  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
++ const chief=candidates[0];
++ if(!chief)return false;
++ chief.nextOrcFounding=s.time+39;
++ const band=s.hostileBands?.[chief.bandId],members=(band?.members??Object.keys(s.foes)).map(id=>s.foes[id])
++  .filter(n=>alive(n)&&n.warKind==='Orc'&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
++ if(members.length<3)return false;
++ const loc=goblinLoc(s,d,chief,6,20);
++ if(!loc||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))return false;
++ const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
++ if(d.towns[id])return false;
++ const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
++  flag:null,stage:'gathering',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,
++  setupAt:s.time+5,started:s.time};
++ for(const n of members){
++  n.advisor=!!n.chieftain;
++  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
++  n.leader=n===chief;
++  Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,task:null,arriving:false});
++ }
++ d.towns[id]=t;if(band)band.settled=id;
++ noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
++ return true;
++}
++function rallyOrc(s,t,n){
++ n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
++ n.advisor=!!n.chieftain;
++ Object.assign(n,{camp:t.id,flag:t.flag,arriving:true,arrivalLimit:s.time+110,campDuty:'arriving',militia:false,task:null});
++ t.roster=t.roster.filter(id=>id!==n.id);t.roster.push(n.id);
++ noteWorld(s,'orc.recruit_agreed',{town:t.id,recruit:n.id,job:n.orcJob});
++}
++function orcRecruit(s,d,t,live,capacity,dt){
++ const prior=t.recruiting;
++ if(prior){
++  const worker=s.foes[prior.worker],stray=s.foes[prior.stray];
++  if(!alive(worker)||!alive(stray)||stray.camp||stray.event||s.time>prior.until){
++   delete t.recruiting;
++   return;
++  }
++  if(worker.frontierNeed||attackInProgress(worker,s.time))return;
++  if(distance(worker,stray)>1.4){walk(s,worker,stray,dt,2.7);return;}
++  prior.talk=(prior.talk??0)+dt;
++  if(prior.talk<1.6)return;
++  const day=Math.floor(s.time/realmDayLength(s));
++  if(hash(s.seed,Math.floor(stray.x),Math.floor(stray.y),1658+day)<.78)rallyOrc(s,t,stray);
++  else{
++   stray.orcRecruitAt=s.time+75;noteWorld(s,'orc.recruit_declined',{town:t.id,recruit:stray.id});
++  }
++  delete t.recruiting;
++  return;
++ }
++ if(live.length>=capacity||live.some(n=>n.arriving)||(t.nextOrcRecruit??0)>s.time||!buildingsOf(s,'store',t.flag).length||
++   !buildingsOf(s,null,t.flag).some(b=>HOUSING.includes(b.type)))return;
++ t.nextOrcRecruit=s.time+26*strategicPace(s);
++ const free=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&!n.camp&&!n.event&&!n.frontierNeed&&
++  (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n));
++ const stray=nearest(free,t);if(!stray)return;
++ const depot=buildingsOf(s,'store',t.flag)[0];
++ if((depot.stock.food??0)<2||(depot.stock.water??0)<2)return;
++ const worker=live.find(n=>n.orcJob==='scout'&&!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.arriving)??live.find(n=>!n.leader&&!n.frontierNeed&&!n.task&&!n.event&&!n.militia&&!n.arriving);
++ // The farther ring requires a physical recruiter; a nearby willing Orc
++ // can see the lights and walk in themselves.
++ if(distance(stray,t)<=46&&!stray.chieftain){rallyOrc(s,t,stray);return;}
++ if(!worker)return;
++ t.recruiting={worker:worker.id,stray:stray.id,until:s.time+85};
++ noteWorld(s,'orc.recruiter_departed',{town:t.id,recruiter:worker.id,target:stray.id});
++}
++function orcBoundary(s,t,dt){
++ const chief=orcChief(s,t);if(!chief||chief.event||chief.frontierNeed||attackInProgress(chief,s.time))return;
++ let q=t.claiming;
++ if(q&&(s.claims[q.key]||q.until<s.time)){delete t.claiming;return;}
++ if(!q){
++  if((t.claimAt??0)>s.time)return;
++  if(!buildingsOf(s,'store',t.flag).length||t.structures.length<3)return;
++  t.claimAt=s.time+72*strategicPace(s);
++  const [cx,cy]=chunkAt(t.x,t.y);
++  const opts=[];
++  for(let j=cy-2;j<=cy+2;j++)for(let i=cx-2;i<=cx+2;i++){
++   const key=cellKey(i,j),x=i*SIDE+SIDE/2+.5,y=j*SIDE+SIDE/2+.5;
++   if(s.claims[key]||sitesFor(s,i,j,s.settlementGen)||!sameRealmLand(s,t,{x,y})||
++      !mainDirs.some(([dx,dy])=>s.claims[cellKey(i+dx,j+dy)]===t.flag))continue;
++   if(wetPlacementTile(s,x,y)||blocked(s,x,y))continue;
++   opts.push({x,y,key,rank:distance(t,{x,y})+hash(s.seed,i,j,1649)*12,until:s.time+55});
++  }
++  opts.sort((a,b)=>a.rank-b.rank);
++  if(!opts.length)return;
++  t.claiming=q=opts[0];
++ }
++ if(distance(chief,q)>1.2){walk(s,chief,q,dt,2.65);return;}
++ q.progress=(q.progress??0)+dt;
++ if(q.progress<3.5)return;
++ if(!s.claims[q.key]){
++  s.claims[q.key]=t.flag;bumpMap(s);
++  noteWorld(s,'orc.territory_claimed',{town:t.id,leader:chief.id,chunk:q.key});
++ }
++ delete t.claiming;
++}
+ function livingFactionWork(s,d,dt){
+  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
+  for(const t of towns){
+   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
+   if(!live.length&&hostile){
+-   if(t.stage!=='cleared'){t.stage='cleared';noteWorld(s,'goblin.camp_cleared',{town:t.id});}
++   if(t.stage!=='cleared'){
++    t.stage='cleared';
++    // Outlying unoccupied influence dissolves, but preserve the banner,
++    // its core holdings, and all physical loot for the captor.
++    if(flag?.hp&&t.warKind==='Orc'){
++     const anchor=cellKey(...chunkAt(flag.x,flag.y));
++     const built=new Set(buildingsOf(s,null,flag.id).map(b=>cellKey(...chunkAt(b.x,b.y))));
++     for(const [key,owner] of Object.entries(s.claims))if(owner===flag.id&&key!==anchor&&!built.has(key)){delete s.claims[key];bumpMap(s);}
++    }
++    noteWorld(s,'goblin.camp_cleared',{town:t.id});
++   }
+    continue;
+   }
+   if(!live.length||t.stage==='cleared')continue;
+   if(hostile&&realmWildHostiles(s))t.warKind??=clanKin[t.faction];
++  if(t.warKind==='Orc'&&t.orcSociety!==1){
++   t.orcSociety=1;
++   const chief=s.foes[t.leader];
++   if(!t.parent&&alive(chief)&&chief.leader){
++    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';
++   }
++   const parent=d.towns[t.parent];
++   t.faction=parent&&(parent.warKind==='Orc'||parent.faction==='Broken Tusk')?(parent.faction?.startsWith('orc:')?parent.faction:'orc:'+parent.id):'orc:'+t.id;
++   for(const n of live)n.orcJob??=n.tier===2?'scout':n.chieftain?'chieftain':'forager';
++  }
+   if(hostile&&flag&&t.started==null){t.started=s.time;t.basket??={};live.forEach((n,i)=>{n.militia??=i%2===1;if(!n.militia)n.campDuty='labor';});}
+-  if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
++  if(t.warKind==='Orc'){
++   // Succession requires another recognized chief; a forager does not
++   // silently become a leader when the current chief is killed.
++   const chief=orcChief(s,t)??live.find(n=>n.chieftain&&!n.arriving);
++   t.leader=chief?.id??null;
++   for(const n of live)n.leader=n.id===t.leader;
++  }else if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
+   // Arrivals walk in; neither founding nor reinforcement appears at the banner.
+   for(const n of live)if(n.arriving){
++   if(n.frontierNeed)continue;
+    if(distance(n,t)<1.6||walk(s,n,t,dt,2.6)){
+     delete n.arriving;n.x0=n.x;n.y0=n.y;n.campDuty='labor';
+     noteWorld(s,'goblin.camp_recruited',{town:t.id,member:n.id});
+    }else if(s.time>n.arrivalLimit){delete n.arriving;delete n.campDuty;n.camp=null;n.flag=null;t.roster=t.roster.filter(id=>id!==n.id);}
+   }
+-  const hands=live.filter(n=>!n.event&&!n.arriving&&!n.watch&&!n.unit&&!n.militia);
++  if(flag?.hp&&t.warKind==='Orc'){
++   const capacity=Math.min(18,6+buildingsOf(s,null,t.flag).filter(b=>HOUSING.includes(b.type)).length*2);
++   orcRecruit(s,d,t,live,capacity,dt);
++   orcBoundary(s,t,dt);
++  }
++  const hands=live.filter(n=>!n.event&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
++   n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+   t.basket??={};
+   const depot=flag&&buildingsOf(s,'store',t.flag)[0],stock=depot?.stock??t.basket;
+   if(!flag){
++   if(t.warKind==='Orc'&&!orcChief(s,t)){t.stage='cleared';for(const n of live){n.campDuty=null;n.camp=null;n.flag=null;}continue;}
+    if(sector(s,t.x,t.y)||s.time>(t.started??s.time)+350){
+     t.stage='cleared';for(const n of hands){n.campDuty=null;n.camp=null;n.flag=null;}continue;
+    }
+@@ -5325,7 +5810,13 @@
+   }
+   if(flag&&!hostile&&!hasType('tent')&&depot)type='tent';
+   if(flag&&depot&&hasType('tent')&&t.stage==='founding'){t.stage='growing';t.nextGrowth??=s.time+30;noteWorld(s,'town.developed',{town:t.id,stage:t.stage});}
+-  if(flag&&hostile&&all.length>=7&&t.stage==='growing')t.stage='established';
++  if(flag&&hostile&&all.length>=7&&t.stage==='growing'){
++   t.stage='established';
++   if(t.warKind==='Orc'){
++    t.name=t.name.replace(/ camp$/,'')+' Hold';
++    noteWorld(s,'orc.hold_established',{town:t.id,faction:t.faction,leader:t.leader});
++   }
++  }
+   if(t.project&&t.project.type!==type){
+    const stale=t.project;
+    if(!s.retribution||pendingHaul(s,stale,stale)&&(!count(stale.materials??{})||depositDrop(s,stale,stale.materials,t.flag)))t.project=null;
+@@ -5384,6 +5875,12 @@
+    if(open&&n===hands[hands.length-1]){
+     open.worker=n.id;n.task={kind:'road',id:open.id};roadWork(s,n,open,dt);continue;
+    }
++   if(flag&&t.warKind==='Orc'&&n.orcJob==='warrior'&&!count(n.pack)){
++    const angle=hash(s.seed,Math.floor(t.x),Math.floor(t.y),3819+Math.floor(s.time/14))*Math.PI*2;
++    const post={x:t.x+Math.cos(angle)*4.3,y:t.y+Math.sin(angle)*4.3};
++    if(!blocked(s,post.x,post.y)&&!wetPlacementTile(s,post.x,post.y))walk(s,n,post,dt,2.5);
++    continue;
++   }
+    const need={wood:flag?17:0,stone:flag?11:0,food:flag?15:0,water:flag?15:0,fiber:flag?7:0};
+    for(const [k,v] of things(costs))need[k]=Math.max(need[k]??0,v);
+    const items=Object.keys(need).filter(k=>need[k]>(stock[k]??0));
+@@ -5392,7 +5889,7 @@
+   }
+   if(hostile&&depot&&hasType('tent')&&option(s,'raidFrequency')){
+    const housing=all.filter(b=>HOUSING.includes(b.type)).length,limit=Math.min(12,5+housing);
+-   if(live.length<limit&&!live.some(n=>n.arriving)&&(t.nextRecruit??0)<s.time){
++   if(t.warKind!=='Orc'&&live.length<limit&&!live.some(n=>n.arriving)&&(t.nextRecruit??0)<s.time){
+     const spot=outskirts(s,t,10,16,s.serial);
+     if(spot&&pay(stock,{food:3,water:3})){
+      const n=newWanderer(s,t,t.roster.length,spot,true);n.arriving=true;n.arrivalLimit=s.time+55;
+@@ -5401,7 +5898,7 @@
+    }
+    const military=live.filter(n=>n.militia).length;
+    if(hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
+-     !hands[0].event&&!hands[0].task&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
++     !hands[0].event&&!hands[0].task&&!hands[0].chieftain&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
+     const n=hands[0];n.militia=true;n.campDuty=null;
+     n.tier=t.warKind&&military%4===2?3:military%3===1?2:1;
+     n.creature=smartCampLabel(t)+(n.tier===3?' hexspeaker':n.tier===2?' bowkeeper':' raider');
+@@ -5458,7 +5955,7 @@
+ }
+ function engage(s,army,targets,fallback,dt){
+  for(const n of army){
+-  if(!alive(n)||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
++  if(!alive(n)||n.frontierNeed||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+   const rival=nearest(targets.filter(alive),n);
+   if(!rival){walk(s,n,fallback,dt,2.8);continue;}
+   const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff'),w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
+@@ -5586,9 +6083,11 @@
+    !alliedTowns(s,d,c,target)&&distance(c,target)<95&&sameRealmLand(s,c,target)).sort((a,b)=>distance(a,target)-distance(b,target));
+  const camp=nearby.find(t=>(t.raidAt??0)<=s.time&&armedResidents(s,t).length>=3&&!livingEvent(d,p=>p.origin===t.id));
+  if(!camp)return false;
++ if(camp.warKind==='Orc'&&target.warKind==='Orc'&&(!orcChief(s,camp)||!orcChief(s,target)))return false;
+  if(target.kind==='warcamp'&&(d.wars?.[warKey(camp.flag,target.flag)]?.after??0)>s.time)return false;
+  const depot=buildingsOf(s,'store',camp.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
+- const party=armedResidents(s,camp).slice(0,Math.min(6,3+Math.floor(r*3)));
++ const size=seededHostileSize(s.seed,Math.floor(camp.x),Math.floor(camp.y),'raid',Math.floor(s.time/realmDayLength(s)));
++ const party=armedResidents(s,camp).filter(n=>!n.frontierNeed).slice(0,size);
+  const flag=s.buildings[target.flag],approach=flag&&nearestRoad(s,flag,7)||target;
+  const conflict=target.kind==='warcamp'?warKey(camp.flag,target.flag):null;
+  const e=planEvent(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});
+@@ -5598,6 +6097,80 @@
+  noteWorld(s,'goblin.raid_prepared',{town:target.id,camp:camp.id,event:e.plan.id,raiders:party.length});
+  log(s,camp.name+' sent raiders toward '+target.name+'.');return true;
+ }
++function orcColumnSkirmish(s,e,roster,dt){
++ const lead=roster.find(n=>!n.frontierNeed);
++ if(!lead)return false;
++ if(!e.columnFight&&s.time<(e.columnFightAfter??0))return false;
++ const targets=nearCombat(s,lead.x,lead.y,9).filter(n=>alive(n)&&!n.bed&&!n.offline&&!n.ghost&&distance(lead,n)<=8&&isEnemyOf(s,lead,n)&&inSameSpace(s,lead,n));
++ if(!targets.length||e.columnFight?.until<s.time){
++  if(e.columnFight){delete e.columnFight;e.columnFightAfter=s.time+14;}
++  return false;
++ }
++ if(!e.columnFight){
++  e.columnFight={until:s.time+18};noteWorld(s,'orc.column_skirmish',{coalition:e.plan.coalition,event:e.plan.id,x:lead.x,y:lead.y});
++ }
++ engage(s,roster,targets,lead,dt);e.at+=dt;return true;
++}
++function orcCoalition(s,d,camps,towns){
++ const held=camps.filter(t=>t.flag&&t.warKind==='Orc'&&s.buildings[t.flag]?.hp>0);
++ const pacts=d.orcPacts??={};
++ for(const [key,pact] of Object.entries(pacts)){
++  if(pact.until<=s.time){
++   if(Object.values(d.events).some(e=>!e.finished&&e.plan.coalition===pact.id))continue;
++   delete pacts[key];continue;
++  }
++  const target=d.towns[pact.target];
++  if(!target||target.stage==='cleared'||!s.buildings[target.flag]?.hp||pact.factions.includes(target.faction))continue;
++  // Every eligible hold sends its own provisioned column. Neither troops
++  // nor their supply stock are shared through teleporting.
++  const muster=held.filter(t=>pact.factions.includes(t.faction)&&!pact.sent[t.id]&&sameRealmLand(s,t,target)&&distance(t,target)<=225);
++  for(const t of muster){
++   if(livingEvent(d,p=>p.origin===t.id))continue;
++   const ranks=armedResidents(s,t).filter(n=>!n.frontierNeed&&!n.arriving&&!n.chieftain);
++   const depot=buildingsOf(s,'store',t.flag)[0];
++   const count=Math.min(ranks.length,8);
++   const cargo={food:Math.ceil(count/2),water:Math.ceil(count/2)};
++   if(count<3||!depot||!has(depot.stock,cargo))continue;
++   const pole=s.buildings[target.flag],goal=nearestRoad(s,pole,7)??target;
++   const e=planEvent(s,t,'raid',ranks.slice(0,count),{x:goal.x,y:goal.y,town:target.id,coalition:pact.id,exactCargo:true,cargo});
++   if(!e)continue;
++   pact.sent[t.id]=e.plan.id;t.raidAt=Math.max(t.raidAt??0,s.time+DAY*.65);
++   noteWorld(s,'orc.coalition_mustered',{coalition:pact.id,town:t.id,target:target.id,raiders:count,event:e.plan.id});
++   return true;
++  }
++ }
++ if(!option(s,'diplomacy'))return false;
++ const term=realmDayLength(s)*2;
++ const period=Math.floor(s.time/term);
++ if(d.lastOrcParley===period)return false;
++ const leaders=held.filter(t=>orcChief(s,t)&&armedResidents(s,t).length>=3);
++ if(leaders.length<2||!towns.length)return false;
++ d.lastOrcParley=period;
++ for(let i=0;i<leaders.length;i++)for(let j=i+1;j<leaders.length;j++){
++  const a=leaders[i],b=leaders[j],key=orcPairKey(a.faction,b.faction);
++  if(a.faction===b.faction||pacts[key]||distance(a,b)>120||!sameRealmLand(s,a,b)||alliedTowns(s,d,a,b)||
++     Object.values(pacts).some(p=>p.until>s.time&&(p.factions.includes(a.faction)||p.factions.includes(b.faction))))continue;
++  const aCoord=Math.floor(a.x)*251+Math.floor(b.y),bCoord=Math.floor(b.x)*283+Math.floor(a.y);
++  if(hash(s.seed,aCoord,bCoord,1752+period)>.012)continue;
++  const target=towns.filter(t=>distance(a,t)<=180&&distance(b,t)<=180&&sameRealmLand(s,a,t)&&!alliedTowns(s,d,a,t)&&!alliedTowns(s,d,b,t))
++   .sort((m,n)=>distance(a,m)+distance(b,m)-distance(a,n)-distance(b,n))[0];
++  if(!target)continue;
++  const war=d.wars?.[warKey(a.flag,b.flag)];
++  if(war?.state==='active'){
++   const e=d.events[war.event];
++   if(e&&!e.finished){
++    if(!e.cargo.food&&!e.cargo.water&&e.stage==='assemble')closeCampaign(s,d,e,'The chiefs agreed on a common foe');
++    else{e.outcome='The chiefs agreed on a common foe';eventStage(e,'return',s.time);}
++   }
++  }
++  const id='orc-pact-'+(++d.serial);
++  pacts[key]={id,factions:[a.faction,b.faction],leaders:[a.id,b.id],target:target.id,since:s.time,until:s.time+term,sent:{}};
++  noteWorld(s,'orc.coalition_called',{coalition:id,factions:[a.faction,b.faction],chiefs:[a.leader,b.leader],target:target.id});
++  log(s,a.name+' and '+b.name+' formed a rare pact. Their raiders are gathering against '+target.name+'.');
++  return true;
++ }
++ return false;
++}
+ function evolutionTick(s,d,dt){
+  const hero=s.players[2];
+  if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));livingFactionWork(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
+@@ -5608,9 +6181,11 @@
+  const j=(d.evolutionCursor??0)%(far.length||1);d.evolutionCursor=j+2;
+  const working=near.concat(far.slice(j,j+2)).filter(t=>t.generated);
+  const camps=all.filter(t=>t.kind==='warcamp'&&t.stage!=='cleared');
++ if(realmWildHostiles(s)&&option(s,'raidFrequency')&&camps.length<14)orcFoundFromBand(s,d,camps);
+  const active=Object.values(d.events).filter(e=>!e.finished);
+  // The chronicle advances independently of the DM; only a bounded number of physical parties can be active.
+  if(active.length>=4)return;
++ if(realmWildHostiles(s)&&option(s,'raidFrequency')&&orcCoalition(s,d,camps,towns))return;
+  for(const t of working)armyCensus(s,t);
+  if(s.frontier&&!isNight(s)&&(d.nextStrategy??0)<=s.time){
+   d.nextStrategy=s.time+rate(s,18*strategicPace(s),Math.max(option(s,'diplomacy'),option(s,'expeditions'))===option(s,'diplomacy')?'diplomacy':'expeditions');
+@@ -5631,9 +6206,11 @@
+   armyCensus(s,c);
+   if((c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
+    c.nextOutpost=s.time+rate(s,135*strategicPace(s),'raidFrequency');
+-   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>!n.event&&!n.arriving&&!n.militia&&!n.task).slice(-2);
++   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
+    if(q&&has(depot.stock,EVENT_PLANS.colonize.goods)&&planEvent(s,c,'colonize',p,q))return;
+   }
++  const coalition=Object.values(d.orcPacts??{}).find(p=>p.until>s.time&&p.factions.includes(c.faction));
++  if(coalition)continue;
+   const targets=[...towns,...camps].filter(t=>t!==c&&t.flag&&!alliedTowns(s,d,t,c)&&distance(t,c)<88).sort((a,b)=>distance(a,c)-distance(b,c));
+   for(const target of targets.slice(0,3))if(startRaid(s,target,.76,c))return;
+   if(realmWildHostiles(s)&&sendRoadWarband(s,d,c,armedResidents(s,c),depot))return;
+@@ -5684,6 +6261,7 @@
+  const defenders=Object.values(s.people).filter(n=>n.hp>0&&(n.unit||n.party||n.watch)&&n.flag===t.flag);
+  const hero=s.players[2],depot=buildingsOf(s,'store',t.flag)[0];
+  for(const n of roster){
++  if(n.frontierNeed)continue;
+   if(defenders.some(a=>distance(n,a)<5)||hero.hp>0&&!hero.inside&&distance(hero,n)<5)continue;
+   if(depot&&(e.looted??0)<8&&!defenders.some(a=>distance(a,depot)<6)){
+    const door=atBuilding(depot);
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -15,7 +15,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -195,7 +195,7 @@
+  if(v.party)party=v.party;
+  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
+  if(v.world||v.patch){
+-  const t=s.time;
++  const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
+   if(v.patch){
+    if(v.from!==revision){revision=null;return false;}
+    for(const k of v.patch.unset??[])delete s[k];
+@@ -206,7 +206,9 @@
+   }else s=v.world;
+   revision=v.revision??null;role=v.role;active=v.active;
+   const mark=performance.now();
+-  if(t>s.time){history=[];worldPlayback.reset();interpolated.clear();}
++  const changed=Object.values(s.players).filter(o=>lives.has(o.id)&&lives.get(o.id)!==(o.life??0));
++  if(t>s.time||changed.length){history=[];worldPlayback.reset();interpolated.clear();}
++  if(changed.some(o=>o.id===me().id))presentNewLife();
+   if(!history.length||history.at(-1).time<s.time){
+    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
+    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
+@@ -298,6 +300,15 @@
+  resetTouch();keys.clear();inputClock=performance.now();
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
+ }
++function presentNewLife(){
++ const p=me();
++ localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
++ selected=null;placing=null;army=null;interpolated.delete(p.id);
++ // Do not reconcile movement or a buffered swing from the previous body.
++ travel.reset();combatPresentation.clear();keys.clear();resetTouch();
++ guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ cam.x=p.x;cam.y=p.y;if(drawingRelief)cam.h3=reliefCenter(s,cam,p);
++}
+ function action(a,quiet=false){
+  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
+  return (async()=>{
+@@ -313,6 +324,7 @@
+     else if(a.action==='partyEvent'&&a.mode==='direct')res=realmCustomEvent(s,me(),a.kind,a.town,a.rival);
+     else if(['chat','speak','parley','dmMode'].includes(a.action))res={ok:false,message:'Use the conversation choices in a local realm.'};
+     else res=applyRealm(s,role,a);
++    if(a.action==='succession'&&res?.ok)presentNewLife();
+    }
+    else{
+     const mark=performance.now();
+@@ -585,7 +597,8 @@
+   else if(dialogContext?.which!==which||dialogContext?.context!==context)pageTrail.push(dialogContext);
+  }
+  interactiveMenu();stopMotion();dialogContext=restore??{which,context};
+- $('menuBack').hidden=!pageTrail.length;
++ $('menuBack').hidden=which==='fallen'||!pageTrail.length;
++ $('close').hidden=which==='fallen';
+  $('dialog').scrollTop=0;
+  if(!$('dialog').open)$('dialog').showModal();
+  body();
+@@ -593,6 +606,7 @@
+  if(which==='party'&&ON_HOST&&party.host)observeHostNetwork();
+ }
+ $('close').onclick=()=>$('dialog').close();
++$('dialog').addEventListener('cancel',e=>{if(dialogContext?.which==='fallen')e.preventDefault();});
+ $('dialog').addEventListener('change',e=>{
+  if(e.target.id==='hostManualIp'){manualIPv4=e.target.checked;body();}
+  if(e.target.id==='hostInviteVia'){inviteVia=e.target.value==='internet'?'internet':'lan';createdPartyLink='';body();observeHostNetwork();}
+@@ -1056,7 +1070,7 @@
+  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
+  if(a.sel==='drop'){if(!canTakeDrop(s,me(),s.drops[a.id]))return hint('These belongings are not yours.');if(await action({action:'pickup',id:a.id}))selected=null;}
+  if(a.sel==='person')await talkTo(a.id);
+- if(a.sel==='partner'){if(s.players[a.role]?.hp<=0)return action({action:'aid'});open('radio');}
++ if(a.sel==='partner'){if(s.players[a.role]?.hp<=0){hint('That character has fallen.');return;}open('radio');}
+  if(a.sel==='ballista')open('ballista',a.id);
+  if(a.sel==='node')open('node',a);
+ }
+@@ -1097,7 +1111,7 @@
+  const taskHint=placing?.single?'Choose a nearby point · Esc cancels':placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
+   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+- $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Downed · open Pack to recover':'');
++ $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Game over · choose who continues':'');
+ 
+  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
+@@ -1273,8 +1287,8 @@
+  const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
+  if(!places.length&&!wars.length)return '';
+  return '<hr><h3>World chronicle</h3>'+
+-  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?'Goblin camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
+-   (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' goblins':
++  places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?(t.warKind??'Goblin')+' camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
++   (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' members':
+    (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+   missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage)))+'</p>').join('')+
+   pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
+@@ -1407,9 +1421,9 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+- const sections={pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
++ const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+   lockedDoor:'Interaction',bed:'Interaction',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
+   party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
+@@ -1419,6 +1433,14 @@
+  shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
+   which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
++ if(which==='fallen'){
++  const advisors=successionAdvisors(s,p);
++  out='<p>'+esc(p.name??'Your wayfarer')+' has fallen. This life and its carried belongings are over. The realm and its settlements remain.</p>'+
++   (advisors.length?'<p>Take control of a living advisor as they are, or begin with a new character.</p>'+
++    advisors.map(n=>button('Continue as '+(n.name??'advisor'),{act:'succession',choice:'advisor',id:n.id})).join(' '):
++    '<p>No living advisor from your settlements is available.</p>')+' '+
++   button('Start a new character',{act:'succession',choice:'new'});
++ }
+  if(which==='display'){
+   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
+   const status=screenSettings.status();
+@@ -1566,6 +1588,12 @@
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const {act,...a}=b.dataset;
++ if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
++  const context=dialogContext;context.successionBusy=true;b.disabled=true;
++  try{if(await action({action:'succession',choice:a.choice,id:a.id}))$('dialog').close();}
++  finally{context.successionBusy=false;b.disabled=false;}
++  return;
++ }
+  if(act==='rpgFocus'&&['inventory','spellbook','build','quests','forgeParts','storage'].includes(a.section)){
+   const list=b.closest('.rpg-list'),scroll=list?.scrollTop??0;
+   (dialogContext.rpgFocus??={})[a.section]=a.id;body();
+@@ -2119,6 +2147,7 @@
+   }
+   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
+  }
++ if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
+  sample(t);
+  if(t-renderAt>=1000/72){
+   if(document.hidden){requestAnimationFrame(frame);return;}
+--- a/public/realms/wildlife.mjs
++++ b/public/realms/wildlife.mjs
+@@ -10,57 +10,141 @@
+  manticore:{label:'Cinder manticore',shape:'stinger',color:'#a9624e',accent:'#e5a66f',hp:78,damage:16,time:1.47,range:1.4,sight:8.5,speed:3.0,loot:{hide:2,crystal:1}},
+  raptor:{label:'Reed raptor',shape:'raptor',color:'#608284',accent:'#e3b76a',hp:33,damage:9,time:.78,range:1.08,sight:7.2,speed:3.6,loot:{hide:1,food:1}},
+ });
+-const wildBiomes={forest:['wolf','tusker','spider','raptor'],grass:['wolf','tusker','raptor','slime'],hill:['wolf','crawler','manticore'],peak:['crawler','manticore'],sand:['crawler','slime','raptor']};
+-const packCount=224, wildPacksPerSurvey=2;
+-const wildSpawnAudits=new WeakMap();
+-export const wildType=n=>n?.wild&&Object.hasOwn(WILD_BEASTS,n.wild)?WILD_BEASTS[n.wild]:null;
+-export const wildFoes=(a,b)=>((!!wildType(a)||!!wildType(b))&&a.wild!==b.wild);
++// Ooze colors are separate ecologies. A saved old dross ooze is green.
++export const OOZE_PROFILES=Object.freeze({
++ green:{label:'Green ooze',shape:'ooze',color:'#739b54',accent:'#c5de7f',hp:31,damage:7,time:1.32,speed:1.48,line:'melee',fire:1.55,melee:1,loot:{fiber:1}},
++ orange:{label:'Orange ooze',shape:'ooze',color:'#bd6b31',accent:'#ffc36c',hp:40,damage:11,time:1.45,speed:1.54,line:'ranged',fire:1,melee:1,loot:{fiber:1}},
++ red:{label:'Red ooze',shape:'ooze',color:'#a84942',accent:'#ffa185',hp:62,damage:23,time:.94,speed:2.25,line:'melee',fire:1.20,melee:1,loot:{fiber:2}},
++ blue:{label:'Blue ooze',shape:'ooze',color:'#488fb4',accent:'#9de9f7',hp:23,damage:21,time:1.70,speed:1.72,line:'ranged',fire:0,melee:1.65,loot:{fiber:1}}
++});
++export const oozeType=n=>n?.wild==='slime'?(Object.hasOwn(OOZE_PROFILES,n.oozeColor)?OOZE_PROFILES[n.oozeColor]:OOZE_PROFILES.green):null;
++export const oozeMass=n=>1+Math.min(8,Math.max(0,n?.oozeAbsorbed??0))*.055;
++export const oozeStrength=n=>1+Math.min(8,Math.max(0,n?.oozeAbsorbed??0))*.075;
++export function oozeTint(hex,n){
++ const dark=Math.min(.35,(Number.isFinite(n?.oozeAbsorbed)?n.oozeAbsorbed:0)*.04);
++ if(dark<=0)return hex;
++ return '#'+[1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*(1-dark)+21*dark).toString(16).padStart(2,'0')).join('');
++}
++export function configureOoze(s,n,color='green'){
++ if(!Object.hasOwn(OOZE_PROFILES,color))color='green';
++ const q=OOZE_PROFILES[color];
++ return Object.assign(n,{wild:'slime',oozeColor:color,oozeAbsorbed:0,creature:q.label,hp:q.hp,maxHp:q.hp,
++  food:100,water:100,stamina:100,nextHit:0});
++}
++const wildBiomes={forest:['wolf','tusker','spider','raptor','orc','goblin'],
++ grass:['wolf','tusker','raptor','green','red','orc','goblin'],
++ hill:['wolf','crawler','manticore','orc','orange','hobgoblin'],
++ peak:['crawler','manticore','red'],sand:['crawler','green','orange','raptor','goblin'],
++ river:['blue','blue','raptor']};
++export const HOSTILE_GROUP_RANGES=Object.freeze({
++ wolf:[2,5],tusker:[2,4],spider:[3,6],crawler:[2,5],manticore:[1,3],raptor:[2,5],
++ green:[5,9],orange:[3,6],red:[1,3],blue:[3,6],
++ orc:[4,8],goblin:[3,7],hobgoblin:[3,5],raid:[3,6],war:[4,10]
++});
++const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
++const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
++export function seededHostileSize(seed,x,y,kind,salt=0){
++ const [min,max]=HOSTILE_GROUP_RANGES[kind]??[2,5];
++ return min+Math.min(max-min,Math.floor(hash(seed,x,y,999+wildNameSeed(kind)+salt)*(max-min+1)));
++}
++export const wildType=n=>oozeType(n)??(n?.wild&&Object.hasOwn(WILD_BEASTS,n.wild)?WILD_BEASTS[n.wild]:null);
++export const wildFoes=(a,b)=>a!==b&&(!!oozeType(a)||!!oozeType(b)||((!!wildType(a)||!!wildType(b))&&a.wild!==b.wild));
+ export const wildWeapon=beast=>({damage:beast.damage,time:beast.time,line:'melee',stat:'strength',range:beast.range});
+ export function wildHabitat(s,cx,cy){
+  const ox=cx*SIDE,oy=cy*SIDE,h=realmLocalCoordinates(s,ox,oy),[a,b]=chunkAt(h.x,h.y);
+- if(Math.abs(a)+Math.abs(b)<2||sitesFor(s,cx,cy,s.settlementGen)||hash(h.seed,a,b,995)<.69)return null;
+- const x=ox+5.5+Math.floor(hash(h.seed,a,b,996)*6),y=oy+5.5+Math.floor(hash(h.seed,a,b,997)*6);
+- const types=wildBiomes[terrain(s,x,y)];
+- if(!types||wetPlacementTile(s,x,y))return null;
++ if(Math.abs(a)+Math.abs(b)<2||sitesFor(s,cx,cy,s.settlementGen)||hash(h.seed,a,b,995)<.65)return null;
++ const x=ox+4.5+Math.floor(hash(h.seed,a,b,996)*7),y=oy+4.5+Math.floor(hash(h.seed,a,b,997)*7);
++ const biome=terrain(s,x,y);
++ const coast=biome==='sand'&&[[0,-3],[0,3],[-3,0],[3,0]].some(([u,v])=>terrain(s,x+u,y+v)==='ocean');
++ const types=coast?[...wildBiomes.sand,'blue','blue']:wildBiomes[biome];
++ if(!types)return null;
+  const species=types[Math.floor(hash(h.seed,a,b,998)*types.length)];
+- return {x,y,cx,cy,species,size:2+Math.floor(hash(h.seed,a,b,999)*3),phase:hash(h.seed,a,b,1000)*2*Math.PI};
++ const size=seededHostileSize(h.seed,a,b,species);
++ return {x,y,cx,cy,species,size,min:HOSTILE_GROUP_RANGES[species][0],max:HOSTILE_GROUP_RANGES[species][1],
++  phase:hash(h.seed,a,b,1000)*2*Math.PI,chief:species==='orc'&&hash(h.seed,a,b,1001)<.42};
+ }
+ export function scoutWildPacks(s,p,blocked,spawn){
+  const [cx,cy]=chunkAt(p.x,p.y),at=cellKey(cx,cy),prev=wildSpawnAudits.get(p);
+- // A hero can remain in a chunk while walking within spawn distance.
+  if(prev?.pos===at&&s.time<prev.next)return;
+  wildSpawnAudits.set(p,{pos:at,next:s.time+4});
+- const fauna=Object.values(s.foes).filter(n=>wildType(n));
+- const occupied=new Map();let alive=fauna.filter(n=>!n.dead&&n.hp>0).length;
+- const currentDay=realmCalendarTime(s)/DAY;
++ const fauna=Object.values(s.foes).filter(n=>wildType(n)||n.bandId);
++ const bands=s.hostileBands??={},occupied=new Map();
++ let live=0;
+  for(const n of fauna){
+-  let q=occupied.get(n.packSite);if(!q)occupied.set(n.packSite,q=[]);
+-  if(s.wildernessGrowth===1&&n.dead&&!Number.isFinite(n.wildFellDay))n.wildFellDay=currentDay;
+-  q.push(n);
++  if(!n.dead&&n.hp>0)live++;
++  if(!n.packSite)continue;
++  let group=occupied.get(n.packSite);
++  if(!group)occupied.set(n.packSite,group=[]);
++  if(n.dead&&!Number.isFinite(n.wildFellDay))n.wildFellDay=realmCalendarTime(s)/DAY;
++  group.push(n);
+  }
+- if(alive>=packCount)return;
++ if(live>=packCount)return;
++ const now=realmCalendarTime(s)/DAY;
+  let found=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const h=wildHabitat(s,cx+dx,cy+dy);
+   if(!h||distance(p,h)<11||distance(p,h)>29||s.claims[cellKey(h.cx,h.cy)])continue;
+-  const prefix='wild:'+cellKey(h.cx,h.cy)+':';
+-  const prior=occupied.get(cellKey(h.cx,h.cy));
+-  if(prior?.length&&(s.wildernessGrowth!==1||prior.some(n=>!n.dead||currentDay-(n.wildFellDay??currentDay)<6)))continue;
+-  if(!prior&&s.foes[prefix+0])continue;
+-  if(prior&&Object.values(s.players??{}).some(a=>!a.offline&&distance(a,h)<11))continue;
+-  const spots=Array.from({length:h.size},(_,i)=>{
+-   const a=h.phase+i*2*Math.PI/h.size,r=1.05+i*.14;
+-   return {x:h.x+Math.cos(a)*r,y:h.y+Math.sin(a)*r};
+-  }).filter(q=>sameRealmLand(s,h,q)&&!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y)&&!s.claims[cellKey(...chunkAt(q.x,q.y))]);
+-  if(spots.length<2||alive+spots.length>packCount)continue;
++  const site=cellKey(h.cx,h.cy),id='wild:'+site,prior=occupied.get(site);
++  if(prior?.some(n=>!n.dead||now-(n.wildFellDay??now)<6)||bands[id]?.members.some(key=>s.foes[key]?.hp>0))continue;
++  if(bands[id]?.settled||prior?.some(n=>n.camp))continue;
++  if(prior?.length&&Object.values(s.players).some(a=>!a.offline&&distance(a,h)<11))continue;
++  const spots=[];
++  // Try a deterministic fan of nearby legal locations. Do not shrink the
++  // seeded group just because some of its first positions fall in a river.
++  for(let i=0;i<72&&spots.length<h.size;i++){
++   const a=h.phase+i*2.399963229728653,r=1.10+Math.sqrt(i)*.72;
++   const q={x:h.x+Math.cos(a)*r,y:h.y+Math.sin(a)*r};
++   if(sameRealmLand(s,h,q)&&!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y)&&
++      !s.claims[cellKey(...chunkAt(q.x,q.y))]&&spots.every(t=>distance(t,q)>.78))spots.push(q);
++  }
++  if(spots.length!==h.size||live+spots.length>packCount)continue;
+   if(prior)for(const old of prior)delete s.foes[old.id];
++  const band=bands[id]={id,kind:h.species,min:h.min,max:h.max,seededSize:h.size,members:[],x:h.x,y:h.y,turn:0,moveAt:s.time+.6};
+   for(const [i,q] of spots.entries()){
+-   const id=prefix+i,n=spawn(id,q);
+-   Object.assign(n,{wild:h.species,creature:WILD_BEASTS[h.species].label,hp:WILD_BEASTS[h.species].hp,maxHp:WILD_BEASTS[h.species].hp,
+-    packSite:cellKey(h.cx,h.cy),den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.37});
++   const key=id+':'+i,n=spawn(key,q);
++   const kin={orc:'Orc',goblin:'Goblin',hobgoblin:'Hobgoblin'}[h.species],beast=WILD_BEASTS[h.species];
++   Object.assign(n,{bandId:id,packSite:site,den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.22});
++   if(kin){
++    const chief=kin==='Orc'&&h.chief&&i===0,job=chief?'chieftain':i%3===1?'forager':i%3===2?'scout':'warrior';
++    Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
++     hp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,maxHp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,
++     tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
++   }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
++   else configureOoze(s,n,h.species);
++   band.members.push(key);
++  }
++  live+=spots.length;if(++found>=wildPacksPerSurvey)return;
++ }
++}
++export function hostileBandWalk(s,n,dt,blocked,walk){
++ const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
++ let memo=bandCircles.get(band);
++ if(memo?.time!==s.time){
++  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
++  const lead=units.find(o=>o.chieftain)??units[0];
++  memo={time:s.time,units,lead};bandCircles.set(band,memo);
++ }
++ const {units,lead}=memo;if(!lead)return false;
++ const roving=band.kind==='orc',period=roving?24:10;
++ if(s.time>=band.moveAt){
++  band.turn++;band.moveAt=s.time+period;band.goal=null;
++  const cell=realmLocalCoordinates(s,lead.x,lead.y);
++  for(let i=0;i<15;i++){
++   const a=hash(cell.seed,Math.floor(band.x)+i,Math.floor(band.y)+band.turn,1123)*Math.PI*2;
++   const r=(roving?10:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:7);
++   const spot={x:lead.x+Math.cos(a)*r,y:lead.y+Math.sin(a)*r};
++   if(distance(spot,band)>(roving?80:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
++     !sameRealmLand(s,lead,spot)||s.claims[cellKey(...chunkAt(spot.x,spot.y))])continue;
++   band.goal=spot;break;
+   }
+-  alive+=spots.length;if(++found>=wildPacksPerSurvey)return;
+  }
++ if(!band.goal)return false;
++ const i=units.indexOf(n),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
++ const center=i&&distance(n,lead)>8?lead:band.goal;
++ const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
++ const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
++ if(distance(n,at)>.24)walk(s,n,at,dt,roving?2.45:1.65);
++ return true;
+ }
+ export function wildIdle(s,e,dt,blocked,walk){
+  if(e.wanderGoal&&s.time<(e.wanderLimit??0)){
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -1233,27 +1233,28 @@
+  }
+  offsetWallMaps.set(s,{revision:s.mapRevision,grid});return grid;
+ }
+-export function wallBlocks(s,x,y,tolerance=.20){
+- if(!s.walls)return false;
++export function wallContactAt(s,x,y,tolerance=.20){
++ if(!s.walls)return null;
+  // A displaced segment keeps its ID but uses its real endpoints for cover.
+  const index=wallOffsets(s);
+  for(const w of index?.get(cellKey(Math.floor(x/4),Math.floor(y/4)))??[]){
+   const dx=w.b.x-w.a.x,dy=w.b.y-w.a.y;
+   const t=Math.max(0,Math.min(1,((x-w.a.x)*dx+(y-w.a.y)*dy)/Math.max(.0001,dx*dx+dy*dy)));
+-  if(Math.hypot(x-w.a.x-dx*t,y-w.a.y-dy*t)<=tolerance)return true;
++  if(Math.hypot(x-w.a.x-dx*t,y-w.a.y-dy*t)<=tolerance)return w;
+  }
+- const staticWall=id=>{const w=s.walls[id];return w&&!w.shifted;};
++ const staticWall=id=>{const w=s.walls[id];return w&&!w.shifted?w:null;};
+  let gx=Math.round(x/WALL_STEP)*WALL_STEP,gy=Math.round(y/WALL_STEP)*WALL_STEP;
+  if(Math.abs(y-gy)<=tolerance){
+   const u=Math.floor(x/WALL_STEP)*WALL_STEP;
+-  if(staticWall('h:'+u+','+gy)||x-u<tolerance&&staticWall('h:'+(u-WALL_STEP)+','+gy)||u+WALL_STEP-x<tolerance&&staticWall('h:'+(u+WALL_STEP)+','+gy))return true;
++  const wall=(staticWall('h:'+u+','+gy)||x-u<tolerance&&staticWall('h:'+(u-WALL_STEP)+','+gy)||u+WALL_STEP-x<tolerance&&staticWall('h:'+(u+WALL_STEP)+','+gy));if(wall)return wall;
+  }
+  if(Math.abs(x-gx)<=tolerance){
+   const v=Math.floor(y/WALL_STEP)*WALL_STEP;
+-  if(staticWall('v:'+gx+','+v)||y-v<tolerance&&staticWall('v:'+gx+','+(v-WALL_STEP))||v+WALL_STEP-y<tolerance&&staticWall('v:'+gx+','+(v+WALL_STEP)))return true;
++  const wall=(staticWall('v:'+gx+','+v)||y-v<tolerance&&staticWall('v:'+gx+','+(v-WALL_STEP))||v+WALL_STEP-y<tolerance&&staticWall('v:'+gx+','+(v+WALL_STEP)));if(wall)return wall;
+  }
+- return false;
++ return null;
+ }
++export function wallBlocks(s,x,y,tolerance=.20){return !!wallContactAt(s,x,y,tolerance);}
+ 
+ const terrainFade=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+ function springBasin(seed,x,y,gen){
+--- a/worker/realm-party.mjs
++++ b/worker/realm-party.mjs
+@@ -27,8 +27,8 @@
+  for(const [key,p] of Object.entries(g.world.players)){
+   if(Number(key)===role){rows[key]=p;continue;}
+   const m=g.party?.members?.[key];if(m?.banned||m?.kicked||p.ghost&&role!==2||p.offline)continue;
+-  const {id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside}=p;
+-  rows[key]={id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,name:m?.name??'Host',ghost:!!p.ghost};
++  const {id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor}=p;
++  rows[key]={id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor,name:(p.succeededAdvisor?p.name:null)??m?.name??'Host',ghost:!!p.ghost};
+  }
+  return rows;
+ }
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -16,10 +16,14 @@
+ const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+- const {nav,tread,...publicActor}=n;return [k,publicActor];
++ const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,...publicActor}=n;
++ // Needs tick at full precision on the server. Do not resend every actor
++ // every frame just because their water fell by a fraction of a percent.
++ if(field==='foes')for(const need of ['food','water'])if(Number.isFinite(publicActor[need]))publicActor[need]=Math.ceil(publicActor[need]);
++ return [k,publicActor];
+ })):row;
+ function worldView(s,g,role){
+- const {director:full,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
++ const {director:full,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
+  if(internalWaterCycle)view.oceanStock=Realms.oceanWaterAvailable(s);
+  if(view.waterMotion){
+   // Motion is already bounded by the wave solver. Filter by explored

@@ -97,6 +97,5 @@ export function renderRpgPack(p,state){
  return '<div class="rpg-inventory-bar">'+rpgTabs(tabs,t,'gearPackTab','Inventory sections')+'<span class="rpg-balance">'+rpgGlyph('coin')+' '+rpgEsc(p.pack?.gold??0)+' <small>gold</small></span></div>'+
   (t==='supplies'?rpgTabs({all:'All',...materialNames},filter,'packFilter','Supply types'):'')+
   renderRpgDossier(items,state.rpgFocus?.inventory,{section:'inventory',empty:filter==='all'?'Nothing in this part of your pack.':'No '+(materialNames[filter]??'matching supplies').toLowerCase()+' in your pack.',name:'Inventory items'})+
-  (t==='supplies'?'<details class="rpg-fieldcraft"><summary>Fieldcraft</summary><div class="rpg-actions">'+rpgButton('Make 8 arrows','ammo',{item:'arrows'})+rpgButton('Make 8 bolts','ammo',{item:'bolts'})+rpgButton('Plant tree seed','plant')+'</div></details>':'')+
-  (p.hp<=0?'<div class="rpg-actions">'+rpgButton('Recover here','revive',{},true)+'</div>':'');
+  (t==='supplies'?'<details class="rpg-fieldcraft"><summary>Fieldcraft</summary><div class="rpg-actions">'+rpgButton('Make 8 arrows','ammo',{item:'arrows'})+rpgButton('Make 8 bolts','ammo',{item:'bolts'})+rpgButton('Plant tree seed','plant')+'</div></details>':'');
 }
