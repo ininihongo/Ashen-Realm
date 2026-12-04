@@ -1,0 +1,135 @@
+--- a/public/realms/touch.mjs
++++ b/public/realms/touch.mjs
+@@ -1,13 +1,43 @@
+-export function attachTouchControls({canvas,canPlay,move,tap}){
++export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
++// Recognize two taps in roughly the same direction without issuing a
++// gather/talk/door action on the first half of an intended attack.
++export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){
++ let pending=null;
++ function clear(){if(pending)cancel(pending.timer);pending=null;}
++ return {
++  clear,
++  tap(e,lane='primary',recognize=true){
++   if(!recognize){clear();single(e);return;}
++   const now=clock();
++   if(pending){
++    const a=pending;
++    clear();
++    if(a.lane===lane&&now-a.at<=TAP_WINDOW_MS&&Math.hypot(e.clientX-a.e.clientX,e.clientY-a.e.clientY)<=TAP_SLOP_PX){
++     double(e);return;
++    }
++    single(a.e);
++   }
++   const next={e,at:now,lane,timer:null};
++   pending=next;
++   next.timer=schedule(()=>{
++    if(pending!==next)return;
++    pending=null;single(next.e);
++   },TAP_WINDOW_MS);
++  }
++ };
++}
++export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap}){
+  const root=canvas.parentElement,layer=document.createElement('div');
+  layer.className='touch-controls';layer.hidden=true;
+  layer.innerHTML='<div class="touch-pad" hidden aria-hidden="true"><i></i></div>';
+  const pad=layer.firstElementChild;
++ const gestures=createMapTapGesture({single:e=>{if(canPlay())tap(e);},
++  double:e=>{if(canPlay()&&canDouble())doubleTap(e);}});
+  root.append(layer);
+  let finger=null;const secondary=new Map();
+  function clearStick(){finger=null;pad.hidden=true;move(0,0);}
+- function reset(){clearStick();secondary.clear();}
++ function reset(){clearStick();secondary.clear();gestures.clear();}
+  function start(event){
+   if(event.pointerType!=='touch'||!canPlay())return;
+   event.preventDefault();
+   layer.hidden=false;
+@@ -29,25 +59,27 @@
+   if(other){if(Math.hypot(event.clientX-other.x,event.clientY-other.y)>=9)other.dragged=true;return;}
+   if(!finger||event.pointerId!==finger.id||!canPlay())return;
+   const dx=event.clientX-finger.x,dy=event.clientY-finger.y,d=Math.hypot(dx,dy);
+   if(d<9&&!finger.dragged)return;
++  if(!finger.dragged)gestures.clear();
+   finger.dragged=true;pad.hidden=false;
+   const radius=38,scale=Math.max(radius,d);
+   pad.style.setProperty('--stick-x',(dx/scale*radius)+'px');
+   pad.style.setProperty('--stick-y',(dy/scale*radius)+'px');
+   move(d<6?0:dx/scale,d<6?0:dy/scale);
+  }
+  function end(event){
+   const other=secondary.get(event.pointerId);
++  if(event.type!=='pointerup'&&(other||finger?.id===event.pointerId))gestures.clear();
+   if(other){
+    secondary.delete(event.pointerId);
+-   if(event.type==='pointerup'&&!other.dragged&&canPlay())tap(event);
++   if(event.type==='pointerup'&&!other.dragged&&canPlay())gestures.tap(event,'secondary',canDouble());
+    return;
+   }
+   if(!finger||event.pointerId!==finger.id)return;
+   const isTap=event.type==='pointerup'&&!finger.dragged&&!finger.usedForChord;
+   clearStick();
+-  if(isTap&&canPlay())tap(event);
++  if(isTap&&canPlay())gestures.tap(event,'primary',canDouble());
+  }
+  canvas.addEventListener('pointerdown',start,{passive:false});
+  canvas.addEventListener('pointermove',onMove);
+  for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,end);
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -1393,9 +1393,9 @@
+    '<p class="dim">Custom sizes keep their aspect ratio. '+
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>C</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
++ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>C</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ 
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
+@@ -1795,14 +1795,30 @@
+  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ const touchControls=attachTouchControls({
+  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
++ canDouble:()=>!placing&&!touchInspect,
+  move(x,y){
+   const held=touchX!==0||touchY!==0;
+   sample(performance.now());touchX=x;touchY=y;
+   if(mode==='live'&&held&&!movingInput())travel.stop();
+  },
+  tap(e){drag={button:0,directTap:true};mapRelease(e);},
++ doubleTap(e){
++  if(guardKey||placing||touchInspect)return;
++  sample(performance.now());
++  const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
++  const point=canvasPoint({x:e.clientX,y:e.clientY});
++  // Use the player's plane, not the distant terrain behind the touch.
++  const aim=pointerWorldAim(cam,eye,drawingRelief?realmVisualHeight(s,eye,.56):0,point.x,point.y,drawingRelief);
++  if(!aim)return;
++  pointer=null;localAim=aim;
++  if(s.combatRules===2)void primaryCombat(aim);
++  else{
++   const foe=frontActor(eye,aim);
++   if(foe)void action({action:'attack',target:foe.id,aim});
++  }
++ },
+  });
+  document.querySelectorAll('[data-touch-action]').forEach(button=>{
+   button.onclick=()=>{
+    const key=button.dataset.touchAction;interactiveMenu();
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'025';
++const release=process.env.ASHEN_HOST_RELEASE??'026';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
