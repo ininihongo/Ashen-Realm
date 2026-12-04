@@ -7,6 +7,8 @@ const civicOk=message=>({ok:true,message});
 const civicNo=message=>({ok:false,message});
 const civicItems=['food','water','wood','fiber','stone','ore','crystal','seed','dirt',...Object.keys(INDUSTRY_ITEMS)];
 const civForSale=new Set(civicItems);
+export const TAVERN_MENU=Object.freeze({food:3,water:5,bread:7,stew:9});
+const civTavernItems=Object.keys(TAVERN_MENU);
 const civGap=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const civCoins=(o,k='gold')=>Number.isSafeInteger(o?.[k])&&o[k]>0?o[k]:0;
 const civEnsure=(o,k)=>o[k]??={};
@@ -23,6 +25,8 @@ const civDayPhase=s=>((realmCalendarTime(s)%DAY)+DAY)%DAY;
 const civDaylight=s=>civDayPhase(s)>=10&&civDayPhase(s)<140;
 const civicShift=s=>civDayPhase(s)>=10&&civDayPhase(s)<134;
 const civValidId=(o,k)=>typeof k==='string'&&o&&Object.hasOwn(o,k)?o[k]:null;
+// Mail, food and coins in a resident’s personal pack are not work freight.
+const civCountPackLoad=pack=>Object.keys(pack??{}).some(k=>!['gold','food','water'].includes(k)&&civCoins(pack,k)>0);
 const civStalled=(n)=>n?.civicStall?.phase==='open';
 
 export function civicWork(s,n,units=1){
@@ -114,14 +118,14 @@ function civDistrict(s,f){
   c={from:s.time,until:s.time+.65,rev:s.mapRevision,districts:new Map()};
   const at=id=>{
    let r=c.districts.get(id);
-   if(!r){r={pop:[],banks:[],stores:[],smiths:[]};c.districts.set(id,r);}
+   if(!r){r={pop:[],banks:[],stores:[],smiths:[],levies:[]};c.districts.set(id,r);}
    return r;
   };
-  for(const b of Object.values(s.buildings))if(b.hp>0&&['bank','store','smith'].includes(b.type))at(b.flag)[b.type==='smith'?'smiths':b.type+'s'].push(b);
+  for(const b of Object.values(s.buildings))if(b.hp>0&&['bank','store','smith','tavern'].includes(b.type))at(b.flag)[b.type==='tavern'?'levies':b.type+'s'].push(b);
   for(const n of Object.values(s.people))if(n.hp>0)at(n.flag).pop.push(n);
   civRealmCivicCache.set(s,c);
  }
- return c.districts.get(f.id)??{pop:[],banks:[],stores:[],smiths:[]};
+ return c.districts.get(f.id)??{pop:[],banks:[],stores:[],smiths:[],levies:[]};
 }
 function civPriceOf(s,k,h){return Math.max(1,Math.floor(h.price?.(s,k,'buy')??itemPrice(k)));}
 const civHandoff=(s,n,b,dt,h,inside=false)=>h.walk(s,n,inside?b:h.atBuilding(b),dt,2.85);
@@ -136,8 +140,59 @@ export function civicMarketSale(s,n,gross,units=1){
 }
 export function civicSmithSale(s,b,gross){
  if(!s.localDialogue||b?.type!=='smith'||!Number.isSafeInteger(gross)||gross<1)return;
+ civRecordLevy(b,gross);
+}
+function civRecordLevy(b,gross){
  const tax=(b.civicTaxRemainder??0)+gross;
  b.civicTaxRemainder=tax%4;b.civicTaxDue=(b.civicTaxDue??0)+Math.floor(tax/4);
+}
+export function buyTavernServing(s,p,b,k,h={}){
+ if(!s.localDialogue||b?.type!=='tavern'||b.hp<=0||p.hp<=0||p.ghost||p.inside!==b.id||civGap(p,b)>b.radius+1||!Object.hasOwn(TAVERN_MENU,k))return civicNo('Enter a tavern and choose an item on the menu.');
+ if(!civCoins(b.stock,k))return civicNo('The tavern is out of '+display(k).toLowerCase()+'.');
+ const staff=civDistrict(s,s.buildings[b.flag]??{id:b.flag}).pop.some(n=>n.hp>0&&n.job===b.id&&n.inside===b.id&&!n.event&&!n.party&&!n.unit);
+ if(!staff)return civicNo('The innkeeper is away. Try again after they return.');
+ const purse=p.role?p.pack:(civCoins(p.civic?.purse)>=TAVERN_MENU[k]?p.civic.purse:p.pack);
+ const cost=TAVERN_MENU[k];
+ if(civCoins(purse)<cost)return civicNo('You need '+cost+' gold.');
+ civMove(purse,b.stock,'gold',cost);
+ civMove(b.stock,p.role?p.pack:purse,k,1);
+ civRecordLevy(b,cost);
+ civSaleNote(s,h,'tavern.retail',{person:p.id,tavern:b.id,item:k,amount:cost,town:b.flag});
+ return civicOk('Bought '+display(k).toLowerCase()+' for '+cost+' gold.');
+}
+function civTavernWork(s,n,b,dt,h,m){
+ const c=civEnsure(n,'civic');
+ if(c.tavernCargo&&c.tavernCargo.tavern!==b?.id){
+  const old=s.buildings[c.tavernCargo.tavern];
+  const dest=old?.hp>0?old:civNearest(m.stores,n);
+  if(!dest)return false; // Keep carrying it until a valid depot exists.
+  if(!civHandoff(s,n,dest,dt,h,dest.type==='tavern'))return true;
+  for(const k of civTavernItems)civMove(c.tavernCargo.goods,dest.stock,k,civCoins(c.tavernCargo.goods,k));
+  delete c.tavernCargo;return true;
+ }
+ if(b?.type!=='tavern'||b.hp<=0)return false;
+ if(c.tavernCargo){
+  if(!civHandoff(s,n,b,dt,h,true))return true;
+  for(const k of civTavernItems)civMove(c.tavernCargo.goods,b.stock,k,civCoins(c.tavernCargo.goods,k));
+  delete c.tavernCargo;civicWork(s,n,1);
+ }
+ if(civicShift(s)&&(c.tavernCheckAt??0)<=s.time){
+  c.tavernCheckAt=s.time+3;
+  c.tavernSource=civNearest(m.stores.filter(st=>st.hp>0&&civTavernItems.some(k=>civCoins(b.stock,k)<=3&&civSpendable(s,st,k,h)>0)),n)?.id??null;
+ }
+ const src=civicShift(s)&&s.buildings[c.tavernSource];
+ if(src?.hp>0&&src.flag===b.flag){
+  if(!civHandoff(s,n,src,dt,h))return true;
+  const goods={};
+  for(const k of civTavernItems)civMove(src.stock,goods,k,Math.min(8-civCoins(b.stock,k),civSpendable(s,src,k,h)));
+  if(Object.keys(goods).length)c.tavernCargo={tavern:b.id,goods};
+  c.tavernSource=null;
+  return true;
+ }
+ if(civicShift(s)||Object.values(b.tavernGuests??{}).some(v=>v>s.time)){
+  civHandoff(s,n,b,dt,h,true);return true;
+ }
+ return false;
 }
 function civBuyStall(s,p,n,k,h){
  const q=n?.civicStall;
@@ -334,13 +389,13 @@ function civicNightBank(s,n,f,b,dt,h,m){
   delete c.bankCargo;delete c.bankBank;
  }
  if(official&&(phase>=135||phase<10)){
-  const targets=m.smiths.filter(smith=>smith.civicTaxDue>0&&civCoins(smith.stock)>0);
+  const targets=[...m.smiths,...m.levies].filter(q=>q.hp>0&&q.civicTaxDue>0&&civCoins(q.stock)>0);
   const target=civNearest(targets,n);
   if(target){
    if(!civHandoff(s,n,target,dt,h,true))return true;
    const sum=civMove(target.stock,civEnsure(c,'bankCargo'),'gold',target.civicTaxDue);
    target.civicTaxDue-=sum;c.bankBank=b.id;
-   if(sum)civSaleNote(s,h,'bank.forge_collection',{person:n.id,smith:target.id,town:f.id,amount:sum});
+   if(sum)civSaleNote(s,h,target.type==='tavern'?'bank.tavern_collection':'bank.forge_collection',{person:n.id,[target.type==='tavern'?'tavern':'smith']:target.id,town:f.id,amount:sum});
    return true;
   }
  }
@@ -412,7 +467,8 @@ export function tickCivicResident(s,n,f,b,dt,h){
  const phase=civDayPhase(s),afterHours=phase>=135||phase<10;
  const bankWork=!!(civCoins(c.bankCargo)||afterHours&&(c.payDue||b?.type==='bank'));
  const shopping=civicShift(s)&&(c.buyAt??0)<=s.time&&(civCoins(civicPurse(n))>0||civCoins(n.householdGoods,'wood')>0);
- if(!marketWork&&!bankWork&&!shopping)return false;
+ const tavernWork=b?.type==='tavern'||!!c.tavernCargo;
+ if(!marketWork&&!bankWork&&!shopping&&!tavernWork&&!(b?.hp>0&&!n.adventurer&&civicShift(s)))return false;
  const caravan=s.markets?.[n.job];
  const shipping=caravan&&!['done','cancelled'].includes(caravan.phase);
  if(shipping||h.urgent){
@@ -424,7 +480,23 @@ export function tickCivicResident(s,n,f,b,dt,h){
  const m=civDistrict(s,f);
  if(n.bed&&civDaylight(s))n.bed=false;
  if(marketWork&&civicVendor(s,n,f,b,dt,h,m))return true;
+ if(tavernWork&&Object.values(b?.tavernGuests??{}).some(v=>v>s.time)&&civTavernWork(s,n,b,dt,h,m))return true;
  if(bankWork&&civicNightBank(s,n,f,b,dt,h,m))return true;
+ if(tavernWork&&civTavernWork(s,n,b,dt,h,m))return true;
+ if(b?.hp>0&&b.type!=='tavern'&&!n.leader&&!n.advisor&&!n.customJob&&!n.civicVocation&&!c.tavernCargo&&!civCoins(c.bankCargo)&&!civCountPackLoad(n.pack)&&n.task?.kind!=='road'&&!n.adventurer&&civicShift(s)){
+  if(c.tavernTryAt==null)c.tavernTryAt=s.time+35+hash(s.seed,n.x,n.y,882)*50;
+  if(c.tavernTryAt<=s.time){
+   const inn=civValidId(s.buildings,c.tavernInterest)??civNearest(m.levies.filter(v=>v.type==='tavern'&&v.hp>0&&m.pop.some(a=>a.job===v.id&&a.hp>0)),n);
+   if(!inn?.hp||!m.pop.some(a=>a.job===inn.id&&a.hp>0&&!a.unit&&!a.party&&!a.event)||m.pop.filter(a=>a.adventurer===inn.id).length>=4){c.tavernTryAt=s.time+36;delete c.tavernInterest;}
+   else{
+    c.tavernInterest=inn.id;
+    if(!civHandoff(s,n,inn,dt,h,true))return true;
+    n.adventurer=inn.id;delete c.tavernInterest;
+    civSaleNote(s,h,'tavern.adventurer_joined',{person:n.id,tavern:inn.id,town:f.id});
+    return true;
+   }
+  }
+ }
  if(!shopping)return false;
  return civicShopping(s,n,f,b,dt,h,m);
 }
@@ -441,11 +513,11 @@ export function sweepCivicResidents(s,drop){
    continue;
   }
   const cargo={};
-  for(const source of [q?.stock,q?.till,c?.bankCargo,...(n.hp<=0?[c?.purse,n.householdGoods]:[])]){
+  for(const source of [q?.stock,q?.till,c?.bankCargo,c?.tavernCargo?.goods,...(n.hp<=0?[c?.purse,n.householdGoods]:[])]){
    if(!source)continue;
    for(const [k,v] of Object.entries(source))civMove(source,cargo,k,v);
   }
   if(Object.keys(cargo).length)drop(s,n,cargo,n.flag);
-  delete n.civicStall;if(c){delete c.bankCargo;delete c.bankBank;}
+  delete n.civicStall;if(c){delete c.bankCargo;delete c.bankBank;delete c.tavernCargo;delete c.tavernSource;}
  }
 }

@@ -4,7 +4,7 @@ import {join} from 'node:path';
 const out=process.argv[2]??'dist/local';
 const directory=new URL('../public/realms/',import.meta.url);
 const read=name=>readFileSync(new URL(name,directory),'utf8');
-const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','ui'];
+const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','ui'];
 // Native ESM still resolves dependencies and checks exports. Embed rewritten
 // modules via an import map so opening the result from file: needs no CORS server.
 const imports=Object.fromEntries(names.map(name=>{
@@ -16,7 +16,7 @@ const imports=Object.fromEntries(names.map(name=>{
 const guard='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' data:; style-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'">';
 const title='<span class="brand"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></span>';
 const page=read('index.html')
- .replace('<html lang="en">','<html lang="en" data-edition="local">')
+ .replace('<html lang="en">','<html lang="en" data-edition="local" data-release="living-frontier">')
  .replace('<meta charset="utf-8">','<meta charset="utf-8">'+guard)
  .replace('lead your company in live co-op.','lead your company offline.')
  .replace('<link rel="stylesheet" href="/realms/view.css">','<style>'+read('view.css')+'</style>')

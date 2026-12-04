@@ -22,6 +22,9 @@ const secret=readFileSync(keyPath);
 if(secret.length!==32)throw Error('The installation key is damaged.');
 const mac=s=>createHmac('sha256',secret).update(s).digest('hex');
 const installation=mac('campaign save bucket').slice(0,24);
+// Preview installations never replace the stable browser seat (cookies are not port scoped).
+const seatCookie='ashen_preview_'+mac('preview browser seat name').slice(0,16);
+const seatPattern=new RegExp('(?:^|;\\s*)'+seatCookie+'=([a-f0-9]{48})\\.([a-f0-9]{64})(?:;|$)');
 const sqlite=new DatabaseSync(join(directory,'worlds.sqlite'));
 sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
 sqlite.exec(readFileSync('drizzle/0000_live.sql','utf8').replace('CREATE TABLE ','CREATE TABLE IF NOT EXISTS ').replace('CREATE INDEX ','CREATE INDEX IF NOT EXISTS '));
@@ -64,7 +67,7 @@ const localCodec={encode(raw){
 },decode(base64){return gunzipSync(Buffer.from(base64,'base64')).toString('utf8');}};
 const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer','/api/local-settings','/api/local-stage']);
 const browserIdentity=cookie=>{
- const alias=cookie?.match(/(?:^|;\s*)ashen_local=([a-f0-9]{48})\.([a-f0-9]{64})(?:;|$)/);
+ const alias=cookie?.match(seatPattern);
  if(alias&&timingSafeEqual(Buffer.from(alias[2]),Buffer.from(mac(alias[1]))))return {id:alias[1]};
  const id=randomBytes(24).toString('hex');return {id,cookie:id+'.'+mac(id)};
 };
@@ -140,11 +143,11 @@ createServer(async(req,res)=>{
   const result=await handler.fetch(new Request(url,{method:req.method,headers,body:length?Buffer.concat(chunks):undefined}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_LOCAL_CODEC:localCodec});
   const render=path==='/'&&result.ok&&req.method==='GET';
   const out=Object.fromEntries(result.headers);
-  if(cookie&&render)out['Set-Cookie']='ashen_local='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
+  if(cookie&&render)out['Set-Cookie']=seatCookie+'='+cookie+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000';
   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
   res.writeHead(result.status,out);
   if(!render)return res.end(Buffer.from(await result.arrayBuffer()));
-  const html=(await result.text()).replace('<html lang="en">','<html lang="en" data-edition="self-hosted">')
+  const html=(await result.text()).replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+seatCookie+'">')
    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
    .replace('Your own cloud resume code','Resume or staged transfer code')
    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host on this PC, invite friends over a private network, and talk to NPCs using preset replies. No GPT login.')

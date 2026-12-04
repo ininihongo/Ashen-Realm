@@ -1,3 +1,5 @@
+import {TAVERN_COTS} from './architecture.mjs';
+import {REALM_FLORA} from './world.mjs';
 import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
 // Original, dependency-free low-poly meshes. X/Y are the terrain plane, H is up.
@@ -80,9 +82,9 @@ export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
   tri(a,b,d,color){mesh.tri(swivel(a),swivel(b),swivel(d),color,opacity);},
   quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
  };
- addLandscapeModel(tree,'tree',0,0,0,variation,climate,k);
+ addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
 }
-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1){
+export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
  if(!kind||kind==='clear')return;
  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
  if(kind==='spring'){
@@ -104,11 +106,13 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
   return;
  }
  if(kind==='bush'){
+  const bushHeight=plant?.form==='low'?.64:plant?.form==='upright'?1.48:plant?.form==='canes'?1.25:1;
   for(let i=0;i<3;i++){
-   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale;
+   const a=angle+i*tau/3,dx=Math.cos(a)*.17*sizeScale,dy=Math.sin(a)*.13*sizeScale,z=(.31+phase(r,i)*.19)*sizeScale*bushHeight;
+   if(bushHeight>1.15)prism(mesh,x+dx*.6,y+dy*.6,h,.019,.017,.013,.013,z*.67,'#766744',5,a);
    jewel(mesh,x+dx,y+dy,h,.22*sizeScale,.18*sizeScale,z,mixColor(i%2?q[1]:q[0],'#dce9e4',snow*.33),6,a);
    const berries=climate?.index===3&&snow>.38?1:2;
-   for(let b=0;b<berries;b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,q[3],5,a+b);
+   for(let b=0;b<(hasFruit?berries:0);b++)jewel(mesh,x+dx+.12*Math.cos(a+b),y+dy+.115*Math.sin(a+b),h+z*(.57+b*.13),.032,.031,.056,plant?.berry??q[3],5,a+b);
   }
   return;
  }
@@ -118,24 +122,26 @@ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale
   return;
  }
  if(kind==='tree'){
-  const size=(.82+r*.32)*sizeScale;
+  const size=(.82+r*.32)*sizeScale*(plant?.scale??1);
   // Three recognizable silhouettes: spruce, round oak, and narrow birch.
-  if(r<.34){
+  if(plant?plant.shape==='cone':r<.34){
    prism(mesh,x,y,h,.105,.10,.067,.063,1.33*size,'#71545e',6,angle);
+   const evergreen=plant?['#365947','#476c51','#547f60']:q;
    for(let n=0;n<3;n++){
     const a=h+size*(.56+n*.39),radius=size*(.56-.13*n);
-    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(q[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
-    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(q[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
+    prism(mesh,x,y,a,radius,radius*.88,.035,.034,size*.70,mixColor(evergreen[n%2],'#ddebe8',snow*(.10+.12*n)),7,angle+n*.39);
+    if(snow>.30)prism(mesh,x,y,a+size*.27,radius*.69,radius*.61,.016,.014,size*.45,mixColor(evergreen[2],'#e9f1ed',snow*.89),7,angle+n*.39+.04);
    }
-  }else if(r<.76){
-   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,'#6d4e37',7,angle,'#9e7653',.045,-.035);
-   const a=[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
+  }else if(plant?['round','droop'].includes(plant.shape):r<.76){
+   prism(mesh,x,y,h,.13,.104,.082,.072,1.02*size,plant?.bark??'#6d4e37',7,angle,'#9e7653',.045,-.035);
+   const droop=plant?.shape==='droop';
+   const a=droop?[[0,0,.48,.98],[.36,.08,.27,.85],[-.34,-.13,.28,.83],[.02,.30,.29,.85]]:[[0,0,.51,1.03],[.30,.08,.37,.72],[-.23,-.13,.36,.77],[.02,.26,.28,.62]];
    for(let i=0;i<a.length;i++){
     const [dx,dy,rad,tall]=a[i],cx=x+dx*size,cy=y+dy*size;
-    jewel(mesh,cx,cy,h+size*(.61+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
+    jewel(mesh,cx,cy,h+size*((droop&&i ? .22 : .61)+(i===0?.14:0)),rad*size,rad*.84*size,tall*size,mixColor(q[i%3],'#e5ede3',snow*.36),7,angle+i*.61);
    }
   }else{
-   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,'#c6b292',6,angle,'#e0cfad',-.075,.019);
+   prism(mesh,x,y,h,.077,.071,.046,.045,size*1.30,plant?.bark??'#c6b292',6,angle,'#e0cfad',-.075,.019);
    for(let i=0;i<3;i++)prism(mesh,x-i*.017,y+.017,h+.24+i*.26,.077-i*.009,.07-i*.007,.074-i*.009,.067-i*.007,.033,'#6d5d4b',6,angle);
    for(let i=0;i<3;i++)jewel(mesh,x+Math.cos(angle+i*2.1)*size*.21,y+Math.sin(angle+i*2.1)*size*.15,h+size*(.68+i*.26),size*(.29-i*.026),size*.24,size*.67,mixColor(q[(i+1)%3],'#e7efed',snow*.49),6,angle+i);
   }
@@ -235,11 +241,6 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   box(a,travel+.017,0,.119,.17,.105,boot);
   joint(a,travel*.7,.08,.067,.069,.062,.061,.31,pants,5);
  }
- const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
- joint(0,0,.33,.12,.158,.14,.217,.30,chestLow,7);
- joint(0,0,.63,.14,.217,.084,.118,.10,chestTop,7);
- box(0,0,.404,.314,.253,.045,'#544436');
- box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=o.presentation?.time??combatTime;
  const active=cue&&clock>=cue.start-.03&&clock<cue.end;
  const guard=o.guardHeld||(o.guardUntil??0)>combatTime;
@@ -253,12 +254,36 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const dx=Math.sin(angle),dy=Math.cos(angle);
  const handA=swing||guard?dx*(guard?.13:.22):.282,handB=swing||guard?(guard?.30:.12+dy*.22):.032;
  const handH=guard?.58:swing?ratio(settle,ratio(contact,.66,.50),.51):.46;
+ // Shift the upper body into the actual contact phase while the feet stay
+ // planted. Bows and implements brace from the same cue, not a second clock.
+ const bowDraw=active&&cue.kind==='ranged',casting=active&&['magic','heal','shield'].includes(cue.kind);
+ const charge=(bowDraw||casting)?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
+ const lean=swing?clock<cue.impact?-.045*prepare:.12*Math.sin(contact*Math.PI*.75)*(1-settle):guard?.045:-.035*charge;
+ const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
+ joint(0,lean*.42,.33,.12,.158,.14,.217,.30,chestLow,7);
+ joint(0,lean,.63,.14,.217,.084,.118,.10,chestTop,7);
+ box(0,0,.404,.314,.253,.045,'#544436');
+ box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
+ if(o.armor==='armor'){
+  const breast=lean*.67;
+  for(let row=0;row<3;row++){
+   const high=.455+row*.052,span=.136+row*.023,depth=.123+breast+row*.006;
+   box(0,depth,high,span*2,.032,.040,row%2?'#9aa7ae':'#7b8d98');
+   for(const sign of [-1,1])box(sign*span*.70,depth+.024,high+.012,.023,.014,.019,'#c5b18b');
+  }
+ }else if(o.armor==='leathers'){
+  for(const a of [-1,1])box(a*.111,.132+lean*.55,.445,.063,.024,.16,a<0?'#70523d':'#866144',a*.12);
+  box(0,.149+lean*.60,.529,.097,.021,.063,'#b08453');
+ }else if(o.armor==='robes'){
+  for(const a of [-1,1])box(a*.052,.136+lean*.68,.46,.022,.019,.171,'#c5a565');
+  jewel(mesh,sx(0,.154+lean*.72),sy(0,.154+lean*.72),h+scale*.566,.041,.030,.06,'#81c6c3',5,yaw);
+ }
  const armored=o.armor==='armor'||watch;
  for(const a of [-1,1]){
   const elbow=.226*a,relay=a*.022,travel=a*gait;
   joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':shade(hue,a<0?-.05:.07),5);
   if(a===1&&(guard||active)){
-   const aa=(swing||guard)?handA:.22,bb=(swing||guard)?handB:.19,hh=(swing||guard)?handH:.53;
+   const aa=(swing||guard)?handA:.22-charge*.11,bb=(swing||guard)?handB:bowDraw?.25-charge*.15:.19,hh=(swing||guard)?handH:.53+charge*.1;
    const a0=p(elbow,.02,.52),a1=p(aa,bb,hh);
    const corners=(v,side,up)=>[v[0]+sideX*side,v[1]+sideY*side,v[2]+up];
    mesh.quad(corners(a0,-.046,0),corners(a1,-.041,0),corners(a1,.041,0),corners(a0,.046,0),shade(hue,.12));
@@ -267,26 +292,26 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   }else joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
   if(armored)jewel(mesh,sx(elbow,.011),sy(elbow,.011),h+scale*.594,.085,.091*build,scale*.123,'#a7b1b8',5,yaw);
  }
- joint(0,0,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
- joint(0,.017,.752,.091,.092,.103,.105,.153,face,8);
- joint(0,.014,.905,.103,.105,.065,.072,.056,face,8);
+ joint(0,lean,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
+ joint(0,.017+lean,.752,.091,.092,.103,.105,.153,face,8);
+ joint(0,.014+lean,.905,.103,.105,.065,.072,.056,face,8);
  if(armored&&!monster){
-  joint(0,0,.874,.110,.115,.111,.117,.061,'#83949f',8);
-  joint(0,0,.935,.111,.117,.081,.084,.065,'#9caab1',8);
-  box(0,.118,.829,.145,.036,.041,'#526674');
+  joint(0,0+lean,.874,.110,.115,.111,.117,.061,'#83949f',8);
+  joint(0,0+lean,.935,.111,.117,.081,.084,.065,'#9caab1',8);
+  box(0,.118+lean,.829,.145,.036,.041,'#526674');
  }else if(o.weapon==='wand'||o.weapon==='spellstaff'||wight){
-  joint(0,0,.885,.135,.152,.089,.105,.071,shade(hue,-.16),8);
-  joint(0,0,.956,.089,.105,.038,.043,.044,wight?'#797c9b':shade(hue,.08),8);
+  joint(0,0+lean,.885,.135,.152,.089,.105,.071,shade(hue,-.16),8);
+  joint(0,0+lean,.956,.089,.105,.038,.043,.044,wight?'#797c9b':shade(hue,.08),8);
  }else{
-  joint(0,0,.910,.106,.105,.078,.083,.090,monster?shade(face,-.23):hairColor,8);
-  box(0,-.066,.842,.165,.072,.103,monster?shade(face,-.21):hairColor);
-  if(!monster&&num%4===1)box(.061,-.083,.755,.074,.13,.11,hairColor,-.14);
-  if(!monster&&num%5===0)joint(0,.075,.757,.031,.060,.04,.068,.061,shade(hairColor,.08),6);
+  joint(0,0+lean,.910,.106,.105,.078,.083,.090,monster?shade(face,-.23):hairColor,8);
+  box(0,-.066+lean,.842,.165,.072,.103,monster?shade(face,-.21):hairColor);
+  if(!monster&&num%4===1)box(.061,-.083+lean,.755,.074,.13,.11,hairColor,-.14);
+  if(!monster&&num%5===0)joint(0,.075+lean,.757,.031,.060,.04,.068,.061,shade(hairColor,.08),6);
  }
- for(const a of [-1,1])box(a*.043,.113,.842,.024,.023,.019,monster?(wight?'#e5b2ec':'#e8c66c'):'#423431');
+ for(const a of [-1,1])box(a*.043,.113+lean,.842,.024,.023,.019,monster?(wight?'#e5b2ec':'#e8c66c'):'#423431');
  if(goblin||ogre){
-  for(const a of [-1,1])mesh.tri(p(a*.089,.01,.872),p(a*.149,.005,.912),p(a*.088,.058,.798),face);
-  if(ogre)for(const a of [-1,1])joint(a*.063,.115,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
+  for(const a of [-1,1])mesh.tri(p(a*.089,.01+lean,.872),p(a*.149,.005+lean,.912),p(a*.088,.058+lean,.798),face);
+  if(ogre)for(const a of [-1,1])joint(a*.063,.115+lean,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
  }
  if(role||o.party){
   const cape=role===2?'#a94139':role?'#377e75':'#6e8277';
@@ -316,7 +341,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   };
   bar(a,staff||ax?len:.06,.024,.027,wood);
   if(ax)bar(len-.14,len+.044,.10,.045,metal);
-  else if(!staff){bar(.075,len,.043,.019,metal);bar(.05,.093,.10,.032,'#c49b62');}
+  else if(!staff){bar(.075,len,.043,.019,metal);bar(.11,len-.065,.012,.026,'#e0dfc7');bar(.05,.093,.10,.032,'#c49b62');}
   return;
  }
  if(!weapon)return;
@@ -364,6 +389,7 @@ const furnishingSets=Object.freeze({
  store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
+ tavern:[['counter',.10,-.55],['barrel',.58,-.51],['hearth',-.66,0],['table',.21,.48],['bench',.57,.48],...TAVERN_COTS.map(([x,y])=>['cot',x,y])],
  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
  builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
  barracks:[['cot',-.55,-.52],['cot',-.55,.55],['rack',.38,-.67],['chest',-.56,.03],['table',.18,.55]],

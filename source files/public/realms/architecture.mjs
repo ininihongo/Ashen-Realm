@@ -13,6 +13,7 @@ const architectureStyles=Object.freeze({
  store:['Storehouse','barn',0,'#b0946a','#7e7955'],
  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
+ tavern:['Tavern','hall',.16,'#c49a70','#874931'],
  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
  builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
@@ -93,6 +94,7 @@ export function residenceLayout(b,story,plan){
  const variant=plan.variant??0,layout=(residenceFurniture[variant]??residenceFurniture[0])[Math.min(2,story)];
  return plan.stories>1&&story===0?layout.filter(a=>a[0]!=='cot'):layout;
 }
+export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
 export function architectureBed(b,story,plan){
  const layout=residenceLayout(b,story,plan),cot=layout?.find(row=>row[0]==='cot');if(!cot)return null;
  const {w,h}=architectureBounds(b),x=cot[1]*w,y=cot[2]*h,half=.15*Math.max(.44,Math.min(1.35,w,h*1.24));

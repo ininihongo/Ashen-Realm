@@ -29,7 +29,11 @@ export const GEAR={
  pick:{name:'Miner’s pick',slot:'tool',stat:'strength',cost:{wood:2,ore:2}},
  shovel:{name:'Iron shovel',slot:'tool',stat:'endurance',cost:{wood:2,ore:1}}
 };
-export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS)];
+export const REALM_SPELLS={
+ ember:{name:'Ember Orb',scroll:'scrollEmber',price:9,mana:13,range:8,damage:20,time:1.05,blast:1.10,speed:7.5,description:'A slow fire orb that bursts on impact. Keep allies clear.'},
+ lance:{name:'Aether Lance',scroll:'scrollLance',price:16,mana:16,range:12,damage:23,time:1.10,blast:0,speed:12,description:'A precise bolt with no splash damage.'}
+};
+export const MATERIALS=['wood','stone','dirt','ore','crystal','fiber','food','water','seed','gold','arrows','bolts',...Object.keys(INDUSTRY_ITEMS),...Object.values(REALM_SPELLS).map(v=>v.scroll)];
 export const COMMODITIES=[...MATERIALS,...Object.keys(GEAR)];
 export const BUILD={
  flag:['Claim flag',{wood:8,stone:4},.72],
@@ -44,6 +48,7 @@ export const BUILD={
  builder:['Construction Hut',{wood:6,stone:3,fiber:2},1.18],
  market:['Market',{wood:10,stone:6},1.2],
  bank:['Bank',{wood:7,stone:12},1.12],
+ tavern:['Tavern',{wood:14,stone:8,fiber:4},1.8],
  smith:['Blacksmith',{wood:8,stone:12},1.2],
  barracks:['Barracks',{wood:13,stone:11},1.2],
  range:['Archery range',{wood:13,stone:7},1.2],
@@ -61,13 +66,13 @@ export const BUILD={
  farmstead:['Farmstead',{wood:10,stone:6},1.40]
 };
 // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
 export const structureLabor=type=>BUILD_LABOR[type]??16;
 export const HOUSING=['tent','hovel','house','home'];
-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
 export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
-export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
-export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
+export const display=k=>BUILD[k]?.[0]??GEAR[k]?.name??(Object.hasOwn(INDUSTRY_ITEMS,k)?INDUSTRY_ITEMS[k][0]:undefined)??Object.values(REALM_SPELLS).find(v=>v.scroll===k)?.name?.concat(' scroll')??({arrows:'Arrows',bolts:'Bolts',seed:'Tree seed'})[k]??String(k).replace(/^./,x=>x.toUpperCase());
+export const PRICE={wood:2,stone:2,dirt:1,ore:6,crystal:10,fiber:2,food:3,water:2,seed:1,gold:1,arrows:1,bolts:2,...Object.fromEntries(Object.values(REALM_SPELLS).map(v=>[v.scroll,v.price])),...Object.fromEntries(Object.entries(INDUSTRY_ITEMS).map(([k,[,p]])=>[k,p]))};
 export function itemPrice(k){return PRICE[k]??Object.entries(GEAR[k].cost).reduce((n,[t,c])=>n+PRICE[t]*c,6);}

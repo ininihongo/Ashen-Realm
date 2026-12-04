@@ -324,6 +324,49 @@ function mountainBiome(s,x,y,kind){
  if(h>3.18)return 'peak';
  return h>2.05?'hill':kind;
 }
+// A read-only ecological layer: existing maps and resource coordinates do not move.
+export const REALM_BIOMES={
+ meadow:{name:'Open meadow',ground:[.66,.58,.32],trees:['oak','aspen'],shrub:'serviceberry'},
+ woodland:{name:'Mixed woodland',ground:[.36,.43,.27],trees:['oak','birch'],shrub:'blackberry'},
+ riparian:{name:'Riverbank woodland',ground:[.27,.44,.33],trees:['alder','willow'],shrub:'salmonberry'},
+ montane:{name:'Montane forest',ground:[.37,.45,.42],trees:['spruce','aspen'],shrub:'huckleberry'},
+ alpine:{name:'Alpine rock',ground:[.49,.51,.49],trees:['spruce','aspen'],shrub:'huckleberry'},
+ coast:{name:'Coastal strand',ground:[.73,.64,.45],trees:['willow','alder'],shrub:'salmonberry'},
+ water:{name:'Open water',ground:null,trees:[],shrub:null}
+};
+export const REALM_FLORA={
+ oak:{name:'Oak',shape:'round',scale:1.10},birch:{name:'Birch',shape:'narrow',scale:1.03},aspen:{name:'Aspen',shape:'narrow',scale:.87,bark:'#d0c7ab'},
+ alder:{name:'Alder',shape:'round',scale:.86,bark:'#696659'},willow:{name:'Willow',shape:'droop',scale:1.04},spruce:{name:'Spruce',shape:'cone',scale:1.11},
+ blackberry:{name:'Blackberry bramble',fruit:'blackberry',berry:'#3d294a',form:'bramble'},
+ salmonberry:{name:'Salmonberry shrub',fruit:'salmonberry',berry:'#f1a451',form:'canes'},
+ huckleberry:{name:'Huckleberry shrub',fruit:'huckleberry',berry:'#525b9b',form:'low'},
+ serviceberry:{name:'Serviceberry shrub',fruit:'serviceberry',berry:'#703d66',form:'upright'}
+};
+function ecologicalBed(seed,x,y,gen,kind){
+ if(kind==='ocean'||kind==='river')return kind==='ocean'?'water':'riparian';
+ if(kind==='sand')return 'coast';
+ if(kind==='peak')return 'alpine';
+ const wet=worldWetness(seed,x,y,gen);
+ const chill=.67*perlinField(seed,x,y,620,832)+.33*perlinField(seed,x,y,190,834);
+ if(kind==='hill'||(kind==='forest'&&chill>.512))return 'montane';
+ if(wet>.48&&Math.abs(worldStream(seed,x,y,gen)-.49)<.040)return 'riparian';
+ return kind==='forest'||wet>.53?'woodland':'meadow';
+}
+export function realmBiomeAt(s,x,y,kind=null){
+ if(s.biomeEcology!==1)return null;
+ const a=atlasHere(s,x,y),q=a?atlasCell(a,x,y):{seed:s.seed,x,y},gen=(a?.gen??s.settlementGen)??1;
+ return ecologicalBed(q.seed,q.x,q.y,gen,kind??terrain(s,x,y));
+}
+function floraFor(s,x,y,kind,saved){
+ if(s.biomeEcology!==1||!['bush','tree','sapling','stump'].includes(kind))return null;
+ const existing=saved?.species;
+ if(typeof existing==='string'&&Object.hasOwn(REALM_FLORA,existing))return existing;
+ const region=realmBiomeAt(s,x,y),q=REALM_BIOMES[region];
+ if(kind==='bush')return q.shrub;
+ if(!q.trees.length)return null;
+ const loc=realmLocalCoordinates(s,x,y);
+ return q.trees[Number(hash(loc.seed,loc.x,loc.y,831)>(region==='montane'?.77:.63))];
+}
 export const waterTile=k=>k==='ocean'||k==='river';
 const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
 const adj=['Ash','Willow','Briar','Fox','Iron','Moon','Thorn','Alder'];
@@ -515,11 +558,12 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
  if(!kind||kind==='clear')return null;
  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+ const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
  const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
   kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
  if(!resourceRenewable(kind)){
   const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
-  return {...saved,kind,cap,amount,ready:saved?.ready??0};
+  return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
  }
  const grewFromStump=resourceMature(s,saved);
  const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
@@ -529,8 +573,8 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
   Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
  const reserve=kind==='bush'&&Number.isSafeInteger(saved?.fiberReserve)&&saved.fiberReserve>0?
   Math.min(cap,saved.fiberReserve):null;
- const stock=(ready=0)=>kind==='bush'?bushStock({kind,cap,amount,ready,growAt,growEvery},reserve):
-  {kind,cap,amount,ready,growAt,growEvery};
+ const stock=(ready=0)=>kind==='bush'?bushStock({...plant,kind,cap,amount,ready,growAt,growEvery},reserve):
+  {...plant,kind,cap,amount,ready,growAt,growEvery};
  if(saved?.ready>s.time&&!grewFromStump){amount=0;return stock(saved.ready);}
  // Once stripped of fruit, the stems remain available but cannot regrow fruit.
  // Reserve is fixed on the first pick, so the stage survives reload and annexes.
@@ -1524,6 +1568,7 @@ export function annexWorld(host,source){
     for(const p of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])at(p);
     if(v.door)clock(v.door,['closeAt']);
     clock(v,['nextVisitor','closesAt']);delete v.nextRoyalFavor;
+    delete v.tavernGuests; // Annexes do not import active campaign trips.
     // Existing paid orders finish into local cargo, never into a host player's pack.
     for(const q of v.queue??[])q.role=null;
    }
@@ -1542,11 +1587,11 @@ export function annexWorld(host,source){
     move(v,'base');v.anchored=Object.fromEntries(Object.entries(v.anchored??{}).flatMap(([key,pt])=>name(key)?[[name(key),at(pt)]]:[]));
    }
    if(field==='people'||field==='foes'){
-    idFields(v,['home','job','town','inside','formerCivicJob']);
+    idFields(v,['home','job','town','inside','formerCivicJob','adventurer']);
     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
     delete v.counsel;delete v.royalFavor;delete v.talking;
     if(v.civicStall){at(v.civicStall);idFields(v.civicStall,['source']);clock(v.civicStall,['next','ready']);}
-    if(v.civic){idFields(v.civic,['bankBank']);clock(v.civic,['buyAt','payRetry']);}
+    if(v.civic){idFields(v.civic,['bankBank','tavernSource','tavernInterest']);clock(v.civic,['buyAt','payRetry','tavernCheckAt','tavernTryAt']);if(v.civic.tavernCargo)idFields(v.civic.tavernCargo,['tavern']);}
     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
     if(v.unit?.hall)v.unit.hall=name(v.unit.hall);
     if(v.camp)v.camp=name(v.camp);
@@ -1560,6 +1605,7 @@ export function annexWorld(host,source){
     const roadTask=v.task?.kind==='road'?name(v.task.road??v.task.id):null;
     if(roadTask){if(v.task.road)v.task.road=roadTask;else v.task.id=roadTask;}
     else v.task=null;
+    if(v.event&&source.director?.events?.[v.event]?.tavernStop)v.bed=false;
     v.event=null;v.messenger=null;v.party=null;v.goal=null;v.dest=null;v.customJob=null;
    }
    stow(field,v.id,v);
@@ -1589,7 +1635,7 @@ export function annexWorld(host,source){
     if(v.project.haul)idFields(v.project.haul,['courier']);
     clock(v.project,['started','nextWork','sourceAt']);
    }
-   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt']);
+   clock(v,['nextGrowth','nextGuard','raidAt','nextRecruit','nextOutpost','warAt','scoutDeadline','roadPatrolAt','tavernCompanyAt']);
    // Separate campaigns cannot carry an existing diplomatic promise or hostile command into each other.
    v.relation=0;
    towns[v.id]=v;

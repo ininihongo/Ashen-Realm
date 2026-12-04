@@ -1,6 +1,6 @@
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
@@ -405,7 +405,7 @@ function paintLand(s,p,cam,climate,region){
    const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
    if(n&&n!=='clear'&&n!=='spring'){
     const h=reliefHeight(s,x+.5,y+.5);
-    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node));
+    addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0);
     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
    }
    if(material==='rubble'){
@@ -786,10 +786,25 @@ export function createRealm3d(canvas){
     }
     continue;
    }
-   if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
-   const q=reliefProject(cam,f.tx,f.ty,reliefHeight(s,f.tx,f.ty)+.6);
+   if(!same(f)||!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
+   const q=reliefProject(cam,f.tx,f.ty,realmVisualHeight(s,{...f,x:f.tx,y:f.ty},.6));
    if(q.behind)continue;
-   ring(ctx,q,3+(combatTime-f.t)*z*1.2,f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':'#ffe2a6');
+   const age=Math.max(0,(combatTime-f.t)/.43),size=Math.min(38,Math.max(4,(q.pixelScale??z)*.46));
+   const hue=f.k==='heal'?'#9ef4bf':f.k==='ward'?'#b5a5ff':f.k==='burst'?'#ffab65':
+    f.contact==='guard'?'#d2ebff':f.material==='foliage'?'#a8cd78':f.material==='water'?'#9bd3ef':f.contact==='door'?'#d1a36f':'#ffe2a6';
+   ctx.globalAlpha=(1-age)*.78;
+   ring(ctx,q,3+age*size,hue);
+   if(f.contact&&size>6){
+    const n=f.k==='burst'?8:5,spin=(f.impactId??0)*2.39996;
+    ctx.strokeStyle=hue;ctx.lineWidth=f.k==='burst'?2.3:1.55;ctx.beginPath();
+    for(let i=0;i<n;i++){
+     const a=spin+i*Math.PI*2/n,dx=Math.cos(a),dy=Math.sin(a),r=size*(.21+age)*(.68+(i%3)*.14);
+     ctx.moveTo(q.x+dx*r,q.y+dy*r*.64-age*size*.36);
+     ctx.lineTo(q.x+dx*(r+size*.23*(1-age)),q.y+dy*(r+size*.23*(1-age))*.64-age*size*.36);
+    }
+    ctx.stroke();
+   }
+   ctx.globalAlpha=1;
   }
   return true;
  }};

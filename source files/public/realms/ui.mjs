@@ -1,13 +1,15 @@
+import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
-import {industryStation,INDUSTRY_FOOD} from './industry.mjs';
+import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
 import {enableOceanCycle} from './hydrology.mjs';
 import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
 import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
-import {SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
-import {STATS,GEAR,WEAPONS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
 import {createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
@@ -17,13 +19,22 @@ import {motionBuffer,createRealmTransport,realmPeerDelay,createCombatPresentatio
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
-const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx);
 const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
 const scripted=()=>true;
 const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
 const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
-const get=k=>{try{return JSON.parse(localStorage.getItem(k));}catch{return null;}};
-const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch{return false;}};
+const previewSeat=document.documentElement.dataset.previewStorage;
+const storagePrefix=SELF&&/^ashen_preview_[a-f0-9]{16}$/.test(previewSeat??'')?previewSeat+':':
+ OFFLINE&&document.documentElement.dataset.release==='living-frontier'?'nan-living-frontier:':'';
+const storageKey=k=>storagePrefix+k;
+const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx,storageKey);
+const get=k=>{try{return JSON.parse(localStorage.getItem(storageKey(k)));}catch{return null;}};
+const put=(k,v)=>{try{localStorage.setItem(storageKey(k),JSON.stringify(v));return true;}catch{return false;}};
+const AUDIO_PREF=KEY+'-audio';
+const impacts=createImpactReader(),impactAudio=createImpactAudio();
+let audioPref=impactSettings(get(AUDIO_PREF)),contactUntil=0,contactTone=null;
+impactAudio.settings(audioPref);
+for(const kind of ['pointerdown','keydown'])window.addEventListener(kind,e=>{if(e.isTrusted)impactAudio.unlock();},{capture:true,passive:true});
 const VIEW_PREF=KEY+'-view-style';
 let viewStyle=get(VIEW_PREF)==='flat'?'flat':'relief',drawingRelief=false;
 const FIRST_VIEW_PREF=KEY+'-perspective-unlocked';
@@ -361,6 +372,7 @@ async function fetchCatalog(){
 }
 if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
+ impacts.reset(s.impactSerial??0);contactUntil=0;
  enableDirector(s,{combat:true});
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
  $('radio').textContent='Guide';
@@ -397,7 +409,7 @@ function removePartyFragment(){if(readPartyInvite(location.hash))window.history.
 $('live').onclick=()=>live(null,true);
 $('solo').onclick=()=>{
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);enableDirector(s).radioMode='local';
+ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
@@ -429,7 +441,7 @@ function chooseArmy(k){if(mode){army=k===army?null:k;commands();}}
 async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
 for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
-for(const id of ['help','pack','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
+for(const id of ['help','pack','spellbook','special','quests','ledger','room','radio','display'])$(id).onclick=()=>open(id);
 if($('options'))$('options').onclick=()=>open('gameOptions');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
 $('interact').onclick=()=>useSelected();
@@ -659,6 +671,11 @@ async function gatherClick(node,aim){
   if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
  }finally{gatherPending=false;}
 }
+function primaryCombat(aim){
+ const spell=me().readySpell;
+ const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
+ return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
+}
 function primaryAction(picked){
  if(guardKey||me().hp<=0)return;
  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
@@ -671,10 +688,10 @@ function primaryAction(picked){
    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
   }
  }
- if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return action({action:'attack',aim});
+ if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim);
  const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
  if(node&&(!foe||node.d<foe.d))return gatherClick(node,aim);
- if(s.combatRules===2)return action({action:'attack',aim});
+ if(s.combatRules===2)return primaryCombat(aim);
  if(foe)return action({action:'attack',target:foe.id,aim});
 }
 function mapRelease(e){
@@ -808,6 +825,7 @@ function useSelected(){
 async function useTarget(a){
  if(a.sel==='door')return action({action:'door',id:a.id});
  if(a.sel==='building'){
+  if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
   return open('building',a.id);
  }
@@ -841,7 +859,8 @@ function hud(force=false){
  $('phase').textContent=(isNight(s)?'NIGHT ':'DAY ')+(Math.floor(time/DAY)+1)+' · '+String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
  const climate=realmClimate(s);
  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
- const front=climate.front,climateElement=$('climate');
+ const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
+ if(biome)climateElement.textContent+=' · '+biome.name;
  climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
@@ -879,14 +898,24 @@ function inventory(p){
  const t=dialogContext?.packTab??'supplies';
  const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
   '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
+ const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([id,v])=>[v.scroll,id]));
  const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
   (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
   (['food','water'].includes(k)||Object.hasOwn(INDUSTRY_FOOD,k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
+  (Object.hasOwn(REALM_FORAGE,k)?button('Pack as provisions',{act:'packForage',item:k}):'')+
+  (Object.hasOwn(scrolls,k)&&!p.learnedSpells?.includes(scrolls[k])?button('Learn spell',{act:'learnSpell',spell:scrolls[k]}):'')+
   button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
  return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
   (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
   (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
   (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
+}
+function realmSpellbook(p){
+ const known=Object.entries(REALM_SPELLS).filter(([k])=>p.learnedSpells?.includes(k));
+ return '<p>Mana: '+Math.floor(p.mana??0)+' · Use a wand, runed staff or grimoire. A readied spell replaces the normal left-click attack, not gathering. Space still strikes or uses your equipped weapon.</p>'+
+ (known.length?known.map(([k,v])=>'<div class="row"><span><b>'+esc(v.name)+'</b><small>'+Math.round(v.mana*realmOption(s,'spellCost'))+' mana · '+esc(v.description)+'</small></span>'+
+ (p.readySpell===k?'<strong>Readied</strong>':button('Ready for left click',{act:'readySpell',spell:k}))+'</div>').join('')+
+ (p.readySpell?button('Restore normal left-click attack',{act:'clearSpell'}):''):'<p>No learned spells. Buy a scroll at a village, town or city market, then use Learn spell from your pack.</p>');
 }
 function special(p){
  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Each stat unlocks its named ability at 4 and caps at 7.</p>'+
@@ -991,6 +1020,7 @@ function buildingPane(b){
    t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
  }
  const workshop=industryStation(b.type)?industryPane(s,me(),b,{button,esc,display}):'';
+ if(scripted()&&b.type==='tavern')return top+(me().inside!==b.id?'<p>Open the door and enter to see the menu.</p>':'<p>The innkeeper carries supplies from the storehouse. The banker collects a quarter of sales each evening.</p><h3>Food &amp; drink</h3>'+Object.entries(TAVERN_MENU).map(([k,price])=>'<div class="row"><span>'+esc(display(k))+' · '+(b.stock[k]??0)+' available</span>'+((b.stock[k]??0)>0?button('Buy · '+price+'g',{act:'tavernBuy',id:b.id,item:k}):'<small>Sold out</small>')+'</div>').join(''));
  if(scripted()&&b.type==='smith')return top+(me().inside===b.id?civicForgeStock(b)+localForge(b)+workshop:'<p>Enter the forge to use the workbench or talk to the smith.</p>'+workshop);
  if(b.type!=='smith'&&workshop)return top+workshop;
  if(b.generated){
@@ -1098,8 +1128,8 @@ function localResident(n,qs,p){
   button('Back to conversation',{act:'talkPage',kind:''});
  if(scope.page==='give')return Object.keys(p.pack).filter(k=>COMMODITIES.includes(k)).map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'give',id:n.id,item:k})+'</div>').join('')+button('Back to conversation',{act:'talkPage',kind:''});
  const canAssign=n.home&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
- const services={smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
- const royal=(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
+ const services={tavern:'See the tavern menu',smith:'Craft me something',market:'Let’s trade',bank:'Use the bank',store:'Open the storehouse',barracks:'See recruits',range:'See recruits',university:'See recruits'};
+ const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
  return b+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
@@ -1158,7 +1188,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',gameOptions:'Game options',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=title;
  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
@@ -1175,13 +1205,14 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'Borderless fills the browser viewport; Fullscreen also hides browser controls when supported.</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
+ if(which==='help')out='<p><b>WASD</b> to move. Move the mouse to face the cursor. Left-click a nearby resource to gather one unit. Click ahead to gather from the nearest node or attack a hostile. Hold right-click to block. Shift-click inspects terrain; Alt-click selects a map object. Middle-drag to pan. Walking snaps the camera back to your hero. <b>Up / Down</b>, scroll, or + / − zoom from the cloud map to your hero. WASD follows the screen in both views. Click a bed to rest, or press E beside it. Cliffs and steep slopes block movement in both directions; dig gentler steps or take a bridge.</p><p>Face a person or door within reach and press <b>E</b>. Click dropped supplies, flags or construction sites to use them. Alt-click, then choose <b>Use selection</b> for a resource inspection or other selected object. Walk across the threshold normally. <b>Space</b> and <b>Q</b> remain keyboard shortcuts for attack and block. Attacks wind up, make contact, then recover. A facing block stops damage while you have stamina; at zero stamina the next hit can damage health. Melee can hit anything in its swing, including an ally. With magic equipped, Space casts a fireball, <b>H</b> heals you or a selected ally, and <b>R</b> raises a missile shield. Face a selected door to strike it. <b>B</b> opens Build. <b>C</b> opens the spellbook to set a learned spell on left click. Select company types with <b>1</b>, <b>2</b>, <b>3</b>; order <b>Shift+C</b> Charge, <b>G</b> Hold, <b>F</b> Follow.</p><p>To found a town, raise a flag and build a tent and storehouse. Deposit food and water there. When a visitor moves in they look for a job. Grow housing to make room for a full workforce. A porter and banker move goods and gold from piles to storage.</p><p id="performanceReadout" class="dim"></p>';
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
   button(party.host?'Players, invites and developer options':'Party and developer options',{act:'partyOpen'})+' '+button('Return to lobby',{act:'lobby'}):mode==='live'?
   '<p>Seed '+s.seed+' · Conversations use preset choices.</p>'+button(party.host?'Players & developer options':'Party information',{act:'partyOpen'})+'<p>The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
- if(which==='gameOptions')out=((SELF||OFFLINE)?'<p>'+button('Connections & saves',{act:'connections'})+' '+button('Display settings',{act:'displayOptions'})+'</p>':'')+gameOptionsPanel();
+ if(which==='sound')out='<form class="display-settings" id="soundForm"><label><input name="muted" type="checkbox"'+(audioPref.muted?' checked':'')+'> Mute sound effects</label><label>Sound volume <input name="volume" type="range" min="0" max="100" value="'+audioPref.volume+'"></label><button class="prim" type="submit">Save sound settings</button><p class="dim">Applies to this browser, not the realm or other players.</p></form>';
+ if(which==='gameOptions')out='<p>'+button('Sound',{act:'soundOptions'})+'</p>'+((SELF||OFFLINE)?'<p>'+button('Connections & saves',{act:'connections'})+' '+button('Display settings',{act:'displayOptions'})+'</p>':'')+gameOptionsPanel();
  if(which==='connections')out=connectionsPanel();
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+((SELF||mode==='solo')&&mode?'<hr><h3>Game rules</h3>'+button(mayEditGameRules()?'Game options':'View game rules',{act:'gameOptions'}):'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='room'&&(!mode&&(SELF||OFFLINE)||!!mode&&(SELF||mode==='solo')))out+=' '+button(mode&&!mayEditGameRules()?'View game rules':'Game options',{act:'gameOptions'});
@@ -1209,6 +1240,7 @@ function body(){
  }
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
+ if(which==='spellbook')out=realmSpellbook(p);
  if(which==='special')out=special(p);
  if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state)+(q.hubWaiting?' · Awaiting a successor at the original settlement.':q.hubOutcome?' · '+q.hubOutcome:''))+'</small></span>'+
   (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
@@ -1250,11 +1282,13 @@ function body(){
   const quantity=stagedBush?' · '+stock.food+' food / '+stock.fiber+' fiber':
    ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+' available':'';
-  out='<p>'+esc(display(name)+quantity)+'. '+(kind==='stump'?
+  const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
+  out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
+   (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
    (!stagedBush&&kind==='bush'&&stock?.amount>0?button('Gather 1 fiber',{act:'gather',target:context.id,mode:'fiber'})+' '+
     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
  }
@@ -1282,6 +1316,7 @@ $('body').addEventListener('click',async e=>{
  if(act==='gameOptions')return open('gameOptions');
  if(act==='connections')return open('connections');
  if(act==='displayOptions')return open('display');
+ if(act==='soundOptions')return open('sound');
  if(act==='backupRefresh')return refreshBackupStatus();
  if(act==='backupSync')return localSettings('/api/local-settings',{action:'sync'});
  if(act==='backupDisconnect'){
@@ -1349,6 +1384,7 @@ $('body').addEventListener('click',async e=>{
  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
  if(act==='view')return open('building',a.id);
+ if(act==='clearSpell'){if(await action({action:'readySpell',spell:null}))body();return;}
  if(act==='marchAll'){
   if(await action({action:'order',kind:'all',order:'follow'})){$('dialog').close();hint('Your companies are forming up behind the banner.');}
   return;
@@ -1471,6 +1507,13 @@ $('body').addEventListener('submit',async e=>{
   }
  }
 });
+$('body').addEventListener('submit',e=>{
+ if(e.target.id!=='soundForm')return;
+ e.preventDefault();const data=new FormData(e.target);
+ audioPref=impactSettings({muted:data.has('muted'),volume:Number(data.get('volume'))});
+ put(AUDIO_PREF,audioPref);impactAudio.settings(audioPref);impactAudio.unlock();
+ dialogContext.line='Sound settings saved.';body();
+});
 function keydown(e){
  const panel=['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open;
  if(!mode||panel){revealFirst.reset();return;}
@@ -1491,7 +1534,8 @@ function keydown(e){
  }
  if(k==='escape'){if(me().rest){void action({action:'wake'},true);return;}if(placing?.type==='marketZone'&&placing.pending)return;placing=null;army=null;selected=null;pan=false;}
  if(/^[123]$/.test(k))chooseArmy({1:'melee',2:'ranged',3:'magic'}[k]);
- if('cgf'.includes(k)&&k.length===1)order({c:'charge',g:'hold',f:'follow'}[k]);
+ if(k==='c'){if(e.shiftKey)order('charge');else if(!placing)open('spellbook');return;}
+ if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
 }
 window.addEventListener('keydown',keydown);
 window.addEventListener('keyup',e=>{
@@ -1703,6 +1747,14 @@ function frame(t){
   if(cam.fp){cam.x=v.x;cam.y=v.y;cam.h3=realmVisualHeight(s,{...p,...v},.80);}
   else if(!pan){const ease=1-Math.exp(-renderDt*18);cam.x+=(v.x-cam.x)*ease;cam.y+=(v.y-cam.y)*ease;}
   const combatClock=mode==='live'?renderTime:s.time;
+  const facing=Math.atan2(v.aimY??0,v.aimX??1);
+  for(const o of impacts.read(s.fx,s.impactSerial,combatClock,{...p,...v},(x,y)=>explored(p,x,y))){
+   if(!document.hidden)impactAudio.play(o.kind,(1-o.distance/14)**1.35,(o.x*Math.sin(facing)-o.y*Math.cos(facing))/7);
+   if(cam.fp&&(o.kind==='hit'||o.kind==='wood'||o.kind==='block'||o.kind==='magic')&&o.distance<3.1&&
+      (o.distance<.45||o.x*Math.cos(facing)+o.y*Math.sin(facing)>o.distance*.62)){
+    contactUntil=t+128;contactTone=o.kind==='magic'?'#ffd98e':o.kind==='block'?'#cdf5ff':'#f3ddbb';
+   }
+  }
   // The input above samples the view already on screen. Switch every
   // inverse transform together before drawing the next projection, so
   // a held key starts its next sample in screen axes of that new view.
@@ -1727,6 +1779,12 @@ function frame(t){
   if(placing)drawPlacement(placing,cursor);
   if(cam.fp&&document.pointerLockElement===canvas){
    ctx.fillStyle='#ffe8ba';ctx.fillRect(cam.w*.5-1,cam.h*.5-1,3,3);
+   if(contactUntil>t){
+    const x=cam.w*.5,y=cam.h*.5,r=9+(128-(contactUntil-t))*.027;
+    ctx.globalAlpha=(contactUntil-t)/128;ctx.strokeStyle=contactTone;ctx.lineWidth=1.6;
+    ctx.beginPath();for(const i of [-1,1])for(const j of [-1,1]){ctx.moveTo(x+i*r,y+j*r);ctx.lineTo(x+i*(r-4),y+j*(r-4));}
+    ctx.stroke();ctx.globalAlpha=1;
+   }
   }
   frameMs+=.08*((performance.now()-frameStart)-frameMs);
   maxFrameMs=Math.max(frameMs,maxFrameMs*.997,performance.now()-frameStart);

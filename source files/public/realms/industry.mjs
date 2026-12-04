@@ -1,5 +1,10 @@
 // Stock components shared by factories, stores, market baskets and wagon trade.
+export const REALM_FORAGE={
+ blackberry:['Blackberries',3,35],salmonberry:['Salmonberries',3,34],
+ huckleberry:['Huckleberries',4,38],serviceberry:['Serviceberries',3,36]
+};
 export const INDUSTRY_RAW={
+ ...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[name,price]])=>[k,[name,price]])),
  sand:['Sand',1],clay:['Clay',2],hide:['Raw hide',4],grain:['Grain',2],bark:['Tannin bark',2],ash:['Wood ash',1]
 };
 export const INDUSTRY_STATIONS={
@@ -48,7 +53,7 @@ const industrialCanPay=(pack,cost)=>Object.entries(cost).every(([k,n])=>industri
 const industrialCanAdd=(pack,k,n)=>Number.isSafeInteger(industrialQty(pack,k)+n);
 const industrialPay=(pack,cost)=>{for(const [k,n] of Object.entries(cost))industrialSet(pack,k,industrialQty(pack,k)-n);};
 
-export const INDUSTRY_FOOD={bread:46,stew:52};
+export const INDUSTRY_FOOD={bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
 export const activeIndustryBatch=p=>p.industryBatch??null;
 const industryByStation=new Map();
 for(const r of Object.values(INDUSTRY_RECIPES)){

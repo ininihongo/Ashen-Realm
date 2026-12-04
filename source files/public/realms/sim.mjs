@@ -1,17 +1,18 @@
 import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
-import {sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+import {TAVERN_COTS} from './architecture.mjs';
+import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
 import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
 import {rememberMarchBearing,marchPosition,marchPace,marchHeading} from './march.mjs';
 import {advanceOceanCycle,prepareRiverChunk,riverStreaming} from './hydrology.mjs';
 import {advanceWeatherEvents} from './weather.mjs';
-import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,industryStation,industryRecipes} from './industry.mjs';
+import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {DAY,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
-import {STATS,WEAPONS,GEAR,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
 
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -531,7 +532,10 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
   if(mode==='seed')return 'Bushes yield food first, then fiber.';
   if(mode==='food'&&!q.food)return 'This bush has no fruit left.';
  }
- const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?'food':'fiber';
+ // Workers still deliver normal food; players can eat or trade named fruit
+ // or pack it as pantry rations for the same town and cooking loops.
+ const fruit=p.role&&s.biomeEcology===1?REALM_FLORA[q.species]?.fruit:null;
+ const item=kind==='tree'?'wood':kind==='stone'?'stone':q.food>0?(fruit??'food'):'fiber';
  const tool=kind==='tree'?'hatchet':kind==='stone'?'pick':null;
  if(tool)gearWear(gearEquippedItem(p,tool));
  add(p.pack,item,1);
@@ -539,11 +543,11 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
   const {food,fiber,...record}=q;
   const saved={...record,amount:amount-1};
   if(q.growEvery>0&&amount===q.cap)saved.growAt=s.time+q.growEvery;
-  s.nodes[k]=saved;return null;
+  s.nodes[k]=saved;if(q.species&&kind==='bush'&&q.food===1)bumpMap(s);return null;
  }
  if(kind==='tree'){
   const dx=x+.5-p.x,dy=y+.5-p.y,length=Math.hypot(dx,dy);
-  s.nodes[k]={kind:'stump',cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
+  s.nodes[k]={kind:'stump',...(q.species?{species:q.species}:{}),cap:q.cap,ready:s.time+Math.max(2,rate(s,115,'resourceRegrow')/realmPlantWeather(s).regrow),
    regrows:true,fellAt:s.time,fallX:length>.01?dx/length:1,fallY:length>.01?dy/length:0};
  }else s.nodes[k]={kind:'clear',ready:0};
  bumpMap(s);return null;
@@ -687,10 +691,12 @@ function touchSite(s,q){
    const qty=profiles[q.kind]??profiles.farm;
   s.known[q.id]={...q,stock:{...qty,...(s.settlementGen>=3?industryRawStock(q.kind):{})},last:s.time};
  }
- const out=s.known[q.id], days=Math.floor((s.time-out.last)/realmDayLength(s));
+ const out=s.known[q.id],scrolls=q.kind==='farm'?{}:{scrollEmber:3,scrollLance:q.kind==='village'?1:3};
+ if(!out.spellShelf){for(const [k,n] of Object.entries(scrolls))if(out.stock[k]===undefined)out.stock[k]=n;out.spellShelf=true;}
+ const days=Math.floor((s.time-out.last)/realmDayLength(s));
  if(days>0){
   const rateScale=option(s,'marketRestock');
-  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{})};
+  const base={...(profiles[q.kind]??profiles.farm),...(s.settlementGen>=3?industryRawStock(q.kind):{}),...scrolls};
   for(const [k,baseline] of Object.entries(base)){
    const rate=Math.round(Math.max(1,Math.floor(baseline*.12))*rateScale);
    if((out.stock[k]??0)<baseline)add(out.stock,k,Math.min(days*rate,baseline-(out.stock[k]??0)));
@@ -1809,7 +1815,7 @@ function quest(s,p,q,a){
  }
  return a.choice?'This quest is not ready for that action.':null;
 }
-function hit(s,attacker,target,w,k,mult=1){
+function hit(s,attacker,target,w,k,mult=1,sound=true){
  const armorItem=gearEquippedItem(target,'armor'),armor=armorItem?gearStats(armorItem).defense:GEAR[target.armor]?.defense??0;
  const guarded=(target.buffs?.guard??0)>s.time;
  const tune=damageScale(s,w),force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
@@ -1826,7 +1832,7 @@ function hit(s,attacker,target,w,k,mult=1){
   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
  }
- s.fx.push({x:attacker.x,y:attacker.y,tx:target.x,ty:target.y,k:w.line,t:s.time});if(s.fx.length>45)s.fx.shift();
+ eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
 }
 function towerHit(s,tower,force){
  tower.hp=Math.max(0,tower.hp-force);
@@ -1959,21 +1965,33 @@ function isEnemyOf(s,a,b){
  if(foe?.flag)return Object.values(s.director?.towns??{}).some(t=>t.flag===foe.flag&&(t.relation??0)<=-75);
  return false;
 }
-function eventPoint(s,k,x,y,tx=x,ty=y){
- s.fx.push({k,x,y,tx,ty,t:s.time});if(s.fx.length>45)s.fx.shift();
+function eventPoint(s,k,x,y,tx=x,ty=y,space=null,contact=null,sound=true,material=null){
+ // A dedicated sequence follows the authoritative presentation event, not
+ // world generation or rendering. Old saves simply start at the first ID.
+ s.impactSerial=(s.impactSerial??0)+1;
+ s.fx.push({k,x,y,tx,ty,t:s.time,impactId:s.impactSerial,inside:space?.inside??null,houseHeight:space?.houseHeight??0,...(contact?{contact}:{}),...(!sound?{sound}:{}),...(material?{material}:{})});
+ if(s.fx.length>45)s.fx.shift();
 }
 function healSpell(s,n,target){
  const cost=manaCost(s,17);if((n.mana??0)<cost)return 'Healing needs '+cost+' mana.';
  const max=maxHealth(s,target);
  if(target.hp<=0||target.hp>=max)return 'That ally does not need healing.';
  n.mana-=cost;target.hp=Math.min(max,target.hp+(27+(n.stats?.intelligence??1)*2)*option(s,'healingPower'));
- eventPoint(s,'heal',n.x,n.y,target.x,target.y);return null;
+ eventPoint(s,'heal',n.x,n.y,target.x,target.y,target);return null;
 }
 function shieldSpell(s,n){
  const cost=manaCost(s,21);if((n.mana??0)<cost)return 'Shield needs '+cost+' mana.';
  if((n.wardHP??0)>0)return 'Your ward is already active.';
  n.mana-=cost;n.wardHP=(28+(n.stats?.intelligence??1)*3)*option(s,'healingPower');
- eventPoint(s,'ward',n.x,n.y);return null;
+ eventPoint(s,'ward',n.x,n.y,n.x,n.y,n);return null;
+}
+function learnedRealmSpells(raw){
+ return Array.isArray(raw)?Object.keys(REALM_SPELLS).filter(k=>raw.includes(k)):[];
+}
+function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
+function projectileSpell(w,spec){
+ // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
+ return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed};
 }
 function playerSpell(s,n,spell,target){
  const {w,modular}=heroWeapon(n,n.weapon);
@@ -1981,13 +1999,20 @@ function playerSpell(s,n,spell,target){
  if(w.line!=='magic')return 'Equip a wand, runed staff or grimoire to cast.';
  if(attackInProgress(n,s.time)||(n.nextHit??0)>s.time)return 'Your magic is recovering.';
  if(n.guardHeld)return 'Lower your guard first.';
+ const spec=record(REALM_SPELLS,spell);
+ if(spec){
+  if(!learnsRealmSpell(n,spell))return 'Learn this spell from a scroll first.';
+  const err=startDuelAttack(s,n,n.weapon,projectileSpell(w,spec));
+  if(!err)gearWear(modular);
+  return err;
+ }
  let err;
  if(spell==='heal'){
   const a=target?(record(s.people,target)??Object.values(s.players).find(x=>x.id===target)):n;
   if(!a||isEnemyOf(s,n,a)||distance(n,a)>6||!inSameSpace(s,n,a))return 'Healing needs a living ally within six tiles.';
   err=healSpell(s,n,a);
  }else if(spell==='shield')err=shieldSpell(s,n);
- else return 'Choose Heal or Shield.';
+ else return 'Choose a spell from your spellbook.';
  if(!err){
   gearWear(modular);supportTurn(s,n,spell);
  }
@@ -2027,7 +2052,10 @@ export function previewCombatCue(s,p,a,at=s.time){
  if(a.action!=='attack'&&!meleeAbility&&!spell)return null;
  const {x,y}=aimVector(p);
  if(spell){
-  if(!['heal','shield'].includes(spell)||heroWeapon(p,p.weapon).w?.line!=='magic')return null;
+  const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
+  if(w?.line!=='magic')return null;
+  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
+  if(!['heal','shield'].includes(spell))return null;
   if(spell==='shield'?(p.mana??0)<manaCost(s,21)||p.wardHP>0:(p.mana??0)<manaCost(s,17))return null;
   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
  }
@@ -2107,7 +2135,7 @@ function closeInArc(s,from,to,v,range,cos=.55){
  if(to.inside&&s.buildings[to.inside]?.type==='tower'&&from.inside!==to.inside)return true;
  return !firstCover(s,from.x,from.y,dx/len,dy/len,len-.12);
 }
-function duelHit(s,a,b,w,k,mult,incoming=null){
+function duelHit(s,a,b,w,k,mult,incoming=null,sound=true){
  if(b.hp<=0)return;
  if((b.stamina??90)>0&&(b.guardHeld||(b.guardUntil??0)>s.time)){
   // Incoming direction points toward the source of the contact, which may no longer be where the shooter stands.
@@ -2115,13 +2143,13 @@ function duelHit(s,a,b,w,k,mult,incoming=null){
   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
    b.stamina=Math.max(0,(b.stamina??90)-18);
    gearWear(gearEquippedItem(b,'weapon'));
-   if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y);}
-   else eventPoint(s,'block',b.x,b.y);
+   if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
+   else eventPoint(s,'block',b.x,b.y,b.x,b.y,b,'guard');
    // A guard that was up at contact protects HP, even if that contact empties the stamina bar.
    return;
   }
  }
- hit(s,a,b,w,k,mult);
+ hit(s,a,b,w,k,mult,sound);
  loseSoldier(s,b);
 }
 function finishDuelAttacks(s,actors){
@@ -2132,7 +2160,7 @@ function finishDuelAttacks(s,actors){
   if(a.w.line==='melee'){
    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
    if(s.time>end+1e-7){
-    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69);
+    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
     n.combat=null;continue;
    }
    const door=a.door?record(s.buildings,a.door):null;
@@ -2142,7 +2170,7 @@ function finishDuelAttacks(s,actors){
      hitIds.push(door.id);
      door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage)*damageScale(s,a.w));
      if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
-     eventPoint(s,'strike',n.x,n.y,d.x,d.y);
+     eventPoint(s,'strike',n.x,n.y,d.x,d.y,null,'door');
     }
    }
    // During contact any body at this floor in the arc can be struck, once per turn.
@@ -2159,7 +2187,7 @@ function finishDuelAttacks(s,actors){
   n.combat=null;
   const gun=a.gun?record(s.ballistae,a.gun):null,origin=gun??n;
   if(a.gun&&(!gun||distance(gun,n)>=1.55))continue;
-  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:7.5,room=s.buildings[n.inside];
+  const speed=a.k==='ballista'?18:a.w.line==='ranged'?12:(a.w.speed??7.5),room=s.buildings[n.inside];
   s.shots.push({free:true,source:n.id,ref:next(s,'missile'),x:origin.x,y:origin.y,x0:origin.x,y0:origin.y,born:s.time,vx:a.dir.x,vy:a.dir.y,left:a.w.range,w:a.w,k:a.k,mult:a.mult,
    speed,skip:room?.type==='tower'?room.id:null,inside:n.inside,houseHeight:houseLevel(n),expires:s.time+Math.max(2,a.w.range/speed+1)});
  }
@@ -2182,19 +2210,20 @@ function freeShot(s,shot,dt){
   if(d<range){target=o;range=d;}
  }
  const cover=firstCover(s,x,y,vx,vy,range,shot.skip,shot);
+ const blast=shot.w.blast??1.10,loud=shot.w.line!=='magic'||!(blast>0);
  let center;
  if(cover){
   center={x:x+vx*cover.t,y:y+vy*cover.t};
   if(cover.b?.type==='tower')towerHit(s,cover.b,shot.w.damage*shot.mult*damageScale(s,shot.w));
-  else eventPoint(s,'strike',center.x,center.y);
+  else eventPoint(s,'strike',center.x,center.y,center.x,center.y,shot,'cover',loud);
  }else if(target){
   center={x:x+vx*range,y:y+vy*range};
   if(target.wardHP>0){
    target.wardHP=Math.max(0,target.wardHP-shot.w.damage*shot.mult*damageScale(s,shot.w));
-   eventPoint(s,target.wardHP?'ward':'break',target.x,target.y);
+   eventPoint(s,target.wardHP?'ward':'break',target.x,target.y,target.x,target.y,target,'shield');
    endShot(s,shot,x+vx*range,y+vy*range);return false;
   }
-  duelHit(s,n,target,shot.w,shot.k,shot.mult,{x:-vx,y:-vy});
+  duelHit(s,n,target,shot.w,shot.k,shot.mult,{x:-vx,y:-vy},loud);
  }else{
   shot.x=x+vx*run;shot.y=y+vy*run;shot.left-=run;
   if(shot.left>.02)return true;
@@ -2202,14 +2231,14 @@ function freeShot(s,shot,dt){
   endShot(s,shot,shot.x,shot.y);return false;
  }
  endShot(s,shot,center.x,center.y);
- if(shot.w.line==='magic'){
-  eventPoint(s,'burst',center.x,center.y);
-  for(const other of nearCombat(s,center.x,center.y,1.10))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
+ if(shot.w.line==='magic'&&blast>0){
+  eventPoint(s,'burst',center.x,center.y,center.x,center.y,target??shot,'magic');
+  for(const other of nearCombat(s,center.x,center.y,blast))if(other!==target&&other!==n&&(!n.warKind||isEnemyOf(s,n,other))&&other.hp>0&&inSameSpace(s,target??n,other)){
    const gap=distance(other,center);
-   if(gap>1.10)continue;
+   if(gap>blast)continue;
    if(gap>.2&&firstCover(s,center.x,center.y,(other.x-center.x)/gap,(other.y-center.y)/gap,gap-.12))continue;
    if(other.wardHP>0)other.wardHP=Math.max(0,other.wardHP-shot.w.damage*.42*damageScale(s,shot.w));
-   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y});
+   else duelHit(s,n,other,shot.w,shot.k,shot.mult*.45,{x:center.x-other.x,y:center.y-other.y},false);
   }
  }
  return false;
@@ -2242,6 +2271,12 @@ function aimNPC(s,n,target,w,k,bonus=1){
  if(!target||distance(n,target)>w.range*bonus+.15||!inSameSpace(s,n,target))return false;
  aimToward(n,target.x-n.x,target.y-n.y);const v=aimVector(n);
  if(w.line!=='melee'&&allies.some(o=>rayCircle(n.x,n.y,v.x,v.y,Math.min(w.range*bonus,distance(n,target)),o,.43)<Infinity))return false;
+ if(w.line==='magic'){
+  const crowded=allies.some(o=>distance(o,target)<1.8);
+  const spec=crowded||distance(n,target)>REALM_SPELLS.ember.range*bonus?REALM_SPELLS.lance:REALM_SPELLS.ember;
+  if(distance(n,target)<=spec.range*bonus+.15&&(n.mana??0)>=manaCost(s,spec.mana))
+   return !startDuelAttack(s,n,k,projectileSpell(w,spec),{reach:bonus});
+ }
  return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
 }
 function combatStamina(s,dt,actors){
@@ -2348,7 +2383,7 @@ function watchAssignments(s){
   const training=buildingsOf(s,'barracks',f.id).length+buildingsOf(s,'range',f.id).length+buildingsOf(s,'university',f.id).length;
   const want=f.generated&&pop.length?Math.min(10,Math.max(1,Math.floor((pop.length+2)/5)+training)):Math.min(3,Math.floor(pop.length/4));
   if(want<=active+standing)continue;
-  const options=pop.filter(n=>!n.watch&&!n.customJob&&!n.civicVocation&&!n.civicStall&&n.task?.kind!=='road'&&!n.campDuty&&!Object.values(s.markets).some(a=>a.runner===n.id||own(a.errands,n.id)));
+  const options=pop.filter(n=>!n.watch&&!n.adventurer&&s.buildings[n.job]?.type!=='tavern'&&!n.customJob&&!n.civicVocation&&!n.civicStall&&n.task?.kind!=='road'&&!n.campDuty&&!Object.values(s.markets).some(a=>a.runner===n.id||own(a.errands,n.id)));
   options.sort((a,b)=>Number(!!a.job)-Number(!!b.job)||a.id.localeCompare(b.id));
   if(f.generated&&(f.nextWatchRecruit??0)>s.time)continue;
   for(const [i,n] of options.slice(0,f.generated?1:want-active-standing).entries()){
@@ -2690,7 +2725,17 @@ export function applyRealm(s,role,a){
   if(!depositDrop(s,job,job.materials,job.flag)&&count(job.materials)){err='The site is flooded. Drain it or clear nearby dry ground before recovering its materials.';break;}clearConstruction(s,job);
   dialogue=msg(true,'Construction cancelled. Recover the reserved materials at the site.');break;
  }
- case 'gather':err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,String(a.target),a.mode);if(!err)grant(s,p,2);break;
+ case 'gather':{
+  const k=String(a.target),[x,y]=k.split(',').map(Number);
+  const kind=/^-?\d+,-?\d+$/.test(k)&&distance(p,{x:x+.5,y:y+.5})<=1.7?nodeAt(s,x,y):null;
+  err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
+  if(!err){
+   grant(s,p,2);
+   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
+   eventPoint(s,'gather',p.x,p.y,x+.5,y+.5,null,'gather',true,material);
+  }
+  break;
+ }
  case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
  case 'deposit':case 'withdraw':{
   if(!item||!near()||b.generated&&!(s.localDialogue&&b.type==='smith'&&type==='withdraw'&&GEAR[item])||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
@@ -2713,6 +2758,10 @@ export function applyRealm(s,role,a){
   const d=depositDrop(s,p,bag,sector(s,p.x,p.y),.27);if(p.quality[item])d.qualities={[item]:p.quality[item]};
   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
+ }
+ case 'packForage':{
+  if(!item||!own(REALM_FORAGE,item)||!pay(p.pack,{[item]:1}))return msg(false,'Gather fruit before packing provisions.');
+  add(p.pack,'food',1);return msg(true,'Packed one ration for cooking, trade or town stores.');
  }
  case 'eat':{
   const meal=Object.hasOwn(INDUSTRY_FOOD,item)?INDUSTRY_FOOD[item]:null;
@@ -2772,6 +2821,18 @@ export function applyRealm(s,role,a){
  }
  case 'attack':err=usesDuels(s)?playerDuelAttack(s,p,a):playerAttack(s,p,a.target);break;
  case 'guard':err=usesDuels(s)&&typeof a.held==='boolean'?setGuard(s,p,a.held):'Guard is not available.';break;
+ case 'learnSpell':{
+  const spec=record(REALM_SPELLS,a.spell),known=learnedRealmSpells(p.learnedSpells);
+  if(!spec)return msg(false,'This scroll does not describe a known spell.');
+  if(known.includes(a.spell))return msg(false,'You already know '+spec.name+'.');
+  if(!pay(p.pack,{[spec.scroll]:1}))return msg(false,'Keep a '+spec.name+' scroll in your pack.');
+  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press C to open your spellbook.');
+ }
+ case 'readySpell':{
+  if(a.spell!==null&&!learnsRealmSpell(p,a.spell))return msg(false,'Learn this spell first.');
+  if(a.spell===null)delete p.readySpell;else p.readySpell=a.spell;
+  return msg(true,a.spell===null?'Primary attack restored.':REALM_SPELLS[a.spell].name+' ready on left click.');
+ }
  case 'spell':err=usesDuels(s)?playerSpell(s,p,a.spell,a.target):'Combat spells are not available.';break;
  case 'revive':
   if(p.hp>0){err='You are already standing.';break;}
@@ -2791,6 +2852,7 @@ export function applyRealm(s,role,a){
  case 'market-zone':
  case 'marketZone':return defineMarketZone(s,p,a.flag,a.points);
  case 'civicStallBuy':return buyCivicStall(s,p,a.id,a.item,civicApi);
+ case 'tavernBuy':return buyTavernServing(s,p,b,a.item,civicApi);
  case 'civicSmithBuy':return buyCivicSmithGear(s,p,b,a.gear,civicApi);
  case 'wall':err=planWall(s,p,a);break;
  case 'market':
@@ -3004,8 +3066,8 @@ function materializeTown(s,q,regional=false){
  const flag=townHouse(s,t,'flag',t.x,t.y);
  if(!s.claims[q.id])s.claims[q.id]=flag.id;bumpMap(s);townLanes(s,flag,t.kind);t.streetPlan=2;
  const types=q.kind==='camp'?['tent','gatherer','tent','store']:
-  q.kind==='city'?['market','store','bank','smith','gatherer','home','home','house','barracks','range','university','tower']
-  :q.kind==='town'?['market','store','bank','smith','gatherer','home','house','barracks','tower']
+  q.kind==='city'?['market','store','bank','smith','tavern','gatherer','home','home','house','barracks','range','university','tower']
+  :q.kind==='town'?['market','store','bank','smith','tavern','gatherer','home','house','barracks','tower']
   :q.kind==='village'?['market','store','gatherer','home','house','smith','tower']
   :['market','store','gatherer','house','tent'];
  if(q.stage==='growing'&&q.kind==='town')types.splice(6);
@@ -3132,6 +3194,72 @@ function leaveCampaignCargo(s,e,fallback){
  depositDrop(s,point,e.cargo,sector(s,point.x,point.y));
  e.cargo={};
 }
+function clearTavernStop(s,e){
+ const q=e.tavernStop,inn=s.buildings[q?.inn];
+ if(q&&inn?.tavernGuests)delete inn.tavernGuests[e.plan.id];
+ for(const id of e.plan.participants){const n=s.people[id];if(n?.event===e.plan.id&&n.bed)n.bed=false;}
+ delete e.tavernStop;
+}
+function expeditionTavern(s,d,e,t,roster,dt){
+ if(!s.localDialogue||e.plan.kind!=='adventure'||!['outbound','return'].includes(e.stage))return false;
+ const calendar=realmCalendarTime(s),phase=((calendar%DAY)+DAY)%DAY;
+ let stop=e.tavernStop;
+ if(!stop){
+  if(phase<131||phase>154||e.lodgedDay===Math.floor(calendar/DAY)||(e.tavernRetry??0)>s.time)return false;
+  e.tavernRetry=s.time+6;
+  const inns=buildingsOf(s,'tavern').filter(b=>b.flag!==t.flag&&distance(roster[0],b)<14&&sameRealmLand(s,roster[0],b)&&
+   !Object.values(b.tavernGuests??{}).some(v=>v>s.time)&&
+   !Object.values(d.towns).some(other=>other.kind==='warcamp'&&other.flag===b.flag)&&
+   b.stock.water>=roster.length&&Math.max(0,b.stock.food??0)+Math.max(0,b.stock.bread??0)+Math.max(0,b.stock.stew??0)>=roster.length&&
+   Object.values(s.people).some(n=>alive(n)&&n.job===b.id&&!n.event&&!n.party&&!n.unit));
+  const inn=nearest(inns,roster[0]);if(!inn)return false;
+  stop=e.tavernStop={inn:inn.id,walkUntil:s.time+28,wake:(Math.floor(calendar/DAY)+1)*DAY+10,guests:{},slots:roster.map(n=>n.id)};
+  (inn.tavernGuests??={})[e.plan.id]=s.time+(stop.wake-calendar)*realmClockPace(s)+12;
+  e.lodgedDay=Math.floor(calendar/DAY);
+ }
+ const inn=s.buildings[stop.inn];
+ if(!alive(inn)||calendar>=stop.wake){clearTavernStop(s,e);return false;}
+ let waiting=false;
+ for(const n of roster){
+  const state=stop.guests[n.id];
+  if(state==='left')continue;
+  if(state==='resting'){waiting=true;continue;}
+  let arrival=n.inside===inn.id;
+  if(!arrival&&s.time<=stop.walkUntil){walk(s,n,inn,dt,2.9);arrival=n.inside===inn.id;}
+  if(!arrival){if(s.time<=stop.walkUntil)waiting=true;else stop.guests[n.id]='left';continue;}
+  if(!state){
+   // Check the wallets the two purchases will use before spending any gold.
+   const purse=n.civic?.purse?.gold??0,pack=n.pack?.gold??0,drinkCost=TAVERN_MENU.water;
+   const food=['stew','bread','food'].find(k=>{
+    const price=TAVERN_MENU[k];
+    if(!(inn.stock[k]>0))return false;
+    if(purse>=price)return purse-price>=drinkCost||pack>=drinkCost;
+    return pack>=price&&(purse>=drinkCost||pack-price>=drinkCost);
+   });
+   if(!food||!inn.stock.water){stop.guests[n.id]='left';continue;}
+   const sold=buyTavernServing(s,n,inn,food,civicApi);
+   if(!sold.ok){if(s.time<=stop.walkUntil)waiting=true;else stop.guests[n.id]='left';continue;}
+   // Consume the exact purchased unit. Pick the same purse used by the sale
+   // (its pre-purchase balance determines which wallet it debited).
+   const mealPack=purse>=TAVERN_MENU[food]?n.civic.purse:n.pack;
+   if(mealPack?.[food])add(mealPack,food,-1);
+   const cashBefore=n.civic?.purse?.gold??0;
+   const drink=buyTavernServing(s,n,inn,'water',civicApi);
+   if(drink.ok){
+    const drinkPack=cashBefore>=drinkCost?n.civic.purse:n.pack;
+    add(drinkPack,'water',-1);n.mealUntil=s.time+realmDayLength(s);
+   }
+   stop.guests[n.id]='fed';
+  }
+  const slot=TAVERN_COTS[stop.slots.indexOf(n.id)],{w,h}=roomBounds(inn);
+  if(!slot){stop.guests[n.id]='left';continue;}
+  const bed=roomWorld(inn,w*slot[0],h*slot[1]);
+  if(walk(s,n,bed,dt,2.5)){n.bed=true;stop.guests[n.id]='resting';}
+  waiting=true;
+ }
+ if(!waiting){clearTavernStop(s,e);return false;}
+ e.at+=dt;return true;
+}
 function runCampaignEvent(s,d,e,dt){
  const {plan}=e,t=d.towns[plan.origin],roster=plan.participants.map(k=>s.people[k]??s.foes[k]).filter(n=>n&&n.hp>0);
  const phase=EVENT_PLANS[plan.kind],depot=t&&buildingsOf(s,'store',t.flag)[0];
@@ -3152,6 +3280,8 @@ function runCampaignEvent(s,d,e,dt){
   if(e.ambushedBy)delete e.ambushedBy;
   if(resolveWarbandInterception(s,d,e,t,roster,dt)){e.at+=dt;return;}
  }
+ if(plan.kind==='adventure')for(const n of roster)if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
+ if(plan.kind==='adventure'&&expeditionTavern(s,d,e,t,roster,dt))return;
  function group(point,rate=3.2,cart=plan.kind==='trade'){
 
   let count=0;
@@ -4358,6 +4488,7 @@ function warKey(a,b){return [a,b].sort().join('|');}
 const livingEvent=(d,check)=>Object.values(d.events).some(e=>!e.finished&&check(e.plan));
 const knownTerritory=(d,id)=>typeof id==='string'&&own(d.towns,id)?d.towns[id]:null;
 function closeCampaign(s,d,e,outcome){
+ if(e.tavernStop)clearTavernStop(s,e);
  for(const id of e.plan.participants){const n=s.people[id]??s.foes[id];if(n?.event===e.plan.id)n.event=null;}
  const war=e.plan.conflict&&d.wars?.[e.plan.conflict];
  if(war?.state==='active'&&war.event===e.plan.id){
@@ -4898,7 +5029,7 @@ function engage(s,army,targets,fallback,dt){
   if(!alive(n)||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
   const rival=nearest(targets.filter(alive),n);
   if(!rival){walk(s,n,fallback,dt,2.8);continue;}
-  const k=n.weapon??n.watch?.issued??'quarterstaff',w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
+  const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff'),w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
   if(distance(n,rival)<=w.range*.92&&inSameSpace(s,n,rival))aimNPC(s,n,rival,w,n.creature?'enemy':k);
   else walk(s,n,rival,dt,3.04);
  }
@@ -4981,6 +5112,19 @@ function sendRoadWarband(s,d,t,army,depot){
  const event=planEvent(s,t,'warband',idle,point);
  if(event)noteWorld(s,'warband.departure_planned',{town:t.id,event:event.plan.id,members:idle.length,x:point.x,y:point.y});
  return !!event;
+}
+function tavernCompany(s,d,t,camps){
+ if(!s.localDialogue||!option(s,'expeditions')||isNight(s)||(t.tavernCompanyAt??0)>s.time||livingEvent(d,p=>p.origin===t.id))return false;
+ t.tavernCompanyAt=s.time+20;
+ const store=buildingsOf(s,'store',t.flag)[0];
+ if(!store||!has(store.stock,EVENT_PLANS.adventure.goods))return false;
+ const hands=Object.values(s.people).filter(n=>n.flag===t.flag&&n.settled&&alive(n)&&!n.event&&!n.messenger&&!n.unit&&!n.watch&&!n.party&&!n.task&&!n.construction&&
+  n.adventurer&&s.buildings[n.adventurer]?.hp>0&&!n.civic?.tavernCargo&&!n.civic?.bankCargo&&!n.civicStall);
+ if(hands.length<2)return false;
+ const camp=nearest(camps.filter(c=>c.flag&&c.stage!=='cleared'&&distance(c,t)<=115&&sameRealmLand(s,t,c)&&!alliedTowns(s,d,t,c)),t);
+ const wild=!camp&&nearest(Object.values(s.foes).filter(n=>alive(n)&&!n.camp&&distance(n,t)<82&&sameRealmLand(s,n,t)),t);
+ const target=camp||wild;
+ return !!target&&!!planEvent(s,t,'adventure',hands.slice(0,4),{x:target.x,y:target.y,...(camp?{town:camp.id}:{foe:wild.id})});
 }
 function defenseMission(s,d,t,camps){
  if(!usesDuels(s)||(t.defenseAt??0)>s.time||livingEvent(d,p=>p.origin===t.id))return false;
@@ -5072,6 +5216,7 @@ function evolutionTick(s,d,dt){
   const anchor=towns[Math.floor(hash(s.seed,Math.floor(s.time),0,656)*towns.length)]??hero;
   const q=goblinLoc(s,d,anchor,36,75);if(q)startFounding(s,d,q,false);
  }
+ for(const t of near.concat(far.slice(j,j+2)))if(tavernCompany(s,d,t,camps))return;
  for(const t of working)if(defenseMission(s,d,t,camps))return;
  if(option(s,'diplomacy')){
   const traders=[...working,...camps.filter(t=>t.flag)];
@@ -5147,7 +5292,12 @@ export function realmGuest(s,role,profile){
  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
   if(profile[k]!==undefined)p[k]=structuredClone(profile[k]);
  }
- if(profile)restoreModularGear(p,profile);
+ if(profile){
+  restoreModularGear(p,profile);
+  const spells=learnedRealmSpells(profile.learnedSpells);
+  if(spells.length)p.learnedSpells=spells;
+  if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
+ }
  p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
 }
 

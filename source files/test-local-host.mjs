@@ -6,8 +6,9 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {gzipSync} from 'node:zlib';
+import {gzipSync,gunzipSync} from 'node:zlib';
 import {syncCampaignSaves} from './worker/github-saves.mjs';
+import {createImpactReader} from './public/realms/impact-audio.mjs';
 import {checkTransfer} from './worker/local-transfer.mjs';
 
 const dir=mkdtempSync(join(tmpdir(),'ashen-host-test-')),other=mkdtempSync(join(tmpdir(),'ashen-other-host-'));
@@ -29,6 +30,7 @@ try{
  const cmd=(cookie,body)=>route(b,cookie,body);
  const game=await cmd(host,{action:'create'}),source=await route(b2,foreign,{action:'create'});
  assert(game.ok&&game.world.localDialogue&&game.party.canInvite&&!game.invite);
+ assert.equal(game.world.biomeEcology,1,'new hosted worlds enable the ecology layer');
  assert(Object.keys(game.world.frontier?.sites??{}).length>=2&&Object.keys(game.world.roads).length>20,'standalone host includes starter communities and roads');
  const settings=(cookie,body,origin=b)=>route(b,cookie,body,'/api/local-settings',origin);
  const backupStatus=()=>fetch(b+'/api/local-settings',{headers:{cookie:host}}).then(r=>r.json());
@@ -56,12 +58,31 @@ try{
   assert.match(result.code,/^[a-f0-9]{32}$/);assert.equal((await stage(x.sender)).code,result.code);
   return result.code;
  }
+ assert((await foreignCmd('partyStock',{targetRole:2,item:'scrollLance',amount:1})).result.ok);
+ assert((await foreignCmd('partyStock',{targetRole:2,item:'wand',amount:1})).result.ok);
+ assert((await foreignCmd('learnSpell',{spell:'lance'})).result.ok);
+ assert((await foreignCmd('readySpell',{spell:'lance'})).result.ok);
+ assert((await foreignCmd('equip',{item:'wand'})).result.ok);
  const pal=await transfer('player');
  let invite=(await hostCmd('partyInvite',{kind:'player'})).result;
  const inviteRequest={action:'partyJoin',room,token:invite.token,home:pal,name:'Friend'};
  const joined=await cmd(guest,inviteRequest);assert(joined.ok,joined.error);
  assert.equal(joined.world.players[joined.role].pack.wood,source.world.players[2].pack.wood+20);
  assert(!(await cmd(stranger,inviteRequest)).ok);
+ assert.deepEqual(joined.world.players[joined.role].learnedSpells,['lance']);
+ assert.equal(joined.world.players[joined.role].readySpell,'lance');
+ const cast=await cmd(guest,{action:'spell',room,spell:'lance',aim:[0,1]});
+ assert(cast.ok&&cast.result.ok,cast.result?.message??cast.error);
+ assert.equal(cast.world.players[joined.role].combatCue.range,12);
+ assert(cast.world.players[joined.role].mana<90);
+ const watch=await hostCmd('status');
+ assert.equal(watch.world.players[joined.role].combatCue.range,12);
+ assert((await hostCmd('partyStock',{targetRole:joined.role,item:'salmonberry',amount:1})).result.ok);
+ const provisions=await cmd(guest,{action:'packForage',room,item:'salmonberry'});
+ assert(provisions.result.ok,provisions.result.message);
+ assert.equal(provisions.world.players[joined.role].pack.salmonberry,undefined);
+ assert.equal((await cmd(guest,{action:'status',room})).world.players[joined.role].pack.food,joined.world.players[joined.role].pack.food+1);
+
  const look=await cmd(guest,{action:'status',room,aim:[-.6,.8]});
  assert.equal(look.world.players[joined.role].aimX,-.6);
  const remote=(await hostCmd('status')).world.players[joined.role];
@@ -81,9 +102,53 @@ try{
  assert(a.result.ok,a.result.message);assert(a.world.atlas.length===1);
  assert(!(await cmd(stranger,{action:'status',key:world})).ok);
  // Actual SQLite state and login survive process restart.
- proc.kill();await once(proc,'exit');proc=launch(env);await ready(proc);
+ proc.kill();await once(proc,'exit');
+ {
+  // Seed only an inn and an innkeeper in this disposable server save. Keep
+  // the real joined profiles, cookies, and all original party authorization.
+  const seed=new DatabaseSync(join(dir,'worlds.sqlite'));
+  const row=seed.prepare('SELECT id,state FROM rooms WHERE p2=?').get(game.key);
+  const g=JSON.parse(row.state.startsWith('gz:')?gunzipSync(Buffer.from(row.state.slice(3),'base64')).toString():row.state);
+  const w=g.world,p=w.players[joined.role],host=w.players[2],x=p.x,y=p.y;
+  w.buildings.fixtureInn={id:'fixtureInn',type:'tavern',flag:'fixtureInnFlag',radius:2,x,y,hp:100,facing:0,stock:{food:1}};
+  w.buildings.fixtureInnFlag={id:'fixtureInnFlag',type:'flag',flag:'fixtureInnFlag',owner:2,radius:.5,x:x-5,y:y-5,hp:100,stock:{}};
+  w.people.fixtureKeeper={id:'fixtureKeeper',name:'Innkeeper',job:'fixtureInn',flag:'fixtureInnFlag',x:x-.3,y,inside:'fixtureInn',hp:100,settled:true,pack:{},mealUntil:w.time+120};
+  w.foes.fixtureTarget={id:'fixtureTarget',creature:'Test contact',event:'fixturePause',x:x+.68,y,inside:'fixtureInn',hp:300,maxHp:300,pack:{},buffs:{},quality:{},nextHit:0};
+  Object.assign(p,{ghost:false,inside:'fixtureInn',weapon:'quarterstaff',nextHit:0,combat:null,combatCue:null,aimX:1,aimY:0,pack:{...p.pack,gold:10}});host.inside=null;host.x=x-6;host.y=y;
+  g.at=Date.now();
+  seed.prepare('UPDATE rooms SET state=? WHERE id=?').run('gz:'+gzipSync(JSON.stringify(g)).toString('base64'),row.id);
+  seed.close();
+ }
+ proc=launch(env);await ready(proc);
  const rejoined=await cmd(guest,{action:'status',room});assert(rejoined.ok,rejoined.error);
  assert((await hostCmd('status')).world.atlas.length===1);
+ const sale={action:'tavernBuy',id:'fixtureInn',item:'food'};
+ assert(!(await hostCmd('tavernBuy',{id:'fixtureInn',item:'food'})).result.ok,'cannot buy from outside the tavern');
+ const foodBefore=rejoined.world.players[joined.role].pack.food;
+ const bought=await cmd(guest,{...sale,room});assert(bought.result.ok,bought.result.message);
+ assert.equal(bought.world.players[joined.role].pack.gold,7);
+ assert.equal(bought.world.players[joined.role].pack.food,foodBefore+1);
+ assert.equal((await hostCmd('status')).world.buildings.fixtureInn.stock.gold,3);
+ assert(!(await cmd(guest,{...sale,room})).result.ok,'sold-out purchase is not charged');
+ assert.equal((await cmd(guest,{action:'status',room})).world.players[joined.role].pack.gold,7);
+ console.log('PASS: Joined HTTP/SQLite player buys a serving, host sees the till, remote and sold-out sales are rejected.');
+ const gReader=createImpactReader(),hReader=createImpactReader();
+ gReader.reset(bought.world.impactSerial??0);hReader.reset(bought.world.impactSerial??0);
+ const swing=await cmd(guest,{action:'attack',room,aim:[1,0]});assert(swing.result.ok,swing.result.message);
+ assert.equal(swing.world.foes.fixtureTarget.hp,300,'wire action keeps authoritative wind-up');
+ let delivered;
+ for(let i=0;i<15&&!delivered?.world.fx.some(f=>f.contact==='actor'&&f.inside==='fixtureInn');i++){
+  await new Promise(r=>setTimeout(r,45));delivered=await cmd(guest,{action:'status',room});
+ }
+ const hit=delivered.world.fx.find(f=>f.contact==='actor'&&f.inside==='fixtureInn');assert(hit?.impactId>0);
+ assert(delivered.world.foes.fixtureTarget.hp<300);
+ const deliver=w=>gReader.read(w.fx,w.impactSerial,w.time,w.players[joined.role]).filter(q=>q.f.impactId===hit.impactId);
+ assert.equal(deliver(delivered.world).length,1);assert.equal(deliver(delivered.world).length,0);
+ const hFrame=(await hostCmd('status')).world;
+ assert(hFrame.fx.some(f=>f.impactId===hit.impactId));
+ assert.equal(hReader.read(hFrame.fx,hFrame.impactSerial,hFrame.time,hFrame.players[2]).length,0,'host outdoors does not hear the inn contact');
+ console.log('PASS: two HTTP seats receive one confirmed contact ID; only the player inside hears the impact.');
+
  assert((await hostCmd('partyBan',{targetRole:joinedWorld.role})).result.ok);
  assert(!(await cmd(stranger,{action:'status',room})).ok);
  const db=new DatabaseSync(join(dir,'worlds.sqlite'));

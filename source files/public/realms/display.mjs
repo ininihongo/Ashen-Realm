@@ -19,15 +19,16 @@ export function displayGeometry(areaWidth,areaHeight,dpr,prefs){
  const l=SIZE_LIMITS,scale=Math.min(1.75,Number(dpr)||1,l.width/areaW,l.height/areaH,Math.sqrt(l.pixels/(areaW*areaH)));
  return {width:Math.max(1,Math.floor(areaW*scale)),height:Math.max(1,Math.floor(areaH*scale)),cssWidth:areaW,cssHeight:areaH};
 }
-export function createDisplay(root,viewport,canvas,ctx){
+export function createDisplay(root,viewport,canvas,ctx,storageKey=k=>k){
+ const prefsKey=storageKey(PREFS);
  const doc=root.ownerDocument;
  let prefs={...defaultDisplay};
  try{
-  const local=JSON.parse(globalThis.localStorage.getItem(PREFS));
+  const local=JSON.parse(globalThis.localStorage.getItem(prefsKey));
   if(displaySettings(local)&&local.mode!=='fullscreen')prefs=local;
  }catch{}
  let layout=prefs.mode,returnTo=layout,dirty=true,box=null,dpr=null;
- const saved=()=>{try{globalThis.localStorage.setItem(PREFS,JSON.stringify(prefs));}catch{}};
+ const saved=()=>{try{globalThis.localStorage.setItem(prefsKey,JSON.stringify(prefs));}catch{}};
  const present=()=>{root.dataset.display=layout;dirty=true;};
  const leaving=()=>{
   if(layout==='fullscreen'&&doc.fullscreenElement!==root){layout=returnTo;present();}

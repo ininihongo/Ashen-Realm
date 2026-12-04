@@ -53,6 +53,7 @@ export function setFixture(world,kind='solo'){
  guardKey=false;guardInputs.clear();pan=false;drag=null;selected=null;pointer=null;localAim=null;
 }
 export const generation=()=>s.settlementGen;
+export const selectedCompany=()=>army;
 export const perspectiveState=()=>cam.fp&&{...cam.fp};
 export const cameraState=()=>({x:cam.x,y:cam.y,pan});
 export const aimState=()=>aimHero(me(),false);
@@ -267,3 +268,14 @@ console.log('PASS: middle-only free pan, snap on real backpedaling with independ
  controls.renderZoom(.72,'flat');assert(!controls.perspectiveState());assert.equal(doc.pointerLockElement,null);
 }
 console.log('PASS: hidden right-Ctrl keypad release sequence, mouse lock and freelook, facing-relative WASD, Escape unlock without exiting, V switching and Classic exclusion through actual UI listeners.');
+
+{
+ const {s,p}=make();controls.setFixture(s);p.learnedSpells=['lance'];
+ key('1');assert.equal(controls.selectedCompany(),'melee');
+ key('c');assert.match(doc.getElementById('body').innerHTML,/Aether Lance/);
+ assert.equal(controls.selectedCompany(),'melee','plain C never orders a charge');
+ doc.getElementById('dialog').close();
+ win.fire('keydown',{key:'C',shiftKey:true});
+ await tick();
+ assert.equal(controls.selectedCompany(),null,'Shift+C routes to the existing command');
+}

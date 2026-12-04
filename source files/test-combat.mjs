@@ -204,3 +204,26 @@ console.log('PASS: directional wind-up/misses, cooldowns, player and enemy block
  assert.ok(row.revision>=1);
 }
 console.log('PASS: immediate and non-mutating melee, ranged, and spell cues, no replay of confirmed art, and bundled cloud Worker dodge with once-only motion.');
+
+{
+ const {s,p}=arena();
+ const room=s.buildings.room={id:'room',type:'home',radius:2.45,x:0,y:0,angle:0,hp:100,door:{hp:45,open:false},flag:'camp'};
+ Object.assign(p,{x:-.55,y:0,inside:room.id,houseHeight:1});
+ const upstairs=foe(s,'upstairs',.51,0),downstairs=foe(s,'downstairs',.51,.21);
+ Object.assign(upstairs,{inside:room.id,houseHeight:1});
+ Object.assign(downstairs,{inside:room.id,houseHeight:0});
+ order(s,swing);advanceRealm(s,.4,[]);
+ assert.equal(downstairs.hp,150);assert(upstairs.hp<150);
+ const contact=s.fx.find(f=>f.contact==='actor');
+ assert.equal(contact.inside,room.id);assert.equal(contact.houseHeight,1);
+ assert(contact.impactId>0);
+ const copy=structuredClone(s),hero=copy.players[2];
+ advanceRealm(copy,1.5,[]);
+ Object.assign(hero,{x:3.15,y:0,inside:null,houseHeight:0,aimX:-1,aimY:0});
+ order(copy,{...swing,door:'room'});advanceRealm(copy,.4,[]);
+ const door=copy.fx.find(f=>f.contact==='door');
+ assert(door&&door.impactId>contact.impactId);
+ assert.equal(door.houseHeight,0);
+ assert(copy.buildings.room.door.hp<45);
+}
+console.log('PASS: confirmed contacts retain their floor and unique IDs across reload; doors have their own contact material.');
