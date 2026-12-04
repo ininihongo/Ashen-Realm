@@ -1698,10 +1698,10 @@ $('body').addEventListener('submit',async e=>{
  e.preventDefault();
  const form=e.target,input=form.elements.message,button=form.querySelector('button'),status=$('talkStatus');
  if(button.disabled||!mode)return;
- const message=cleanRealmSpeech(input.value);
+ const submitted=input.value,message=cleanRealmSpeech(submitted);
  if(!message){status.textContent='Enter a message of up to '+SPEECH_LIMIT+' characters.';return;}
  const current=mode,scope=dialogContext;
- button.disabled=true;
+ button.disabled=true;status.textContent='';
  try{
   let result;
   if(current==='solo'){
@@ -1713,8 +1713,12 @@ $('body').addEventListener('submit',async e=>{
    result=v?.result??{ok:false,message:'Could not send. Try again.'};
   }
   if(dialogContext!==scope||!form.isConnected)return;
-  if(result.ok)$('dialog').close();
-  else status.textContent=result.message;
+  if(result.ok){
+   // Acknowledgement belongs to this draft, not any text typed while waiting.
+   if(input.value===submitted)input.value='';
+   status.textContent='Sent.';
+   input.focus({preventScroll:true});
+  }else status.textContent=result.message;
  }catch{if(form.isConnected)status.textContent='Could not send. Try again.';}
  finally{button.disabled=false;}
 });
