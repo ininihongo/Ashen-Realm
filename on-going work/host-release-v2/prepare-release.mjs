@@ -75,6 +75,12 @@ if(mode==='test'){
   for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
    execFileSync(process.execPath,[fixture,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=39){
+  const tests=join(root,'on-going work','039-quick-melee');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[join(tests,'test-melee-speed.mjs'),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-melee.mjs')],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

@@ -26,7 +26,7 @@ const hit={action:'attack'};
  near(attackAnimationClock(c,c.hitAt),c.hitAt);
  advanceRealm(s,c.hitAt-s.time-.014,[]);assert.equal(one.hp,150);
  dodger.y=2.3;
- advanceRealm(s,.052,[]);
+ advanceRealm(s,.014+(c.contactEnd-c.hitAt)*.25,[]);
  assert(one.hp<150);assert.equal(dodger.hp,150);assert.equal(guard.hp,150);assert(guard.stamina<100);
  near(s.fx.find(q=>q.k==='melee').t,c.hitAt);near(s.fx.find(q=>q.k==='block').t,c.hitAt);
  assert(!applyRealm(s,2,{action:'guard',held:true}).ok,'guard remains locked until the contact pose ends');

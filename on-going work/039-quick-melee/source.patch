@@ -1,0 +1,38 @@
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -2275,15 +2275,20 @@
+  n.goal=null;
+  n.guardHeld=true;return null;
+ }
+-function strikeTiming(s,n,k,w){
+- // Role, AI status and actor ID never affect the cadence of an equivalent weapon.
++function strikeTiming(s,w){
++ // Equivalent weapons use the same cadence in player and NPC hands.
++ const melee=w.line==='melee',pace=melee?.5:1;
+  const cooldown=Math.max(.87,w.time??1)*1.4*option(s,'attackRecovery');
+- const wind=w.line==='melee'?.25:w.line==='ranged'?.32:.42;
+- return {cooldown,wind,contact:w.line==='melee'?MELEE_CONTACT:0};
++ const wind=melee?.25:w.line==='ranged'?.32:.42;
++ const contact=melee?MELEE_CONTACT:0;
++ // Compress all melee phases together to keep the immediate wind-up,
++ // visible midpoint and follow-through aligned with authoritative contact.
++ return {cooldown:cooldown*pace,wind:wind*pace,contact:contact*pace,
++  duration:Math.max(wind+contact+.10,Math.min(.95,cooldown))*pace};
+ }
+ function attackCue(s,n,k,w,at){
+- const {wind,cooldown,contact}=strikeTiming(s,n,k,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
+- return {kind:w.line,start:at,impact,contactEnd,...(contact?{hitAt:impact+contact*.5}:{}),end:Math.max(contactEnd+.10,at+Math.min(.95,cooldown)),x:v.x,y:v.y,range:w.range};
++ const {wind,contact,duration}=strikeTiming(s,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
++ return {kind:w.line,start:at,impact,contactEnd,...(contact?{hitAt:impact+contact*.5}:{}),end:at+duration,x:v.x,y:v.y,range:w.range};
+ }
+ export function previewCombatCue(s,p,a,at=s.time){
+  if(!usesDuels(s)||p.hp<=0||p.guardHeld||attackInProgress(p,at)||(p.nextHit??0)>at+.035)return null;
+@@ -2321,7 +2326,7 @@
+  if(w.ammo&&!options.unlimited&&ammo)add(n.pack,w.ammo,-ammo);
+  if(mana)n.mana-=mana;
+  if(w.line==='melee')n.stamina=(n.stamina??100)-7;
+- const {cooldown}=strikeTiming(s,n,k,w),cue=attackCue(s,n,k,w,s.time),v={x:cue.x,y:cue.y};
++ const {cooldown}=strikeTiming(s,w),cue=attackCue(s,n,k,w,s.time),v={x:cue.x,y:cue.y};
+  const strong=options.strong??false,crit=(n.buffs?.fortune??0)>s.time;
+  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
+  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
