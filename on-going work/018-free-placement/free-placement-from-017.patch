@@ -1,0 +1,551 @@
+--- a/public/realms/road-alignment.mjs
++++ b/public/realms/road-alignment.mjs
+@@ -1,6 +1,6 @@
+ /* Tile ownership and road links remain authoritative. This recovers the
+    continuous centerline of a rasterized road without joining unrelated streets. */
+-const TOLERANCE=.505, LIMIT=768;
++const TOLERANCE=.708, LIMIT=768;
+ const key=(x,y)=>x+','+y;
+ const point=(x,y)=>({x:x+.5,y:y+.5});
+ const same=(a,b)=>a.x===b.x&&a.y===b.y;
+@@ -101,3 +101,33 @@
+   return {...a,edges};
+  }};
+ }
++
++// Clip the actual line to the work grid, without ever snapping its endpoints.
++// Local coordinates survive atlas translations and tile displacement.
++export function clipRoad(a,b){
++ const dx=b.x-a.x,dy=b.y-a.y;
++ if(!Number.isFinite(dx+dy)||Math.hypot(dx,dy)<.075||Math.hypot(dx,dy)>201)return [];
++ const cuts=[0,1],axis=(p,d)=>{
++  if(!d)return;
++  for(let i=Math.floor(Math.min(p,p+d))+1;i<Math.max(p,p+d);i++){
++   const t=(i-p)/d;if(t>1e-9&&t<1-1e-9)cuts.push(t);
++  }
++ };
++ axis(a.x,dx);axis(a.y,dy);cuts.sort((u,v)=>u-v);
++ const result=[],local=(n,base)=>Math.max(0,Math.min(1,n-base));
++ for(let i=1;i<cuts.length;i++){
++  const t=cuts[i-1],u=cuts[i];
++  if(u-t<=1e-9)continue;
++  const m=(t+u)*.5,x=Math.floor(a.x+dx*m),y=Math.floor(a.y+dy*m);
++  result.push({x,y,line:[local(a.x+dx*t,x),local(a.y+dy*t,y),local(a.x+dx*u,x),local(a.y+dy*u,y)]});
++ }
++ return result;
++}
++export function roadLinePoints({x,y,line:[ax,ay,bx,by]}){
++ return [{x:x+ax,y:y+ay},{x:x+bx,y:y+by}];
++}
++export function sameRoadLine(a,b){
++ const near=(i,j)=>Math.abs(a[i]-b[j])<1e-7;
++ return a.every((_,i)=>near(i,i))||[2,3,0,1].every((j,i)=>near(i,j));
++}
++export function segmentGap(p,a,b){const q=slide(p,a,b);return Math.hypot(q.x-p.x,q.y-p.y);}
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -3,7 +3,8 @@
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {roadLinePoints} from './road-alignment.mjs';
++import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -348,9 +349,16 @@
+        for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));
+       }
+      };
+-     if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
+-     draw(hue,0);
+-     if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
++     const exact=exactRoadAt(s,x,y);
++     if(!exact||exact.legacy){
++      if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
++      draw(hue,0);
++     }
++     if(exact)for(const line of exact.lines){
++      const [a,b]=roadLinePoints({x,y,line});
++      stroke(ctx,X(a.x),Y(a.y),X(b.x),Y(b.y),hue,Math.max(.7,w*z));
++     }
++     if(z>17&&tier==='major'&&!exact&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+     }
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind;
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -1,7 +1,8 @@
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {roadLinePoints} from './road-alignment.mjs';
++import {exactRoadAt,REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+@@ -414,9 +415,14 @@
+   else if(tier){
+    const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
+    const shape=roadGeometryAt(s,x,y);
+-   for(const edge of shape.edges){
++   const exact=exactRoadAt(s,x,y);
++   if(!exact||exact.legacy)for(const edge of shape.edges){
+     const u=x+edge.dx,v=y+edge.dy,nt=roadTier(s,u,v);
+     if(nt&&explored(p,u,v))ribbon(model,s,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
++   }
++   if(exact)for(const line of exact.lines){
++    const [a,b]=roadLinePoints({x,y,line}),n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)*6));
++    for(let i=0;i<n;i++)ribbon(model,s,a.x+(b.x-a.x)*i/n,a.y+(b.y-a.y)*i/n,a.x+(b.x-a.x)*(i+1)/n,a.y+(b.y-a.y)*(i+1)/n,STREET_WIDTH[tier],hue);
+    }
+   }
+   model.layer=2;
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -9,7 +9,8 @@
+ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+-import {DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
++import {exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -470,7 +471,7 @@
+   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
+   if(dd<.045)return;
+   const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
+-  let rate=speed*((s.directed?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
++  let rate=speed*((s.directed?roadPace(s,p.x,p.y):0)||(!s.directed&&rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
+   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+   if(p.stats?.agility>=4)rate*=1.10;
+   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+@@ -525,7 +526,7 @@
+  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
+  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
+  const pace=option(s,'playerSpeed');
+- const rate=5.2*pace*((s.directed?roadPace(s,x,y):0)||(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
++ const rate=5.2*pace*((s.directed?roadPace(s,p.x,p.y):0)||(!s.directed&&road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
+  let remaining=pace===1?Math.min(.22,dt*rate*(usesDuels(s)&&p.guardHeld?.62:1)):dt*rate*(usesDuels(s)&&p.guardHeld?.62:1);
+  while(remaining>1e-6){
+   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
+@@ -699,7 +700,30 @@
+  s.retribution=1;return true;
+ }
+ const siteReady=(j,need)=>has(j.materials??j.material??{},need);
+-function draftRoad(s,r){const tile=r.tiles[r.i];return tile? r.project==='wall'?{x:tile.x,y:tile.y}:{x:Math.floor(tile.x)+.5,y:Math.floor(tile.y)+.5}:null;}
++function roadWorkPoint(tile){
++ const [a,b]=roadLinePoints(tile);return {x:(a.x+b.x)*.5,y:(a.y+b.y)*.5};
++}
++function draftRoad(s,r){const tile=r.tiles[r.i];return tile?r.project==='wall'?{x:tile.x,y:tile.y}:tile.line?roadWorkPoint(tile):{x:Math.floor(tile.x)+.5,y:Math.floor(tile.y)+.5}:null;}
++function builtRoadTouchesLot(s,x,y,r){
++ const p={x,y};
++ for(const t of foundationTiles(x,y,r+.55)){
++  const tier=roadTier(s,t.x,t.y);if(!tier||tier==='foot')continue;
++  const row=exactRoadAt(s,t.x,t.y),half=(roadBridgeAt(s,t.x,t.y)?bridgeLaneWidth(tier):STREET_WIDTH[tier])*.5;
++  if(row?.lines.some(line=>segmentGap(p,...roadLinePoints({...t,line}))<=r+half))return true;
++  if(!row||row.legacy){
++   const g=roadGeometryAt(s,t.x,t.y);
++   if(distance(p,g)<=r+half||g.edges.some(e=>segmentGap(p,g,e)<=r+half))return true;
++  }
++ }
++ for(const job of Object.values(s.roadJobs??{})){
++  if(job.project==='wall'||job.phase==='complete'||job.auto)continue;
++  for(let i=job.i;i<job.tiles.length;i++){
++   const tile=job.tiles[i];
++   if(tile.line&&distance(p,{x:tile.x+.5,y:tile.y+.5})<r+1.25&&segmentGap(p,...roadLinePoints(tile))<=r+bridgeLaneWidth(job.tier)*.5)return true;
++  }
++ }
++ return false;
++}
+ const roadNeed=r=>r.kind==='dirt'?{}:{[r.kind]:1};
+ export function workSite(s,id){
+  const b=s.construction?.[id];if(b)return {id,x:b.x,y:b.y,flag:b.flag,kind:'building',label:display(b.type),materials:b.materials,required:b.required,work:b.work,labor:b.labor,state:b.state};
+@@ -727,14 +751,16 @@
+  if(project&&(flag??null)!==project.flag)return 'The lot changed ownership before the work finished.';
+  if(s.directed&&flag&&(s.buildings[flag]?.generated||s.buildings[flag]?.owner&&s.buildings[flag].owner!==p.role))return 'Another faction owns this land.';
+  if(wetBuildingFootprint(s,x,y,def[2]))return 'The entire building footprint must be on dry land.';
+- const foundation=s.directed?foundationFootprint(s,x,y,def[2]):null;
++ const foundation=s.directed?foundationFootprint(s,x,y,def[2],true):null;
+  if(foundation&&!foundation.flat)return foundationAdvice(foundation);
+  if(type==='flag'?flag||sitesFor(s,...chunkAt(x,y)):!flag)return type==='flag'?'Flags must stand on neutral, unclaimed land.':'Raise a flag to claim this chunk first.';
+  if(s.directed&&wallNearLot(s,x,y,def[2]))return 'Keep building foundations clear of wall sections.';
+- if(buildingAt(s,x,y,def[2]+.35))return 'Leave more room between buildings.';
+- if(Object.values(s.construction??{}).some(q=>q!==project&&distance(q,{x,y})<def[2]+q.radius+.35))return 'Leave more room between construction sites.';
++ const reach=def[2]*1.09+.1;
++ if(nearbyBuildings(s,x,y,reach).some(b=>b.hp>0&&distance(b,{x,y})<=reach+b.radius*1.09))return 'Leave more room between buildings.';
++ if(s.directed&&builtRoadTouchesLot(s,x,y,reach))return 'Keep the foundation clear of roads and planned roads.';
++ if(Object.values(s.construction??{}).some(q=>q!==project&&distance(q,{x,y})<=reach+q.radius*1.09))return 'Leave more room between construction sites.';
+  const checkTile=(i,j)=>{
+-  if(wetPlacementTile(s,i,j)||terrain(s,i,j)==='peak'||roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
++  if(wetPlacementTile(s,i,j)||terrain(s,i,j)==='peak'||!s.directed&&roadAt(s,i,j))return 'Pick ground clear of water, peaks, and roads.';
+   if(['tree','stump','sapling'].includes(nodeAt(s,i,j)))return 'Cut the trees and uproot their stumps before placing this building.';
+   return null;
+  };
+@@ -762,7 +788,7 @@
+  if(!payment)return 'Not enough materials in the settlement storehouses and your pack.';
+  const id=next(s,'b'),b={id,x,y,type,flag:flag??id,owner:p.role,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
+  s.buildings[id]=b;resetBuildingQueries(s);
+- if(s.directed&&!attachStreet(s,b)){delete s.buildings[id];resetBuildingQueries(s);return 'No open route from this door to a town road. Leave clear ground for an entrance or lay a street first.';}
++ if(s.directed)attachStreet(s,b); // A public entrance is useful, not a requirement for free placement.
+  commitConstructionPayment(payment);claim(s,b,1);if(s.directed&&b.type==='flag')participantTown(s,b);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(s,p,10);log(s,display(type)+' built.');return null;
+ }
+ 
+@@ -1133,7 +1159,7 @@
+  if(buildingAt(s,b.x,b.y,def[2]+.25,b.id)||Object.values(s.construction??{}).some(q=>q!==project&&q.target!==b.id&&distance(q,b)<def[2]+q.radius+.35))
+   return 'Not enough space to expand.';
+  if(s.directed){
+-  const foundation=foundationFootprint(s,b.x,b.y,def[2]);
++  const foundation=foundationFootprint(s,b.x,b.y,def[2],true);
+   if(!foundation.flat)return foundationAdvice(foundation);
+   if(wetBuildingFootprint(s,b.x,b.y,def[2]))return 'Drain or fill wet ground before expanding this foundation.';
+  }
+@@ -1496,7 +1522,32 @@
+  return null;
+ }
+ export function inspectRoadTile(s,p,a,x,y){
+- const reason=roadTargetError(s,p,a,{x:x+.5,y:y+.5})??roadSiteError(s,x,y,a.kind);
++ const reason=inspectRoadStart(s,p,{...a,x:x+.5,y:y+.5}).reason;
++ return {ok:!reason,reason};
++}
++function freeRoadSiteError(s,t,kind,tier){
++ const [a,b]=roadLinePoints(t),p=roadWorkPoint(t),wet=wetPlacementTile(s,t.x,t.y);
++ const width=wet&&kind!=='dirt'?bridgeLaneWidth(tier):STREET_WIDTH[tier]??.53;
++ const half=width*.5,r=half+.05;
++ if(nearbyBuildings(s,p.x,p.y,r+1).some(o=>o.hp>0&&segmentGap(o,a,b)<=o.radius*1.09+r)||
++    Object.values(s.construction??{}).some(o=>segmentGap(o,a,b)<=o.radius*1.09+r))
++  return 'Keep the full road width clear of buildings and construction sites.';
++ const n=Math.max(1,Math.ceil(distance(a,b)*8));
++ for(let i=0;i<=n;i++){
++  const f=i/n,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f;
++  if(s.directed&&wallBlocks(s,x,y,r))return 'Route around walls or leave a gate opening.';
++  if(kind==='dirt'&&wetPlacementFootprint(s,x,y,half))return 'Use wood or stone to bridge water. Dirt roads need dry ground.';
++ }
++ if(!wet&&!roadGroundGrade(s,a,b,width))return 'This stretch is too steep. Level the terrain or choose a flatter route.';
++ return null;
++}
++export function inspectRoadStart(s,p,a){
++ const at={x:a.x,y:a.y};
++ const problem=roadTargetError(s,p,a,at);
++ if(problem)return {ok:false,reason:problem};
++ if(wetPlacementTile(s,at.x,at.y))return {ok:false,reason:'Start the road or bridge on dry land.'};
++ const x=Math.floor(at.x),y=Math.floor(at.y),u=at.x-x,v=at.y-y;
++ const reason=freeRoadSiteError(s,{x,y,line:[u,v,u,v]},a.kind,['major','home'].includes(a.tier)?a.tier:'town');
+  return {ok:!reason,reason};
+ }
+ export function inspectRoadPlacement(s,p,a){
+@@ -1505,7 +1556,8 @@
+  const problem=roadTargetError(s,p,a,end,start);
+  if(problem)return {ok:false,reason:problem,route:[],tiles:[]};
+  const tier=s.directed&&['major','town','home'].includes(a.tier)?a.tier:'town';
+- const route=trail(start,end),tiles=[];
++ const route=clipRoad(start,end),tiles=[];
++ if(!route.length)return {ok:false,reason:'Choose two distinct road endpoints.',route,tiles};
+  if(route.some(q=>wetPlacementTile(s,q.x,q.y))){
+   if(wetPlacementTile(s,route[0].x,route[0].y)||wetPlacementTile(s,route.at(-1).x,route.at(-1).y))
+    return {ok:false,reason:'A bridge needs a dry landing at both ends.',route,tiles:[]};
+@@ -1516,10 +1568,12 @@
+   }
+  }
+  const cells=route.map(t=>{
+-  const {x,y}=t,obstacle=buildingAt(s,x+.5,y+.5)||s.directed&&wallBlocks(s,x+.5,y+.5,.63);
+-  const current=roadTier(s,x,y),qualifies=!obstacle&&(!s.directed||streetRank(current)<=streetRank(tier))&&(roadAt(s,x,y)!==a.kind||s.directed&&current!==tier);
+-  if(qualifies)tiles.push(t);
+-  const error=obstacle&&s.directed?'Route around buildings and walls; use a gap at the gate.':qualifies?roadSiteError(s,x,y,a.kind):null;
++  const {x,y,line}=t,current=roadTier(s,x,y),row=exactRoadAt(s,x,y);
++  const duplicate=row?.lines.some(l=>sameRoadLine(l,line));
++  const sameFinish=roadAt(s,x,y)===a.kind&&current===tier;
++  const keepTier=streetRank(current)>streetRank(tier);
++  const error=freeRoadSiteError(s,t,a.kind,tier)??(!duplicate&&row?.lines.length>=8?'Too many road segments cross this spot. Choose a slightly different route.':null);
++  if(!error&&(!duplicate||!sameFinish&&!keepTier))tiles.push(t);
+   return {...t,ok:!error,error};
+  });
+  const reason=cells.find(t=>t.error)?.error??(!tiles.length?'Choose an open route with at least one new or upgradable road tile.':null);
+@@ -1547,8 +1601,8 @@
+ function roadWork(s,n,r,dt){
+  const tile=r.tiles[r.i];if(!tile){n.task=null;r.worker=null;return;}
+  const isWall=r.project==='wall',tx=Math.floor(tile.x),ty=Math.floor(tile.y);
+- const k=cellKey(tx,ty),point=isWall?{x:tile.x,y:tile.y}:{x:tx+.5,y:ty+.5},req=r.kind==='dirt'?null:r.kind;
+- if(isWall?!clearWall(s,tile):!!roadSiteError(s,tx,ty,r.kind)){r.phase='blocked';return;}
++ const k=cellKey(tx,ty),point=draftRoad(s,r),req=r.kind==='dirt'?null:r.kind;
++ if(isWall?!clearWall(s,tile):tile.line?!!freeRoadSiteError(s,tile,r.kind,r.tier):!!roadSiteError(s,tx,ty,r.kind)){r.phase='blocked';return;}
+  const delivered=s.retribution===1;
+  if(delivered){
+   point.waterWork=!isWall&&r.kind!=='dirt'&&wetPlacementTile(s,tx,ty);
+@@ -1606,7 +1660,9 @@
+    const h=groundHeight(s,point.x,point.y),surface=waterSurfaceLevel(s,tx,ty,h);
+    (s.roadBridges??={})[k]=Math.min(64,Math.max(.39,(tile.bridgeZ??h)-h,(surface??h)-h+.18));
+   }
+-  setStreet(s,tx,ty,r.kind,r.tier??'town');
++  const legacy=!!roadAt(s,tx,ty);
++  if(streetRank(roadTier(s,tx,ty))<=streetRank(r.tier))setStreet(s,tx,ty,r.kind,r.tier??'town');
++  if(tile.line){setExactRoad(s,tx,ty,tile.line,legacy);bumpMap(s);}
+   const route=r.route??r.tiles,i=route.findIndex(t=>t.x===tx&&t.y===ty);
+   for(const adj of [route[i-1],route[i+1]])if(adj&&roadAt(s,adj.x,adj.y))addRoadLink(s,tile,adj);
+  }
+@@ -3759,7 +3815,7 @@
+   }
+   return r;
+  };
+- const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths'];
++ const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','roadLines'];
+  const solidFields=['tileEarth','voxelStrata','sedimentBed'];
+  const offsets=s.plateTileOffsets??{},roadPoints=[];
+  for(const k of new Set([...tilesFields,...solidFields].flatMap(field=>Object.keys(s[field]??{})))){
+--- a/public/realms/terrain3d.mjs
++++ b/public/realms/terrain3d.mjs
+@@ -16,7 +16,7 @@
+ }
+ // Map drawing only needs the land and fog in its buffered view. A tree
+ // falling in another district must not re-upload the visible terrain or water.
+-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','tileEarth','voxelStrata','sedimentBed'];
++const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','tileEarth','voxelStrata','sedimentBed'];
+ const stampChunkFields=['earth','claims'];
+ export function regionMapStamp(cache,s,p,l,t,r,b){
+  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -12,7 +12,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
++import {residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -813,7 +813,7 @@
+   }
+   if(['road','wall'].includes(plan.type)&&!plan.start){plan.start=pt;placementPreview=null;hint('Choose the '+plan.type+' endpoint.');hud();return;}
+   plan.pending=true;
+-  const order=['road','wall'].includes(plan.type)?{action:plan.type,...roadChoice(plan,pt)}:{action:'build',type:plan.type,x,y};
++  const order=['road','wall'].includes(plan.type)?{action:plan.type,...roadChoice(plan,pt)}:{action:'build',type:plan.type,x:pt.x,y:pt.y};
+   action(order).then(ok=>{
+    plan.pending=false;
+    if(!ok||placing!==plan)return;
+@@ -1761,12 +1761,12 @@
+  return {flag:plan.id,kind:plan.kind,tier:plan.tier,sx:plan.start?.x,sy:plan.start?.y,x:pt.x,y:pt.y};
+ }
+ function inspectPlacement(plan,pt){
+- const p=me(),x=Math.floor(pt.x),y=Math.floor(pt.y);
++ const p=me();
+  if(plan.type==='road'){
+   if(plan.start)return inspectRoadPlacement(s,p,roadChoice(plan,pt));
+-  return inspectRoadTile(s,p,roadChoice(plan,pt),x,y);
+- }
+- return inspectStructurePlacement(s,p,plan.type,x+.5,y+.5);
++  return inspectRoadStart(s,p,roadChoice(plan,pt));
++ }
++ return inspectStructurePlacement(s,p,plan.type,pt.x,pt.y);
+ }
+ function placementCandidates(plan){
+  // Keep both render modes readable at a distance. The seven-tile building
+@@ -1829,7 +1829,7 @@
+   const grid=placementCandidates(plan),area=grid.visible;
+   ctx.lineWidth=.6;
+   for(const t of area)paint(t.x,t.y,previewPalette[t.ok?'ok':'bad']);
+-  const target=pt??p,x=Math.floor(target.x),y=Math.floor(target.y),key=cellKey(x,y);
++  const target=pt??p,x=Math.floor(target.x),y=Math.floor(target.y),key=[Math.round(target.x*100),Math.round(target.y*100)].join(',');
+   if(grid.targetKey!==key){grid.targetKey=key;grid.info=inspectPlacement(plan,target);}
+   const info=grid.info,palette=previewPalette[info.ok?'okHover':'badHover'];
+   plan.previewReason=info.reason;
+@@ -1838,13 +1838,24 @@
+    if(plan.start)for(const t of info.cells??[])if(explored(p,t.x,t.y))paint(t.x,t.y,previewPalette[t.ok?'okHover':'badHover']);
+    if(explored(p,x,y))paint(x,y,palette,true);
+    if(plan.start&&info.route?.length&&info.route.every(t=>explored(p,t.x,t.y))){
+-    const a=xy(Math.floor(plan.start.x)+.5,Math.floor(plan.start.y)+.5),b=xy(x+.5,y+.5);
+-    ctx.strokeStyle=info.ok?'#c2f6bb':'#ff98a0';ctx.lineWidth=2.1;
+-    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
++    const d=Math.hypot(target.x-plan.start.x,target.y-plan.start.y),n=Math.max(1,Math.ceil(d*3));
++    ctx.strokeStyle=info.ok?'#c2f6bb':'#ff98a0';ctx.lineWidth=2.1;ctx.beginPath();
++    for(let i=0;i<=n;i++){
++     const f=i/n,q=xy(plan.start.x+(target.x-plan.start.x)*f,plan.start.y+(target.y-plan.start.y)*f,.18);
++     if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);
++    }
++    ctx.stroke();
+    }
+-  }else{
+-   const r=BUILD[plan.type][2],foot=foundationFootprint(s,x+.5,y+.5,r);
++   if(explored(p,x,y))marker(target,.72);
++  }else if(explored(p,x,y)){
++   const r=BUILD[plan.type][2],foot=foundationFootprint(s,target.x,target.y,r,true);
+    for(const t of foot.tiles)if(explored(p,t.x,t.y))paint(t.x,t.y,palette,true);
++   ctx.strokeStyle=palette[1];ctx.fillStyle=palette[0];ctx.beginPath();
++   for(let i=0;i<36;i++){
++    const a=i*Math.PI/18,q=xy(target.x+Math.cos(a)*r*1.09,target.y+Math.sin(a)*r*1.09,.12);
++    if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);
++   }
++   ctx.closePath();ctx.fill();ctx.stroke();marker(target,.62);
+   }
+   if(z>=12){
+    ctx.font=Math.min(12,Math.max(8,z*.39))+'px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -1,4 +1,4 @@
+-import {createRoadAlignment} from './road-alignment.mjs';
++import {createRoadAlignment,roadLinePoints,sameRoadLine,segmentGap} from './road-alignment.mjs';
+ import {weatherFrontForSlot} from './weather.mjs';
+ export const SIDE=16, DAY=180, CURRENT_REALM_GEN=5;
+ // Local definitions are also rendered by the controller. All updates are
+@@ -874,6 +874,13 @@
+   return result;
+  }
+ });
++export function exactRoadAt(s,x,y){return s.roadLines?.[cellKey(x,y)]??null;}
++export function setExactRoad(s,x,y,line,legacy){
++ const k=cellKey(x,y),map=s.roadLines??={},row=map[k]??{legacy,lines:[]};
++ if(row.lines.some(a=>sameRoadLine(a,line)))return;
++ if(row.lines.length>=8)return;
++ map[k]={legacy:row.legacy,lines:[...row.lines,line]};
++}
+ export function roadGeometryAt(s,x,y){
+  const tier=roadTier(s,x,y);
+  if(tier==='foot')return {x:x+.5,y:y+.5,edges:roadSteps.filter(([dx,dy])=>roadTier(s,x+dx,y+dy)&&roadLinked(s,x,y,x+dx,y+dy))
+@@ -881,10 +888,19 @@
+  return planRoadAlignment.at(s,x,y);
+ }
+ export function roadPace(s,x,y){
+- const material=roadAt(s,x,y),tier=roadTier(s,x,y);
+- if(!tier)return 0;
+- const base={stone:1.28,wood:1.17,dirt:1.08}[material]??1.04;
+- return base+({major:.22,town:.08,home:.01,foot:0}[tier]??0);
++ const tx=Math.floor(x),ty=Math.floor(y),at={x,y};
++ const pace=(material,tier)=>tier?({stone:1.28,wood:1.17,dirt:1.08}[material]??1.04)+
++  ({major:.22,town:.08,home:.01,foot:0}[tier]??0):0;
++ const exact=exactRoadAt(s,tx,ty);
++ let speed=!exact||exact.legacy?pace(roadAt(s,tx,ty),roadTier(s,tx,ty)):0;
++ if(!s.roadLines)return speed;
++ for(let j=Math.floor(y-.46);j<=Math.floor(y+.46);j++)for(let i=Math.floor(x-.46);i<=Math.floor(x+.46);i++){
++  const row=exactRoadAt(s,i,j);if(!row)continue;
++  const tier=roadTier(s,i,j),width=s.roadBridges?.[cellKey(i,j)]?bridgeLaneWidth(tier):STREET_WIDTH[tier];
++  if(width&&row.lines.some(line=>segmentGap(at,...roadLinePoints({x:i,y:j,line}))<=width*.5+.02))
++   speed=Math.max(speed,pace(roadAt(s,i,j),tier));
++ }
++ return speed;
+ }
+ // A crossing is one level walking surface, even where an old save has
+ // different pier heights. Only the dry landing tiles carry an incline.
+@@ -952,9 +968,31 @@
+  if(!a)return done(null);
+  const neighbours=bridgeNeighbours(s,memo,a),incoming=neighbours.find(q=>q.spot.deck);
+  if(!a.deck&&!incoming)return done(null);
+- const shape=roadGeometryAt(s,x,y);
++ let shape=roadGeometryAt(s,x,y);
++ const exact=exactRoadAt(s,x,y);
++ if(exact?.lines.length&&!exact.legacy){
++  const [from,to]=roadLinePoints({x,y,line:exact.lines[0]});
++  shape={x:(from.x+to.x)*.5,y:(from.y+to.y)*.5,edges:[]};
++  const remaining=[from,to];
++  // Two cells on either side of a crossing share an exact world position.
++  for(const n of neighbours){
++   const peer=exactRoadAt(s,x+n.dx,y+n.dy);
++   const at=peer?.lines.flatMap(line=>roadLinePoints({x:x+n.dx,y:y+n.dy,line}));
++   let i=remaining.findIndex(p=>at?.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<1e-6));
++   if(i<0&&!peer?.lines.length){
++    i=remaining.findIndex(p=>Math.floor(p.x+n.dx*1e-6)===x+n.dx&&Math.floor(p.y+n.dy*1e-6)===y+n.dy);
++   }
++   if(i>=0)shape.edges.push({...remaining.splice(i,1)[0],dx:n.dx,dy:n.dy});
++  }
++  for(const p of remaining)shape.edges.push({...p,dx:0,dy:0});
++ }
+  const height=a.deck?levelBridgeSpan(s,memo,a):gradeGround(s,gradeSampler(s),shape.x,shape.y)+.026;
+- const edges=neighbours.map(({dx,dy,spot:q})=>{
++ const edges=exact?.lines.length&&!exact.legacy?shape.edges.map(e=>{
++  const q=neighbours.find(n=>e.dx===n.dx&&e.dy===n.dy)?.spot;
++  return {...e,deck:a.deck||!!q?.deck,
++   height:a.deck?(q?.deck?(height+levelBridgeSpan(s,memo,q))*.5:height):
++    q?.deck?levelBridgeSpan(s,memo,q):gradeGround(s,gradeSampler(s),e.x,e.y)+.026};
++ }):neighbours.map(({dx,dy,spot:q})=>{
+   const xy=shape.edges.find(o=>o.dx===dx&&o.dy===dy)??{x:(shape.x+x+.5+dx)*.5,y:(shape.y+y+.5+dy)*.5};
+   return {dx,dy,x:xy.x,y:xy.y,deck:a.deck||q.deck,
+    height:a.deck?(q.deck?(height+levelBridgeSpan(s,memo,q))*.5:height):
+@@ -1152,11 +1190,35 @@
+  return true;
+ }
+ export const FOUNDATION_GRADE=.15;
+-export function foundationFootprint(s,x,y,r){
++export function roadGroundGrade(s,a,b,width){
++ const m=gradeSampler(s),dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
++ if(length<1e-8)return true;
++ const count=Math.max(1,Math.ceil(length/.12)),step=length/count,half=width*.5;
++ const ux=-dy/length*half,uy=dx/length*half;
++ let previous=null;
++ for(let i=0;i<=count;i++){
++  const x=a.x+dx*i/count,y=a.y+dy*i/count;
++  const heights=[-1,0,1].map(k=>gradeGround(s,m,x+ux*k,y+uy*k));
++  if(Math.max(...heights)-Math.min(...heights)>width*.46+.004||
++     previous&&heights.some((z,j)=>Math.abs(z-previous[j])>step*.46+.004))return false;
++  previous=heights;
++ }
++ return true;
++}
++export function foundationTiles(x,y,reach){
++ const tiles=[];
++ for(let j=Math.floor(y-reach);j<=Math.floor(y+reach);j++)for(let i=Math.floor(x-reach);i<=Math.floor(x+reach);i++){
++  const dx=x-Math.max(i,Math.min(i+1,x)),dy=y-Math.max(j,Math.min(j+1,y));
++  if(dx*dx+dy*dy<=reach*reach+1e-9)tiles.push({x:i,y:j});
++ }
++ return tiles;
++}
++export function foundationFootprint(s,x,y,r,exact=false){
+  let low=Infinity,high=-Infinity;
+- const tiles=[],reach=r+.3;
++ const tiles=[],reach=exact?r*1.09+.05:r+.3;
+  for(let j=Math.floor(y-reach);j<=Math.floor(y+reach);j++)for(let i=Math.floor(x-reach);i<=Math.floor(x+reach);i++){
+-  if(Math.hypot(i+.5-x,j+.5-y)>reach)continue;
++  const dx=exact?x-Math.max(i,Math.min(i+1,x)):i+.5-x,dy=exact?y-Math.max(j,Math.min(j+1,y)):j+.5-y;
++  if(Math.hypot(dx,dy)>(exact?r*1.09+.05:reach))continue;
+   const height=groundHeight(s,i+.5,j+.5);
+   tiles.push({x:i,y:j,height});low=Math.min(low,height);high=Math.max(high,height);
+  }
+@@ -1450,7 +1512,7 @@
+ const atlasFailure=message=>({ok:false,message});
+ const atlasCoords=/^(-?\d+),(-?\d+)$/;
+ const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
+-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
++const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+ const atlasChunkMaps=['claims','earth','riverChart'];
+ const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
+ const mapRows=(s,k)=>Object.entries(s[k]??{});
+@@ -1562,6 +1624,7 @@
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(raw);
+    if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
++   if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -273,7 +273,7 @@
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(payload??Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 017').replace('Preview 012','Preview 017').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
++  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 018').replace('Preview 012','Preview 018').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host one realm and share LAN or internet invites. Friends only need a browser.')
+@@ -284,7 +284,7 @@
+ const hostListener=makeListener((req,res)=>route(req,res));
+ hostListener.on('error',err=>{console.error('Could not start the local host: '+err.message+' Close any other copy using this port.');process.exitCode=1;});
+ hostListener.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+- console.log('New Age Nights Dedicated Server Preview 017 at http://localhost:'+port);
++ console.log('New Age Nights Dedicated Server Preview 018 at http://localhost:'+port);
+  if(arg.includes('--open-browser')&&process.platform==='win32')execFile('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],()=>{});
+  if(lan)for(const {name,address} of lanAddresses())console.log('LAN address ('+name+'): http://'+address+':'+port);
+  if(internet){
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -1,7 +1,7 @@
+ const realmAPI='/api/realms';
+ const realmLifetime=60*24*60*60_000;
+ const realmSeen=25_000;
+-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
++const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+  const {nav,tread,...publicActor}=n;return [k,publicActor];
