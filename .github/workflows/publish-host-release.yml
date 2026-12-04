@@ -1,0 +1,36 @@
+name: Publish signed host preview
+on:
+  push:
+    branches: [browser-preview]
+    paths:
+      - 'on-going work/host-release-v2/release.json'
+      - '.github/workflows/publish-host-release.yml'
+concurrency:
+  group: host-release-feed
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ininihongo/New-Age-Nights--Death-of-Retribution' && github.ref == 'refs/heads/browser-preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: host-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify and test the selected host build
+        run: |
+          mkdir "$RUNNER_TEMP/host-app"
+          node 'on-going work/host-release-v2/prepare-release.mjs' test "$GITHUB_WORKSPACE" "$RUNNER_TEMP/host-app"
+      - name: Sign the verified host build
+        env:
+          HOST_RELEASE_SIGNING_KEY: ${{ secrets.HOST_RELEASE_SIGNING_KEY }}
+        run: node 'on-going work/host-release-v2/prepare-release.mjs' sign "$GITHUB_WORKSPACE" "$RUNNER_TEMP/host-app"
+      - name: Publish both signed files together
+        run: |
+          git add -- 'on-going work/host-release-v2/feed'
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish signed host preview"
+          git push origin HEAD:refs/heads/browser-preview
