@@ -1,7 +1,7 @@
 import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
@@ -413,9 +413,10 @@ function paintLand(s,p,cam,climate,region){
   }
   else if(tier){
    const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
-   for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]]){
-    const nt=roadTier(s,x+dx,y+dy);
-    if(nt&&explored(p,x+dx,y+dy)&&roadLinked(s,x,y,x+dx,y+dy))ribbon(model,s,x+.5,y+.5,x+.5+dx*.52,y+.5+dy*.52,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
+   const shape=roadGeometryAt(s,x,y);
+   for(const edge of shape.edges){
+    const u=x+edge.dx,v=y+edge.dy,nt=roadTier(s,u,v);
+    if(nt&&explored(p,u,v))ribbon(model,s,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
    }
   }
   model.layer=2;

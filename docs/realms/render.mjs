@@ -3,7 +3,7 @@ import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadLinked,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
@@ -329,21 +329,20 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
     if(bridge)bridges.push({...bridge,hue:tier==='home'?(bridge.kind==='stone'?'#d6c6a4':'#c0a275'):roadPalette[bridge.kind]});
     else if(tier){
-     const px=tx+z*.5,py=ty+z*.5,w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
+     const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
      const neighbors=[];
-     for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,-1],[1,-1],[-1,1]]){
-      if(!explored(p,x+dx,y+dy))continue;
-      const nt=roadTier(s,x+dx,y+dy);
-      if(!nt||!roadLinked(s,x,y,x+dx,y+dy))continue;
-      const width=Math.min(w,STREET_WIDTH[nt]);
-      neighbors.push([px+z*dx*.53,py+z*dy*.53,width]);
+     for(const edge of shape.edges){
+      const u=x+edge.dx,v=y+edge.dy;
+      if(!explored(p,u,v))continue;
+      const nt=roadTier(s,u,v);if(!nt)continue;
+      neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
      }
      const draw=(c,f)=>{
       if(neighbors.length===2){
-       // Curved connection through the tile rather than a visibly stair-stepped center joint.
+       // These half-spans share the continuous centerline with their neighbors.
        const [[ax,ay,aw],[bx,by,bw]]=neighbors;
        ctx.strokeStyle=c;ctx.lineWidth=Math.max(.7,(Math.min(aw,bw)+f)*z);
-       ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ax,ay);ctx.quadraticCurveTo(px,py,bx,by);ctx.stroke();ctx.lineCap='butt';
+       ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(px,py);ctx.lineTo(bx,by);ctx.stroke();ctx.lineCap='butt';
       }else{
        dot(ctx,px,py,Math.max(.45,(w+f)*z*.5),c);
        for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));

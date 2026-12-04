@@ -1,3 +1,4 @@
+import {createRoadAlignment} from './road-alignment.mjs';
 import {weatherFrontForSlot} from './weather.mjs';
 export const SIDE=16, DAY=180, CURRENT_REALM_GEN=5;
 // Local definitions are also rendered by the controller. All updates are
@@ -835,6 +836,7 @@ export function roadTier(s,x,y){
  const row=nativeRoad(s,x,y);
  return (row&&roadTierCache.get(row.roads)?.get(row.key))??(s.footpaths?.[k]?'foot':null);
 }
+const roadTopology=new WeakMap();
 const roadSteps=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
 const linkBit=(dx,dy)=>{const i=roadSteps.findIndex(p=>p[0]===dx&&p[1]===dy);return i<0?0:1<<i;};
 function noteLinkBits(links,id,a,b,c){
@@ -844,7 +846,9 @@ export function addRoadLink(s,a,b){
  if(!a||!b)return;
  const bit=linkBit(b.x-a.x,b.y-a.y);if(!bit)return;
  const map=s.roadLinks??={},x=cellKey(a.x,a.y),y=cellKey(b.x,b.y);
- map[x]=(map[x]??0)|bit;map[y]=(map[y]??0)|linkBit(a.x-b.x,a.y-b.y);
+ const beforeX=map[x]??0,beforeY=map[y]??0;
+ map[x]=beforeX|bit;map[y]=beforeY|linkBit(a.x-b.x,a.y-b.y);
+ if(map[x]!==beforeX||map[y]!==beforeY)roadTopology.set(s,(roadTopology.get(s)??0)+1);
 }
 export function roadLinked(s,x,y,u,v){
  const a=cellKey(x,y),b=cellKey(u,v),dx=u-x,dy=v-y,bit=linkBit(dx,dy),opp=linkBit(-dx,-dy);
@@ -857,6 +861,24 @@ export function roadLinked(s,x,y,u,v){
  if(!row)return false;
  const target=plateSource(s,u,v)??[u,v];
  return !!((roadLinkCache.get(row.roads)?.get(row.key)??0)&linkBit(target[0]-row.x,target[1]-row.y));
+}
+const planRoadAlignment=createRoadAlignment({
+ version:s=>[s.settlementGen,s.seed,s.geology?.revision??0,s.atlas?.length??0,roadTopology.get(s)??0,!s.directed?s.mapRevision:0].join('/'),
+ neighbours:(s,x,y)=>{
+  if(!roadTier(s,x,y)||roadTier(s,x,y)==='foot')return [];
+  const result=[];
+  for(const [dx,dy] of roadSteps){
+   const u=x+dx,v=y+dy,t=roadTier(s,u,v);
+   if(t&&t!=='foot'&&roadLinked(s,x,y,u,v))result.push({x:u,y:v});
+  }
+  return result;
+ }
+});
+export function roadGeometryAt(s,x,y){
+ const tier=roadTier(s,x,y);
+ if(tier==='foot')return {x:x+.5,y:y+.5,edges:roadSteps.filter(([dx,dy])=>roadTier(s,x+dx,y+dy)&&roadLinked(s,x,y,x+dx,y+dy))
+  .map(([dx,dy])=>({dx,dy,x:x+.5+dx*.5,y:y+.5+dy*.5}))};
+ return planRoadAlignment.at(s,x,y);
 }
 export function roadPace(s,x,y){
  const material=roadAt(s,x,y),tier=roadTier(s,x,y);
@@ -871,7 +893,7 @@ function bridgeCenter(s,m,x,y){
  const id=cellKey(x,y);
  if(m.raw.has(id))return m.raw.get(id);
  const kind=roadAt(s,x,y);
- if(!kind)return null;
+ if(!kind){m.raw.set(id,null);return null;}
  const bed=groundHeight(s,x+.5,y+.5),t=terrain(s,x,y),clearance=s.roadBridges?.[id];
  const built=Number.isFinite(clearance)&&clearance>0;
  const deck=(kind==='wood'||kind==='stone')&&(built||waterTile(t));
@@ -920,9 +942,9 @@ export function roadBridgeAt(s,x,y){
  x=Math.floor(x);y=Math.floor(y);
  let memo=bridgeTilesCache.get(s);
  if(!memo||memo.rev!==s.mapRevision||memo.geo!==s.geology?.revision||memo.bridges!==s.roadBridges||memo.roads!==s.roads){
-  memo={rev:s.mapRevision,geo:s.geology?.revision,bridges:s.roadBridges,roads:s.roads,rows:new Map(),raw:new Map(),levels:new Map()};bridgeTilesCache.set(s,memo);
+  memo={rev:s.mapRevision,geo:s.geology?.revision,bridges:s.roadBridges,roads:s.roads,rows:new Map(),raw:new Map(),levels:new Map(),near:new Map()};bridgeTilesCache.set(s,memo);
  }
- if(memo.rows.size>=8192){memo.rows.clear();memo.raw.clear();memo.levels.clear();}
+ if(memo.rows.size>=8192){memo.rows.clear();memo.raw.clear();memo.levels.clear();memo.near.clear();}
  const id=cellKey(x,y);
  if(memo.rows.has(id))return memo.rows.get(id);
  const done=q=>{memo.rows.set(id,q);return q;};
@@ -930,40 +952,47 @@ export function roadBridgeAt(s,x,y){
  if(!a)return done(null);
  const neighbours=bridgeNeighbours(s,memo,a),incoming=neighbours.find(q=>q.spot.deck);
  if(!a.deck&&!incoming)return done(null);
- const height=a.deck?levelBridgeSpan(s,memo,a):a.bed+.026;
- const edges=neighbours.map(({dx,dy,spot:q})=>({dx,dy,deck:a.deck||q.deck,height:a.deck?(q.deck?(height+levelBridgeSpan(s,memo,q))*.5:height):
-  q.deck?levelBridgeSpan(s,memo,q):gradeGround(s,gradeSampler(s),x+.5+dx*.5,y+.5+dy*.5)+.026}));
- return done({kind:a.deck?a.kind:incoming.spot.kind,height,deck:a.deck,width:bridgeLaneWidth(roadTier(s,x,y)),edges});
+ const shape=roadGeometryAt(s,x,y);
+ const height=a.deck?levelBridgeSpan(s,memo,a):gradeGround(s,gradeSampler(s),shape.x,shape.y)+.026;
+ const edges=neighbours.map(({dx,dy,spot:q})=>{
+  const xy=shape.edges.find(o=>o.dx===dx&&o.dy===dy)??{x:(shape.x+x+.5+dx)*.5,y:(shape.y+y+.5+dy)*.5};
+  return {dx,dy,x:xy.x,y:xy.y,deck:a.deck||q.deck,
+   height:a.deck?(q.deck?(height+levelBridgeSpan(s,memo,q))*.5:height):
+    q.deck?levelBridgeSpan(s,memo,q):gradeGround(s,gradeSampler(s),xy.x,xy.y)+.026};
+ });
+ return done({x:shape.x,y:shape.y,kind:a.deck?a.kind:incoming.spot.kind,height,deck:a.deck,width:bridgeLaneWidth(roadTier(s,x,y)),edges});
 }
-function bridgeSurfaceIn(q,i,j,x,y,miter=false){
+function bridgeSurfaceIn(q,x,y){
  if(!q)return null;
- const dx=x-i-.5,dy=y-j-.5,width=q.width*.5;
+ const dx=x-q.x,dy=y-q.y,width=q.width*.5;
  let best=null;
  for(const e of q.edges){
-  if(miter&&(!e.dx||!e.dy))continue;
-  const ex=e.dx*.5,ey=e.dy*.5,l=ex*ex+ey*ey;
+  const ex=e.x-q.x,ey=e.y-q.y,l=ex*ex+ey*ey;if(l<1e-10)continue;
   const phase=(dx*ex+dy*ey)/l;
-  if(miter&&(phase<.57||phase>1.11))continue;
   const t=Math.max(0,Math.min(1,phase)),gap=(dx-t*ex)**2+(dy-t*ey)**2;
   const w=e.deck?width:width*.71;
   if(gap>(w+.025)**2)continue;
   if(!best||gap<best.gap)best={gap,height:q.height+t*(e.height-q.height),e,t};
  }
  if(best)return best;
- return !miter&&q.deck&&dx*dx+dy*dy<=width*width?{gap:dx*dx+dy*dy,height:q.height,e:null,t:0}:null;
+ return q.deck&&dx*dx+dy*dy<=width*width?{gap:dx*dx+dy*dy,height:q.height,e:null,t:0}:null;
 }
 function roadBridgeSurface(s,x,y){
  const i=Math.floor(x),j=Math.floor(y),q=roadBridgeAt(s,i,j);
- let best=bridgeSurfaceIn(q,i,j,x,y),land=q;
- // A diagonal deck is visibly drawn across the corner of the neighboring
- // squares. Sample that overhang too, instead of making it an invisible gap.
+ let best=bridgeSurfaceIn(q,x,y),land=q;
+ // A straight diagonal deck can cross a neighboring tile instead of its
+ // own tile center. Use the same half-spans as the mesh and cache candidates.
  if(best===null){
-  const a=x-i,b=y-j,dx=a<.33?-1:a>.67?1:0,dy=b<.33?-1:b>.67?1:0;
-  if(dx&&dy){
-   for(const [u,v] of [[i+dx,j],[i,j+dy],[i+dx,j+dy]]){
-    const candidate=roadBridgeAt(s,u,v),pick=bridgeSurfaceIn(candidate,u,v,x,y,true);
-    if(pick&&(!best||pick.gap<best.gap)){best=pick;land=candidate;}
-   }
+  const memo=bridgeTilesCache.get(s),id=cellKey(i,j);
+  let near=memo?.near.get(id);
+  if(!near){
+   near=roadSteps.map(([dx,dy])=>roadBridgeAt(s,i+dx,j+dy)).filter(Boolean);
+   if(memo?.near.size>3200)memo.near.clear();
+   memo?.near.set(id,near);
+  }
+  for(const candidate of near){
+   const pick=bridgeSurfaceIn(candidate,x,y);
+   if(pick&&(!best||pick.gap<best.gap)){best=pick;land=candidate;}
   }
  }
  if(!best)return null;

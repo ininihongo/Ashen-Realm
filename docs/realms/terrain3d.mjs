@@ -203,9 +203,9 @@ export function bridgeRenderCell(s,x,y,see=null){
  const tier=roadTier(s,x,y),w=b.width,vertical=reliefVertical(s);
  const edges=b.edges.filter(e=>!see||see(x+e.dx,y+e.dy)).map(e=>{
   const peer=roadTier(s,x+e.dx,y+e.dy),width=e.deck?Math.min(w,bridgeLaneWidth(peer)):Math.min(STREET_WIDTH[tier]??.53,STREET_WIDTH[peer]??.53);
-  return {x:x+.5+e.dx*.5,y:y+.5+e.dy*.5,height:e.height*vertical,width};
+  return {x:e.x,y:e.y,height:e.height*vertical,width};
  });
- return {x:x+.5,y:y+.5,height:b.height*vertical,kind:b.kind,deck:b.deck,width:w,edges};
+ return {x:b.x,y:b.y,height:b.height*vertical,kind:b.kind,deck:b.deck,width:w,edges};
 }
 // Only a top surface, shared with pointer picking. The level crossing and
 // bank transitions still come from the same travel geometry as before.

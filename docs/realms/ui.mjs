@@ -1681,6 +1681,11 @@ function drawPlacement(plan,pt){
   if(plan.type==='road'){
    if(plan.start)for(const t of info.cells??[])if(explored(p,t.x,t.y))paint(t.x,t.y,previewPalette[t.ok?'okHover':'badHover']);
    if(explored(p,x,y))paint(x,y,palette,true);
+   if(plan.start&&info.route?.length&&info.route.every(t=>explored(p,t.x,t.y))){
+    const a=xy(Math.floor(plan.start.x)+.5,Math.floor(plan.start.y)+.5),b=xy(x+.5,y+.5);
+    ctx.strokeStyle=info.ok?'#c2f6bb':'#ff98a0';ctx.lineWidth=2.1;
+    ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+   }
   }else{
    const r=BUILD[plan.type][2],foot=foundationFootprint(s,x+.5,y+.5,r);
    for(const t of foot.tiles)if(explored(p,t.x,t.y))paint(t.x,t.y,palette,true);
