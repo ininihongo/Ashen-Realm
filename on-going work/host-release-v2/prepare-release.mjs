@@ -51,6 +51,10 @@ if(mode==='test'){
    execFileSync(process.execPath,[fixture,rooms,rate],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[join(testDir,'test-hosted-pace.mjs'),rate],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=34){
+  const fixture=join(root,'on-going work','034-steady-nearby-detail','test-scenery-detail.mjs');
+  execFileSync(process.execPath,[fixture,join(app,'public','realms')],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

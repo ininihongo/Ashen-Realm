@@ -1,0 +1,132 @@
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -408,7 +408,21 @@
+  });
+  for(let i=0;i<n;i++)mesh.tri(c,points[i],points[(i+1)%n],'#26372d',.19);
+ }
+-function paintLand(s,p,cam,climate,region){
++// Use player-centred distance bands, not a ranking that can demote a
++// nearby tree when another batch of forest is loaded. The buffer stops
++// models toggling back and forth at the edge of a band.
++export function sceneryDetail(gap2,prior,rich,detail,margin=3){
++ if(rich>0&&gap2<=(rich+(prior===2?margin:0))**2)return 2;
++ return gap2<=(detail+(prior>0?margin:0))**2?1:0;
++}
++export function sceneryAnchor(pos,prior){
++ return Number.isFinite(prior)&&Math.abs(pos-prior)<=6?prior:Math.floor(pos/8)*8+4;
++}
++export function sceneryRanges(lowPower,software,richArt){
++ const modest=lowPower||software;
++ return {rich:richArt?(modest?8:10):0,detail:modest?13:16,outer:modest?19:26,extra:modest?18:36,drop:modest?14:20};
++}
++function paintLand(s,p,cam,climate,region,art,priorLevels){
+  const model=new RealmMesh(),terrainCells=[],native=[],falls=[],plants=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
+  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
+   if(!explored(p,x,y))continue;
+@@ -443,7 +457,7 @@
+    if(n==='spring')native.push({x,y,t});
+    if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)){
+     const rx=node.x??x+.5,ry=node.y??y+.5;
+-    plants.push({node,n,rx,ry,x,y,v,gap:(rx-region.x)**2+(ry-region.y)**2});
++    plants.push({node,n,rx,ry,x,y,v});
+    }
+    if(material==='rubble'){
+     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+@@ -451,13 +465,20 @@
+   }
+  }
+  model.layer=2;
+- // Rank within the stable buffered window, not the camera frame. The nearest
+- // objects get the richest geometry; distant woods remain inexpensive.
+- const graded=region.art>0?plants.filter(q=>q.gap<=16**2).sort((a,b)=>a.gap-b.gap):[];
+- const lowPower=region.mist?.mode==='low',budget=region.art===2?(lowPower?24:48):(lowPower?12:28),rich=lowPower?8:20;
+- const levels=new Map(graded.slice(0,budget).map((q,i)=>[q,region.art===2&&i<rich?2:1]));
++ const levels=new Map(),outer=[];
++ for(const q of plants){
++  const key=q.key=cellKey(q.x,q.y),gap2=(q.rx-art.x)**2+(q.ry-art.y)**2;
++  const prior=priorLevels.get(key);
++  const level=sceneryDetail(gap2,prior===3?0:prior,art.rich,art.detail);
++  if(level)levels.set(key,level);
++  // Only the farther band uses a budget. Nearby objects never compete
++  // with a new cluster. Prefer to keep already detailed outer objects.
++  else if(gap2<=(art.outer+(prior===3?3:0))**2)outer.push({key,rank:gap2-(prior===3?art.outer*5:0)});
++ }
++ outer.sort((a,b)=>a.rank-b.rank);
++ for(const q of outer.slice(0,art.extra))levels.set(q.key,3); // outer rank, renders as tier 1
+  for(const q of plants){
+-  const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry),detail=levels.get(q)??0;
++  const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry),level=levels.get(q.key)??0,detail=level===3?1:level;
+   if(detail===2&&n!=='spring')resourceGroundContact(model,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
+   const dry=n==='spring'&&s.directed&&!waterAt(s,x,y),kind=dry?(detail?'drySpring':'stone'):n;
+   if(n!=='sapling'||node.growth==null)addLandscapeModel(model,kind,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit,detail);
+@@ -469,7 +490,7 @@
+  model.layer=0;
+  const colors=vertices.map(([x,y])=>shade(x,y));
+  for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+- return {model,native,falls,detailCount:levels.size};
++ return {model,native,falls,levels};
+ }
+ const WATER_BATCH=12;
+ const waterBatch=(x,y)=>cellKey(Math.floor(x/WATER_BATCH),Math.floor(y/WATER_BATCH));
+@@ -682,6 +703,7 @@
+ export function createRealm3d(canvas){
+  let surface=null,backend=null,version=null,waterCache=null,falls=[];
+  const buildingModels=new Map(),regionStamp={};
++ let priorLevels=new Map(),dropLevels=new Set(),artRealm=null,ax,ay;
+  const ready=()=>{
+   if(!backend){
+    try{
+@@ -703,12 +725,17 @@
+   const width=canvas.width,height=canvas.height;
+   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
+   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
+-  const region={x:rx,y:ry,mist:cam.mist,art:cam.fp||cam.scale>=30?2:cam.scale>=16?1:0,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
++  const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
++  const lowPower=cam.mist?.mode==='low',software=backend.kind!=='webgl';
++  const realm=s.seed+'/'+p.id+'/'+backend.kind;
++  if(artRealm!==realm){artRealm=realm;priorLevels.clear();dropLevels.clear();ax=ay=undefined;version=null;}
++  ax=sceneryAnchor(eye.x,ax);ay=sceneryAnchor(eye.y,ay);
++  const art={x:ax,y:ay,...sceneryRanges(lowPower,software,cam.fp||cam.scale>=24)};
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,region.art,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
++  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+-   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
+-   canvas.dataset.terrainVertices=String(land.model.values.length/6);canvas.dataset.resourceDetails=String(land.detailCount);
++   const land=paintLand(s,p,cam,c,region,art,priorLevels);priorLevels=land.levels;backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
++   canvas.dataset.terrainVertices=String(land.model.values.length/6);canvas.dataset.resourceDetails=String(land.levels.size);
+    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+    const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+    if(!prior)waterCache?.clear();
+@@ -722,12 +749,10 @@
+    if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
+    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
+   };
+-  let detailedFalls=0;
+   if(falls.length)falls=falls.filter(q=>{
+    if(combatTime>=q.node.fellAt+TREE_FALL_SECONDS)return false;
+    if(visible(q)){
+-    const detail=q.detail&&detailedFalls<3?q.detail:0;if(detail)detailedFalls++;
+-    addFallingTreeModel(scene,q.node,q.x,q.y,reliefHeight(s,q.x,q.y),q.v,c,combatTime,detail);
++    addFallingTreeModel(scene,q.node,q.x,q.y,reliefHeight(s,q.x,q.y),q.v,c,combatTime,q.detail);
+    }
+    return true;
+   });
+@@ -768,12 +793,13 @@
+    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
+    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
+   }
+-  let rawDetail=0;
+-  for(const o of Object.values(s.drops))if(same(o)&&visible(o)){
+-   const close=z>=18&&rawDetail<10&&distance(eye,o)<10&&!o.reserved&&resourceBundle(o.pack);
+-   if(close)rawDetail++;
++  const nextDropLevels=new Set();
++  for(const [id,o] of Object.entries(s.drops))if(same(o)&&visible(o)){
++   const close=z>=15&&!o.reserved&&resourceBundle(o.pack)&&sceneryDetail((o.x-eye.x)**2+(o.y-eye.y)**2,dropLevels.has(id)?1:0,0,art.drop);
++   if(close)nextDropLevels.add(id);
+    addWorldProp(scene,'drop',o,realmVisualHeight(s,o),close?1:0);
+   }
++  dropLevels=nextDropLevels;
+   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
+   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
+    if(!fogShown(cam.mist,item.x,item.y,4))continue;
