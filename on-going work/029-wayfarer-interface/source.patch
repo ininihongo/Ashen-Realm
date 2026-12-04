@@ -1,0 +1,539 @@
+--- a/public/realms/index.html
++++ b/public/realms/index.html
+@@ -1,5 +1,5 @@
+ <!doctype html>
+-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="New Age Nights: Death of Retribution. Explore a new world, build a settlement, and lead your company in live co-op."><link rel="stylesheet" href="/realms/view.css"><link rel="stylesheet" href="/realms/touch.css"><title>New Age Nights: Death of Retribution</title></head>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="description" content="New Age Nights: Death of Retribution. Explore a new world, build a settlement, and lead your company in live co-op."><link rel="stylesheet" href="/realms/view.css"><link rel="stylesheet" href="/realms/touch.css"><link rel="stylesheet" href="/realms/rpg-menu.css"><title>New Age Nights: Death of Retribution</title></head>
+ <body class="minimal-shell" data-playing="false">
+ <main class="game-shell" aria-label="New Age Nights"><section class="play" aria-label="Realm map"><div class="viewport"><canvas id="map" tabindex="0" aria-label="Explorable map. Move with WASD or touch."></canvas>
+ <section class="hero-hud ui-surface" id="heroHud" aria-label="Hero status" data-in-play>
+@@ -22,13 +22,13 @@
+ <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+- <div class="menu-heading"><b>Game menu</b><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+- <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Pack <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>C</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
++ <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
++ <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>C</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+ </div></section></main>
+-<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><h2 id="title"></h2><button id="close" type="button" aria-label="Close">×</button></header><div id="body"></div></dialog>
++<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><button id="close" type="button" aria-label="Close">×</button></header><div id="body"></div></dialog>
+ <script type="module" src="/realms/ui.mjs"></script></body></html>
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -8,7 +8,8 @@
+ import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
+ import {enableOceanCycle} from './hydrology.mjs';
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+-import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
++import {renderRealmForge} from './gear-ui.mjs';
++import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+@@ -597,7 +598,7 @@
+  if(e.target.id==='hostInviteVia'){inviteVia=e.target.value==='internet'?'internet':'lan';createdPartyLink='';body();observeHostNetwork();}
+  if(e.target.id==='hostInviteAddress'){chosenLan=e.target.value;createdPartyLink='';body();}
+ });
+-$('dialog').addEventListener('close',()=>{clearTimeout(networkTimer);endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
++$('dialog').addEventListener('close',()=>{if($('dialog').open)return;clearTimeout(networkTimer);endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
+ function commands(){
+  for(const el of document.querySelectorAll('[data-kind]'))el.setAttribute('aria-pressed',el.dataset.kind===army?'true':'false');
+  for(const el of document.querySelectorAll('[data-order]'))el.disabled=!army;
+@@ -1095,28 +1096,16 @@
+  commands();
+  if(force&&dialogContext)body();
+ }
+-function inventory(p){
+- const t=dialogContext?.packTab??'supplies';
+- const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
+-  '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
+- const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([id,v])=>[v.scroll,id]));
+- const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
+-  (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
+-  (['food','water'].includes(k)||Object.hasOwn(INDUSTRY_FOOD,k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
+-  (Object.hasOwn(REALM_FORAGE,k)?button('Pack as provisions',{act:'packForage',item:k}):'')+
+-  (Object.hasOwn(scrolls,k)&&!p.learnedSpells?.includes(scrolls[k])?button('Learn spell',{act:'learnSpell',spell:scrolls[k]}):'')+
+-  button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
+- return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
+-  (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
+-  (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
+-  (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
+-}
++function inventory(p){return renderRpgPack(p,dialogContext);}
+ function realmSpellbook(p){
+  const known=Object.entries(REALM_SPELLS).filter(([k])=>p.learnedSpells?.includes(k));
+- return '<p>Equip a wand, runed staff or grimoire. A readied spell replaces the normal left-click attack, not gathering. Space still strikes or uses your equipped weapon.</p>'+
+- (known.length?known.map(([k,v])=>'<div class="row"><span><b>'+esc(v.name)+'</b><small>'+Math.round(v.mana*realmOption(s,'spellCost'))+' mana · '+esc(v.description)+'</small></span>'+
+- (p.readySpell===k?'<strong>Readied</strong>':button('Ready for left click',{act:'readySpell',spell:k}))+'</div>').join('')+
+- (p.readySpell?button('Restore normal left-click attack',{act:'clearSpell'}):''):'<p>No learned spells. Buy a scroll at a village, town or city market, then use Learn spell from your pack.</p>');
++ const entries=known.map(([k,v])=>({id:k,icon:'rune',name:v.name,label:'Learned spell',tag:Math.round(v.mana*realmOption(s,'spellCost'))+' MP',
++  marked:p.readySpell===k,markLabel:'Readied',desc:v.description,
++  info:[['Mana',Math.round(v.mana*realmOption(s,'spellCost'))],['Range',v.range],['Base damage',v.damage]],
++  actions:p.readySpell===k?[rpgButton('Clear readied spell','clearSpell')]:[rpgButton('Ready spell','readySpell',{spell:k},true)]}));
++ return renderRpgDossier(entries,dialogContext.rpgFocus?.spellbook,{section:'spellbook',name:'Learned spells',
++  empty:'No learned spells. Buy a scroll at a market, then choose Learn spell in your pack.'})+
++  (known.length?'<p class="rpg-footnote">Equip a magical weapon. The readied spell goes on your primary attack; gathering and Space are unchanged.</p>':'');
+ }
+ function special(p){
+  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
+@@ -1126,10 +1115,13 @@
+ }
+ function storage(b){
+  const p=me(),items=b.type==='bank'?['gold']:b.type==='smith'?Object.keys(b.stock):COMMODITIES.filter(k=>p.pack[k]||b.stock[k]);
+- if(!items.length)return '<p>Inventory is empty.</p>';
+- return items.map(k=>'<div class="row"><span>'+esc(display(k))+' · in storage '+(b.stock[k]??0)+' / in pack '+(p.pack[k]??0)+'</span>'+
+-  (p.pack[k]&&b.type!=='smith'?button('Deposit all',{act:'deposit',id:b.id,item:k,qty:Math.min(500,p.pack[k])}):'')+
+-  (b.stock[k]&&(!['store','bank'].includes(b.type)||ownsProperty(s,p,b))?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
++ const permitted=!['store','bank'].includes(b.type)||ownsProperty(s,p,b);
++ return renderRpgDossier(items.map(k=>({id:k,name:display(k),icon:k==='gold'?'coin':'pack',label:'Stored goods',
++  tag:'×'+(b.stock[k]??0),info:[['In storage',b.stock[k]??0],['In your pack',p.pack[k]??0]],
++  actions:[p.pack[k]&&b.type!=='smith'?rpgButton('Deposit all','deposit',{id:b.id,item:k,qty:Math.min(500,p.pack[k])},true):'',
++   b.stock[k]&&permitted?rpgButton('Withdraw one','withdraw',{id:b.id,item:k}):'',
++   b.stock[k]&&permitted?rpgButton('Withdraw all','withdraw',{id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'']})),
++  dialogContext.rpgFocus?.storage,{section:'storage',name:'Stored goods',empty:'Inventory is empty.',art:false});
+ }
+ function localForge(b){
+  const old=(b.queue??[]).filter(o=>!o.modular),legacy=Object.entries(b.stock??{}).some(([key,n])=>n>0&&GEAR[key]);
+@@ -1312,7 +1304,7 @@
+  if(!n)return '<p>This resident has moved on.</p>';
+  const town=s.buildings[n.flag],work=s.buildings[n.job],mission=s.director?.messengers?.[n.messenger];
+  const scope=dialogContext;
+- const b='<p>'+esc(n.persona?.voice??'Good to see you.')+'</p>';
++ const b='<blockquote class="rpg-voice">'+esc(n.persona?.voice??'Good to see you.')+'</blockquote>';
+  const govern=town&&!town.generated&&(town.owner??2)===p.role;
+  const counsel=n.advisor&&govern?n.counsel:null;
+  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
+@@ -1405,8 +1397,16 @@
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+  const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+- $('title').textContent=title;
+- $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
++ $('title').textContent=which==='pack'?'Inventory':title;
++ const sections={pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
++  build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
++  lockedDoor:'Interaction',bed:'Interaction',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
++  party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
++  gameOptions:'Settings',display:'Settings',sound:'Settings',help:'System'};
++ const shell=$('dialog');shell.dataset.sheet=which;
++ $('sheetSection').textContent=sections[which]??'New Age Nights';
++ shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
++  which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+  if(which==='display'){
+   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
+@@ -1430,9 +1430,11 @@
+   '<p>Seed '+s.seed+' · Conversations use preset choices.</p>'+button(party.host?'Players & developer options':'Party information',{act:'partyOpen'})+'<p>The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
+   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
+  if(which==='sound')out='<form class="display-settings" id="soundForm"><label><input name="muted" type="checkbox"'+(audioPref.muted?' checked':'')+'> Mute sound effects</label><label>Sound volume <input name="volume" type="range" min="0" max="100" value="'+audioPref.volume+'"></label><button class="prim" type="submit">Save sound settings</button><p class="dim">Applies to this browser, not the realm or other players.</p></form>';
+- if(which==='settings')out='<div class="settings-links">'+
+-  button('Display',{act:'displayOptions'})+button('Sound',{act:'soundOptions'})+button('Game rules',{act:'gameOptions'})+
+-  ((SELF||OFFLINE)?button('Connections & saves',{act:'connections'}):'')+'</div>';
++ if(which==='settings'){
++  const options=[['Display','World view, render size and distance fog','displayOptions'],['Sound','Effects and volume','soundOptions'],
++   ['Game rules','Difficulty, simulation and world options','gameOptions'],...((SELF||OFFLINE)?[['Connections & saves','Backups and saved realms','connections']]:[])];
++  out='<div class="rpg-setting-list">'+options.map(([label,description,act])=>'<button type="button" data-act="'+act+'"><span><b>'+esc(label)+'</b><small>'+esc(description)+'</small></span><span aria-hidden="true">›</span></button>').join('')+'</div>';
++ }
+  if(which==='gameOptions')out=gameOptionsPanel();
+  if(which==='connections')out=connectionsPanel();
+  if(which==='talk')out='<form id="talkForm" class="talk-compose" autocomplete="off"><input id="talkInput" name="message" maxlength="360" enterkeyhint="send" aria-label="Message" placeholder="Say something…" required><button class="prim" type="submit">Send</button></form>'+
+@@ -1468,20 +1470,32 @@
+    (q.role===role?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
+  }
+  if(which==='build'){
+-  const flag=buildingsOf(s,'flag').filter(b=>!b.generated&&(b.owner??2)===role).sort((a,b)=>distance(a,p)-distance(b,p))[0];
+-  out='<p>Choose a structure, then a green site.</p><details><summary>Placement and materials</summary><p>Level the footprint first. Stake the site, then supply it from your pack or assign Builders. Red ground is blocked or uneven. Dirt roads need labor; timber and stone roads also need materials.</p></details>'+
+-   '<div class="build-grid">'+Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(realmCost(s,v[1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(k)+' s labor':''))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('')+'</div>';
++  const groups={settlement:'Settlement',housing:'Housing',workshops:'Workshops',defense:'Defense'};
++  const listGroup=k=>HOUSING.includes(k)?'housing':['barracks','range','university','tower'].includes(k)?'defense':k==='smith'||industryStation(k)?'workshops':'settlement';
++  const tab=dialogContext.buildTab??'settlement',entries=Object.entries(BUILD).filter(([k])=>listGroup(k)===tab).map(([k,v])=>
++   ({id:k,name:v[0],icon:'build',label:groups[tab],
++     info:[['Materials',showQty(realmCost(s,v[1],'constructionCost'))],...(usesConstruction(s)?[['Labor',structureLabor(k)+' s']]:[])],
++     desc:'Choose a green footprint after selecting this structure.',actions:[rpgButton('Place structure','placement',{type:k},true)]}));
++  out=rpgTabs(groups,tab,'buildTab','Construction categories')+
++   renderRpgDossier(entries,dialogContext.rpgFocus?.build,{section:'build',name:'Structures'})+
++   '<details><summary>Placement and materials</summary><p>Level the footprint first. Stake the site, then supply it from your pack or assign Builders. Red ground is blocked or uneven. Dirt roads need labor; timber and stone roads also need materials.</p></details>';
+  }
+  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
+  if(which==='pack')out=inventory(p);
+  if(which==='spellbook')out=realmSpellbook(p);
+  if(which==='special')out=special(p);
+- if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state)+(q.hubWaiting?' · Awaiting a successor at the original settlement.':q.hubOutcome?' · '+q.hubOutcome:''))+'</small></span>'+
+-  (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
+- if(which==='quests'&&(s.frontier||s.settlementGen>=2)){
+-  const leads=nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
+-  if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Follow a road out of the starting clearing, or choose Walk there to head toward a settlement. Fog clears as you travel.</p>'+
+-   leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
++ if(which==='quests'){
++  const quests=Object.values(p.quests),view=dialogContext.questTab??'journal';
++  const entries=view==='leads'?nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4).map((q,i)=>({
++   id:'lead-'+i,icon:'journal',name:q.name,label:display(q.kind),info:[['Distance',Math.round(distance(p,q))+' tiles']],
++   desc:'Follow a road or set a walking goal. Fog clears as you travel.',actions:[rpgButton('Walk there','goto',{x:q.x,y:q.y},true)]
++  })):quests.map(q=>({id:q.id,icon:'journal',name:q.name,label:display(q.state),
++   desc:q.hubWaiting?'Awaiting a successor at the original settlement.':q.hubOutcome??q.description??
++    (q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item)+'.':q.kind==='hunt'?'Defeat the foe near the marked objective.':'Visit the marked survey point.'),
++   actions:q.state==='active'&&q.kind!=='supplies'&&q.target?[rpgButton('Go to objective','goto',{x:q.target.x,y:q.target.y},true)]:[]}));
++  out=((s.frontier||s.settlementGen>=2)?rpgTabs({journal:'Journal',leads:'Travel leads'},view,'questTab','Quest sections'):'')+
++   renderRpgDossier(entries,dialogContext.rpgFocus?.quests,{section:'quests',name:'Quests',
++    empty:view==='leads'?'No nearby settlements are marked.':'Visit a farm, village, town, or city and speak to a resident to find a quest.'});
+  }
+  if(which==='ledger')out=summary()+worldLedger()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
+  if(which==='building'){
+@@ -1540,6 +1554,20 @@
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const {act,...a}=b.dataset;
++ if(act==='rpgFocus'&&['inventory','spellbook','build','quests','forgeParts','storage'].includes(a.section)){
++  const list=b.closest('.rpg-list'),scroll=list?.scrollTop??0;
++  (dialogContext.rpgFocus??={})[a.section]=a.id;body();
++  const current=[...$('body').querySelectorAll('[data-act=rpgFocus]')].find(n=>n.dataset.section===a.section&&n.dataset.id===a.id);
++  const nextList=current?.closest('.rpg-list');if(nextList)nextList.scrollTop=scroll;
++  current?.focus({preventScroll:true});
++  if(e.detail&&matchMedia('(max-width: 620px)').matches)current?.closest('.rpg-dossier')?.querySelector('.rpg-detail')?.scrollIntoView({block:'nearest'});
++  return;
++ }
++ if(['buildTab','questTab','packFilter'].includes(act)){
++  dialogContext[act]=a.kind;body();
++  [...$('body').querySelectorAll('[aria-pressed=true]')].find(n=>n.dataset.act===act&&n.dataset.kind===a.kind)?.focus({preventScroll:true});
++  return;
++ }
+  if(act==='localExport'){
+   try{
+    const r=await fetch('/api/local-transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,kind:a.kind})});
+@@ -1588,7 +1616,8 @@
+   dialogContext.error=false;body();return;
+  }
+  if(act==='gearPackTab'||act==='gearForgeTab'){
+-  dialogContext[act==='gearPackTab'?'packTab':'gearTab']=a.kind;dialogContext.line='';body();return;
++  dialogContext[act==='gearPackTab'?'packTab':'gearTab']=a.kind;dialogContext.line='';body();
++  [...$('body').querySelectorAll('[aria-pressed=true]')].find(n=>n.dataset.act===act&&n.dataset.kind===a.kind)?.focus({preventScroll:true});return;
+  }
+  if(act==='gearSocket')a.socket=Number(a.socket);
+  if(act==='gearSalvage'&&!confirm('Salvage this item for one material? Its parts and fitted runes are lost.'))return;
+--- a/public/realms/gear-ui.mjs
++++ b/public/realms/gear-ui.mjs
+@@ -1,3 +1,4 @@
++import {renderRpgDossier,rpgButton} from './rpg-menu.mjs';
+ import {GEAR,display} from './rules.mjs';
+ import {realmCost} from './world.mjs';
+ import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearStats,gearCraftRank,gearRepairCost,gearCommissionCost,gearRefinedPartCost} from './gear.mjs';
+@@ -58,12 +59,15 @@
+  if(tab==='parts'){
+   const filter=state.gearPartFilter??'';
+   const rows=Object.entries(GEAR_PARTS).filter(([key,part])=>!filter||GEAR_BLUEPRINTS[filter]?.slots.includes(key));
+-  return tabs+hint+'<label class="forge-select">Parts for <select data-gear-change="gearPartFilter"><option value="">All recipes</option>'+
++  const recipes=rows.map(([key,part])=>({id:key,icon:'part',name:part.name,label:'Component recipe',
++   tag:'Rank '+gearCraftRank(p,key),info:[['Materials',forgeCost(s,part.cost)],['Craft rank',gearCraftRank(p,key)+' / 10'],
++      ['Practice',fmt(p.gearSkills?.[key]??0)],...(part.stat?[['Skill',display(part.stat)]]:[])],
++   desc:gearRefinedPartCost(key)?'Refined materials: '+forgeCost(s,gearRefinedPartCost(key)):null,
++   actions:[rpgButton('Craft component','gearPart',{id:b.id,part:key},true),
++    gearRefinedPartCost(key)?rpgButton('Use refined goods','gearPart',{id:b.id,part:key,material:'refined'}):'']}));
++  return tabs+'<label class="forge-select">Blueprint filter <select data-gear-change="gearPartFilter"><option value="">All recipes</option>'+
+    Object.keys(GEAR_BLUEPRINTS).map(k=>'<option value="'+k+'"'+(filter===k?' selected':'')+'>'+forgeEscape(GEAR[k]?.name??display(k))+'</option>').join('')+'</select></label>'+
+-   '<div class="loot-grid">'+rows.map(([key,part])=>'<article class="loot-card"><strong>'+forgeEscape(part.name)+'</strong><small>'+forgeEscape(forgeCost(s,part.cost))+'</small>'+
+-     '<small>Rank '+gearCraftRank(p,key)+'/10 · Practice '+fmt(p.gearSkills?.[key]??0)+(part.stat?' · '+forgeEscape(display(part.stat)):'')+'</small>'+
+-     forgeButton('Craft '+part.name,'gearPart',{id:b.id,part:key})+
+-     (gearRefinedPartCost(key)?'<small>Refined option: '+forgeEscape(forgeCost(s,gearRefinedPartCost(key)))+'</small>'+forgeButton('Use refined goods','gearPart',{id:b.id,part:key,material:'refined'}):'')+'</article>').join('')+'</div>';
++   renderRpgDossier(recipes,state.rpgFocus?.forgeParts,{section:'forgeParts',name:'Forge recipes',empty:'No component recipes match this blueprint.'});
+  }
+  const first=Object.keys(GEAR_BLUEPRINTS)[0];
+  const kind=GEAR_BLUEPRINTS[state.gearKind]?state.gearKind:first;
+--- a/public/realms/shop-ui.mjs
++++ b/public/realms/shop-ui.mjs
+@@ -64,7 +64,7 @@
+  const rateChanged=['buy','sell'].some(side=>Object.keys(draft[side]).some(k=>session.quote[side][k]!==session.price(k,side)));
+  const showSide=(side)=>Object.entries(draft[side]).map(([k,n])=>'<button type="button" data-rshop-command="less" data-rshop-side="'+side+'" data-rshop-item="'+k+'" aria-label="Undo 1 '+counterEsc(display(k))+'"'+(busy?' disabled':'')+'>'+counterEsc(display(k))+' × '+n+' <span aria-hidden="true">−</span></button>').join('');
+  return session.markup='<section class="shop-counter" aria-label="Trading counter">'+
+-  '<p class="shop-intro">Trade with <strong>'+counterEsc(t.name??'the merchant')+'</strong>. Drag a stack to the other grid or press its tile. Nothing moves until you purchase.</p>'+
++  '<p class="shop-intro">Trade with <strong>'+counterEsc(t.name??'the merchant')+'</strong>. Tap an item or drag it across. Your basket applies only when you purchase.</p>'+
+   (s.localDialogue?'<p class="dim">Looking for lockpicks? Ask an open market stall. Its supply comes from the town storehouse.</p>':'')+
+   '<div class="shop-tools" aria-label="Transfer amount"><b>Move:</b>'+['1','5','stack'].map(k=>'<button type="button" data-rshop-command="step" data-rshop-step="'+k+'" aria-pressed="'+(k===step)+'"'+(busy?' disabled':'')+'>'+(k==='stack'?'Stack':k)+'</button>').join('')+'</div>'+
+   '<div class="shop-shelves">'+stackGrid('shelf',session)+stackGrid('pack',session)+'</div>'+
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+--- /dev/null
++++ b/public/realms/rpg-menu.mjs
+@@ -0,0 +1,102 @@
++import {GEAR,REALM_SPELLS,display} from './rules.mjs';
++import {INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
++import {GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearStats} from './gear.mjs';
++export const rpgEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
++const own=(o,k)=>Object.hasOwn(o,k);
++export const rpgButton=(label,act,props={},primary=false)=>'<button type="button"'+(primary?' class="prim"':'')+' data-act="'+act+'"'+Object.entries(props).map(([k,v])=>' data-'+k+'="'+rpgEsc(v)+'"').join('')+'>'+rpgEsc(label)+'</button>';
++const glyphs={
++ pack:'M5 8h14v13H5z M8 8V6a4 4 0 0 1 8 0v2 M5 12l7 4 7-4 M12 14v4',
++ food:'M4 13h16a8 8 0 0 1-16 0Z M7 10c0-2 2-2 2-4m3 4c0-2 2-2 2-4m3 4c0-2 2-2 2-4',
++ kit:'M4 20l5-5m-3-2 5 5M9 16l10-9 1-3-3 1-9 10',
++ armor:'M12 3c2 2 4 3 8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V6c4 0 6-1 8-3z M12 8v9m-4-5h8',
++ part:'M12 3l8 5v8l-8 5-8-5V8l8-5zm-8 5 8 5 8-5m-8 5v8',
++ rune:'M12 3 5 12l7 9 7-9-7-9zm0 4v10m-4-5h8',
++ scroll:'M6 20V6c0-2 2-3 4-3h9v4h-3v13H6zm0 0c-2 0-3-1-3-3h13m-7-7h4m-4 3h4',
++ coin:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4 4 5-4 5-4-5 4-5z',
++ journal:'M12 7C8 4 5 4 3 5v14c3-1 6-1 9 2 3-3 6-3 9-2V5c-2-1-5-1-9 2zm0 0v14',
++ build:'M3 21V10l9-7 9 7v11H3zm5 0v-7h8v7',
++};
++export const rpgGlyph=(name,cls='rpg-glyph')=>'<svg class="'+cls+'" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="'+(glyphs[name]??glyphs.pack)+'"/></svg>';
++export const rpgTabs=(options,active,act,label)=>'<nav class="loot-tabs rpg-tabs" aria-label="'+rpgEsc(label)+'">'+Object.entries(options).map(([id,name])=>
++ '<button type="button" data-act="'+act+'" data-kind="'+id+'" aria-pressed="'+String(id===active)+'">'+rpgEsc(name)+'</button>').join('')+'</nav>';
++const rpgQty=n=>Number.isFinite(n)?Math.round(n*10)/10:0;
++const grades=['','Plain','Fine','Superior','Masterwork','Legendary'];
++const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([k,v])=>[v.scroll,k]));
++const foods=k=>k==='food'||k==='water'||own(INDUSTRY_FOOD,k);
++const materialGroup=k=>foods(k)||own(REALM_FORAGE,k)?'provisions':own(scrolls,k)?'scrolls':['arrows','bolts','seed','gold','lockpick'].includes(k)?'field':'materials';
++const materialNames={provisions:'Provisions',field:'Field supplies',materials:'Materials',scrolls:'Scrolls'};
++const rarityName=rank=>GEAR_RARITIES[rank]??'Common';
++const stat=(k,v)=>[k,String(v)];
++const itemIcon=k=>GEAR[k]?.slot==='armor'?'armor':'kit';
++export function packEntries(p,tab,filter='all'){
++ const result=[];
++ const equipped=new Set(Object.values(p.gearEquipped??{}));
++ const put=(entry)=>result.push(entry);
++ if(tab==='supplies'||tab==='equipment')for(const [k,n] of Object.entries(p.pack??{})){
++  const g=own(GEAR,k)?GEAR[k]:null;
++  if(!(n>0)||(tab==='equipment')!==!!g)continue;
++  const learned=own(scrolls,k)&&p.learnedSpells?.includes(scrolls[k]);
++  const group=g?(g.slot==='armor'?'Armor':g.slot==='tool'?'Tool':'Weapon'):materialGroup(k);
++  if(!g&&filter!=='all'&&filter!==group)continue;
++  const actions=[];
++  if(foods(k))actions.push(rpgButton(k==='water'?'Drink':'Eat','eat',{item:k},true));
++  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?rpgButton('Equip','equip',{item:k},true):'');
++  if(own(REALM_FORAGE,k))actions.push(rpgButton('Pack as provisions','packForage',{item:k},true));
++  if(own(scrolls,k)&&!learned)actions.push(rpgButton('Learn spell','learnSpell',{spell:scrolls[k]},true));
++  actions.push(rpgButton('Drop one','drop',{item:k}));
++  if(n>1)actions.push(rpgButton('Drop stack','drop',{item:k,qty:Math.min(500,n)}));
++  const info=[stat('In pack',n)];
++  if(g){
++   info.push(stat('Quality',grades[p.quality?.[k]??1]??'Plain'));
++   if(g.damage)info.push(stat('Base damage',g.damage));
++   if(g.defense)info.push(stat('Base defense',g.defense));
++   if(g.ammo)info.push(stat('Ammunition',display(g.ammo)));
++  }
++  put({id:'stack:'+k,name:display(k),icon:g?itemIcon(k):group==='provisions'?'food':group==='scrolls'?'scroll':'pack',
++   label:g?group:materialNames[group],tag:'×'+n,marked:!!g&&((g.slot==='weapon'&&p.weapon===k&&!p.gearEquipped?.weapon)||(g.slot==='armor'&&p.armor===k&&!p.gearEquipped?.armor)),
++   info,desc:own(scrolls,k)?learned?'You already know this spell.':REALM_SPELLS[scrolls[k]].description:
++    own(REALM_FORAGE,k)?'Pack this forage into provisions you can eat.':g?.slot==='tool'?'Used automatically for suitable work while carried.':'',actions});
++ }
++ if(tab==='equipment')for(const g of Object.values(p.gearItems??{})){
++  const def=GEAR[g.kind],v=gearStats(g)??{},slot=def?.slot??'weapon',marked=equipped.has(g.id);
++  const parts=Object.values(g.parts??{}).filter(x=>x&&typeof x==='object');
++  const actions=[g.kind==='ballista'?rpgButton('Deploy','deploy',{gear:g.id},true):marked?
++   rpgButton('Unequip','gearUnequip',{slot:slot==='tool'?g.kind:slot}):rpgButton('Equip','gearEquip',{gear:g.id},true)];
++  const info=[stat(slot==='armor'?'Defense':slot==='tool'&&g.kind!=='ballista'?'Tool bonus':'Damage',rpgQty(slot==='armor'?v.defense:slot==='tool'&&g.kind!=='ballista'?v.yield:v.damage)),
++   stat('Durability',rpgQty(g.durability)+' / '+rpgQty(v.maxDurability??g.maxDurability)),
++   stat('Rune slots',(g.sockets??[]).map(k=>k?GEAR_RUNES[k]?.name??display(k):'Empty').join(' · ')||'None')];
++  put({id:'gear:'+g.id,name:def?.name??display(g.kind),icon:itemIcon(g.kind),label:'Assembled '+slot,tag:rarityName(g.rarity),rarity:g.rarity,marked,
++   info,actions,extra:parts.length?'<details class="rpg-components"><summary>Components · '+parts.length+'</summary><ul>'+parts.map(v=>'<li>'+rpgEsc((GEAR_PARTS[v.kind]?.name??display(v.kind))+' · '+rarityName(v.rarity))+'</li>').join('')+'</ul></details>':''});
++ }
++ if(tab==='parts')for(const part of Object.values(p.gearParts??{}))put({id:'part:'+part.id,name:GEAR_PARTS[part.kind]?.name??display(part.kind),
++  icon:'part',label:'Crafted component',tag:rarityName(part.rarity),rarity:part.rarity,info:[stat('Power',rpgQty(part.potency)),stat('Durability',rpgQty(part.durability))],
++  desc:'Use this component when assembling gear at a forge.'});
++ if(tab==='runes')for(const [k,n] of Object.entries(p.gearRunes??{}))if(n>0&&own(GEAR_RUNES,k))put({id:'rune:'+k,name:GEAR_RUNES[k].name,icon:'rune',label:'Socket rune',tag:'×'+n,
++  info:[stat('In pack',n)],desc:GEAR_RUNES[k].description||'Fit this rune to compatible equipment at a forge.'});
++ return result.sort((a,b)=>Number(!!b.marked)-Number(!!a.marked)||a.name.localeCompare(b.name)||(b.rarity??0)-(a.rarity??0));
++}
++export function renderRpgDossier(entries,selected,{section,empty='Nothing recorded yet.',name='Entries',art=true}){
++ if(!entries.length)return '<p class="empty-inventory">'+rpgEsc(empty)+'</p>';
++ const item=entries.find(v=>v.id===selected)??entries[0];
++ return '<div class="rpg-dossier"><div class="rpg-list" role="group" aria-label="'+rpgEsc(name)+'">'+entries.map(v=>
++  '<button type="button" class="rpg-entry" data-act="rpgFocus" data-section="'+section+'" data-id="'+rpgEsc(v.id)+'" aria-current="'+String(v===item)+'">'+rpgGlyph(v.icon??'journal')+
++  '<span><b>'+rpgEsc(v.name)+'</b><small>'+rpgEsc(v.label??'')+'</small></span>'+
++  (v.marked?'<span class="rpg-equipped" aria-hidden="true">◆</span>':'')+
++  (v.tag?'<span class="rpg-entry-tag"'+(v.rarity!=null?' data-rarity="'+Number(v.rarity)+'"':'')+'>'+rpgEsc(v.tag)+'</span>':'')+'</button>').join('')+
++  '</div><section class="rpg-detail" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
++  '<div class="rpg-kicker">'+rpgEsc(item.label??'')+'</div><h3>'+rpgEsc(item.name)+'</h3>'+
++  (item.marked?'<p class="rpg-equipped">◆ '+rpgEsc(item.markLabel??'Equipped')+'</p>':'')+
++  (item.info?.length?'<dl class="rpg-stats">'+item.info.map(([k,v])=>'<div><dt>'+rpgEsc(k)+'</dt><dd>'+rpgEsc(v)+'</dd></div>').join('')+'</dl>':'')+
++  (item.desc?'<p class="dim">'+rpgEsc(item.desc)+'</p>':'')+(item.extra??'')+
++  (item.actions?.filter(Boolean).length?'<div class="rpg-actions">'+item.actions.join('')+'</div>':'')+'</section></div>';
++}
++export function renderRpgPack(p,state){
++ const tabs={supplies:'Supplies',equipment:'Equipment',parts:'Components',runes:'Runes'};
++ const t=own(tabs,state.packTab)?state.packTab:'supplies',filter=state.packFilter??'all';
++ const items=packEntries(p,t,filter);
++ return '<div class="rpg-inventory-bar">'+rpgTabs(tabs,t,'gearPackTab','Inventory sections')+'<span class="rpg-balance">'+rpgGlyph('coin')+' '+rpgEsc(p.pack?.gold??0)+' <small>gold</small></span></div>'+
++  (t==='supplies'?rpgTabs({all:'All',...materialNames},filter,'packFilter','Supply types'):'')+
++  renderRpgDossier(items,state.rpgFocus?.inventory,{section:'inventory',empty:filter==='all'?'Nothing in this part of your pack.':'No '+(materialNames[filter]??'matching supplies').toLowerCase()+' in your pack.',name:'Inventory items'})+
++  (t==='supplies'?'<details class="rpg-fieldcraft"><summary>Fieldcraft</summary><div class="rpg-actions">'+rpgButton('Make 8 arrows','ammo',{item:'arrows'})+rpgButton('Make 8 bolts','ammo',{item:'bolts'})+rpgButton('Plant tree seed','plant')+'</div></details>':'')+
++  (p.hp<=0?'<div class="rpg-actions">'+rpgButton('Recover here','revive',{},true)+'</div>':'');
++}
+--- /dev/null
++++ b/public/realms/rpg-menu.css
+@@ -0,0 +1,163 @@
++/* Wayfarer interface: warm ink, unadorned rules and one active focus.
++   Only UI surfaces receive treatment; world rendering is not affected. */
++.minimal-shell {
++ --ink:#eee8dc; --soft:#c1b8a9; --gold:#e6c586; --line:#c5a77a36;
++ --ui:#1c1b1afa; --ui-dark:#191817f2; --ui-line:#c5a77a36;
++ --rpg-frame:#65533a; --rpg-paper:#25211d; --rpg-ground:#1d1b19;
++ --rpg-serifs:Georgia,Cambria,'Times New Roman',serif;
++ --rpg-tint:#b3925825; --rpg-hover:#353025; --rpg-focus:#f1cc88;
++}
++.minimal-shell :is(button,input,select,summary,[tabindex]):focus-visible {
++ outline:2px solid var(--rpg-focus); outline-offset:2px;
++}
++.minimal-shell button {background:#302a22;color:var(--ink);border-color:#c9a87054;border-radius:3px;}
++.minimal-shell button:hover:not(:disabled) {background:var(--rpg-hover);border-color:#e6c586b0;}
++.minimal-shell button:disabled {opacity:.60;cursor:not-allowed;}
++.minimal-shell .prim {background:#d6b47b;color:#221a10;border-color:#e9c988;}
++.minimal-shell .prim:hover:not(:disabled) {background:#eccd92;color:#221a10;}
++.minimal-shell :is(input,select):not([type=checkbox]):not([type=range]) {background:#181613;border-color:#a58b665e;border-radius:3px;color:var(--ink);}
++.minimal-shell input[type=checkbox],.minimal-shell input[type=range] {accent-color:#d6b47b;}
++.minimal-shell kbd {color:#d4c9b6;border-color:#a98a565c;border-radius:2px;}
++.minimal-shell .ui-surface {border-color:#c7a26952;border-radius:4px;}
++.minimal-shell .hero-hud{background:#151411eb;}
++.minimal-shell .world-readout {background:#161410e2;border-radius:3px;}
++.minimal-shell .hero-id strong {font-family:var(--rpg-serifs);font-size:15px;}
++.minimal-shell .hero-hud .track {border-radius:1px;background:#d3b97d25;}
++.minimal-shell .ability-bar {background:#171511ed;border-radius:4px;}
++.minimal-shell .ability-slot {background:linear-gradient(145deg,#322e25,#1d1a16);border-radius:3px;}
++.minimal-shell .shell-actions button,.minimal-shell .zoom-tools button,.minimal-shell .combat-tools button {border-radius:3px;}
++.minimal-shell .lobby {background:radial-gradient(ellipse at 52% 35%,#49392371 0%,#141918ba 48%,#0c1011f5 90%);}
++.minimal-shell .lobby section {background:linear-gradient(145deg,#2f2820,#1c1a17 70%);border-radius:3px;border-color:#967b4b91;border-top-color:#e3be747f;}
++.minimal-shell .lobby h1 {font:400 clamp(1.9rem,6vw,2.75rem)/1.04 var(--rpg-serifs);letter-spacing:-.035em;}
++.minimal-shell .lobby h1 em {letter-spacing:.18em;font-size:.34em;}
++.minimal-shell .lobby .join {margin:1.2rem 0 .9rem;}
++.minimal-shell .lobby .lobby-mark {font-size:16px;}
++.rpg-kicker {display:block;color:var(--gold);font:650 .68rem/1.2 system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase;}
++.minimal-shell .game-menu {width:min(360px,calc(100% - 2 * var(--safe-right)));padding:13px 15px;background:#1d1b18fb;}
++.minimal-shell .menu-heading {padding:0 1px .75rem;gap:8px;}
++.minimal-shell .menu-heading b {display:block;margin-top:.18rem;font:400 1.5rem/1.1 var(--rpg-serifs);}
++.minimal-shell .menu-heading button {background:transparent;}
++.minimal-shell .menu-section {padding:.6rem 0;border-color:var(--line);}
++.minimal-shell .menu-section>div,.minimal-shell .menu-section .commands {gap:2px 9px;}
++.minimal-shell .menu-section button {background:transparent;border-color:transparent;border-bottom-color:#d1b58626;display:flex;align-items:center;justify-content:space-between;gap:4px;}
++.minimal-shell .menu-section :is(h2,summary) {color:#dac5a2;margin-bottom:4px;}
++.minimal-shell .menu-section kbd {font-size:.61rem;white-space:nowrap;}
++.minimal-shell dialog {
++ color:var(--ink); background:linear-gradient(145deg,#29241f 0%,#22201c 63%,#1a1916);
++ border:1px solid var(--rpg-frame);border-top-color:#b29560;border-radius:4px;
++ width:min(calc(100vw - 32px),720px);max-height:calc(100dvh - 32px);
++ box-shadow:0 25px 92px #080705be;overscroll-behavior:contain;scrollbar-color:#836e4b #211e19;
++}
++.minimal-shell dialog.wide-workshop {width:min(calc(100vw - 32px),1030px);}
++.minimal-shell dialog::backdrop {background:#090a09b0;}
++.minimal-shell dialog header {
++ display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;z-index:6;
++ align-items:center;padding:13px clamp(14px,3vw,28px);border-color:var(--line);background:#23201c;
++}
++.minimal-shell dialog .rpg-sheet-title {grid-column:2;min-width:0;}
++.minimal-shell dialog header #close {grid-column:3;}
++.minimal-shell dialog header h2 {font:400 clamp(1.4rem,3vw,2.08rem)/1.1 var(--rpg-serifs);letter-spacing:-.025em;overflow-wrap:anywhere;margin:.2rem 0 0;}
++.minimal-shell dialog header button {min-height:36px;width:36px;background:transparent;}
++.minimal-shell #body {padding:clamp(14px,3vw,26px);color:var(--ink);min-width:0;}
++.minimal-shell #body h3 {color:#efdfc6;font:400 1.18rem/1.25 var(--rpg-serifs);margin:1.15rem 0 .55rem;}
++.minimal-shell #body :is(p,.dim) {color:var(--soft);}
++.minimal-shell #body :is(p,.dim) b,.minimal-shell #body strong {color:var(--ink);}
++.minimal-shell #body .row {border-bottom:1px solid var(--line);padding:.45rem .1rem;min-height:43px;}
++.minimal-shell #body .row :is(span,small) {min-width:0;overflow-wrap:anywhere;}
++.minimal-shell #body details {border-width:1px 0 0;border-radius:0;padding:.7rem 0;margin:.8rem 0 0;background:transparent;}
++.minimal-shell #body details>summary {color:#e4c895;}
++.minimal-shell .replyChoices {display:grid;grid-template-columns:1fr;gap:3px;}
++.minimal-shell .replyChoices button {text-align:left;min-height:39px;background:#d2b0750b;border-color:#c5a77a33;}
++.minimal-shell .replyChoices button:not(:disabled)::before {content:'›';color:var(--gold);margin-right:.55rem;}
++.rpg-voice {margin:0 0 .9rem;padding:.65rem .85rem;border-inline-start:2px solid #c19a606e;background:#d8b5750a;font:italic 1.13rem/1.55 var(--rpg-serifs);color:#eee4d4;}
++.minimal-shell dialog[data-sheet=resident] {width:min(680px,calc(100vw - 32px));}
++.minimal-shell .dialog-result {color:#f0e5ce!important;background:#3b3224;border-color:#ab885e;}
++.minimal-shell .dialog-result.error {color:#ffe0ce!important;background:#3c251e;border-color:#b7785c;}
++.minimal-shell .rpg-setting-list {display:grid;gap:4px;}
++.minimal-shell .rpg-setting-list button {display:flex;justify-content:space-between;align-items:center;text-align:left;padding:.7rem 1rem;background:#c4a2720b;}
++.minimal-shell .rpg-setting-list b {font-size:1.02rem;display:block;font-weight:580;}
++.minimal-shell .rpg-setting-list small {color:var(--soft);margin-top:.15rem;}
++.minimal-shell .rpg-setting-list button>span:last-child {color:var(--gold);font-size:1.3rem;}
++.minimal-shell .realm-options-actions {background:#25211d;bottom:-18px;}
++.minimal-shell .rpg-inventory-bar {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.35rem 1rem;margin-bottom:.35rem;}
++.rpg-balance {display:inline-flex;align-items:center;gap:.38rem;color:var(--gold);font-weight:700;}
++.rpg-balance small {color:var(--soft);font-weight:400;}
++.rpg-glyph {width:22px;height:22px;display:block;flex:none;color:var(--gold);}
++.rpg-balance .rpg-glyph {width:17px;height:17px;}
++.minimal-shell .loot-tabs {border-color:var(--line);gap:.12rem .38rem;margin:.35rem 0 .75rem;padding:0 0 .4rem;}
++.minimal-shell .rpg-inventory-bar .loot-tabs {margin:0;}
++.minimal-shell .loot-tabs button {background:transparent;border:1px solid transparent;border-radius:2px;letter-spacing:.015em;font-weight:520;padding:.3rem .65rem;min-height:35px;}
++.minimal-shell .loot-tabs button[aria-pressed=true] {background:var(--rpg-tint);color:#f2d6a4;border:1px solid #aa8a5b8c;font-weight:640;}
++.rpg-dossier {display:grid;grid-template-columns:minmax(180px,1.23fr) minmax(175px,1fr);gap:.9rem;align-items:start;}
++.rpg-list {padding:3px;max-height:min(53dvh,520px);overflow:auto;overscroll-behavior:contain;scrollbar-color:#876c45 #221f1a;border:1px solid var(--line);background:#1c1916a6;}
++.minimal-shell .rpg-entry {
++ width:100%;display:grid;grid-template-columns:auto minmax(110px,1fr) auto auto;align-items:center;gap:.58rem;text-align:left;
++ min-height:46px;border:1px solid transparent;border-bottom-color:#c5a77a26;border-radius:1px;background:transparent;
++}
++.minimal-shell .rpg-entry:hover {border-color:#a1845a77;}
++.minimal-shell .rpg-entry[aria-current=true] {background:#9b77482a;border-color:#a78b5ec9;box-shadow:inset 2px 0 var(--gold);}
++.rpg-entry b {display:block;line-height:1.25;font-weight:620;}
++.rpg-entry small {display:block;margin-top:2px;color:var(--soft);font-size:.72rem;}
++.rpg-entry-tag {justify-self:end;color:#ebc78a;font-variant-numeric:tabular-nums;font-size:.76rem;text-align:right;}
++.rpg-entry-tag[data-rarity="1"] {color:#bad59f;}
++.rpg-entry-tag[data-rarity="2"] {color:#adcaeb;}
++.rpg-entry-tag[data-rarity="3"] {color:#d3b9eb;}
++.rpg-entry-tag[data-rarity="4"] {color:#f0c473;}
++.rpg-equipped {color:#dac08f!important;font-size:.76rem;}
++.rpg-detail {position:relative;min-width:0;padding:clamp(12px,2.4vw,20px);border:1px solid var(--line);background:#211e1ad9;}
++.rpg-detail .rpg-kicker {padding-top:.25rem;}
++.minimal-shell #body .rpg-detail h3 {font-size:1.52rem;color:var(--ink);margin:.2rem 0 .55rem;line-height:1.15;}
++.rpg-detail>p {margin:.6rem 0;}
++.rpg-sigil {display:grid;place-items:center;float:right;aspect-ratio:1;width:50px;border:1px solid #b195645f;background:#aa895416;margin:0 0 .4rem .7rem;color:var(--gold);}
++.rpg-sigil .rpg-glyph {width:30px;height:30px;}
++.rpg-stats {clear:both;margin:.7rem 0 .6rem;font-size:.88rem;}
++.rpg-stats>div {display:flex;justify-content:space-between;gap:.6rem;padding:.31rem 0;border-bottom:1px solid var(--line);}
++.rpg-stats dt {color:var(--soft);}
++.rpg-stats dd {margin:0;color:var(--ink);text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
++.rpg-actions {display:flex;flex-wrap:wrap;gap:.4rem;margin:.7rem 0 0;}
++.rpg-components ul {margin-bottom:.15rem;padding-left:1.15rem;color:var(--soft);}
++.rpg-footnote {margin:1rem 0 0;font-size:.82rem;}
++.minimal-shell .empty-inventory {background:#201c171f;border-color:#b7966760;border-radius:2px;}
++.minimal-shell #body .loot-card {background:#c1a7780b;border-color:var(--line);border-radius:2px;box-shadow:none;gap:.35rem;}
++.minimal-shell #body .loot-card small {color:var(--soft);}
++.minimal-shell #body .forge-focus {background:#1e1b17;}
++.minimal-shell .shop-counter {--shop-edge:var(--line);--shop-canvas:#211e1a;--shop-amber:#dfbd83;}
++.minimal-shell .shop-side,.minimal-shell .shop-checkout {border-radius:2px;background:#211d19;}
++.minimal-shell .shop-side {min-height:125px;}
++.minimal-shell .shop-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:2px;max-height:min(43dvh,380px);overflow:auto;overscroll-behavior:contain;}
++.minimal-shell .shop-stack {min-height:38px;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:0 .45rem;border-radius:1px;background:#be9b680d;border-color:#c5a77a30;}
++.minimal-shell .shop-stack:hover {background:#473b29;}
++.minimal-shell .shop-stack-staged {border-color:#b99b67;background:#a3824b2b;}
++.minimal-shell .shop-stack-count {position:static;grid-column:3;grid-row:1 / span 2;background:none;color:#f3d59d;font-variant-numeric:tabular-nums;padding:0 .22rem;}
++.minimal-shell .shop-stack-name {grid-column:2;grid-row:1;margin:0;line-height:1.25;}
++.minimal-shell .shop-stack small {grid-column:2;margin:0;color:var(--soft);}
++.minimal-shell .shop-icon {font-size:1rem;grid-column:1;grid-row:1 / span 2;}
++.minimal-shell .shop-intro {margin-bottom:.75rem;}
++.minimal-shell .chronicle-list {list-style:none;padding:0;}
++.minimal-shell .chronicle-list li {padding:.53rem .45rem;border-bottom:1px solid var(--line);}
++.minimal-shell .chronicle-list li::before {content:'◇';color:var(--gold);margin-right:.6rem;}
++@media(max-width:620px){
++ .minimal-shell dialog,.minimal-shell dialog.wide-workshop,.minimal-shell dialog[data-sheet=resident] {
++  width:min(calc(100vw - 14px),610px);max-height:calc(100dvh - 16px);
++ }
++ .minimal-shell dialog header {padding:9px 13px;gap:8px;}
++ .minimal-shell #body {padding:12px;}
++ .rpg-dossier {grid-template-columns:minmax(0,1fr);gap:.65rem;}
++ .rpg-list {max-height:clamp(144px,31dvh,270px);}
++ .minimal-shell .rpg-entry,.minimal-shell .loot-tabs button,.minimal-shell .rpg-actions button {min-height:44px;}
++ .rpg-detail {padding:12px;}
++ .rpg-sigil {width:37px;}
++ .rpg-sigil .rpg-glyph {width:23px;height:23px;}
++ .minimal-shell .shop-stack {min-height:46px;}
++ .minimal-shell .shop-side h3 {white-space:normal;flex-wrap:wrap;}
++}
++@media(max-width:360px){
++ .minimal-shell .shop-intro {font-size:.8rem;}
++ .minimal-shell .shop-stack {padding:.22rem;column-gap:.22rem;}
++ .minimal-shell .shop-stack-name {font-size:.73rem;}
++ .minimal-shell .shop-icon {display:none;}
++ .minimal-shell .rpg-entry {column-gap:.35rem;}
++}
++@media(prefers-reduced-motion:reduce) {
++ .minimal-shell dialog,.minimal-shell .game-menu {scroll-behavior:auto;}
++}

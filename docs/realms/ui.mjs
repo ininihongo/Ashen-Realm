@@ -8,7 +8,8 @@ import {industryPane} from './industry-ui.mjs';
 import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
 import {enableOceanCycle} from './hydrology.mjs';
 import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
-import {renderRealmForge,renderModularPack} from './gear-ui.mjs';
+import {renderRealmForge} from './gear-ui.mjs';
+import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
@@ -514,7 +515,7 @@ function open(which,context=null,back=false,restore=null){
  if(which==='connections')void refreshBackupStatus();
 }
 $('close').onclick=()=>$('dialog').close();
-$('dialog').addEventListener('close',()=>{endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
+$('dialog').addEventListener('close',()=>{if($('dialog').open)return;endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
 function commands(){
  for(const el of document.querySelectorAll('[data-kind]'))el.setAttribute('aria-pressed',el.dataset.kind===army?'true':'false');
  for(const el of document.querySelectorAll('[data-order]'))el.disabled=!army;
@@ -1001,28 +1002,16 @@ function hud(force=false){
  commands();
  if(force&&dialogContext)body();
 }
-function inventory(p){
- const t=dialogContext?.packTab??'supplies';
- const tabs='<nav class="loot-tabs" aria-label="Pack sections">'+Object.entries({supplies:'Supplies',equipment:'Equipment',parts:'Parts',runes:'Runes'}).map(([kind,label])=>
-  '<button type="button" data-act="gearPackTab" data-kind="'+kind+'" aria-pressed="'+String(t===kind)+'">'+label+'</button>').join('')+'</nav>';
- const scrolls=Object.fromEntries(Object.entries(REALM_SPELLS).map(([id,v])=>[v.scroll,id]));
- const cards=list(p.pack).filter(([k])=>t==='equipment'?!!GEAR[k]:t==='supplies'&&!GEAR[k]).map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+'</strong><span class="stack-qty">×'+n+'</span>'+
-  (GEAR[k]?'<small>Standard gear · '+grade(p.quality?.[k])+'</small>':'')+'<div class="loot-actions">'+
-  (['food','water'].includes(k)||Object.hasOwn(INDUSTRY_FOOD,k)?button('Use',{act:'eat',item:k}):'')+(k==='ballista'?button('Deploy',{act:'deploy'}):GEAR[k]&&GEAR[k].slot!=='tool'?button('Equip',{act:'equip',item:k}):'')+
-  (Object.hasOwn(REALM_FORAGE,k)?button('Pack as provisions',{act:'packForage',item:k}):'')+
-  (Object.hasOwn(scrolls,k)&&!p.learnedSpells?.includes(scrolls[k])?button('Learn spell',{act:'learnSpell',spell:scrolls[k]}):'')+
-  button('Drop 1',{act:'drop',item:k})+(n>1?button('Drop stack',{act:'drop',item:k,qty:Math.min(500,n)}):'')+'</div></article>');
- return tabs+(t!=='supplies'?renderModularPack(p,t):'')+
-  (cards.length?((t==='equipment'?'<h3>Standard equipment</h3>':'')+'<div class="loot-grid">'+cards.join('')+'</div>'):'')+
-  (t==='supplies'?'<div class="loot-actions quick-pack">'+button('Make 8 arrows',{act:'ammo',item:'arrows'})+' '+button('Make 8 bolts',{act:'ammo',item:'bolts'})+' '+button('Plant tree seed',{act:'plant'})+'</div>':'')+
-  (p.hp<=0?' '+button('Recover here',{act:'revive'}):'');
-}
+function inventory(p){return renderRpgPack(p,dialogContext);}
 function realmSpellbook(p){
  const known=Object.entries(REALM_SPELLS).filter(([k])=>p.learnedSpells?.includes(k));
- return '<p>Equip a wand, runed staff or grimoire. A readied spell replaces the normal left-click attack, not gathering. Space still strikes or uses your equipped weapon.</p>'+
- (known.length?known.map(([k,v])=>'<div class="row"><span><b>'+esc(v.name)+'</b><small>'+Math.round(v.mana*realmOption(s,'spellCost'))+' mana · '+esc(v.description)+'</small></span>'+
- (p.readySpell===k?'<strong>Readied</strong>':button('Ready for left click',{act:'readySpell',spell:k}))+'</div>').join('')+
- (p.readySpell?button('Restore normal left-click attack',{act:'clearSpell'}):''):'<p>No learned spells. Buy a scroll at a village, town or city market, then use Learn spell from your pack.</p>');
+ const entries=known.map(([k,v])=>({id:k,icon:'rune',name:v.name,label:'Learned spell',tag:Math.round(v.mana*realmOption(s,'spellCost'))+' MP',
+  marked:p.readySpell===k,markLabel:'Readied',desc:v.description,
+  info:[['Mana',Math.round(v.mana*realmOption(s,'spellCost'))],['Range',v.range],['Base damage',v.damage]],
+  actions:p.readySpell===k?[rpgButton('Clear readied spell','clearSpell')]:[rpgButton('Ready spell','readySpell',{spell:k},true)]}));
+ return renderRpgDossier(entries,dialogContext.rpgFocus?.spellbook,{section:'spellbook',name:'Learned spells',
+  empty:'No learned spells. Buy a scroll at a market, then choose Learn spell in your pack.'})+
+  (known.length?'<p class="rpg-footnote">Equip a magical weapon. The readied spell goes on your primary attack; gathering and Space are unchanged.</p>':'');
 }
 function special(p){
  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
@@ -1032,10 +1021,13 @@ function special(p){
 }
 function storage(b){
  const p=me(),items=b.type==='bank'?['gold']:b.type==='smith'?Object.keys(b.stock):COMMODITIES.filter(k=>p.pack[k]||b.stock[k]);
- if(!items.length)return '<p>Inventory is empty.</p>';
- return items.map(k=>'<div class="row"><span>'+esc(display(k))+' · in storage '+(b.stock[k]??0)+' / in pack '+(p.pack[k]??0)+'</span>'+
-  (p.pack[k]&&b.type!=='smith'?button('Deposit all',{act:'deposit',id:b.id,item:k,qty:Math.min(500,p.pack[k])}):'')+
-  (b.stock[k]&&(!['store','bank'].includes(b.type)||ownsProperty(s,p,b))?button('Withdraw one',{act:'withdraw',id:b.id,item:k})+button('Withdraw all',{act:'withdraw',id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'')+'</div>').join('');
+ const permitted=!['store','bank'].includes(b.type)||ownsProperty(s,p,b);
+ return renderRpgDossier(items.map(k=>({id:k,name:display(k),icon:k==='gold'?'coin':'pack',label:'Stored goods',
+  tag:'×'+(b.stock[k]??0),info:[['In storage',b.stock[k]??0],['In your pack',p.pack[k]??0]],
+  actions:[p.pack[k]&&b.type!=='smith'?rpgButton('Deposit all','deposit',{id:b.id,item:k,qty:Math.min(500,p.pack[k])},true):'',
+   b.stock[k]&&permitted?rpgButton('Withdraw one','withdraw',{id:b.id,item:k}):'',
+   b.stock[k]&&permitted?rpgButton('Withdraw all','withdraw',{id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'']})),
+  dialogContext.rpgFocus?.storage,{section:'storage',name:'Stored goods',empty:'Inventory is empty.',art:false});
 }
 function localForge(b){
  const old=(b.queue??[]).filter(o=>!o.modular),legacy=Object.entries(b.stock??{}).some(([key,n])=>n>0&&GEAR[key]);
@@ -1218,7 +1210,7 @@ function localResident(n,qs,p){
  if(!n)return '<p>This resident has moved on.</p>';
  const town=s.buildings[n.flag],work=s.buildings[n.job],mission=s.director?.messengers?.[n.messenger];
  const scope=dialogContext;
- const b='<p>'+esc(n.persona?.voice??'Good to see you.')+'</p>';
+ const b='<blockquote class="rpg-voice">'+esc(n.persona?.voice??'Good to see you.')+'</blockquote>';
  const govern=town&&!town.generated&&(town.owner??2)===p.role;
  const counsel=n.advisor&&govern?n.counsel:null;
  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
@@ -1311,8 +1303,16 @@ function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
  const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
- $('title').textContent=title;
- $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
+ $('title').textContent=which==='pack'?'Inventory':title;
+ const sections={pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+  build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+  lockedDoor:'Interaction',bed:'Interaction',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
+  party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
+  gameOptions:'Settings',display:'Settings',sound:'Settings',help:'System'};
+ const shell=$('dialog');shell.dataset.sheet=which;
+ $('sheetSection').textContent=sections[which]??'New Age Nights';
+ shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
+  which==='building'&&['market','smith'].includes(b?.type));
  let out='';
  if(which==='display'){
   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
@@ -1336,9 +1336,11 @@ function body(){
   '<p>Seed '+s.seed+' · Conversations use preset choices.</p>'+button(party.host?'Players & developer options':'Party information',{act:'partyOpen'})+'<p>The world stops advancing when nobody is playing.</p>'+button('Return to lobby',{act:'lobby'}):
   '<p>'+(mode==='solo'?'Seed '+s.seed+' · Local game. No account, connection, or free-text chat needed. Your realm is stored in this browser.':'Choose a new game or continue from the lobby.')+'</p>'+(mode==='solo'?button('Developer options',{act:'partyOpen'}):'')+(mode?button('Return to lobby',{act:'lobby'}):'');
  if(which==='sound')out='<form class="display-settings" id="soundForm"><label><input name="muted" type="checkbox"'+(audioPref.muted?' checked':'')+'> Mute sound effects</label><label>Sound volume <input name="volume" type="range" min="0" max="100" value="'+audioPref.volume+'"></label><button class="prim" type="submit">Save sound settings</button><p class="dim">Applies to this browser, not the realm or other players.</p></form>';
- if(which==='settings')out='<div class="settings-links">'+
-  button('Display',{act:'displayOptions'})+button('Sound',{act:'soundOptions'})+button('Game rules',{act:'gameOptions'})+
-  ((SELF||OFFLINE)?button('Connections & saves',{act:'connections'}):'')+'</div>';
+ if(which==='settings'){
+  const options=[['Display','World view, render size and distance fog','displayOptions'],['Sound','Effects and volume','soundOptions'],
+   ['Game rules','Difficulty, simulation and world options','gameOptions'],...((SELF||OFFLINE)?[['Connections & saves','Backups and saved realms','connections']]:[])];
+  out='<div class="rpg-setting-list">'+options.map(([label,description,act])=>'<button type="button" data-act="'+act+'"><span><b>'+esc(label)+'</b><small>'+esc(description)+'</small></span><span aria-hidden="true">›</span></button>').join('')+'</div>';
+ }
  if(which==='gameOptions')out=gameOptionsPanel();
  if(which==='connections')out=connectionsPanel();
  if(which==='talk')out='<form id="talkForm" class="talk-compose" autocomplete="off"><input id="talkInput" name="message" maxlength="360" enterkeyhint="send" aria-label="Message" placeholder="Say something…" required><button class="prim" type="submit">Send</button></form>'+
@@ -1374,20 +1376,32 @@ function body(){
    (q.role===role?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
  }
  if(which==='build'){
-  const flag=buildingsOf(s,'flag').filter(b=>!b.generated&&(b.owner??2)===role).sort((a,b)=>distance(a,p)-distance(b,p))[0];
-  out='<p>Choose a structure, then a green site.</p><details><summary>Placement and materials</summary><p>Level the footprint first. Stake the site, then supply it from your pack or assign Builders. Red ground is blocked or uneven. Dirt roads need labor; timber and stone roads also need materials.</p></details>'+
-   '<div class="build-grid">'+Object.entries(BUILD).filter(([k])=>HOUSING.indexOf(k)<1).map(([k,v])=>'<div class="row"><span>'+esc(v[0])+'<small>'+esc(showQty(realmCost(s,v[1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(k)+' s labor':''))+'</small></span>'+button('Place',{act:'placement',type:k})+'</div>').join('')+'</div>';
+  const groups={settlement:'Settlement',housing:'Housing',workshops:'Workshops',defense:'Defense'};
+  const listGroup=k=>HOUSING.includes(k)?'housing':['barracks','range','university','tower'].includes(k)?'defense':k==='smith'||industryStation(k)?'workshops':'settlement';
+  const tab=dialogContext.buildTab??'settlement',entries=Object.entries(BUILD).filter(([k])=>listGroup(k)===tab).map(([k,v])=>
+   ({id:k,name:v[0],icon:'build',label:groups[tab],
+     info:[['Materials',showQty(realmCost(s,v[1],'constructionCost'))],...(usesConstruction(s)?[['Labor',structureLabor(k)+' s']]:[])],
+     desc:'Choose a green footprint after selecting this structure.',actions:[rpgButton('Place structure','placement',{type:k},true)]}));
+  out=rpgTabs(groups,tab,'buildTab','Construction categories')+
+   renderRpgDossier(entries,dialogContext.rpgFocus?.build,{section:'build',name:'Structures'})+
+   '<details><summary>Placement and materials</summary><p>Level the footprint first. Stake the site, then supply it from your pack or assign Builders. Red ground is blocked or uneven. Dirt roads need labor; timber and stone roads also need materials.</p></details>';
  }
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='spellbook')out=realmSpellbook(p);
  if(which==='special')out=special(p);
- if(which==='quests')out=Object.values(p.quests).map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.state)+(q.hubWaiting?' · Awaiting a successor at the original settlement.':q.hubOutcome?' · '+q.hubOutcome:''))+'</small></span>'+
-  (q.state==='active'&&q.kind!=='supplies'?button('Go to objective',{act:'goto',x:q.target.x,y:q.target.y}):'')+'</div>').join('')||'<p>Visit a farm, village, town, or city and interact with it to find a quest.</p>';
- if(which==='quests'&&(s.frontier||s.settlementGen>=2)){
-  const leads=nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4);
-  if(leads.length)out+='<h3>Travellers’ leads</h3><p class="dim">Follow a road out of the starting clearing, or choose Walk there to head toward a settlement. Fog clears as you travel.</p>'+
-   leads.map(q=>'<div class="row"><span>'+esc(q.name)+'<small>'+esc(display(q.kind)+' · '+Math.round(distance(p,q))+' tiles away')+'</small></span>'+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join('');
+ if(which==='quests'){
+  const quests=Object.values(p.quests),view=dialogContext.questTab??'journal';
+  const entries=view==='leads'?nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4).map((q,i)=>({
+   id:'lead-'+i,icon:'journal',name:q.name,label:display(q.kind),info:[['Distance',Math.round(distance(p,q))+' tiles']],
+   desc:'Follow a road or set a walking goal. Fog clears as you travel.',actions:[rpgButton('Walk there','goto',{x:q.x,y:q.y},true)]
+  })):quests.map(q=>({id:q.id,icon:'journal',name:q.name,label:display(q.state),
+   desc:q.hubWaiting?'Awaiting a successor at the original settlement.':q.hubOutcome??q.description??
+    (q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item)+'.':q.kind==='hunt'?'Defeat the foe near the marked objective.':'Visit the marked survey point.'),
+   actions:q.state==='active'&&q.kind!=='supplies'&&q.target?[rpgButton('Go to objective','goto',{x:q.target.x,y:q.target.y},true)]:[]}));
+  out=((s.frontier||s.settlementGen>=2)?rpgTabs({journal:'Journal',leads:'Travel leads'},view,'questTab','Quest sections'):'')+
+   renderRpgDossier(entries,dialogContext.rpgFocus?.quests,{section:'quests',name:'Quests',
+    empty:view==='leads'?'No nearby settlements are marked.':'Visit a farm, village, town, or city and speak to a resident to find a quest.'});
  }
  if(which==='ledger')out=summary()+worldLedger()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
  if(which==='building'){
@@ -1442,6 +1456,20 @@ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,check
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(act==='rpgFocus'&&['inventory','spellbook','build','quests','forgeParts','storage'].includes(a.section)){
+  const list=b.closest('.rpg-list'),scroll=list?.scrollTop??0;
+  (dialogContext.rpgFocus??={})[a.section]=a.id;body();
+  const current=[...$('body').querySelectorAll('[data-act=rpgFocus]')].find(n=>n.dataset.section===a.section&&n.dataset.id===a.id);
+  const nextList=current?.closest('.rpg-list');if(nextList)nextList.scrollTop=scroll;
+  current?.focus({preventScroll:true});
+  if(e.detail&&matchMedia('(max-width: 620px)').matches)current?.closest('.rpg-dossier')?.querySelector('.rpg-detail')?.scrollIntoView({block:'nearest'});
+  return;
+ }
+ if(['buildTab','questTab','packFilter'].includes(act)){
+  dialogContext[act]=a.kind;body();
+  [...$('body').querySelectorAll('[aria-pressed=true]')].find(n=>n.dataset.act===act&&n.dataset.kind===a.kind)?.focus({preventScroll:true});
+  return;
+ }
  if(act==='localExport'){
   try{
    const r=await fetch('/api/local-transfer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,kind:a.kind})});
@@ -1490,7 +1518,8 @@ $('body').addEventListener('click',async e=>{
   dialogContext.error=false;body();return;
  }
  if(act==='gearPackTab'||act==='gearForgeTab'){
-  dialogContext[act==='gearPackTab'?'packTab':'gearTab']=a.kind;dialogContext.line='';body();return;
+  dialogContext[act==='gearPackTab'?'packTab':'gearTab']=a.kind;dialogContext.line='';body();
+  [...$('body').querySelectorAll('[aria-pressed=true]')].find(n=>n.dataset.act===act&&n.dataset.kind===a.kind)?.focus({preventScroll:true});return;
  }
  if(act==='gearSocket')a.socket=Number(a.socket);
  if(act==='gearSalvage'&&!confirm('Salvage this item for one material? Its parts and fitted runes are lost.'))return;

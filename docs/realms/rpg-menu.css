@@ -1,0 +1,163 @@
+/* Wayfarer interface: warm ink, unadorned rules and one active focus.
+   Only UI surfaces receive treatment; world rendering is not affected. */
+.minimal-shell {
+ --ink:#eee8dc; --soft:#c1b8a9; --gold:#e6c586; --line:#c5a77a36;
+ --ui:#1c1b1afa; --ui-dark:#191817f2; --ui-line:#c5a77a36;
+ --rpg-frame:#65533a; --rpg-paper:#25211d; --rpg-ground:#1d1b19;
+ --rpg-serifs:Georgia,Cambria,'Times New Roman',serif;
+ --rpg-tint:#b3925825; --rpg-hover:#353025; --rpg-focus:#f1cc88;
+}
+.minimal-shell :is(button,input,select,summary,[tabindex]):focus-visible {
+ outline:2px solid var(--rpg-focus); outline-offset:2px;
+}
+.minimal-shell button {background:#302a22;color:var(--ink);border-color:#c9a87054;border-radius:3px;}
+.minimal-shell button:hover:not(:disabled) {background:var(--rpg-hover);border-color:#e6c586b0;}
+.minimal-shell button:disabled {opacity:.60;cursor:not-allowed;}
+.minimal-shell .prim {background:#d6b47b;color:#221a10;border-color:#e9c988;}
+.minimal-shell .prim:hover:not(:disabled) {background:#eccd92;color:#221a10;}
+.minimal-shell :is(input,select):not([type=checkbox]):not([type=range]) {background:#181613;border-color:#a58b665e;border-radius:3px;color:var(--ink);}
+.minimal-shell input[type=checkbox],.minimal-shell input[type=range] {accent-color:#d6b47b;}
+.minimal-shell kbd {color:#d4c9b6;border-color:#a98a565c;border-radius:2px;}
+.minimal-shell .ui-surface {border-color:#c7a26952;border-radius:4px;}
+.minimal-shell .hero-hud{background:#151411eb;}
+.minimal-shell .world-readout {background:#161410e2;border-radius:3px;}
+.minimal-shell .hero-id strong {font-family:var(--rpg-serifs);font-size:15px;}
+.minimal-shell .hero-hud .track {border-radius:1px;background:#d3b97d25;}
+.minimal-shell .ability-bar {background:#171511ed;border-radius:4px;}
+.minimal-shell .ability-slot {background:linear-gradient(145deg,#322e25,#1d1a16);border-radius:3px;}
+.minimal-shell .shell-actions button,.minimal-shell .zoom-tools button,.minimal-shell .combat-tools button {border-radius:3px;}
+.minimal-shell .lobby {background:radial-gradient(ellipse at 52% 35%,#49392371 0%,#141918ba 48%,#0c1011f5 90%);}
+.minimal-shell .lobby section {background:linear-gradient(145deg,#2f2820,#1c1a17 70%);border-radius:3px;border-color:#967b4b91;border-top-color:#e3be747f;}
+.minimal-shell .lobby h1 {font:400 clamp(1.9rem,6vw,2.75rem)/1.04 var(--rpg-serifs);letter-spacing:-.035em;}
+.minimal-shell .lobby h1 em {letter-spacing:.18em;font-size:.34em;}
+.minimal-shell .lobby .join {margin:1.2rem 0 .9rem;}
+.minimal-shell .lobby .lobby-mark {font-size:16px;}
+.rpg-kicker {display:block;color:var(--gold);font:650 .68rem/1.2 system-ui,sans-serif;letter-spacing:.18em;text-transform:uppercase;}
+.minimal-shell .game-menu {width:min(360px,calc(100% - 2 * var(--safe-right)));padding:13px 15px;background:#1d1b18fb;}
+.minimal-shell .menu-heading {padding:0 1px .75rem;gap:8px;}
+.minimal-shell .menu-heading b {display:block;margin-top:.18rem;font:400 1.5rem/1.1 var(--rpg-serifs);}
+.minimal-shell .menu-heading button {background:transparent;}
+.minimal-shell .menu-section {padding:.6rem 0;border-color:var(--line);}
+.minimal-shell .menu-section>div,.minimal-shell .menu-section .commands {gap:2px 9px;}
+.minimal-shell .menu-section button {background:transparent;border-color:transparent;border-bottom-color:#d1b58626;display:flex;align-items:center;justify-content:space-between;gap:4px;}
+.minimal-shell .menu-section :is(h2,summary) {color:#dac5a2;margin-bottom:4px;}
+.minimal-shell .menu-section kbd {font-size:.61rem;white-space:nowrap;}
+.minimal-shell dialog {
+ color:var(--ink); background:linear-gradient(145deg,#29241f 0%,#22201c 63%,#1a1916);
+ border:1px solid var(--rpg-frame);border-top-color:#b29560;border-radius:4px;
+ width:min(calc(100vw - 32px),720px);max-height:calc(100dvh - 32px);
+ box-shadow:0 25px 92px #080705be;overscroll-behavior:contain;scrollbar-color:#836e4b #211e19;
+}
+.minimal-shell dialog.wide-workshop {width:min(calc(100vw - 32px),1030px);}
+.minimal-shell dialog::backdrop {background:#090a09b0;}
+.minimal-shell dialog header {
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;z-index:6;
+ align-items:center;padding:13px clamp(14px,3vw,28px);border-color:var(--line);background:#23201c;
+}
+.minimal-shell dialog .rpg-sheet-title {grid-column:2;min-width:0;}
+.minimal-shell dialog header #close {grid-column:3;}
+.minimal-shell dialog header h2 {font:400 clamp(1.4rem,3vw,2.08rem)/1.1 var(--rpg-serifs);letter-spacing:-.025em;overflow-wrap:anywhere;margin:.2rem 0 0;}
+.minimal-shell dialog header button {min-height:36px;width:36px;background:transparent;}
+.minimal-shell #body {padding:clamp(14px,3vw,26px);color:var(--ink);min-width:0;}
+.minimal-shell #body h3 {color:#efdfc6;font:400 1.18rem/1.25 var(--rpg-serifs);margin:1.15rem 0 .55rem;}
+.minimal-shell #body :is(p,.dim) {color:var(--soft);}
+.minimal-shell #body :is(p,.dim) b,.minimal-shell #body strong {color:var(--ink);}
+.minimal-shell #body .row {border-bottom:1px solid var(--line);padding:.45rem .1rem;min-height:43px;}
+.minimal-shell #body .row :is(span,small) {min-width:0;overflow-wrap:anywhere;}
+.minimal-shell #body details {border-width:1px 0 0;border-radius:0;padding:.7rem 0;margin:.8rem 0 0;background:transparent;}
+.minimal-shell #body details>summary {color:#e4c895;}
+.minimal-shell .replyChoices {display:grid;grid-template-columns:1fr;gap:3px;}
+.minimal-shell .replyChoices button {text-align:left;min-height:39px;background:#d2b0750b;border-color:#c5a77a33;}
+.minimal-shell .replyChoices button:not(:disabled)::before {content:'›';color:var(--gold);margin-right:.55rem;}
+.rpg-voice {margin:0 0 .9rem;padding:.65rem .85rem;border-inline-start:2px solid #c19a606e;background:#d8b5750a;font:italic 1.13rem/1.55 var(--rpg-serifs);color:#eee4d4;}
+.minimal-shell dialog[data-sheet=resident] {width:min(680px,calc(100vw - 32px));}
+.minimal-shell .dialog-result {color:#f0e5ce!important;background:#3b3224;border-color:#ab885e;}
+.minimal-shell .dialog-result.error {color:#ffe0ce!important;background:#3c251e;border-color:#b7785c;}
+.minimal-shell .rpg-setting-list {display:grid;gap:4px;}
+.minimal-shell .rpg-setting-list button {display:flex;justify-content:space-between;align-items:center;text-align:left;padding:.7rem 1rem;background:#c4a2720b;}
+.minimal-shell .rpg-setting-list b {font-size:1.02rem;display:block;font-weight:580;}
+.minimal-shell .rpg-setting-list small {color:var(--soft);margin-top:.15rem;}
+.minimal-shell .rpg-setting-list button>span:last-child {color:var(--gold);font-size:1.3rem;}
+.minimal-shell .realm-options-actions {background:#25211d;bottom:-18px;}
+.minimal-shell .rpg-inventory-bar {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.35rem 1rem;margin-bottom:.35rem;}
+.rpg-balance {display:inline-flex;align-items:center;gap:.38rem;color:var(--gold);font-weight:700;}
+.rpg-balance small {color:var(--soft);font-weight:400;}
+.rpg-glyph {width:22px;height:22px;display:block;flex:none;color:var(--gold);}
+.rpg-balance .rpg-glyph {width:17px;height:17px;}
+.minimal-shell .loot-tabs {border-color:var(--line);gap:.12rem .38rem;margin:.35rem 0 .75rem;padding:0 0 .4rem;}
+.minimal-shell .rpg-inventory-bar .loot-tabs {margin:0;}
+.minimal-shell .loot-tabs button {background:transparent;border:1px solid transparent;border-radius:2px;letter-spacing:.015em;font-weight:520;padding:.3rem .65rem;min-height:35px;}
+.minimal-shell .loot-tabs button[aria-pressed=true] {background:var(--rpg-tint);color:#f2d6a4;border:1px solid #aa8a5b8c;font-weight:640;}
+.rpg-dossier {display:grid;grid-template-columns:minmax(180px,1.23fr) minmax(175px,1fr);gap:.9rem;align-items:start;}
+.rpg-list {padding:3px;max-height:min(53dvh,520px);overflow:auto;overscroll-behavior:contain;scrollbar-color:#876c45 #221f1a;border:1px solid var(--line);background:#1c1916a6;}
+.minimal-shell .rpg-entry {
+ width:100%;display:grid;grid-template-columns:auto minmax(110px,1fr) auto auto;align-items:center;gap:.58rem;text-align:left;
+ min-height:46px;border:1px solid transparent;border-bottom-color:#c5a77a26;border-radius:1px;background:transparent;
+}
+.minimal-shell .rpg-entry:hover {border-color:#a1845a77;}
+.minimal-shell .rpg-entry[aria-current=true] {background:#9b77482a;border-color:#a78b5ec9;box-shadow:inset 2px 0 var(--gold);}
+.rpg-entry b {display:block;line-height:1.25;font-weight:620;}
+.rpg-entry small {display:block;margin-top:2px;color:var(--soft);font-size:.72rem;}
+.rpg-entry-tag {justify-self:end;color:#ebc78a;font-variant-numeric:tabular-nums;font-size:.76rem;text-align:right;}
+.rpg-entry-tag[data-rarity="1"] {color:#bad59f;}
+.rpg-entry-tag[data-rarity="2"] {color:#adcaeb;}
+.rpg-entry-tag[data-rarity="3"] {color:#d3b9eb;}
+.rpg-entry-tag[data-rarity="4"] {color:#f0c473;}
+.rpg-equipped {color:#dac08f!important;font-size:.76rem;}
+.rpg-detail {position:relative;min-width:0;padding:clamp(12px,2.4vw,20px);border:1px solid var(--line);background:#211e1ad9;}
+.rpg-detail .rpg-kicker {padding-top:.25rem;}
+.minimal-shell #body .rpg-detail h3 {font-size:1.52rem;color:var(--ink);margin:.2rem 0 .55rem;line-height:1.15;}
+.rpg-detail>p {margin:.6rem 0;}
+.rpg-sigil {display:grid;place-items:center;float:right;aspect-ratio:1;width:50px;border:1px solid #b195645f;background:#aa895416;margin:0 0 .4rem .7rem;color:var(--gold);}
+.rpg-sigil .rpg-glyph {width:30px;height:30px;}
+.rpg-stats {clear:both;margin:.7rem 0 .6rem;font-size:.88rem;}
+.rpg-stats>div {display:flex;justify-content:space-between;gap:.6rem;padding:.31rem 0;border-bottom:1px solid var(--line);}
+.rpg-stats dt {color:var(--soft);}
+.rpg-stats dd {margin:0;color:var(--ink);text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;}
+.rpg-actions {display:flex;flex-wrap:wrap;gap:.4rem;margin:.7rem 0 0;}
+.rpg-components ul {margin-bottom:.15rem;padding-left:1.15rem;color:var(--soft);}
+.rpg-footnote {margin:1rem 0 0;font-size:.82rem;}
+.minimal-shell .empty-inventory {background:#201c171f;border-color:#b7966760;border-radius:2px;}
+.minimal-shell #body .loot-card {background:#c1a7780b;border-color:var(--line);border-radius:2px;box-shadow:none;gap:.35rem;}
+.minimal-shell #body .loot-card small {color:var(--soft);}
+.minimal-shell #body .forge-focus {background:#1e1b17;}
+.minimal-shell .shop-counter {--shop-edge:var(--line);--shop-canvas:#211e1a;--shop-amber:#dfbd83;}
+.minimal-shell .shop-side,.minimal-shell .shop-checkout {border-radius:2px;background:#211d19;}
+.minimal-shell .shop-side {min-height:125px;}
+.minimal-shell .shop-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:2px;max-height:min(43dvh,380px);overflow:auto;overscroll-behavior:contain;}
+.minimal-shell .shop-stack {min-height:38px;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:0 .45rem;border-radius:1px;background:#be9b680d;border-color:#c5a77a30;}
+.minimal-shell .shop-stack:hover {background:#473b29;}
+.minimal-shell .shop-stack-staged {border-color:#b99b67;background:#a3824b2b;}
+.minimal-shell .shop-stack-count {position:static;grid-column:3;grid-row:1 / span 2;background:none;color:#f3d59d;font-variant-numeric:tabular-nums;padding:0 .22rem;}
+.minimal-shell .shop-stack-name {grid-column:2;grid-row:1;margin:0;line-height:1.25;}
+.minimal-shell .shop-stack small {grid-column:2;margin:0;color:var(--soft);}
+.minimal-shell .shop-icon {font-size:1rem;grid-column:1;grid-row:1 / span 2;}
+.minimal-shell .shop-intro {margin-bottom:.75rem;}
+.minimal-shell .chronicle-list {list-style:none;padding:0;}
+.minimal-shell .chronicle-list li {padding:.53rem .45rem;border-bottom:1px solid var(--line);}
+.minimal-shell .chronicle-list li::before {content:'◇';color:var(--gold);margin-right:.6rem;}
+@media(max-width:620px){
+ .minimal-shell dialog,.minimal-shell dialog.wide-workshop,.minimal-shell dialog[data-sheet=resident] {
+  width:min(calc(100vw - 14px),610px);max-height:calc(100dvh - 16px);
+ }
+ .minimal-shell dialog header {padding:9px 13px;gap:8px;}
+ .minimal-shell #body {padding:12px;}
+ .rpg-dossier {grid-template-columns:minmax(0,1fr);gap:.65rem;}
+ .rpg-list {max-height:clamp(144px,31dvh,270px);}
+ .minimal-shell .rpg-entry,.minimal-shell .loot-tabs button,.minimal-shell .rpg-actions button {min-height:44px;}
+ .rpg-detail {padding:12px;}
+ .rpg-sigil {width:37px;}
+ .rpg-sigil .rpg-glyph {width:23px;height:23px;}
+ .minimal-shell .shop-stack {min-height:46px;}
+ .minimal-shell .shop-side h3 {white-space:normal;flex-wrap:wrap;}
+}
+@media(max-width:360px){
+ .minimal-shell .shop-intro {font-size:.8rem;}
+ .minimal-shell .shop-stack {padding:.22rem;column-gap:.22rem;}
+ .minimal-shell .shop-stack-name {font-size:.73rem;}
+ .minimal-shell .shop-icon {display:none;}
+ .minimal-shell .rpg-entry {column-gap:.35rem;}
+}
+@media(prefers-reduced-motion:reduce) {
+ .minimal-shell dialog,.minimal-shell .game-menu {scroll-behavior:auto;}
+}

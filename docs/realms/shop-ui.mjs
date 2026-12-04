@@ -64,7 +64,7 @@ export function renderRealmShop(s,p,t,context,price){
  const rateChanged=['buy','sell'].some(side=>Object.keys(draft[side]).some(k=>session.quote[side][k]!==session.price(k,side)));
  const showSide=(side)=>Object.entries(draft[side]).map(([k,n])=>'<button type="button" data-rshop-command="less" data-rshop-side="'+side+'" data-rshop-item="'+k+'" aria-label="Undo 1 '+counterEsc(display(k))+'"'+(busy?' disabled':'')+'>'+counterEsc(display(k))+' × '+n+' <span aria-hidden="true">−</span></button>').join('');
  return session.markup='<section class="shop-counter" aria-label="Trading counter">'+
-  '<p class="shop-intro">Trade with <strong>'+counterEsc(t.name??'the merchant')+'</strong>. Drag a stack to the other grid or press its tile. Nothing moves until you purchase.</p>'+
+  '<p class="shop-intro">Trade with <strong>'+counterEsc(t.name??'the merchant')+'</strong>. Tap an item or drag it across. Your basket applies only when you purchase.</p>'+
   (s.localDialogue?'<p class="dim">Looking for lockpicks? Ask an open market stall. Its supply comes from the town storehouse.</p>':'')+
   '<div class="shop-tools" aria-label="Transfer amount"><b>Move:</b>'+['1','5','stack'].map(k=>'<button type="button" data-rshop-command="step" data-rshop-step="'+k+'" aria-pressed="'+(k===step)+'"'+(busy?' disabled':'')+'>'+(k==='stack'?'Stack':k)+'</button>').join('')+'</div>'+
   '<div class="shop-shelves">'+stackGrid('shelf',session)+stackGrid('pack',session)+'</div>'+

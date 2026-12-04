@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=resolve(process.argv[2]??'public/realms');
+const {packEntries,renderRpgPack,renderRpgDossier,rpgTabs}=await import(pathToFileURL(resolve(root,'rpg-menu.mjs')));
+const {renderRealmForge}=await import(pathToFileURL(resolve(root,'gear-ui.mjs')));
+const {renderRealmShop,createRealmShopDraft,moveRealmShopStack}=await import(pathToFileURL(resolve(root,'shop-ui.mjs')));
+const p={pack:{water:2,food:5,scrollLance:1,wood:12,sword:1,gold:12,lockpick:1},hp:100,role:2,points:1,
+ weapon:'sword',gearItems:{},gearParts:{a:{id:'a',kind:'blade',rarity:3,durability:9,potency:3}},gearRunes:{},
+ learnedSpells:[],stats:{strength:1}};
+assert.deepEqual(packEntries(p,'supplies','provisions').map(v=>v.id),['stack:food','stack:water']);
+assert.match(renderRpgPack(p,{packFilter:'scrolls'}),/data-act="learnSpell" data-spell="lance"/);
+assert.doesNotMatch(renderRpgPack({...p,learnedSpells:['lance']},{packFilter:'scrolls'}),/data-act="learnSpell"/);
+assert.match(renderRpgPack(p,{packTab:'equipment'}),/Equipped/);
+assert.match(renderRpgPack(p,{packTab:'parts'}),/Crafted component/);
+assert.match(renderRpgPack(p,{packTab:'runes'}),/Nothing in this part/);
+assert.match(renderRpgPack(p,{rpgFocus:{inventory:'stack:gold'}}),/data-act="drop" data-item="gold"/);
+const escaped=renderRpgDossier([{id:'<x">',name:'<img/onerror>',info:[['Test','<button>']]}],null,{section:'build'});
+assert(!escaped.includes('<img')&&!escaped.includes('<button>')); assert(escaped.includes('&lt;img/onerror&gt;'));
+assert.equal((rpgTabs({a:'One',b:'Two'},'b','buildTab','Test').match(/aria-pressed="true"/g)??[]).length,1);
+const b={id:'forge',type:'smith',queue:[]};
+assert.match(renderRealmForge({time:30,people:{}},p,b,{}),/data-act="gearPart"/);
+assert.match(renderRealmForge({time:30,people:{}},p,b,{gearTab:'assembly'}),/id="gearAssembleForm"/);
+const bag=createRealmShopDraft('town'),s={known:{town:{stock:{gold:100,food:4}}}},town={id:'town',name:'Merchant'};
+const context={shop:bag},price=()=>2;
+assert.match(renderRealmShop(s,p,town,context,price),/draggable="true"/);
+assert(moveRealmShopStack(bag,'shelf','food'));
+assert.match(renderRealmShop(s,p,town,context,price),/You pay 2 gold/);
+assert.match(renderRealmShop(s,p,town,context,price),/data-rshop-command="cancel"/);
+assert.equal(p.pack.food,5);
+console.log('PASS: RPG lists, categories, gear and spell actions, safe markup, forge recipe/assembly controls and merchant basket staging.');

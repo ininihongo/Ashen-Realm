@@ -1,3 +1,4 @@
+import {renderRpgDossier,rpgButton} from './rpg-menu.mjs';
 import {GEAR,display} from './rules.mjs';
 import {realmCost} from './world.mjs';
 import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearStats,gearCraftRank,gearRepairCost,gearCommissionCost,gearRefinedPartCost} from './gear.mjs';
@@ -58,12 +59,15 @@ export function renderRealmForge(s,p,b,state){
  if(tab==='parts'){
   const filter=state.gearPartFilter??'';
   const rows=Object.entries(GEAR_PARTS).filter(([key,part])=>!filter||GEAR_BLUEPRINTS[filter]?.slots.includes(key));
-  return tabs+hint+'<label class="forge-select">Parts for <select data-gear-change="gearPartFilter"><option value="">All recipes</option>'+
+  const recipes=rows.map(([key,part])=>({id:key,icon:'part',name:part.name,label:'Component recipe',
+   tag:'Rank '+gearCraftRank(p,key),info:[['Materials',forgeCost(s,part.cost)],['Craft rank',gearCraftRank(p,key)+' / 10'],
+      ['Practice',fmt(p.gearSkills?.[key]??0)],...(part.stat?[['Skill',display(part.stat)]]:[])],
+   desc:gearRefinedPartCost(key)?'Refined materials: '+forgeCost(s,gearRefinedPartCost(key)):null,
+   actions:[rpgButton('Craft component','gearPart',{id:b.id,part:key},true),
+    gearRefinedPartCost(key)?rpgButton('Use refined goods','gearPart',{id:b.id,part:key,material:'refined'}):'']}));
+  return tabs+'<label class="forge-select">Blueprint filter <select data-gear-change="gearPartFilter"><option value="">All recipes</option>'+
    Object.keys(GEAR_BLUEPRINTS).map(k=>'<option value="'+k+'"'+(filter===k?' selected':'')+'>'+forgeEscape(GEAR[k]?.name??display(k))+'</option>').join('')+'</select></label>'+
-   '<div class="loot-grid">'+rows.map(([key,part])=>'<article class="loot-card"><strong>'+forgeEscape(part.name)+'</strong><small>'+forgeEscape(forgeCost(s,part.cost))+'</small>'+
-     '<small>Rank '+gearCraftRank(p,key)+'/10 · Practice '+fmt(p.gearSkills?.[key]??0)+(part.stat?' · '+forgeEscape(display(part.stat)):'')+'</small>'+
-     forgeButton('Craft '+part.name,'gearPart',{id:b.id,part:key})+
-     (gearRefinedPartCost(key)?'<small>Refined option: '+forgeEscape(forgeCost(s,gearRefinedPartCost(key)))+'</small>'+forgeButton('Use refined goods','gearPart',{id:b.id,part:key,material:'refined'}):'')+'</article>').join('')+'</div>';
+   renderRpgDossier(recipes,state.rpgFocus?.forgeParts,{section:'forgeParts',name:'Forge recipes',empty:'No component recipes match this blueprint.'});
  }
  const first=Object.keys(GEAR_BLUEPRINTS)[0];
  const kind=GEAR_BLUEPRINTS[state.gearKind]?state.gearKind:first;
