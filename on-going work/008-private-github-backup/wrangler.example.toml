@@ -1,0 +1,11 @@
+name = "new-age-nights-backup"
+main = "worker.mjs"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+GAME_ORIGIN = "https://ininihongo.github.io"
+PORTAL_ORIGIN = "https://new-age-nights-backup.REPLACE-ME.workers.dev"
+GITHUB_APP_SLUG = "REPLACE-ME"
+GITHUB_CLIENT_ID = "REPLACE-ME"
+# Add GITHUB_CLIENT_SECRET and SESSION_KEY as encrypted Worker secrets.
