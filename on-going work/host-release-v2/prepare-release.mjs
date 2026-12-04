@@ -1,0 +1,41 @@
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {verifyEnvelope} from './host-launch.mjs';
+const [mode,workspace,temp]=process.argv.slice(2);
+const root=resolve(workspace);
+const base=join(root,'on-going work','host-release-v2');
+const c=JSON.parse(readFileSync(join(base,'release.json'),'utf8'));
+if(!Number.isSafeInteger(c.sequence)||c.sequence<27||c.sequence>999999||
+   !/^on-going work\/[0-9a-z-]+\/[0-9A-Za-z -]+\.zip$/.test(c.archive)||
+   !/^[0-9A-Za-z -]+\/app$/.test(c.app)||!/^[a-f0-9]{64}$/.test(c.sha256)){
+  throw Error('Invalid pinned release input.');
+}
+const app=join(temp,c.app),out=join(base,'feed');
+const existing=join(out,'latest.json');
+if(mode==='test'){
+ const zip=join(root,c.archive);
+ const sum=createHash('sha256').update(readFileSync(zip)).digest('hex');
+ if(sum!==c.sha256)throw Error('Source archive checksum does not match.');
+ execFileSync('unzip',['-q',zip,'-d',temp],{stdio:'inherit'});
+ execFileSync(process.execPath,[join(app,'worker','local-host.mjs'),'--validate-release'],{cwd:app,stdio:'inherit',timeout:15000});
+ if(c.sequence===27)for(const test of ['test-overhead-speech.mjs','test-hosted-talk.mjs']){
+  const target=join(app,test);
+  writeFileSync(target,readFileSync(join(root,'on-going work','027-overhead-player-chat',test)));
+  execFileSync(process.execPath,[target],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+}else if(mode==='sign'){
+ if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
+  throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');
+ }
+ if(existsSync(join(out,'releases',c.sequence+'.json.gz')))throw Error('Numbered release already exists.');
+ const key=process.env.HOST_RELEASE_SIGNING_KEY;
+ if(!key)throw Error('HOST_RELEASE_SIGNING_KEY is missing from the host-release environment.');
+ const keyPath=join(temp,'publisher.key');
+ writeFileSync(keyPath,key.trim()+'\n',{mode:0o600,flag:'wx'});
+ try{
+  const env={...process.env};delete env.HOST_RELEASE_SIGNING_KEY;
+  execFileSync(process.execPath,[join(base,'pack-release.mjs'),app,out,String(c.sequence),keyPath],{stdio:'inherit',env});
+ }finally{const {unlinkSync}=await import('node:fs');unlinkSync(keyPath);}
+}else throw Error('Expected test or sign mode.');
