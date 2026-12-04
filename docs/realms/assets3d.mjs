@@ -153,11 +153,17 @@ function idNumber(v){
  return n>>>0;
 }
 function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o.aimX||o.aimY))return Math.atan2(o.aimY,o.aimX);return o.face<0?Math.PI:0;}
-// Sample only the attack pose at 2x speed, anchored to the server's
+// Sample the sweep and recovery at 2x speed, anchored to the server's
 // impact/release time. No hitboxes, missiles, cooldowns or world time move.
 export function attackAnimationClock(cue,time){
  if(!cue||!(cue.kind==='melee'||cue.kind==='ranged'||cue.kind==='magic'))return time;
  const anchor=cue.hitAt??cue.impact;
+ if(cue.kind==='melee'&&cue.hitAt!=null&&cue.impact>cue.start){
+  // The 2x sweep is still centred on the hit. Fill its former dead
+  // time with visible preparation starting on the first input frame.
+  const cutStart=(cue.impact+anchor)*.5;
+  if(time<cutStart)return cue.start+(time-cue.start)*(cue.impact-cue.start)/(cutStart-cue.start);
+ }
  return anchor+(time-anchor)*2;
 }
 function addBeastModel(mesh,o,h,spec,time,combatTime){

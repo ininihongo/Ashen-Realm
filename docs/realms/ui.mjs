@@ -673,6 +673,14 @@ function mapPress(e,isPointer=false){
  drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,travel:false,button:e.button,touch:e.pointerType==='touch'};
  if(e.button===1)e.preventDefault();
  if(isPointer)canvas.setPointerCapture(e.pointerId);
+ // A plain mouse/pen press can swing immediately. Leave selection,
+ // building, gathering and touch gestures on their existing release path.
+ if(e.button===0&&!e.sourceCapabilities?.firesTouchEvents&&!drag.touch&&!placing&&!touchInspect&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&s.combatRules===2){
+  const picked=targetAt(screen(e));
+  if(!['building','drop','ballista','site','project','bed','door','person','partner'].includes(picked?.sel)&&primaryAction(picked,true)){
+   drag.didAttack=true;selected=picked;canvas.focus({preventScroll:true});hud(true);
+  }
+ }
 }
 canvas.addEventListener('mousedown',e=>{
  if(e.button===2){
@@ -755,32 +763,35 @@ async function gatherClick(node,aim){
   if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
  }finally{gatherPending=false;}
 }
-function primaryCombat(aim){
+function primaryCombat(aim,meleeOnly=false){
  const spell=me().readySpell;
  const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
+ if(meleeOnly&&(readied||previewCombatCue(s,me(),{action:'attack'})?.kind!=='melee'))return false;
  return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
 }
-function primaryAction(picked){
+function primaryAction(picked,meleeOnly=false){
  if(guardKey||me().hp<=0)return;
  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
  if(picked?.sel==='node'){
   const d=distance(eye,picked);
   if(!eye.inside&&!houseLevel(eye)&&d<=1.7){
+   if(meleeOnly)return false;
    if(!canGather(picked.kind,Math.floor(picked.x),Math.floor(picked.y))){hint('Nothing to gather from that tile right now.');return;}
    // A crown or boulder can be drawn above its root tile in Relief.
    // Use the root bearing for authoritative reach/facing checks.
    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
   }
  }
- if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim);
+ if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim,meleeOnly);
  const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
- if(node&&(!foe||node.d<foe.d))return gatherClick(node,aim);
- if(s.combatRules===2)return primaryCombat(aim);
- if(foe)return action({action:'attack',target:foe.id,aim});
+ if(node&&(!foe||node.d<foe.d))return meleeOnly?false:gatherClick(node,aim);
+ if(s.combatRules===2)return primaryCombat(aim,meleeOnly);
+ if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
 }
 function mapRelease(e){
  if(!drag||!mode||e.button!==drag.button)return;
  const press=drag;drag=null;
+ if(press.didAttack)return;
  const rect=canvas.getBoundingClientRect();
  if(cam.fp?document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
  if(press.directTap)pointer={x:e.clientX,y:e.clientY};else if(!press.touch)updateMouseAim(e);
