@@ -1,0 +1,410 @@
+diff --git a/source files/package.json b/source files/package.json
+index 484c2b5..370be03 100644
+--- a/source files/package.json	
++++ b/source files/package.json	
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "node worker/preview.mjs",
+     "build": "node worker/build.mjs",
+-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs && node test-tavern.mjs && node test-impact-audio.mjs",
++    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs && node test-tavern.mjs && node test-impact-audio.mjs && node test-idle-motion.mjs && node test-water-stillness.mjs && node test-water-host.mjs",
+     "build:local": "node worker/build-local.mjs",
+     "start:local": "node worker/local-host.mjs",
+     "sync:local": "node worker/local-host.mjs --sync-now"
+diff --git a/source files/public/realms/motion.mjs b/source files/public/realms/motion.mjs
+index 2b70336..22cb838 100644
+--- a/source files/public/realms/motion.mjs	
++++ b/source files/public/realms/motion.mjs	
+@@ -73,13 +73,54 @@ export function createCombatPresentation(){
+ // Keep the write lane ordered, but don't defer a moving hero to the older
+ // 340 ms or 675 ms idle schedule. At most one request is in flight per seat.
+ export function realmPollInterval({local=false,combat=false,urgent=false,party=false,rtt=0}={}){
+- const base=local?(urgent?64:combat?82:party?115:280):(urgent?96:combat?120:party?160:330);
++ const base=local?(urgent?64:combat?82:party?115:320):(urgent?96:combat?120:party?160:340);
+  return Math.max(base, Math.min(510, rtt*.85));
+ }
+ export function realmPeerDelay(average,local,fight){
+  return local?Math.min(.19,Math.max(.035,average*.00068)):
+   Math.min(fight?.23:.32,Math.max(fight?.065:.075,average*.00072));
+ }
++// The world clock advances on accepted snapshots, not on every poll.
++// A quiet server may return the prior timestamp, especially for two clients
++// polling against one authoritative world. Buffer the *accepted* intervals.
++export function createRealmPlayback(){
++ let latest=null,position=null,readAt=null,buffer=.028,rate=1;
++ const gaps=[];
++ return {
++  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=1;gaps.length=0;},
++  sample(time,now){
++   if(!Number.isFinite(time)||!Number.isFinite(now))return;
++   if(latest&&time<latest.time)this.reset();
++   if(latest&&time===latest.time)return;
++   if(latest){
++    const wall=Math.max(1,now-latest.now);
++    const speed=(time-latest.time)*1000/wall;
++    if(wall>=1800){
++     // Coming back from a hidden tab or an interrupted connection.
++     this.reset();
++    }else{
++     gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
++     buffer=(Math.max(...gaps)+28)/1000;
++     rate=speed>2?Math.min(speed,12):1; // Sleep is deliberately accelerated.
++    }
++   }
++   latest={time,now};
++  },
++  read(now,fallback,delayFloor=0){
++   if(!latest)return fallback;
++   const delay=Math.max(delayFloor,buffer);
++   const wanted=Math.min(latest.time,latest.time+(Math.max(0,now-latest.now)/1000-delay)*rate);
++   if(position===null)position=latest.time;
++   if(readAt!==null){
++    const dt=Math.min(.1,Math.max(0,now-readAt)/1000);
++    const correction=Math.max(.6,Math.min(1.38,1+(wanted-position)*3/Math.max(1,rate)));
++    position=Math.min(latest.time,position+dt*rate*correction);
++   }
++   readAt=now;
++   return position;
++  }
++ };
++}
+ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null,hasPeers=()=>false,local=false,getRtt=()=>0,clock=()=>performance.now()}){
+ 
+  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
+diff --git a/source files/public/realms/ui.mjs b/source files/public/realms/ui.mjs
+index c01b796..619d41c 100644
+--- a/source files/public/realms/ui.mjs	
++++ b/source files/public/realms/ui.mjs	
+@@ -15,7 +15,7 @@ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {motionBuffer,createRealmTransport,realmPeerDelay,createCombatPresentation} from './motion.mjs';
++import {motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+@@ -25,6 +25,7 @@ const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',
+ const seed=()=>crypto.getRandomValues(new Uint32Array(1))[0];
+ const previewSeat=document.documentElement.dataset.previewStorage;
+ const storagePrefix=SELF&&/^ashen_preview_[a-f0-9]{16}$/.test(previewSeat??'')?previewSeat+':':
++ OFFLINE&&document.documentElement.dataset.release==='shorelines-preview'?'nan-shorelines-preview:':
+  OFFLINE&&document.documentElement.dataset.release==='living-frontier'?'nan-living-frontier:':'';
+ const storageKey=k=>storagePrefix+k;
+ const screenSettings=createDisplay(document.documentElement,canvas.parentElement,canvas,ctx,storageKey);
+@@ -52,11 +53,11 @@ const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-
+ const nice=n=>Number(n.toFixed(1));
+ let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+ let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
+-const travel=motionBuffer(),combatPresentation=createCombatPresentation();
++const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback();
+ let catalogBusy=false,catalogLine='Rules bundled with the game';
+ const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+ let connectionStatus=null,connectionError='',connectionBusy=false;
+-let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
++let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,localPose=null,correction=null;
+ const seenLetters=new Set();
+ let party={},guestRoom=null,createdPartyLink='';
+ const incoming=OFFLINE?null:readPartyInvite(location.hash);
+@@ -108,10 +109,10 @@ function receive(v,a={}){
+   }else s=v.world;
+   revision=v.revision??null;role=v.role;active=v.active;
+   const mark=performance.now();
+-  if(t>s.time){history=[];playhead=0;interpolated.clear();}
++  if(t>s.time){history=[];worldPlayback.reset();interpolated.clear();}
+   if(!history.length||history.at(-1).time<s.time){
+    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
+-   arrival=mark;history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
++   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
+    if(history.length>12)history.shift();
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+@@ -377,7 +378,7 @@ function begin(){
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
+  $('radio').textContent='Guide';
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -1688,9 +1689,7 @@ function frame(t){
+   const p=me(),seen=new Set();
+   const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
+   const delay=realmPeerDelay(averageArrival,SELF,fight);
+-  const range=history.length>1?history.at(-1).time-history[0].time:0;
+-  const cursorTime=range?Math.min(s.time,s.time-delay+Math.max(0,t-arrival)/1000):s.time;
+-  const renderTime=playhead=Math.max(playhead,cursorTime);
++  const renderTime=mode==='live'?worldPlayback.read(t,s.time,delay):s.time;
+   let prevSample=history[0],nextSample=history.at(-1);
+   for(let i=1;i<history.length;i++)if(history[i].time>=renderTime){prevSample=history[i-1];nextSample=history[i];break;}
+   const w=prevSample&&nextSample&&nextSample!==prevSample?
+diff --git a/source files/public/realms/waves.mjs b/source files/public/realms/waves.mjs
+index 4f1ec75..0e6e1ea 100644
+--- a/source files/public/realms/waves.mjs	
++++ b/source files/public/realms/waves.mjs	
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
++import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
+ 
+ const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.22,WAVE_MAX_CREST=.43,WAVE_EPS=1e-7;
+ const waveEdges=[[1,0],[0,1]];
+@@ -99,22 +99,56 @@ function windImpulse(s,w,active,c,bedAt,linked){
+  if(s.time+WAVE_EPS<w.windAt)return;
+  w.windAt=s.time+1.4;
+  const wind=Math.max(0,c?.wind??0);if(wind<.025)return;
+- // Wind supplies momentum to resolved water edges only. The renderer,
+- // camera and world coordinates cannot invent a wave independently.
++ const pulse=Math.floor((s.time+WAVE_EPS)/1.4),seeded=new Set();
++ // Set energy on wet cell faces only. Both the near band and the band
++ // in a surveyed chunk enter the same conservative physical solver.
++ const front=c?.front?.wind,weatherDirection=front&&Number.isFinite(front.x+front.y)?
++  Math.abs(front.x)>=Math.abs(front.y)?[Math.sign(front.x)||1,0]:[0,Math.sign(front.y)||1]:null;
++ function band(x,y,dx,dy){
++  const a=bedAt(x,y),b=bedAt(x+dx,y+dy);
++  if(a.sea!==b.sea||!linked(a,b)||seeded.has(a.id)||seeded.has(b.id))return false;
++  const limit=a.sea?2:1;
++  let moved=false;
++  for(let j=-limit;j<=limit;j++){
++   const u=bedAt(x-dy*j,y+dx*j),v=bedAt(x+dx-dy*j,y+dy+dx*j);
++   if(u.sea!==a.sea||v.sea!==a.sea||!linked(u,v)||seeded.has(u.id)||seeded.has(v.id))continue;
++   const depth=Math.min(u.head-u.floor,v.head-v.floor);
++   if(depth<.045)continue;
++   const gust=Math.min(.105,.024+wind*.06)*(a.sea?1:Math.min(.78,depth*4));
++   kickFace(w,u,v,gust*(1-Math.abs(j)*.24));seeded.add(u.id);seeded.add(v.id);moved=true;
++  }
++  return moved;
++ }
+  for(const role of active.slice(0,4)){
+   const p=s.players?.[role];if(!p||p.hp<=0||p.offline)continue;
+   const px=Math.floor(p.x),py=Math.floor(p.y);
+-  const start=Math.floor(hash(s.seed,Math.floor(s.time/1.4),role,691)*waveLook.length);
+-  const direction=waveAxes[Math.floor(hash(s.seed,Math.floor(s.time/14),role,692)*4)];
+-  const [dx,dy]=direction;
++  const start=Math.floor(hash(s.seed,pulse,role,691)*waveLook.length);
++  const [dx,dy]=weatherDirection??waveAxes[Math.floor(hash(s.seed,Math.floor(s.time/14),role,692)*4)];
+   for(let i=0;i<waveLook.length;i++){
+-   const [ox,oy]=waveLook[(start+i)%waveLook.length],a=bedAt(px+ox,py+oy),b=bedAt(a.x+dx,a.y+dy);
+-   if(!a.sea||!b.sea||!linked(a,b))continue;
+-   for(let j=-2;j<=2;j++){
+-    const u=bedAt(a.x-dy*j,a.y+dx*j),v=bedAt(b.x-dy*j,b.y+dx*j);
+-    if(u.sea&&v.sea&&linked(u,v))kickFace(w,u,v,Math.min(.105,.024+wind*.06)*(1-Math.abs(j)*.24));
++   const [ox,oy]=waveLook[(start+i)%waveLook.length];
++   if(band(px+ox,py+oy,dx,dy))break;
++  }
++  // Previously, standing inland or panning over a surveyed shore meant
++  // no wind could enter that body at all. Rotate a bounded set of charted
++  // chunks independently of the camera and the player’s line of sight.
++  const vision=p.vision??{},chunks=Object.keys(vision);
++  let visited=0;
++  for(let offset=0;offset<Math.min(6,chunks.length);offset++){
++   const key=chunks[(pulse*3+offset+role)%chunks.length],rows=vision[key];
++   if(!rows)continue;
++   const [cx,cy]=key.split(',').map(Number);
++   if(!Number.isInteger(cx)||!Number.isInteger(cy)||Math.max(Math.abs((cx+.5)*SIDE-px),Math.abs((cy+.5)*SIDE-py))<=SIDE)continue;
++   const shift=Math.floor(hash(s.seed,pulse,cx^cy,693)*64);
++   // Sweep samples across the charted area, not solely the center. Try
++   // sideways if a narrow river lies perpendicular to today's wind.
++   let found=false;
++   for(let i=0;i<64;i++){
++    const j=(shift+i*21)%64,u=j%8*2+((pulse+cx)&1),v=Math.floor(j/8)*2+((pulse+cy)&1);
++    if(!(rows[v]&(1<<u)))continue;
++    const x=cx*SIDE+u,y=cy*SIDE+v;
++    if(band(x,y,dx,dy)||band(x,y,-dy,dx)){found=true;break;}
+    }
+-   break;
++   if(found&&++visited>=1)break;
+   }
+  }
+ }
+diff --git a/source files/test-idle-motion.mjs b/source files/test-idle-motion.mjs
+new file mode 100644
+index 0000000..5a5e3b4
+--- /dev/null
++++ b/source files/test-idle-motion.mjs	
+@@ -0,0 +1,32 @@
++import assert from 'node:assert/strict';
++import {createRealmPlayback,realmPollInterval} from './public/realms/motion.mjs';
++assert(realmPollInterval({local:true})>300,'quiet local status should clear the server’s 300 ms reuse window');
++assert(realmPollInterval({local:true,urgent:true})<100,'player prediction is not traded for a slower input cadence');
++function run(gaps){
++ const clock=createRealmPlayback();let next=0,index=0,last=0,freeze=0,advanced=0;
++ for(let t=0;t<16000;t++){
++  if(t===next){clock.sample(t/1000,t);next+=gaps[index++%gaps.length];}
++  else if(t%113===0){ // Replies with unchanged world timestamps must not shift the arrival clock.
++   const lastNew=next-gaps[(index-1)%gaps.length];
++   clock.sample(lastNew/1000,t);
++  }
++  if(t%16)continue;
++  const time=clock.read(t,0);
++  assert(time>=last&&time<=t/1000);
++  if(t>3000){if(time===last)freeze++;else advanced++;}
++  last=time;
++ }
++ assert.equal(freeze,0,'idle rendering must not run out of animation time between normal snapshots');
++ assert(advanced>700);
++}
++run([320,335,350,313,352,302]);
++run([360,335,535,320,338,350]); // Different peers doing the actual server tick, also repeated replies.
++run([72,75,90,87,160,78]);
++{
++ const clock=createRealmPlayback();
++ clock.sample(5,100);clock.read(100,5);
++ clock.sample(6,1000);assert(clock.read(1000,6)>=5);
++ clock.sample(1,1100);assert.equal(clock.read(1100,1),1,'world rewind resets presentation');
++ clock.sample(3,4000);assert.equal(clock.read(4000,3),3,'returning from a hidden tab resets stale interpolation');
++}
++console.log('PASS: idle world, co-op jitter, repeat timestamps, active polling, and timeline reset.');
+diff --git a/source files/test-water-host.mjs b/source files/test-water-host.mjs
+new file mode 100644
+index 0000000..d4867b9
+--- /dev/null
++++ b/source files/test-water-host.mjs	
+@@ -0,0 +1,69 @@
++import assert from 'node:assert/strict';
++import {spawn} from 'node:child_process';
++import {once} from 'node:events';
++import {mkdtempSync,rmSync} from 'node:fs';
++import {tmpdir} from 'node:os';
++import {join} from 'node:path';
++import {DatabaseSync} from 'node:sqlite';
++import {gunzipSync} from 'node:zlib';
++import {createRealm,enableDirector} from './public/realms/sim.mjs';
++import {SIDE,cellKey,chunkAt,realmClimate,setRealmOptions} from './public/realms/world.mjs';
++const baseline=process.argv.includes('--expect-still');
++const DIR=mkdtempSync(join(tmpdir(),'nan-water-host-')),port=21000+Math.floor(Math.random()*7000),base='http://127.0.0.1:'+port;
++const env={...process.env,ASHEN_PORT:String(port),ASHEN_DATA_DIR:DIR,ASHEN_SAVE_REPOSITORY:'',ASHEN_GITHUB_TOKEN:''};
++let proc=null;
++async function stop(){
++ if(proc&&proc.exitCode===null){const end=once(proc,'exit');proc.kill();await end;}
++ proc=null;
++}
++async function start(){
++ proc=spawn(process.execPath,['worker/local-host.mjs'],{env,stdio:['ignore','pipe','inherit']});
++ await Promise.race([once(proc.stdout,'data').then(([s])=>assert.match(String(s),/ready/)),once(proc,'exit').then(()=>{throw Error('Local host failed');})]);
++}
++const route=(cookie,body)=>fetch(base+'/api/realms',{method:'POST',headers:{origin:base,cookie,'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
++const identity=async()=>(await fetch(base)).headers.get('set-cookie').split(';')[0];
++const matches=id=>{const [x,y]=id.split(',').map(Number);return Math.hypot(x+122,y+25)<27;};
++const delay=ms=>new Promise(r=>setTimeout(r,ms));
++try{
++ await start();
++ const host=await identity(),guest=await identity(),created=await route(host,{action:'create'});
++ assert(created.ok);
++ const {key,party:{room}}=created;
++ const ask=(action,extra={})=>route(host,{key,action,...extra});
++ const invite=(await ask('partyInvite',{kind:'player'})).result;
++ const join=await route(guest,{room,action:'partyJoin',token:invite.token,name:'Water QA'});
++ assert(join.ok,join.error);
++ await stop();
++ const db=new DatabaseSync(joinPath());
++ const row=db.prepare('SELECT state FROM rooms WHERE p2=?').get(key);
++ const record=JSON.parse(row.state.startsWith('gz:')?gunzipSync(Buffer.from(row.state.slice(3),'base64')).toString('utf8'):row.state);
++ const original=record.world,s=createRealm(123,3);enableDirector(s,{combat:true});
++ Object.assign(s.players[2],{x:.5,y:.5});s.players[join.role]=original.players[join.role];Object.assign(s.players[join.role],{x:1.5,y:.5});
++ assert(setRealmOptions(s,{tideStrength:0,hazards:0}).ok);
++ assert(realmClimate(s).wind>=.025);
++ const [cx,cy]=chunkAt(-122,-25);
++ for(const p of [s.players[2],s.players[join.role]])for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)
++  p.vision[cellKey(cx+i,cy+j)]=Array(SIDE).fill(65535);
++ record.world=s;record.at=Date.now();
++ db.prepare('UPDATE rooms SET state=? WHERE p2=?').run(JSON.stringify(record),key);db.close();
++ await start();
++ let published=0,delta=false,revision;
++ const signatures=new Set();
++ for(let i=0;i<24;i++){
++  await delay(335);
++  const h=await ask('status');
++  const g=await route(guest,{room,action:'status',revision});
++  assert(h.ok&&g.ok);
++  assert(Math.abs(h.world.players[2].x-.5)<.01&&Math.abs(h.world.players[2].y-.5)<.01);
++  assert(!('waterWaves' in h.world),'solver state stays authoritative');
++  const coast=Object.entries(h.world.waterMotion??{}).filter(([id])=>matches(id));
++  if(coast.length)signatures.add(JSON.stringify(coast));
++  published=Math.max(published,coast.length);
++  delta||=Object.keys(g.patch?.maps?.waterMotion?.put??{}).some(matches);
++  revision=g.revision;
++ }
++ if(baseline)assert.equal(published,0,'old host did not move the charted shore');
++ else assert(published>=5&&signatures.size>=3&&delta,'charted shore motion changes while both seats stand inland; guest receives water deltas');
++ console.log(JSON.stringify({baseline,published,distinctMotion:signatures.size,guestReceivedWaterDelta:delta}));
++}finally{await stop();rmSync(DIR,{recursive:true,force:true});}
++function joinPath(){return join(DIR,'worlds.sqlite');}
+diff --git a/source files/test-water-stillness.mjs b/source files/test-water-stillness.mjs
+new file mode 100644
+index 0000000..fbe5b31
+--- /dev/null
++++ b/source files/test-water-stillness.mjs	
+@@ -0,0 +1,51 @@
++import assert from 'node:assert/strict';
++import {createRealm,enableDirector,reveal} from './public/realms/sim.mjs';
++import {enableOceanCycle} from './public/realms/hydrology.mjs';
++import {advanceVoxelWaves,placeLooseWater,writeVoxelSolid} from './public/realms/voxels.mjs';
++import {waterRenderHead} from './public/realms/terrain3d.mjs';
++import {SIDE,cellKey,chunkAt,marineWaterAt,terrain,groundHeight,drawOceanWater,realmClimate,setRealmOptions} from './public/realms/world.mjs';
++const coast={x:-122,y:-25};
++function fixture(){
++ const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);
++ const p=s.players[2];p.x=.5;p.y=.5;reveal(s,p);
++ setRealmOptions(s,{tideStrength:0});
++ assert(!marineWaterAt(s,p.x,p.y));
++ assert(marineWaterAt(s,coast.x,coast.y));
++ const [cx,cy]=chunkAt(coast.x,coast.y);
++ for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)p.vision[cellKey(cx+i,cy+j)]=Array(SIDE).fill(65535);
++ return s;
++}
++const step=(s,wind)=>{s.time=Math.max(s.time+.18,s.waterWaves?.next??0);advanceVoxelWaves(s,[2],{wind});};
++const volume=s=>Object.values(s.voxelWater??{}).reduce((a,b)=>a+b,0)+s.waterCycle.returned-s.waterCycle.taken;
++{
++ const s=fixture(),cold=structuredClone(s),positions=new Set(),v=volume(s);
++ for(let i=0;i<88;i++){
++  step(s,.32);step(cold,0);
++  if(i%2===0)for(const [id,x] of Object.entries(s.waterMotion??{})){
++   const [u,w]=id.split(',').map(Number);
++   if(Math.hypot(u-coast.x,w-coast.y)<29&&Math.abs(x.crest)>.016)positions.add(id);
++  }
++  assert(Math.abs(Object.values(s.waterWaves.cells).reduce((a,b)=>a+b.h,s.waterWaves.retired))<1e-7);
++  assert.equal(volume(s),v);
++ }
++ assert(positions.size>=15,'a remote surveyed coast should carry waves while the player stands inland');
++ assert.equal(Object.keys(cold.waterMotion??{}).length,0,'no wind, flow or physical impulse means still water');
++}
++{
++ const s=fixture(),v=volume(s);
++ const x=32,y=32;
++ for(let a=x;a<x+4;a++)for(let b=y;b<y+4;b++){
++  assert(!marineWaterAt(s,a,b));
++  writeVoxelSolid(s,a,b,Math.round((.5-groundHeight(s,a+.5,b+.5))*10));
++  assert(drawOceanWater(s,4));assert(placeLooseWater(s,a,b,4,true));
++ }
++ const [cx,cy]=chunkAt(x,y);s.players[2].vision[cellKey(cx,cy)]=Array(SIDE).fill(65535);
++ let wave=false;
++ for(let i=0;i<110;i++){
++  step(s,.56);
++  wave||=Object.keys(s.waterMotion??{}).some(id=>{const [a,b]=id.split(',').map(Number);return a>=x&&a<x+4&&b>=y&&b<y+4;});
++  assert.equal(volume(s),v);
++ }
++ assert(wave,'wind transfers volume between inland wet faces without creating water');
++}
++console.log('PASS: stationary inland player, surveyed distant shore, inland wind, calm water and conserved volume.');
+diff --git a/source files/worker/build-local.mjs b/source files/worker/build-local.mjs
+index 8e7ff57..1bd7d55 100644
+--- a/source files/worker/build-local.mjs	
++++ b/source files/worker/build-local.mjs	
+@@ -2,6 +2,7 @@ import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+ import {join} from 'node:path';
+ 
+ const out=process.argv[2]??'dist/local';
++const edition=process.argv[3]==='shorelines-preview'?'shorelines-preview':'living-frontier';
+ const directory=new URL('../public/realms/',import.meta.url);
+ const read=name=>readFileSync(new URL(name,directory),'utf8');
+ const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','ui'];
+@@ -16,7 +17,7 @@ const imports=Object.fromEntries(names.map(name=>{
+ const guard='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' data:; style-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'">';
+ const title='<span class="brand"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></span>';
+ const page=read('index.html')
+- .replace('<html lang="en">','<html lang="en" data-edition="local" data-release="living-frontier">')
++ .replace('<html lang="en">','<html lang="en" data-edition="local" data-release="'+edition+'">')
+  .replace('<meta charset="utf-8">','<meta charset="utf-8">'+guard)
+  .replace('lead your company in live co-op.','lead your company offline.')
+  .replace('<link rel="stylesheet" href="/realms/view.css">','<style>'+read('view.css')+'</style>')
