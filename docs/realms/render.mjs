@@ -743,7 +743,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    if(visible(next))stroke(ctx,X(a.x),Y(a.y),X(next.x),Y(next.y),'#e9b46b65',1);
    drawMarchPennant(ctx,X(a.x),Y(a.y),z*.65);
   }
-  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&visible(n.civicStall)){
+  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
    const a=n.civicStall;building(ctx,{type:'tent',radius:.65,hp:1},X(a.x),Y(a.y),z);
    dot(ctx,X(a.x)+z*.37,Y(a.y)+z*.19,Math.max(2,z*.14),'#dba86b');
   }

@@ -128,7 +128,7 @@ function civDistrict(s,f){
  return c.districts.get(f.id)??{pop:[],banks:[],stores:[],smiths:[],levies:[]};
 }
 function civPriceOf(s,k,h){return Math.max(1,Math.floor(h.price?.(s,k,'buy')??itemPrice(k)));}
-const civHandoff=(s,n,b,dt,h,inside=false)=>h.walk(s,n,inside?b:h.atBuilding(b),dt,2.85);
+const civHandoff=(s,n,b,dt,h,inside=false)=>inside&&h.walkToWork?h.walkToWork(s,n,b,dt):h.walk(s,n,inside?b:h.atBuilding(b),dt,2.85);
 const civSpendable=(s,b,k,h)=>Math.min(civCoins(b.stock,k),Math.max(0,h.freeAt?.(s,b,k)??civCoins(b.stock,k)));
 const civAgeFuel=(s,n)=>n.home&&s.buildings[n.home]?.hp>0?s.buildings[n.home]:null;
 const civSaleNote=(s,h,type,data)=>h.note?.(s,type,data);
@@ -207,7 +207,10 @@ function civBuyStall(s,p,n,k,h){
 }
 export function buyCivicStall(s,p,id,k,h={}){
  const n=civValidId(s.people,id),q=n?.civicStall;
- if(!s.localDialogue||!q||p.hp<=0||p.ghost||p.inside||n.inside||civGap(p,n)>2.4||civGap(p,q)>2.55)return civicNo('Approach a merchant at an open stall.');
+ if(!s.localDialogue||!q||p.hp<=0||p.ghost||civGap(p,n)>2.4||civGap(p,q)>2.55||
+    (p.inside??null)!==(q.counter??null)||(n.inside??null)!==(q.counter??null)||
+    (q.counter&&(!(s.buildings[q.counter]?.hp>0)||Math.round(p.houseHeight??0)||Math.round(n.houseHeight??0))))
+  return civicNo(q?.counter?'Meet the merchant at the counter inside the market.':'Approach a merchant at an open stall.');
  return civBuyStall(s,p,n,k,h);
 }
 const civForgeId=s=>'gear-'+(s.seed>>>0)+'-'+(++s.serial);
@@ -308,21 +311,28 @@ export function assignCivicMerchant(s,p,n){
 function civicMarketSlots(s,f,b,h){
  if(f.marketZone)return f.marketZone.slots;
  if(!f.generated||b?.type!=='market')return [];
- // Established AI settlements keep their market building, and use its
- // frontage for up to three temporary tables.
+ // Fixed markets have staffed counters; built market zones still use tents.
+ if(s.directed&&h.workPoint)return [0,-1,1].map(i=>({...h.workPoint(s,b,i),counter:b.id}));
  const entry=h.atBuilding(b),vx=entry.x-b.x,vy=entry.y-b.y,len=Math.hypot(vx,vy)||1;
  return [0,-1,1].map(i=>({x:entry.x-vy/len*i*1.45,y:entry.y+vx/len*i*1.45}));
 }
 function civicVendor(s,n,f,b,dt,h,m){
  let q=n.civicStall;
- const working=civicShift(s)&&!h.urgent&&(b?.type==='market'||n.civicVocation==='merchant');
+ const working=civicShift(s)&&!h.urgent&&(b?.type==='market'&&b.hp>0||n.civicVocation==='merchant');
  const slots=working?civicMarketSlots(s,f,b,h):[];
  if(!q){
   if(!slots.length)return false;
   if((n.civicRetryAt??0)>s.time)return false;
-  const eligible=slots.find(a=>m.pop.every(v=>!v.civicStall||civGap(v.civicStall,a)>.6));
+  const eligible=slots.find(a=>m.pop.every(v=>!v.civicStall||civGap(v.civicStall,a)>(a.counter ? .25 : .6)));
   if(!eligible){n.civicRetryAt=s.time+4;return false;}
   q=n.civicStall={...eligible,phase:'fetch',stock:{},till:{},units:0,day:civByDay(s)};
+ }
+ // Move a legacy outdoor table to an indoor counter without resetting stock
+ // or the merchant's till. A working merchant must walk there before selling.
+ if(working&&slots[0]?.counter&&!q.counter){
+  const desk=slots.find(a=>m.pop.every(v=>v===n||!v.civicStall||civGap(v.civicStall,a)>.25))??slots[0];
+  Object.assign(q,desk);
+  if(q.phase==='open'){q.phase='pitch';q.ready=null;}
  }
  if(!working||q.day!==civByDay(s)){
   if(!['pack','rehouse','bank'].includes(q.phase)){q.phase='pack';q.ready=null;}
@@ -339,7 +349,7 @@ function civicVendor(s,n,f,b,dt,h,m){
   q.phase='pitch';q.ready=null;
  }
  if(q.phase==='pitch'){
-  if(wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
+  if(!q.counter&&wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
   if(!h.walk(s,n,anchor,dt,2.8))return true;
   q.ready??=s.time+1.9;
   if(s.time>=q.ready){q.phase='open';q.ready=null;q.next=s.time+4;}
@@ -347,8 +357,8 @@ function civicVendor(s,n,f,b,dt,h,m){
  }
  if(q.phase==='open'){
   const x=Math.floor(q.x),y=Math.floor(q.y);
-  if(!working||wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
-  if(civGap(n,q)>.22)h.walk(s,n,anchor,dt,2.8);
+  if(!working||!q.counter&&wetPlacementFootprint(s,q.x,q.y,.75)){q.phase='pack';return true;}
+  if(civGap(n,q)>.22||q.counter&&n.inside!==q.counter)h.walk(s,n,anchor,dt,2.8);
   if(s.time>=q.next){
    q.next=s.time+8;
    if(['food','water','wood','lockpick'].some(k=>civCoins(q.stock,k)<=(k==='lockpick'?0:2)&&m.stores.some(st=>civSpendable(s,st,k,h)>0))){
@@ -443,14 +453,16 @@ function civicShopping(s,n,f,b,dt,h,m){
   civIncrement(wood,'wood',-1);home.civicHeatDay=civByDay(s);
  }
  const table=[];
- for(const seller of m.pop)if(n!==seller&&civStalled(seller)){
+ for(const seller of m.pop)if(n!==seller&&civStalled(seller)&&
+    (!seller.civicStall.counter||seller.inside===seller.civicStall.counter&&s.buildings[seller.civicStall.counter]?.hp>0)){
   const k=wish.find(k=>civCoins(seller.civicStall.stock,k)&&civPriceOf(s,k,h)<=civCoins(purse));
   if(k)table.push({seller,k,pt:seller.civicStall});
  }
  const pick=civNearest(table.map(v=>({...v,x:v.pt.x,y:v.pt.y})),n);
  if(pick){
   // Shoppers approach the booth, never snap directly onto its owner.
-  if(civGap(n,pick)>1.32&&!h.walk(s,n,pick,dt,2.75))return true;
+  if((civGap(n,pick)>1.32||pick.pt.counter&&n.inside!==pick.pt.counter)&&!h.walk(s,n,pick,dt,2.75))return true;
+  if(pick.pt.counter&&(n.inside!==pick.pt.counter||pick.seller.inside!==pick.pt.counter))return false;
   civBuyStall(s,n,pick.seller,pick.k,h);c.buyAt=s.time+2.5;return true;
  }
  if(home&&fuelDue&&civCoins(wood,'wood')){

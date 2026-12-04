@@ -20,10 +20,15 @@ if(mode==='test'){
  if(sum!==c.sha256)throw Error('Source archive checksum does not match.');
  execFileSync('unzip',['-q',zip,'-d',temp],{stdio:'inherit'});
  execFileSync(process.execPath,[join(app,'worker','local-host.mjs'),'--validate-release'],{cwd:app,stdio:'inherit',timeout:15000});
- if(c.sequence===27)for(const test of ['test-overhead-speech.mjs','test-hosted-talk.mjs']){
+ if(c.sequence>=27)for(const test of ['test-overhead-speech.mjs','test-hosted-talk.mjs']){
   const target=join(app,test);
   writeFileSync(target,readFileSync(join(root,'on-going work','027-overhead-player-chat',test)));
   execFileSync(process.execPath,[target],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=28){
+  const fixture=join(root,'on-going work','028-staff-at-work','test-workplace.mjs');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[fixture,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){

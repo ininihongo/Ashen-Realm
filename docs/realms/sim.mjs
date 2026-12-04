@@ -203,6 +203,15 @@ function syncHouseRoom(s,p){
  p.inside=here;
 }
 function atBuilding(b){return roomWorld(b,b.radius+.50,0);}
+function workPoint(s,b,slot=0){
+ if(!s.directed)return atBuilding(b);
+ const {w,h}=roomBounds(b);
+ return roomWorld(b,-w*.37,slot===0?0:Math.sign(slot)*h*.67);
+}
+function walkToWork(s,n,b,dt,speed=2.85){
+ const arrived=walk(s,n,workPoint(s,b),dt,speed);
+ return arrived&&(!s.directed||n.inside===b.id&&inRoom(b,n.x,n.y));
+}
 function bedPoint(s,n,b){
  const {w,h}=roomBounds(b);
  const i=Object.values(s.people).filter(a=>a.home===b.id).findIndex(a=>a.id===n.id);
@@ -849,7 +858,7 @@ function industryWorker(s,n,b,dt){
  }
  let task=n.task?.kind==='industry'&&n.task.station===b.id?n.task:null;
  if(!task){
-  if((n.industryRetry??0)>s.time)return;
+  if((n.industryRetry??0)>s.time){walkToWork(s,n,b,dt);return;}
   const recipes=industryRecipes(b.type),stock=stockFor(s,b);
   for(let i=0;i<recipes.length;i++){
    const j=((n.industryTurn??0)+i)%recipes.length,r=recipes[j];
@@ -859,7 +868,7 @@ function industryWorker(s,n,b,dt){
    if(!source&&!has(n.pack,r.inputs))continue;
    n.industryTurn=j+1;task=n.task={kind:'industry',station:b.id,item:r.item,source:source?.id??null};break;
   }
-  if(!task){n.industryRetry=s.time+7;walk(s,n,b,dt);return;}
+  if(!task){n.industryRetry=s.time+7;walkToWork(s,n,b,dt);return;}
  }
  const rec=industryRecipes(b.type).find(r=>r.item===task.item);
  if(!rec){n.task=null;return;}
@@ -871,7 +880,7 @@ function industryWorker(s,n,b,dt){
   for(const [k,v] of things(rec.inputs))shift(source.stock,n.pack,k,Math.max(0,v-(n.pack[k]??0)));
   task.source=null;
  }
- if(!walk(s,n,b,dt))return;
+ if(!walkToWork(s,n,b,dt))return;
  task.ready??=s.time+rate(s,rec.seconds,'workSpeed');
  if(s.time<task.ready)return;
  if(!pay(n.pack,rec.inputs)){n.task=null;return;}
@@ -905,31 +914,37 @@ function forester(s,n,b,dt){
  n.workAt=0;
 }
 function miner(s,n,b,dt){
- if(!n.inside&&n.task?.kind!=='exit'&&demandTool(s,n,b,'pick',dt))return;
+ if(n.inside!==b.id&&n.task?.kind!=='exit'&&demandTool(s,n,b,'pick',dt))return;
  if(n.task?.kind==='exit'){
   if(!walk(s,n,atBuilding(b),dt))return;
   const tmp={};for(const [k,v] of things(n.pack))if(k!=='pick')shift(n.pack,tmp,k,v);
   depositDrop(s,n,tmp,n.flag);civicWork(s,n,count(tmp));n.task=null;return;
  }
- if(!n.inside){
+ if(s.directed){
+  // Crossing the threshold already updates inside. Wait until the miner
+  // reaches their actual work tile before starting the extraction timer.
+  if(!walkToWork(s,n,b,dt,2.45)){n.workAt=0;return;}
+  if(!n.workAt)n.workAt=s.time+rate(s,n.pack.pick?10:17,'workSpeed');
+ }else if(!n.inside){
   if(!walk(s,n,b,dt,2.45))return;
   n.inside=b.id;n.workAt=s.time+rate(s,n.pack.pick?10:17,'workSpeed');
  }
  if(s.time>=n.workAt){
   const r=hash(s.seed,Math.floor(b.x),s.serial++,41);add(n.pack,'stone',yieldCount(s,n.pack.pick?7:4));
   if(r>.70)add(n.pack,'ore',yieldCount(s,1+(r>.88?1:0)));if(r>.945)add(n.pack,'crystal',yieldCount(s,1));
-  n.inside=null;n.task={kind:'exit'};n.workAt=0;
+  if(!s.directed)n.inside=null;
+  n.task={kind:'exit'};n.workAt=0;
  }
 }
 function hauler(s,n,b,dt,isBank){
  const assigned=s.drops[n.task?.drop];
  const eligible=d=>d.ownerRole==null&&!d.ownerPerson&&!d.unclaimed&&d.flag===b.flag&&(!d.reserved||d.reserved===n.id)&&(isBank?d.pack.gold>0:things(d.pack).some(([k])=>k!=='gold'));
  if(count(n.pack)){
-  if(walk(s,n,atBuilding(b),dt)){for(const [k,c] of things(n.pack)){shift(n.pack,b.stock,k,c);if(n.quality[k])b.qualities[k]=Math.max(n.quality[k],b.qualities[k]??0);}n.quality={};n.task=null;civicWork(s,n,1);}
+  if(walkToWork(s,n,b,dt)){for(const [k,c] of things(n.pack)){shift(n.pack,b.stock,k,c);if(n.quality[k])b.qualities[k]=Math.max(n.quality[k],b.qualities[k]??0);}n.quality={};n.task=null;civicWork(s,n,1);}
   return;
  }
  const d=(assigned&&eligible(assigned)?assigned:null)??nearest(Object.values(s.drops).filter(eligible),n);
- if(!d){walk(s,n,atBuilding(b),dt);return;}
+ if(!d){walkToWork(s,n,b,dt);return;}
  d.reserved=n.id;n.task={kind:'haul',drop:d.id};
  if(!walk(s,n,d,dt))return;
  for(const [k,c] of things(d.pack))if(isBank?k==='gold':k!=='gold'){shift(d.pack,n.pack,k,c);if(d.qualities?.[k])n.quality[k]=d.qualities[k];}
@@ -1665,7 +1680,7 @@ function exchangeMarket(s,o,q){
 }
 function marketWorker(s,n,b,dt){
  const o=s.markets[b.id], door=atBuilding(b);
- if(!o||['done','cancelled'].includes(o.phase)){walk(s,n,s.directed?{x:b.x-.4,y:b.y-.35}:door,dt);return;}
+ if(!o||['done','cancelled'].includes(o.phase)){walkToWork(s,n,b,dt);return;}
  if(o.runner===n.id){
   // A market runner stays on the road under pressure, never completes a sale
   // while the cart is contested. A surviving runner heads back afterward.
@@ -1746,22 +1761,22 @@ function smithOrder(s,p,b,a){
 }
 const grades=['','Plain','Fine','Superior','Masterwork','Legendary'];
 function smithWork(s,n,b,dt){
- const o=b.queue[0]??maybeCivicSmithOrder(s,n,b,{freeAt}), door=s.directed?{x:b.x-.5,y:b.y-.3}:atBuilding(b);
- if(!o){walk(s,n,door,dt);return;}
+ const o=b.queue[0]??maybeCivicSmithOrder(s,n,b,{freeAt});
+ if(!o){walkToWork(s,n,b,dt);return;}
  if(!has(o.loaded,o.req)){
   const carried=o.lockpickBatch?things(o.req).map(([k,c])=>[k,Math.min(n.pack[k]??0,Math.max(0,c-(o.loaded[k]??0)))]).filter(([,c])=>c>0):things(n.pack);
   if(carried.length){
-   if(walk(s,n,door,dt))for(const [k,c] of carried)shift(n.pack,o.loaded,k,c);
+   if(walkToWork(s,n,b,dt))for(const [k,c] of carried)shift(n.pack,o.loaded,k,c);
    return;
   }
   const [k,c]=things(o.req).find(([k,v])=>v>(o.loaded[k]??0)&&findStock(s,b,k))??[];
   if(k){
    const source=findStock(s,b,k);
    if(walk(s,n,atBuilding(source),dt))shift(source.stock,n.pack,k,Math.min(freeAt(s,source,k),c-(o.loaded[k]??0)));
-  }
+  }else walkToWork(s,n,b,dt);
   return;
  }
- if(!walk(s,n,door,dt))return;
+ if(!walkToWork(s,n,b,dt))return;
  o.progress+=dt;
  if(o.lockpickBatch){
   const recipe=INDUSTRY_RECIPES.lockpick;
@@ -2520,7 +2535,7 @@ function watchPatrol(s,n,f,dt){
 }
 
 const advisorApi={walk,chooseHousing,chooseWork,feed,recruit,releaseDuty,dropBag,buildingsOf,atBuilding,noteWorld,pushReport,isNight,matchingHouseFloor,civicWork,civicEat,talk:citizenExchange};
-const civicApi={walk,atBuilding,freeAt,price:realmTradePrice,note:noteWorld,talk:citizenExchange};
+const civicApi={walk,atBuilding,workPoint,walkToWork,freeAt,price:realmTradePrice,note:noteWorld,talk:citizenExchange};
 function peopleTick(s,dt){
  sweepCivicResidents(s,depositDrop);
  if(usesDuels(s))watchAssignments(s);
@@ -2640,6 +2655,7 @@ function peopleTick(s,dt){
    else if(b.type==='market')marketWorker(s,n,b,dt);
    else if(b.type==='smith')smithWork(s,n,b,dt);
    else if(industryStation(b.type))industryWorker(s,n,b,dt);
+   else if(s.directed&&['barracks','range','university'].includes(b.type))walkToWork(s,n,b,dt);
   }
  }
 }

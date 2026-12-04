@@ -1091,9 +1091,9 @@ function civicForgeStock(b){
 function civicMarketStock(n,p){
  if(n.civicStall?.phase!=='open')return '';
  const goods=list(n.civicStall.stock).filter(([k])=>k!=='gold'&&COMMODITIES.includes(k));
- return '<h3>Market stall</h3><p class="dim">Your purse: '+(p.pack.gold??0)+'g</p>'+
+ return '<h3>'+(n.civicStall.counter?'Market counter':'Market stall')+'</h3><p class="dim">Your purse: '+(p.pack.gold??0)+'g</p>'+
   (goods.map(([k,qty])=>'<div class="row"><span>'+esc(display(k))+'<small>'+qty+' available</small></span>'+
-   button('Buy one · '+realmTradePrice(s,k,'buy')+'g',{act:'civicStallBuy',id:n.id,item:k})+'</div>').join('')||'<p>The tent is open but has no goods left.</p>');
+   button('Buy one · '+realmTradePrice(s,k,'buy')+'g',{act:'civicStallBuy',id:n.id,item:k})+'</div>').join('')||'<p>The merchant has no goods left.</p>');
 }
 function buildingPane(b){
  if(!b)return '<p>This structure no longer exists.</p>';
@@ -1483,7 +1483,10 @@ $('body').addEventListener('click',async e=>{
  if(act==='residentService'){
   const n=s.people[a.person],work=s.buildings[a.id];
   if(n&&work&&work.hp>0&&distance(n,me())<=2.2&&n.inside===work.id&&me().inside===work.id)return open('building',work.id);
-  dialogContext.line=work?'Meet them inside the '+display(work.type).toLowerCase()+' to use that service.':'That workplace is no longer available.';
+  dialogContext.line=!work||work.hp<=0?'That workplace is no longer available.':
+   n?.civicStall?.phase==='open'&&!n.civicStall.counter?'This merchant is selling from their outdoor stall. Select an item above.':
+   n?.inside!==work.id?'They’re away from their post. Try again when they return to the '+display(work.type).toLowerCase()+'.':
+   'Meet them inside the '+display(work.type).toLowerCase()+' to use that service.';
   dialogContext.error=false;body();return;
  }
  if(act==='gearPackTab'||act==='gearForgeTab'){

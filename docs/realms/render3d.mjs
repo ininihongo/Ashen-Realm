@@ -726,7 +726,7 @@ export function createRealm3d(canvas){
    if(visible({x,y}))addWorldProp(scene,'wall',o,reliefHeight(s,x,y));
   }
   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
-  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&visible(n.civicStall)){
+  for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
