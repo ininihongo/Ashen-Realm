@@ -1,0 +1,23 @@
+NEW AGE NIGHTS: DEATH OF RETRIBUTION
+Preview 017 | Multiplayer movement and presence update for Preview 016
+
+1. Close your running multiplayer host console. You don't need to delete
+   the installation, the world, or any browser data.
+2. Extract the entire contents of this ZIP into your existing New Age
+   Nights folder (the one that contains both Host Tools and runtime).
+3. Run Apply Preview 017.cmd. It updates exactly three program files
+   after checking they match Preview 016. host-data is not touched.
+4. Open Host Tools > Start Multiplayer Host.exe. Reload the page on both
+   devices. On the host, Continue saved realm. On the guest, choose the
+   existing world in Earlier hosted realms. Use a fresh invite only if
+   the browser doesn't still have the guest seat.
+5. Have each player walk, turn and swing (Space). Check that the other
+   player sees it. Then stand still for at least 30 seconds: both heroes
+   should still be visible.
+
+The HTTPS guest's requests used to include an owner-key field with no
+value. The public guest gateway rejected its updates. The client now
+routes the entire guest session by room instead. Invite validation,
+router configuration, and saved realms have not changed.
+
+This update is for the Windows host build, not the solo GitHub Pages game.

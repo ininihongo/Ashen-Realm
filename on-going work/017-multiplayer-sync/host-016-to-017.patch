@@ -1,0 +1,91 @@
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -273,7 +273,7 @@
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(payload??Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 016').replace('Preview 012','Preview 016').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
++  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 017').replace('Preview 012','Preview 017').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host one realm and share LAN or internet invites. Friends only need a browser.')
+@@ -284,7 +284,7 @@
+ const hostListener=makeListener((req,res)=>route(req,res));
+ hostListener.on('error',err=>{console.error('Could not start the local host: '+err.message+' Close any other copy using this port.');process.exitCode=1;});
+ hostListener.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+- console.log('New Age Nights Dedicated Server Preview 016 at http://localhost:'+port);
++ console.log('New Age Nights Dedicated Server Preview 017 at http://localhost:'+port);
+  if(arg.includes('--open-browser')&&process.platform==='win32')execFile('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],()=>{});
+  if(lan)for(const {name,address} of lanAddresses())console.log('LAN address ('+name+'): http://'+address+':'+port);
+  if(internet){
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -158,7 +158,7 @@
+ function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
+ function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
+ async function request(a,gameplay=false){
+- if(guestRoom&&!a.key&&!a.room)a={...a,room:guestRoom};
++
+  const sent=performance.now();
+  const r=await fetch('/api/realms',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(revision!==null&&(a.key||a.room)?{...a,revision}:a),signal:AbortSignal.timeout(gameplay?5000:4600)});
+  if(!r.ok&&a.action!=='partyJoin')throw Error('Realm connection interrupted.');
+@@ -464,7 +464,13 @@
+  try{
+   const v=await request(join??(create?{action:'create',...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
+   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
+-  receive(v);mode='live';guestRoom=role>=3?(join?.room??v.party?.room):null;key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
++  const joinedRoom=v.role>=3?(join?.room??v.party?.room):null;
++  const ownerKey=v.role<3?(v.key??code):null;
++  if(v.role>=3?!/^r[0-9a-f]{32}$/.test(joinedRoom??''):!ownerKey){
++   $('lobbyStatus').textContent='The host did not send a valid realm address. Reopen the invite or resume the realm.';
++   return;
++  }
++  receive(v);mode='live';guestRoom=joinedRoom;key=ownerKey;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
+   if(guestRoom){
+    removePartyFragment();
+    const rooms=(get(LIVE+'-guest')??[]).filter(r=>r.room!==guestRoom);
+@@ -478,7 +484,7 @@
+   begin();
+   net?.close();
+   net=createRealmTransport({request,apply:receive,motion:travel,canPoll:()=>!document.hidden,inCombat:()=>combatPresentation.busy()||combatIsHot(s,role),getAim:pendingAim,hasPeers:()=>active.some(r=>r!==role),getRtt:()=>rtt,local:SELF});
+-  net.start(key);setTimeout(fetchCatalog,1800);
++  net.start(guestRoom?{room:guestRoom}:{key});setTimeout(fetchCatalog,1800);
+   if(create)open('room');else if(join?.action==='partyJoin')hint(v.result?.message??'Joined the campaign.');
+  }catch{$('lobbyStatus').textContent='The realm service is unavailable.';}
+  finally{busy=false;}
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -123,7 +123,7 @@
+ }
+ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null,hasPeers=()=>false,local=false,getRtt=()=>0,clock=()=>performance.now()}){
+ 
+- let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
++ let serial=Promise.resolve(), route=null, running=false, queued=0, at=0, timer=null,seq=0;
+  const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  async function send(a,gameplay=false){
+   if(!running)return null;
+@@ -137,7 +137,10 @@
+      const packet=motion.take();
+      try{
+       const aim=a.aim??getAim();
+-      const body={key,...a,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
++      // The public guest gateway deliberately refuses any owner key field,
++      // including a null one. Select one routing identity for the whole session.
++      const {key:ignoredKey,room:ignoredRoom,...action}=a;
++      const body={...route,...action,...(aim?{aim}:{}),...(nonce?{nonce}:{}),...(packet?{motion:packet}:{})};
+       const v=await request(body,gameplay);
+       if(v?.ok)motion.ack(v.ack);
+       if(running&&v)apply(v,a);
+@@ -156,7 +159,11 @@
+   try{await send({action:'status'});}catch{}
+  }
+  return {
+-  start(k){running=true;key=k;timer=setInterval(poll,20);},
++  start(k){
++   const id=typeof k==='string'&&k?{key:k}:k?.room?{room:k.room}:k?.key?{key:k.key}:null;
++   if(!id)throw Error('No realm address for multiplayer.');
++   clearInterval(timer);route=id;running=true;timer=setInterval(poll,20);
++  },
+   send,poll,close(){running=false;clearInterval(timer);}
+  };
+ }
