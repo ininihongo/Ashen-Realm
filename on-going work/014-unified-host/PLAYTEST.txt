@@ -1,0 +1,42 @@
+NEW AGE NIGHTS: DEATH OF RETRIBUTION
+Windows x64 portable | Preview 014: One host for LAN and internet
+
+1. Close any older New Age Nights host console and extract the ENTIRE ZIP
+   into a new writable folder.
+2. Open Host Tools > Start Multiplayer Host.exe. The local browser opens.
+   If Windows asks whether to allow Node.js, permit Private networks only
+   for LAN play on your trusted Wi-Fi/Ethernet. Keep the console running.
+3. Start or continue a hosted realm. Open Realm > Players, invites and
+   developer options. Choose Invite link type:
+   - Local network (LAN): select your Wi-Fi or Ethernet address. Copy player
+     invite, then open it on another device on the same home network.
+   - Internet (HTTPS): wait for "Internet address verified", then copy a
+     separate player invite. Test it from a phone with Wi-Fi turned off.
+   Different guests can use different link types in the same realm.
+4. A friend opens the full link in a top-level browser tab and chooses Accept
+   invite. They don't install anything. Do not publish live invites on itch.io.
+
+IF A LINK FAILS
+- If internet link is unavailable, use Retry internet link in the invite
+  panel. It doesn't restart the game or disconnect LAN guests. The console
+  now prints the tunnel helper's error and, when available, the HTTPS result.
+  If it fails again, copy the lines beginning "Tunnel helper:" or "Public
+  address check:". Do not share the invite or any private resume code.
+- The public link is a Cloudflare Quick Tunnel for testing. It's temporary:
+  stopping/restarting it makes a new address and old links stop working.
+  The host realm remains saved. Guest browser identity is scoped to the
+  relay's address; the next tunnel may create a new guest seat.
+- LAN-only addresses won't open from cellular. Guest Wi-Fi can also block
+  device-to-device traffic; use the same trusted home network.
+- Do not forward the server port. The relay connects outbound.
+
+SAVES AND DISTRIBUTION
+- This ZIP does not contain any saves. It keeps the Preview 013 save folder
+  name (local-data-013) and localhost port (4182). To continue a 013 realm,
+  stop both versions and COPY the entire local-data-013 folder from the old
+  install into the new install before launching it. Use the same host
+  browser/profile. Leave the old folder intact as a backup.
+- Upload this complete ZIP to itch.io as a Windows download, not the EXE
+  by itself. The EXE, browser files, runtime and tunnel helper work together.
+- Hero + world invites still use the signed transfer code and host approval.
+  Other 012 gameplay features are the same.
