@@ -1,0 +1,215 @@
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -134,7 +134,9 @@
+    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
+   }
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+-  gl_FragColor=vec4(distanceMist(color),fill);
++  // Feather the contact in world units, so shallow faces do not form
++  // blue fringes on dry ground at eye height. Volume remains unchanged.
++  gl_FragColor=vec4(distanceMist(color),fill*smoothstep(.002,.074,depth));
+  }`;
+  const fluid=gl.createProgram();
+  gl.attachShader(fluid,compile(gl.VERTEX_SHADER,fluidVertex));
+@@ -455,7 +457,7 @@
+ function fluidSample(s,x,y,ground,shape,kind){
+  const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
+  return {z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
+-  depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed+(m?.crest??0)):0,
++  depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed):0,
+   foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
+ }
+ function sampleBetween(a,b,t){
+@@ -493,7 +495,7 @@
+   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
+   const shape=ground.map(([u,v],i)=>[u,v,m.z[i]]);
+   const bands=waterFoamBands(s,x,y,{x:m.foam[0],y:m.foam[1],foam:m.foam[2]});
+-  waterFacets(mesh,x,y,shape,ground,m.depth,bands,reliefVertical(s));
++  waterFacets(mesh,x,y,shape,ground,m.depth,bands,reliefVertical(s),true);
+  }
+  return mesh;
+ }
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -57,7 +57,7 @@
+   x.weapon='quarterstaff';x.stats=Object.fromEntries(Object.keys(STATS).map(k=>[k,1]));
+   x.points=8;x.xp=0;x.vision={};x.quests={};x.lastAbility=0;
+  }
+- const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
++ const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=5?{basinRelief:1}:{}),...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
+  // Both adventurers arrive with a locally surveyed starting clearing.
+  reveal(s,p,8);reveal(s,a,8);return s;
+--- a/public/realms/terrain3d.mjs
++++ b/public/realms/terrain3d.mjs
+@@ -1,4 +1,4 @@
+-import {groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH,bridgeLaneWidth} from './world.mjs';
++import {marineWaterAt,groundHeight,cellKey,SIDE,terrain,hash,waterSurfaceLevel,roadBridgeAt,roadSurfaceHeight,roadTier,STREET_WIDTH,bridgeLaneWidth} from './world.mjs';
+ 
+ export const CUBE_HEIGHT=1,ROOM_HEIGHT=2,QUAD_TILT=.72,RELIEF_VERTICAL=2;
+ export const reliefVertical=s=>s.geology?.version===1?3.55:RELIEF_VERTICAL;
+@@ -308,15 +308,18 @@
+  if(!Number.isFinite(crest))return base;
+  // Represent the transferred volume directly; the dry bed cannot draw
+  // a wave, and a smaller volume cannot push the surface below its bed.
+- return Math.max(bed+Math.min(base-bed,.002),base+Math.min(crest,.43));
++ const depth=base-bed;
++ const thin=depth<.29&&!marineWaterAt(s,x,y,kind,bed);
++ const cap=thin?Math.max(.028,depth*.63):.43;
++ return Math.max(bed+Math.min(depth,.002),base+Math.min(crest,cap));
+ }
+ export function waterDiamond(s,x,y,surface=null,corner=null){
+  surface??=(u,v)=>waterRenderHead(s,u,v);
+  const head=surface(x,y);if(head===null)return null;
+  corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
+- // Same four corner vertices and raised center as the solid diamond.
+- // The tiny crown is visual only; physics always uses the raw water head.
+- const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
++ // Water uses the same triangles as the solid diamond. No per-tile
++ // crown: a calm shallow film should not resemble a row of raised peaks.
++ const mid=head*reliefVertical(s);
+  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
+ }
+ export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
+@@ -354,7 +357,7 @@
+  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
+  return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
+ }
+-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL){
++export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false){
+  // Color follows the fluid column, not the height of its crest.
+  const tint=waterColor(storedDepth),opacity=waterOpacity(storedDepth);
+  let count=0;
+@@ -369,7 +372,8 @@
+    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
+   }
+   for(let j=1;j+1<wet.length;j++){
+-   mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
++   const a=wet[0],b=wet[j],c=wet[j+1],coverage=feather?Math.min(1,(a[3]+b[3]+c[3])*vertical/.13):1;
++   mesh.tri(a.slice(0,3),b.slice(0,3),c.slice(0,3),tint,opacity*coverage);count++;
+   }
+   if(wet.length<3)continue;
+   for(const {u,v,start,end,lo,hi,strength} of bands){
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -321,7 +321,7 @@
+  if(!g)return kind;
+  const a=atlasHere(s,x,y),wx=Math.floor(x)+.5,wy=Math.floor(y)+.5,u=wx-(a?.dx??0),v=wy-(a?.dy??0);
+  if(Math.hypot(u,v)<68&&!g.faults?.length)return kind;
+- const h=geologyBed(g,a?.seed??s.seed,u,v,wx,wy,(a?a.gen:s.settlementGen)??1);
++ const h=geologyBed(g,a?.seed??s.seed,u,v,wx,wy,(a?a.gen:s.settlementGen)??1,a?a.basinRelief:s.basinRelief);
+  if(h>3.18)return 'peak';
+  return h>2.05?'hill':kind;
+ }
+@@ -1091,16 +1091,28 @@
+ }
+ 
+ const terrainFade=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
+-export function elevation(seed,x,y,gen=1){
++function springBasin(seed,x,y,gen){
++ let depth=0;
++ for(let j=Math.floor(y-1.55);j<=Math.floor(y+1.55);j++)for(let i=Math.floor(x-1.55);i<=Math.floor(x+1.55);i++){
++  const starter=i===2&&(j===4||j===5);
++  // A hash check rejects nearly all candidates without a resource lookup.
++  if(!starter&&hash(seed,i,j,15)<=.997)continue;
++  const offset=Math.hypot(x-i-.5,y-j-.5);
++  if(offset>=1.55||baseNode(seed,i,j,gen)!=='spring')continue;
++  depth=Math.max(depth,.68*(1-terrainFade(offset/1.55)));
++ }
++ return depth;
++}
++export function elevation(seed,x,y,gen=1,basinRelief=0){
+  if(typeof seed==='object'){
+   const a=atlasHere(seed,x,y);
+   if(a){
+    const depth=atlasDepth(a,x,y);
+    if(depth<ATLAS_COAST/2)return -5;
+-   const h=elevation(a.seed,x-a.dx,y-a.dy,a.gen??1);
++   const h=elevation(a.seed,x-a.dx,y-a.dy,a.gen??1,a.basinRelief);
+    return depth>=ATLAS_COAST?h:blend(-5,h,terrainFade((depth-ATLAS_COAST/2)/(ATLAS_COAST/2)));
+   }
+-  gen=seed.settlementGen??1;seed=seed.seed;
++  gen=seed.settlementGen??1;basinRelief=seed.basinRelief;seed=seed.seed;
+  }
+  const d=Math.hypot(x,y),anchor=Math.max(0,Math.min(1,(70-d)/38));
+  const h=blend(continentalHeight(seed,x,y,gen),.52+.09*mapNoise(seed,x,y,18,22,gen),anchor);
+@@ -1108,6 +1120,22 @@
+  // Compress the natural grade around sea level, not the player's earthwork.
+  // The monotonic profile keeps the coastline datum and blends into uplands.
+  const shelf=raw-Math.sign(raw)*.15*depth/(depth+.24)*(1-terrainFade((depth-.23)/.51));
++ if(basinRelief===1){
++  // Keep the ocean's zero-height shoreline fixed. A broad underwater
++  // shelf ramps into a much deeper floor without a hard step at the coast.
++  if(raw<0)return shelf-2.65*terrainFade((-raw-.14)/.51);
++  const pool=springBasin(seed,x,y,gen);
++  if(d<=5||h<=.406||h>=.735)return shelf-pool;
++  const stream=Math.abs(worldStream(seed,x,y,gen)-.49);
++  if(stream>=.067)return shelf-pool;
++  const wet=worldWetness(seed,x,y,gen);
++  const bank=1-terrainFade((stream-.010)/.057);
++  const source=terrainFade((wet-.416)/.024)*terrainFade((d-5)/2)*terrainFade((h-.406)/.008)*(1-terrainFade((h-.70)/.035));
++  // Channels lower the terrain before the finite river stock is seeded.
++  // Mapped tile centers get a wide channel floor, with dry banks eased back
++  // up over the surrounding terrain rather than a vertical cut.
++  return shelf-Math.max(pool,1.05*bank*source);
++ }
+  if(d<=9||h<=.414||h>=.72)return shelf;
+  const stream=Math.abs(worldStream(seed,x,y,gen)-.49);
+  if(stream>=.045)return shelf;
+@@ -1122,7 +1150,7 @@
+  const tile=cellKey(Math.floor(x),Math.floor(y));
+  const geo=geologyAt(s,x,y);
+  const a=geo?atlasHere(s,x,y):null;
+- const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
++ const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1,a?a.basinRelief:s.basinRelief):elevation(s,x,y);
+  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+  // and sediment keep their exact independent units on the shaped bed.
+  return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+@@ -1495,14 +1523,14 @@
+  if(bucket.sources.size>=24_000)bucket.sources.clear();
+  bucket.sources.set(key,source);return source;
+ }
+-function geologyBed(g,seed,x,y,worldX,worldY,gen){
++function geologyBed(g,seed,x,y,worldX,worldY,gen,basinRelief=0){
+  const inland=terrainFade((Math.hypot(x,y)-68)/62);
+- if(!inland&&!g.drift&&!g.faults?.length)return elevation(seed,x,y,gen);
++ if(!inland&&!g.drift&&!g.faults?.length)return elevation(seed,x,y,gen,basinRelief);
+  const bucket=geoBucket(g),key=cellKey(worldX,worldY),cached=bucket.beds.get(key);
+  if(cached!==undefined)return cached;
+- const bed=elevation(seed,x,y,gen);
++ const bed=elevation(seed,x,y,gen,basinRelief);
+  const [dx,dy,dh]=plateOffset(g,seed,x,y,worldX,worldY,bucket,bed,inland,gen);
+- const z=(dx||dy?elevation(seed,x-dx,y-dy,gen):bed)+dh;
++ const z=(dx||dy?elevation(seed,x-dx,y-dy,gen,basinRelief):bed)+dh;
+  bucket.beds.set(key,z);return z;
+ }
+ 
+@@ -1583,7 +1611,7 @@
+  const l=Math.ceil((current.r+seam+SIDE)/SIDE)*SIDE;
+  const dx=l-left,dy=0,r=right+dx,t=top+dy,b=bottom+dy;
+  if(r+seam>800_000||Math.max(Math.abs(t-seam),Math.abs(b+seam))>800_000)return atlasFailure('There is not enough safe atlas space east of the current campaign.');
+- const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1};
++ const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1,...(source.basinRelief===1?{basinRelief:1}:{})};
+ 
+  if(source.geology?.version===1){
+   const g=source.geology,drift=g.drift;
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -273,7 +273,7 @@
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(payload??Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 018').replace('Preview 012','Preview 018').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
++  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 019').replace('Preview 012','Preview 019').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host one realm and share LAN or internet invites. Friends only need a browser.')
+@@ -284,7 +284,7 @@
+ const hostListener=makeListener((req,res)=>route(req,res));
+ hostListener.on('error',err=>{console.error('Could not start the local host: '+err.message+' Close any other copy using this port.');process.exitCode=1;});
+ hostListener.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+- console.log('New Age Nights Dedicated Server Preview 018 at http://localhost:'+port);
++ console.log('New Age Nights Dedicated Server Preview 019 at http://localhost:'+port);
+  if(arg.includes('--open-browser')&&process.platform==='win32')execFile('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],()=>{});
+  if(lan)for(const {name,address} of lanAddresses())console.log('LAN address ('+name+'): http://'+address+':'+port);
+  if(internet){
