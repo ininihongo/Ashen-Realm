@@ -1,0 +1,408 @@
+--- a/public/realms/index.html
++++ b/public/realms/index.html
+@@ -13,8 +13,9 @@
+  <button data-touch-action="undoFlag" id="undoFlag" hidden>Undo flag</button><button data-touch-action="escape" id="cancelAction" hidden>Cancel</button><button id="interior" hidden>Use room</button>
+  <button id="interact" title="Use the selected object or interact nearby">Interact</button>
+  <button id="block" aria-pressed="false">Block</button>
+ </div>
++<div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
+ <div class="lobby" id="lobby"><section><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" class="prim">Host a realm</button><button id="solo">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><details class="manual-join"><summary>Join by invite code</summary><form id="manualInviteCode" hidden><label>Invite code <input name="code" maxlength="17" pattern="[pw][A-Za-z0-9_\-]{16}" autocomplete="off" required></label> <button>Enter invite</button></form></details><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><small class="lobby-build">PREVIEW 012</small><output id="lobbyStatus" role="status"></output></section></div>
+ <div class="shell-actions">
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+@@ -23,9 +24,9 @@
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+  <div class="menu-heading"><b>Game menu</b><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Pack <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>C</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+ </div></section></main>
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -1,4 +1,5 @@
++import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+ import {attachTouchControls} from './touch.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+@@ -152,8 +153,26 @@
+ const guardInputs=new Set();
+ let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
+ const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
+ const me=()=>s.players[role];
++const overheadSpeech=createRealmSpeechOverlay($('speechLayer'));
++const soloSpeech=createRealmSpeechStore();
++let soloSpeechRoom=0;
++function drawPlayerSpeech(t){
++ if(!mode||!overheadSpeech.active())return;
++ const self=me(),ox=canvas.offsetLeft,oy=canvas.offsetTop;
++ overheadSpeech.frame(t,id=>{
++  const p=Object.values(s.players).find(p=>p.id===id);
++  if(!p||p.offline||p.ghost&&p!==self)return null;
++  const eye={...self,...interpolated.get(self.id)},who={...p,...interpolated.get(p.id)};
++  if(p!==self&&((eye.inside??null)!==(who.inside??null)||!matchingHouseFloor(eye,who)||
++    !explored(self,who.x,who.y)||!fogShown(cam.mist,who.x,who.y,1)))return null;
++  if(p===self&&cam.fp)return {x:ox+cam.w*.5,y:oy+54,firstPerson:true};
++  const q=drawingRelief?reliefProject(cam,who.x,who.y,realmVisualHeight(s,who,1.18)):
++   {x:(who.x-cam.x)*cam.scale+cam.w*.5,y:(who.y-cam.y)*cam.scale+cam.h*.5-Math.max(12,cam.scale*.56)};
++  return !q.behind&&q.x>=0&&q.y>=0&&q.x<=cam.w&&q.y<=cam.h?{x:q.x+ox,y:q.y+oy}:null;
++ },$('speechLayer').clientWidth,$('speechLayer').clientHeight);
++}
+ $('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
+ $('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
+ $('otherSaves').onclick=()=>open('saves');
+ function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
+@@ -172,8 +191,9 @@
+   else if(a.action!=='status')hint(v.error||'Network request failed.');
+   return false;
+  }
+  if(v.party)party=v.party;
++ if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
+  if(v.world||v.patch){
+   const t=s.time;
+   if(v.patch){
+    if(v.from!==revision){revision=null;return false;}
+@@ -515,12 +535,20 @@
+  else if(focus)$('openMenu').focus({preventScroll:true});
+ }
+ function playLayout(){
+  document.body.dataset.playing=String(!!mode);
++ overheadSpeech.clear();if(mode==='solo')soloSpeechRoom++;
+  if(!mode)interactiveMenu();
+ }
+ $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
+ $('menuClose').onclick=()=>interactiveMenu(false,true);
++function openTalk(){
++ if(!mode)return;
++ if(mode==='live'&&!SELF){hint('Talk is available on the dedicated host.');return;}
++ open('talk');
++ $('talkInput')?.focus({preventScroll:true});
++}
++$('talk').onclick=openTalk;
+ document.addEventListener('pointerdown',e=>{
+  if(!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu')){
+   if(e.target===canvas){e.preventDefault();e.stopImmediatePropagation();}
+   interactiveMenu();
+@@ -1375,9 +1403,9 @@
+ }
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=title;
+  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+  if(which==='display'){
+@@ -1406,8 +1434,10 @@
+   button('Display',{act:'displayOptions'})+button('Sound',{act:'soundOptions'})+button('Game rules',{act:'gameOptions'})+
+   ((SELF||OFFLINE)?button('Connections & saves',{act:'connections'}):'')+'</div>';
+  if(which==='gameOptions')out=gameOptionsPanel();
+  if(which==='connections')out=connectionsPanel();
++ if(which==='talk')out='<form id="talkForm" class="talk-compose" autocomplete="off"><input id="talkInput" name="message" maxlength="360" enterkeyhint="send" aria-label="Message" placeholder="Say something…" required><button class="prim" type="submit">Send</button></form>'+
++  '<p id="talkStatus" class="talk-status dim" role="status"></p>';
+  if(which==='chronicle')out=s.log.length?'<ol class="chronicle-list">'+s.log.slice(-20).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol>':'<p>No events yet.</p>';
+  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true,ON_HOST&&party.host?networkHelp():'')+(SELF&&mode&&role===2?hubSettings():'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>'+(inviteVia==='lan'&&directPartyLink!==createdPartyLink&&directPartyLink?'<p>Direct LAN link (works without GitHub): <input aria-label="Direct LAN invite" readonly value="'+esc(directPartyLink)+'"></p>':''):'');
+  if(which==='lockedDoor'){
+   const lock=b?.door,call=lock?.knock,ready=call?.role===p.role&&call.ready&&call.expires>s.time&&s.people[call.resident];
+@@ -1757,16 +1787,46 @@
+  audioPref=impactSettings({muted:data.has('muted'),volume:Number(data.get('volume'))});
+  put(AUDIO_PREF,audioPref);impactAudio.settings(audioPref);impactAudio.unlock();
+  dialogContext.line='Sound settings saved.';body();
+ });
++$('body').addEventListener('submit',async e=>{
++ if(e.target.id!=='talkForm')return;
++ e.preventDefault();
++ const form=e.target,input=form.elements.message,button=form.querySelector('button'),status=$('talkStatus');
++ if(button.disabled||!mode)return;
++ const message=cleanRealmSpeech(input.value);
++ if(!message){status.textContent='Enter a message of up to '+SPEECH_LIMIT+' characters.';return;}
++ const current=mode,scope=dialogContext;
++ button.disabled=true;
++ try{
++  let result;
++  if(current==='solo'){
++   const now=performance.now();
++   result=soloSpeech.say(soloSpeechRoom,me().id,message,now);
++   overheadSpeech.receive(soloSpeech.view(soloSpeechRoom,now),now);
++  }else{
++   const v=await net?.send({action:'realmSay',text:message},true);
++   result=v?.result??{ok:false,message:'Could not send. Try again.'};
++  }
++  if(dialogContext!==scope||!form.isConnected)return;
++  if(result.ok)$('dialog').close();
++  else status.textContent=result.message;
++ }catch{if(form.isConnected)status.textContent='Could not send. Try again.';}
++ finally{button.disabled=false;}
++});
+ function useSpecial(stat){
+  const move=unlockedMoves(me(),s.time).find(o=>o.stat===stat);
+  if(!mode||!move||move.seconds||me().hp<=0)return;
+  const target=selected?.sel==='enemy'?selected.id:null;
+  void action({action:'ability',stat,target}).then(ok=>{if(ok)hint(move.name);});
+ }
+ $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
+ function keydown(e){
++ if(e.isComposing||e.keyCode===229)return;
++ if(e.key==='Enter'&&!e.repeat&&mode&&$('gameMenu').hidden&&!$('dialog').open&&
++    !['INPUT','SELECT','TEXTAREA','BUTTON','A','SUMMARY'].includes(e.target.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
++  e.preventDefault();openTalk();return;
++ }
+  if(e.key==='Escape'&&!$('gameMenu').hidden){e.preventDefault();interactiveMenu(false,true);return;}
+  if(!$('gameMenu').hidden&&!e.synthetic)return;
+  const panel=['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open;
+  if(!mode||panel){revealFirst.reset();return;}
+@@ -2089,8 +2149,9 @@
+   if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock)){
+    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
+   }
+   if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
++  drawPlayerSpeech(t);
+   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+   if(cam.fp&&placing)cursor=screen({});
+   if(placing)drawPlacement(placing,cursor);
+   if(cam.fp&&document.pointerLockElement===canvas){
+@@ -2110,9 +2171,9 @@
+    const r=nearbyResidentReport();
+    if(r){seenLetters.add(r.id);open('resident',r.person);}
+   }
+   hud();lastHud=t;updatePerformanceReadout();
+-  if(dialogContext&&!$('body').contains(document.activeElement))body();
++  if(dialogContext&&dialogContext.which!=='talk'&&!$('body').contains(document.activeElement))body();
+   if(t>noticeUntil)$('notice').textContent='';
+   if(dialogContext?.which==='lockedDoor'){
+    const lock=s.buildings[dialogContext.context]?.door,call=lock?.knock;
+    const mark=JSON.stringify([lock?.locked,lock?.hp,call?.resident,call?.ready,call?.expires]);
+--- a/public/realms/view.css
++++ b/public/realms/view.css
+@@ -232,4 +232,13 @@
+ .minimal-shell .lobby .join button{min-width:100%;justify-self:stretch}
+ .minimal-shell .manual-join:not(:has(form:not([hidden]))){display:none}
+ .minimal-shell .manual-join summary{font-size:12px;color:var(--soft)}
+ .minimal-shell .menu-section button,.minimal-shell .combat-tools button,.minimal-shell .lobby button,.minimal-shell .shell-actions button{font-family:system-ui,"Segoe UI",Roboto,Arial,sans-serif}
++
++/* Overhead player speech is independent of resolution and map draw cadence. */
++.minimal-shell .speech-layer{position:absolute;inset:0;z-index:4;overflow:hidden;pointer-events:none}
++.minimal-shell .speech-stack{position:absolute;max-width:min(240px,68%);width:max-content;transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;gap:4px}
++.minimal-shell .speech-stack.speech-self-fp{transform:translate(-50%,0)}
++.minimal-shell .speech-bubble{padding:5px 9px;background:#101719ef;color:#faf1d9;border:1px solid #d6b97887;border-radius:7px;box-shadow:0 3px 8px #01070980;text-align:center;font:600 13px/1.28 system-ui,sans-serif;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:plaintext;max-width:100%}
++.minimal-shell .talk-compose{display:flex;gap:7px;align-items:center}
++.minimal-shell .talk-compose input{min-width:0;flex:1}
++.minimal-shell .talk-status:empty{display:none}
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -142,9 +142,9 @@
+    try{
+     const attempts=gameplay?2:1;
+     for(let i=0;i<attempts;i++){
+      if(!running)return null;
+-     const packet=motion.take();
++     const packet=a.action==='realmSay'?null:motion.take();
+      try{
+       const aim=a.aim??getAim();
+       // The public guest gateway deliberately refuses any owner key field,
+       // including a null one. Select one routing identity for the whole session.
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -1,12 +1,12 @@
+ import {existsSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','resource-art.mjs','hud-ui.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+-const realm=['weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
++const realm=['speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_MOTION_MS,replayRealmMotion,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/worker/build-local.mjs
++++ b/worker/build-local.mjs
+@@ -3,9 +3,9 @@
+ 
+ const out=process.argv[2]??'dist/local';
+ const directory=new URL('../public/realms/',import.meta.url);
+ const read=name=>readFileSync(new URL(name,directory),'utf8');
+-const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','resource-art','hud-ui','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','distance-fog','touch','road-alignment','ui'];
++const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','resource-art','hud-ui','speech','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','distance-fog','touch','road-alignment','ui'];
+ // Native ESM still resolves dependencies and checks exports. Embed rewritten
+ // modules via an import map so opening the result from file: needs no CORS server.
+ const imports=Object.fromEntries(names.map(name=>{
+  const code=read(name+'.mjs').replace(/^import (.+) from '\.\/([\w-]+)\.mjs';$/gm,
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -1,7 +1,19 @@
+ const realmAPI='/api/realms';
+ const realmLifetime=60*24*60*60_000;
+ const realmSeen=25_000;
++const realmSpeech=Realms.createRealmSpeechStore();
++function realmSpeechView(g,role,now,room){
++ const players=g.world.players,self=players[role],eligible=new Set();
++ if(!self||!realmSpeech.has(room))return [];
++ for(const r of partyMembers(g,now)){
++  const p=players[r];
++  if(r===role||!p.ghost&&!p.offline&&(p.inside??null)===(self.inside??null)&&Realms.matchingHouseFloor(p,self)&&
++     Realms.distance(p,self)<24&&Realms.explored(self,p.x,p.y))eligible.add(p.id);
++ }
++ eligible.add(self.id);
++ return realmSpeech.view(room,now,id=>eligible.has(id));
++}
+ const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+  const {nav,tread,...publicActor}=n;return [k,publicActor];
+@@ -92,9 +104,9 @@
+   const view=role===1?g.world:worldView(g.world,g,role);
+   state=baseline?{patch:worldPatch(baseline.view,view,role),from:baseline.rev}:{world:view};
+   rememberRealmFrame(id,role,revision,view);
+  }
+- return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
++ return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...(id&&role>=2&&g.party?{speech:realmSpeechView(g,role,now,id)}:{}),...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
+ }
+ async function saveRealmState(value,codec){
+  const raw=JSON.stringify(value);if(raw.length<100_000)return raw;
+  if(codec)return codec.encode(raw);
+@@ -209,8 +221,15 @@
+   const needsRiverSight=!!env?.ASHEN_SELF_HOSTED&&g.world.settlementGen>=3&&g.world.players[role].riverSight!==1;
+   const patched=basePatched||needsRiverSight;
+   const cached=!patched&&frameBaseline(row.id,role,a.revision);
+   const baseline=cached||( !patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null);
++  if(a.action==='realmSay'&&env?.ASHEN_SELF_HOSTED&&identity&&g.party&&g.world.players[role]){
++   const actor=g.world.players[role];
++   const result=actor.ghost?{ok:false,message:'Leave ghost mode before speaking.'}:realmSpeech.say(row.id,actor.id,a.text,now,a.nonce);
++   // No text, receipt, chat rate, or timestamp is written to SQLite.
++   // Any bundled movement remains unacknowledged and is retried normally.
++   return realmView(g,role,now,{result},row.revision,baseline,identity,row.id);
++  }
+   const motion=readRealmMotion(a);
+   // Keep validation and the elapsed-time budget unchanged. Signal a
+   // permanent rejection so that a single bad path cannot wedge input.
+   const motionFeedback=!motion&&typeof a.motion?.id==='string'&&/^[a-z0-9-]{1,60}$/.test(a.motion.id)?{motionRejected:a.motion.id}:{};
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'026';
++const release=process.env.ASHEN_HOST_RELEASE??'027';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+--- /dev/null
++++ b/public/realms/speech.mjs
+@@ -0,0 +1,104 @@
++// Overhead speech uses real time and never becomes part of a world save.
++export const SPEECH_LIMIT=180,SPEECH_FADE_MS=330;
++const speechGraphemes=globalThis.Intl?.Segmenter?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
++function speechUnits(text){
++ return speechGraphemes?Array.from(speechGraphemes.segment(text),q=>q.segment):Array.from(text);
++}
++export function cleanRealmSpeech(raw){
++ if(typeof raw!=='string'||raw.length>1000)return null;
++ const text=raw.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/gu,' ').trim();
++ if(!text||speechUnits(text).length>SPEECH_LIMIT)return null;
++ return text;
++}
++export function realmSpeechDuration(text){
++ return Math.min(10_000,500*speechUnits(text.replace(/\s/gu,'')).length);
++}
++export function createRealmSpeechStore(){
++ const rooms=new Map();let serial=0;
++ function prune(r,now){
++  r.rows=r.rows.filter(q=>q.end>now);
++  for(const [id,set] of r.rate)if(set.at(-1)<=now-3000)r.rate.delete(id);
++  for(const [key,at] of r.receipts)if(at<=now-14_000)r.receipts.delete(key);
++ }
++ return {
++  has:room=>rooms.has(room),
++  say(room,speaker,raw,now,nonce=null){
++   const text=cleanRealmSpeech(raw);
++   if(!text)return {ok:false,message:'Write a message of up to '+SPEECH_LIMIT+' characters.'};
++   let r=rooms.get(room);
++   if(!r){
++    if(rooms.size>=48)rooms.delete(rooms.keys().next().value);
++    r={rows:[],rate:new Map(),receipts:new Map()};rooms.set(room,r);
++   }else{rooms.delete(room);rooms.set(room,r);}
++   prune(r,now);
++   const receipt=typeof nonce==='string'&&/^[a-z0-9-]{1,60}$/.test(nonce)?speaker+':'+nonce:null;
++   if(receipt&&r.receipts.has(receipt))return {ok:true};
++   const recent=(r.rate.get(speaker)??[]).filter(at=>at>now-3000);
++   if(recent.length>=5)return {ok:false,message:'Give the other players a moment before sending again.'};
++   r.rate.set(speaker,[...recent,now]);
++   if(receipt)r.receipts.set(receipt,now);
++   const id=++serial,hold=now+realmSpeechDuration(text);
++   const mine=r.rows.filter(q=>q.speaker===speaker);
++   if(mine.length>=6)r.rows.splice(r.rows.indexOf(mine[0]),1);
++   r.rows.push({id,speaker,text,hold,end:hold+SPEECH_FADE_MS});
++   if(r.rows.length>40)r.rows.shift();
++   return {ok:true};
++  },
++  view(room,now,visible=()=>true){
++   const r=rooms.get(room);if(!r)return [];
++   prune(r,now);
++   return r.rows.filter(q=>visible(q.speaker)).map(q=>({id:q.id,speaker:q.speaker,text:q.text,hold:q.hold-now,end:q.end-now}));
++  }
++ };
++}
++export function createRealmSpeechOverlay(layer){
++ let rows=[],groups=new Map();
++ function receive(payload,now){
++  if(!Array.isArray(payload))return;
++  const prior=new Map(rows.map(q=>[q.id,q]));
++  rows=payload.slice(-40).flatMap(q=>{
++   if(!q||!Number.isSafeInteger(q.id)||typeof q.speaker!=='string'||typeof q.text!=='string'||
++      !Number.isFinite(q.hold)||!Number.isFinite(q.end)||q.end<=0)return [];
++   const previous=prior.get(q.id);
++   return [previous??{...q,hold:now+q.hold,end:now+q.end}];
++  });
++ }
++ return {
++  active:()=>!!(rows.length||groups.size),
++  receive,
++  clear(){rows=[];groups.clear();layer.replaceChildren();},
++  frame(now,project,width,height){
++   if(!rows.length&&!groups.size)return;
++   rows=rows.filter(q=>q.end>now);
++   const current=new Map();
++   for(const q of rows){let row=current.get(q.speaker);if(!row)current.set(q.speaker,row=[]);row.push(q);}
++   for(const [id,g] of groups)if(!current.has(id)){g.stack.remove();groups.delete(id);}
++   for(const [id,list] of current){
++    const p=project(id);if(!p){
++     const g=groups.get(id);if(g)g.stack.hidden=true;
++     continue;
++    }
++    let g=groups.get(id);
++    if(!g){
++     const stack=layer.ownerDocument.createElement('div');stack.className='speech-stack';stack.dir='auto';
++     layer.append(stack);g={stack,bubbles:new Map()};groups.set(id,g);
++    }
++    g.stack.hidden=false;
++    const max= Math.min(120,width*.34);
++    g.stack.style.left=Math.round(Math.max(max,Math.min(width-max,p.x)))+'px';
++    g.stack.style.top=Math.round(Math.max(24,Math.min(height-16,p.y)))+'px';
++    g.stack.classList.toggle('speech-self-fp',!!p.firstPerson);
++    const active=new Set(list.map(q=>q.id));
++    for(const [key,b] of g.bubbles)if(!active.has(key)){b.remove();g.bubbles.delete(key);}
++    for(const q of list){
++     let b=g.bubbles.get(q.id);
++     if(!b){
++      b=layer.ownerDocument.createElement('div');b.className='speech-bubble';b.dir='auto';b.textContent=q.text;
++      g.stack.append(b);g.bubbles.set(q.id,b);
++     }
++     b.style.opacity=now<=q.hold?'1':String(Math.max(0,(q.end-now)/SPEECH_FADE_MS));
++    }
++   }
++  }
++ };
++}

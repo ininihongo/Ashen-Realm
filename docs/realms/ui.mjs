@@ -1,3 +1,4 @@
+import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
 import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
 import {distanceFog,fogShown} from './distance-fog.mjs';
 import {attachTouchControls} from './touch.mjs';
@@ -84,6 +85,24 @@ const guardInputs=new Set();
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
 const me=()=>s.players[role];
+const overheadSpeech=createRealmSpeechOverlay($('speechLayer'));
+const soloSpeech=createRealmSpeechStore();
+let soloSpeechRoom=0;
+function drawPlayerSpeech(t){
+ if(!mode||!overheadSpeech.active())return;
+ const self=me(),ox=canvas.offsetLeft,oy=canvas.offsetTop;
+ overheadSpeech.frame(t,id=>{
+  const p=Object.values(s.players).find(p=>p.id===id);
+  if(!p||p.offline||p.ghost&&p!==self)return null;
+  const eye={...self,...interpolated.get(self.id)},who={...p,...interpolated.get(p.id)};
+  if(p!==self&&((eye.inside??null)!==(who.inside??null)||!matchingHouseFloor(eye,who)||
+    !explored(self,who.x,who.y)||!fogShown(cam.mist,who.x,who.y,1)))return null;
+  if(p===self&&cam.fp)return {x:ox+cam.w*.5,y:oy+54,firstPerson:true};
+  const q=drawingRelief?reliefProject(cam,who.x,who.y,realmVisualHeight(s,who,1.18)):
+   {x:(who.x-cam.x)*cam.scale+cam.w*.5,y:(who.y-cam.y)*cam.scale+cam.h*.5-Math.max(12,cam.scale*.56)};
+  return !q.behind&&q.x>=0&&q.y>=0&&q.x<=cam.w&&q.y<=cam.h?{x:q.x+ox,y:q.y+oy}:null;
+ },$('speechLayer').clientWidth,$('speechLayer').clientHeight);
+}
 $('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
 $('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
 $('otherSaves').onclick=()=>open('saves');
@@ -104,6 +123,7 @@ function receive(v,a={}){
   return false;
  }
  if(v.party)party=v.party;
+ if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
  if(v.world||v.patch){
   const t=s.time;
   if(v.patch){
@@ -439,10 +459,18 @@ function interactiveMenu(open=false,focus=false){
 }
 function playLayout(){
  document.body.dataset.playing=String(!!mode);
+ overheadSpeech.clear();if(mode==='solo')soloSpeechRoom++;
  if(!mode)interactiveMenu();
 }
 $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
 $('menuClose').onclick=()=>interactiveMenu(false,true);
+function openTalk(){
+ if(!mode)return;
+ if(mode==='live'&&!SELF){hint('Talk is available on the dedicated host.');return;}
+ open('talk');
+ $('talkInput')?.focus({preventScroll:true});
+}
+$('talk').onclick=openTalk;
 document.addEventListener('pointerdown',e=>{
  if(!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu')){
   if(e.target===canvas){e.preventDefault();e.stopImmediatePropagation();}
@@ -1282,7 +1310,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=title;
  $('dialog').classList.toggle('wide-workshop',which==='pack'||which==='site'||which==='building'&&['market','smith'].includes(b?.type));
  let out='';
@@ -1313,6 +1341,8 @@ function body(){
   ((SELF||OFFLINE)?button('Connections & saves',{act:'connections'}):'')+'</div>';
  if(which==='gameOptions')out=gameOptionsPanel();
  if(which==='connections')out=connectionsPanel();
+ if(which==='talk')out='<form id="talkForm" class="talk-compose" autocomplete="off"><input id="talkInput" name="message" maxlength="360" enterkeyhint="send" aria-label="Message" placeholder="Say something…" required><button class="prim" type="submit">Send</button></form>'+
+  '<p id="talkStatus" class="talk-status dim" role="status"></p>';
  if(which==='chronicle')out=s.log.length?'<ol class="chronicle-list">'+s.log.slice(-20).reverse().map(v=>'<li>'+esc(v.text)+'</li>').join('')+'</ol>':'<p>No events yet.</p>';
  if(which==='party')out=partyPanel(party,s,role,mode==='solo',false,true)+(SELF&&mode&&role===2?hubSettings():'')+(createdPartyLink?'<p>Invite link: <input aria-label="Generated invite" id="createdPartyLink" readonly value="'+esc(createdPartyLink)+'"></p>':'');
  if(which==='lockedDoor'){
@@ -1631,6 +1661,31 @@ $('body').addEventListener('submit',e=>{
  put(AUDIO_PREF,audioPref);impactAudio.settings(audioPref);impactAudio.unlock();
  dialogContext.line='Sound settings saved.';body();
 });
+$('body').addEventListener('submit',async e=>{
+ if(e.target.id!=='talkForm')return;
+ e.preventDefault();
+ const form=e.target,input=form.elements.message,button=form.querySelector('button'),status=$('talkStatus');
+ if(button.disabled||!mode)return;
+ const message=cleanRealmSpeech(input.value);
+ if(!message){status.textContent='Enter a message of up to '+SPEECH_LIMIT+' characters.';return;}
+ const current=mode,scope=dialogContext;
+ button.disabled=true;
+ try{
+  let result;
+  if(current==='solo'){
+   const now=performance.now();
+   result=soloSpeech.say(soloSpeechRoom,me().id,message,now);
+   overheadSpeech.receive(soloSpeech.view(soloSpeechRoom,now),now);
+  }else{
+   const v=await net?.send({action:'realmSay',text:message},true);
+   result=v?.result??{ok:false,message:'Could not send. Try again.'};
+  }
+  if(dialogContext!==scope||!form.isConnected)return;
+  if(result.ok)$('dialog').close();
+  else status.textContent=result.message;
+ }catch{if(form.isConnected)status.textContent='Could not send. Try again.';}
+ finally{button.disabled=false;}
+});
 function useSpecial(stat){
  const move=unlockedMoves(me(),s.time).find(o=>o.stat===stat);
  if(!mode||!move||move.seconds||me().hp<=0)return;
@@ -1639,6 +1694,11 @@ function useSpecial(stat){
 }
 $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
 function keydown(e){
+ if(e.isComposing||e.keyCode===229)return;
+ if(e.key==='Enter'&&!e.repeat&&mode&&$('gameMenu').hidden&&!$('dialog').open&&
+    !['INPUT','SELECT','TEXTAREA','BUTTON','A','SUMMARY'].includes(e.target.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  e.preventDefault();openTalk();return;
+ }
  if(e.key==='Escape'&&!$('gameMenu').hidden){e.preventDefault();interactiveMenu(false,true);return;}
  if(!$('gameMenu').hidden&&!e.synthetic)return;
  const panel=['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)||$('dialog').open;
@@ -1946,6 +2006,7 @@ function frame(t){
    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
   }
   if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,t/1000,combatClock);
+  drawPlayerSpeech(t);
   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(cam.fp&&placing)cursor=screen({});
   if(placing)drawPlacement(placing,cursor);
@@ -1967,7 +2028,7 @@ function frame(t){
    if(r){seenLetters.add(r.id);open('resident',r.person);}
   }
   hud();lastHud=t;updatePerformanceReadout();
-  if(dialogContext&&!$('body').contains(document.activeElement))body();
+  if(dialogContext&&dialogContext.which!=='talk'&&!$('body').contains(document.activeElement))body();
   if(t>noticeUntil)$('notice').textContent='';
   if(dialogContext?.which==='lockedDoor'){
    const lock=s.buildings[dialogContext.context]?.door,call=lock?.knock;
