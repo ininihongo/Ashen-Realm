@@ -1,0 +1,643 @@
+--- a/public/realms/assets3d.mjs
++++ b/public/realms/assets3d.mjs
+@@ -1,4 +1,5 @@
++import {resourceBundle,sculptBundle,sculptResource} from './resource-art.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {REALM_FLORA} from './world.mjs';
+ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureBounds,architectureOutline,entranceSign,residenceLayout} from './architecture.mjs';
+@@ -68,9 +69,9 @@
+  const x=node.fallX,y=node.fallY;
+  const bearing=Number.isFinite(x)&&Number.isFinite(y)&&(x||y)?Math.atan2(y,x):tau*variation;
+  return {angle,x:Math.cos(bearing),y:Math.sin(bearing),opacity:minmax((TREE_FALL_SECONDS-age)/.31,0,1)};
+ }
+-export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
++export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time,detail=0){
+  const pose=treeFallPose(node,time,variation);
+  if(!pose||pose.opacity<=0)return;
+  const {angle,x:dx,y:dy,opacity}=pose,c=Math.cos(angle),s=Math.sin(angle),k=resourceVisualScale(node);
+  const swivel=([a,b,z])=>{
+@@ -81,11 +82,17 @@
+  const tree={
+   tri(a,b,d,color){mesh.tri(swivel(a),swivel(b),swivel(d),color,opacity);},
+   quad(a,b,d,e,color){this.tri(a,b,d,color);this.tri(a,d,e,color);}
+  };
+- addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
++ addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species],true,null,detail);
+ }
+-export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true,deposit=null){
++export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true,deposit=null,detail=0){
++ if(detail>0){
++  const at=([a,b,z])=>[x+a*sizeScale,y+b*sizeScale,h+z*sizeScale];
++  const local={tri(a,b,d,color){mesh.tri(at(a),at(b),at(d),color);}};
++  sculptResource(local,kind,variation,climate,plant,hasFruit,deposit,detail);
++  return;
++ }
+  if(!kind||kind==='clear')return;
+  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
+  if(kind==='spring'){
+   prism(mesh,x,y,h,.34,.29,.29,.24,.07,'#687873',8,angle,'#526e6a');
+@@ -666,9 +673,9 @@
+   box(w+.09+Math.sin(theta)*len*.73,side-Math.cos(theta)*len*.73,.44,.048,.057,.053,'#c7a66b',theta);
+  }
+  if(level===0)addSignHardware(box,b);
+ }
+-export function addWorldProp(mesh,kind,o,h){
++export function addWorldProp(mesh,kind,o,h,detail=0){
+  if(kind==='wall'||kind==='roadWall'){
+   const a=o.a,b=o.b;if(!a||!b)return;
+   const yaw=Math.atan2(b.y-a.y,b.x-a.x),length=Math.hypot(b.x-a.x,b.y-a.y);
+   if(length<=.01)return;
+@@ -693,8 +700,12 @@
+   }
+   return;
+  }
+  if(kind==='drop'){
++  const raw=detail&&!o.reserved&&resourceBundle(o.pack);
++  if(raw&&sculptBundle({tri(a,b,c,color){
++   const at=([i,j,z])=>[x+i,y+j,h+z];mesh.tri(at(a),at(b),at(c),color);
++  }},raw,idNumber(o.id)/4294967296,1))return;
+   const cols=o.reserved?['#91866d','#b0a087']:['#9b7650','#d5a175'];
+   jewel(mesh,x,y,h,.21,.165,.28,cols[0],7,.4);
+   mesh.box(x,y,h+.191,.125,.11,.058,cols[1],.4);
+  }else if(kind==='ballista'){
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -1,11 +1,12 @@
++import {drawResourceSprite,resourceBundle} from './resource-art.mjs';
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {wildType} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+@@ -182,16 +183,21 @@
+    if(weapon==='wand'||weapon==='spellstaff')dot(ctx,sx+d*r*.31,sy-r2,r*.2,'#91f3dd');
+   }
+  }
+ }
+-function drawFallingTree(ctx,node,x,y,z,plants,snow,time,variation){
++function drawFallingTree(ctx,node,x,y,z,plants,snow,time,variation,climate){
+  const pose=treeFallPose(node,time,variation);
+  if(!pose||!pose.opacity)return;
+  z*=resourceVisualScale(node);
+  const sp=Math.sin(pose.angle),cs=Math.cos(pose.angle),{x:dx,y:dy,opacity}=pose;
+  const pivotY=y-z*.09;
+  const sx=1-sp+Math.abs(dy)*sp,sy=sp*(dy>=0?-dx:dx);
+  const pt=(u,h)=>[x+(dx*h*sp+u*sx)*z,pivotY+((dy*sp*.76-cs)*h+u*sy)*z];
++ if(z>=14&&typeof ctx.transform==='function'){
++  ctx.save();ctx.globalAlpha=opacity;ctx.transform(sx,sy,-dx*sp,cs-dy*sp*.76,x,pivotY);
++  const painted=drawResourceSprite(ctx,'tree',0,0,z,variation,climate,REALM_FLORA[node.species]);ctx.restore();
++  if(painted)return;
++ }
+  ctx.save();ctx.globalAlpha=opacity;
+  const [a,b]=pt(0,0),[c,d]=pt(0,.53);
+  stroke(ctx,a,b,c,d,'#71513a',z*.095);
+  shape(ctx,[pt(-.36,.21),pt(0,1.12),pt(.36,.21)],plants[0]);
+@@ -364,11 +370,17 @@
+      if(z>17&&tier==='major'&&!exact&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+     }
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind,rx=node?.x??x+.5,ry=node?.y??y+.5;
+-     if(n!=='sapling'||node.growth==null)nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,X(rx),Y(ry),z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0,node?.deposit);
+-     if((n==='stump'||n==='sapling')&&node.growth>0)nodeDraw(ctx,'tree',X(rx),Y(ry),
+-      z*resourceVisualScale(node)*(.055+.945*node.growth),t,plants,snow,REALM_FLORA[node.species]);
++     if(node){
++      const art=(kind,size,hasFruit,deposit)=>{
++       const plant=REALM_FLORA[node.species],variation=hash(s.seed,x,y,82);
++       if(z>=(cam.mist?.mode==='low'?23:14)&&drawResourceSprite(ctx,kind,X(rx),Y(ry),size,variation,c,plant,hasFruit,deposit))return;
++       nodeDraw(ctx,kind==='drySpring'?'stone':kind,X(rx),Y(ry),size,t,plants,snow,plant,hasFruit,deposit);
++      };
++      if(n!=='sapling'||node.growth==null)art(n==='spring'&&s.directed&&!waterAt(s,x,y)?'drySpring':n,z*resourceVisualScale(node),!node.species||node.food>0,node.deposit);
++      if((n==='stump'||n==='sapling')&&node.growth>0)art('tree',z*resourceVisualScale(node)*(.055+.945*node.growth),true,null);
++     }
+      if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({x:rx,y:ry,node});
+     }
+    }
+   }
+@@ -396,9 +408,9 @@
+  let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
+  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+- const version=[fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
++ const version=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
+     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
+   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
+   // Static map art only. Actors, projectiles, projections, and UI stay on the main display.
+@@ -674,9 +686,9 @@
+  if(atlas?.falls.length){
+   const plants=leafColors[c.index].map((a,i)=>seasonColor(a,leafColors[c.blendTo][i],c.blend));
+   atlas.falls=atlas.falls.filter(({node,x,y})=>{
+    if(combatTime>=node.fellAt+TREE_FALL_SECONDS)return false;
+-   if(fogShown(cam.mist,x,y,2))drawFallingTree(ctx,node,X(x),Y(y),z,plants,c.snowCover,combatTime,hash(s.seed,Math.floor(x),Math.floor(y),82));
++   if(fogShown(cam.mist,x,y,2))drawFallingTree(ctx,node,X(x),Y(y),z,plants,c.snowCover,combatTime,hash(s.seed,Math.floor(x),Math.floor(y),82),c);
+    return true;
+   });
+  }
+  const darkness=realmNightShade(s,combatTime);
+@@ -761,9 +773,13 @@
+    dot(ctx,X(a.x)+z*.37,Y(a.y)+z*.19,Math.max(2,z*.14),'#dba86b');
+   }
+   ctx.restore();
+  }
+- for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
++ for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d)){
++  const raw=z>=16&&!d.reserved&&resourceBundle(d.pack);
++  if(raw&&drawResourceSprite(ctx,'bundle',X(d.x),Y(d.y),z,hash(s.seed,Math.floor(d.x),Math.floor(d.y),901),{},null,true,null,raw))continue;
++  ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
++ }
+  for(const g of Object.values(s.ballistae))if(visible(g)){
+   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
+  }
+  const carriers=constructionCarriers(s);
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -1,9 +1,10 @@
++import {resourceBundle} from './resource-art.mjs';
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_FLORA,DAY,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {exactRoadAt,REALM_FLORA,DAY,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+@@ -397,10 +398,19 @@
+  const d=Math.hypot(u-x,v-y)||1,a=-(v-y)*width/d*.5,b=(u-x)*width/d*.5;
+  const q=(x,y)=>[x,y,reliefHeight(s,x,y)+.073];
+  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
+ }
++function resourceGroundContact(mesh,s,x,y,r){
++ const ground=(x,y)=>[x,y,reliefHeight(s,x,y)+.025];
++ const n=9,c=ground(x+.037,y+.028);
++ const points=Array.from({length:n},(_,i)=>{
++  const a=i*Math.PI*2/n,rx=r*(i%2?.98:1.0);
++  return ground(c[0]+Math.cos(a)*rx,c[1]+Math.sin(a)*rx*.72);
++ });
++ for(let i=0;i<n;i++)mesh.tri(c,points[i],points[(i+1)%n],'#26372d',.19);
++}
+ function paintLand(s,p,cam,climate,region){
+- const model=new RealmMesh(),terrainCells=[],native=[],falls=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
++ const model=new RealmMesh(),terrainCells=[],native=[],falls=[],plants=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
+  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
+   if(!explored(p,x,y))continue;
+   terrainCells.push({x,y});
+   if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
+@@ -428,28 +438,39 @@
+    }
+   }
+   model.layer=2;
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+-   const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring'){native.push({x,y,t});if(s.floatObjects===1)addLandscapeModel(model,'spring',node.x,node.y,reliefHeight(s,node.x,node.y),v,climate);}
+-   if(n&&n!=='clear'&&n!=='spring'){
+-    const rx=node.x??x+.5,ry=node.y??y+.5,h=reliefHeight(s,rx,ry);
+-    if(n!=='sapling'||node.growth==null)addLandscapeModel(model,n,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit);
+-    if((n==='stump'||n==='sapling')&&node.growth!=null&&node.growth>0){
+-     const sprout=.055+.945*node.growth;
+-     addLandscapeModel(model,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,resourceVisualScale(node)*sprout,REALM_FLORA[node.species]);
+-    }
+-    if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:rx,y:ry,v});
++   const node=resourceNodeAt(s,x,y),n=node?.kind;
++   if(n==='spring')native.push({x,y,t});
++   if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)){
++    const rx=node.x??x+.5,ry=node.y??y+.5;
++    plants.push({node,n,rx,ry,x,y,v,gap:(rx-region.x)**2+(ry-region.y)**2});
+    }
+    if(material==='rubble'){
+     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+    }
+   }
+  }
++ model.layer=2;
++ // Rank within the stable buffered window, not the camera frame. The nearest
++ // objects get the richest geometry; distant woods remain inexpensive.
++ const graded=region.art>0?plants.filter(q=>q.gap<=16**2).sort((a,b)=>a.gap-b.gap):[];
++ const lowPower=region.mist?.mode==='low',budget=region.art===2?(lowPower?24:48):(lowPower?12:28),rich=lowPower?8:20;
++ const levels=new Map(graded.slice(0,budget).map((q,i)=>[q,region.art===2&&i<rich?2:1]));
++ for(const q of plants){
++  const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry),detail=levels.get(q)??0;
++  if(detail===2&&n!=='spring')resourceGroundContact(model,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
++  const dry=n==='spring'&&s.directed&&!waterAt(s,x,y),kind=dry?(detail?'drySpring':'stone'):n;
++  if(n!=='sapling'||node.growth==null)addLandscapeModel(model,kind,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit,detail);
++  if((n==='stump'||n==='sapling')&&node.growth>0)addLandscapeModel(model,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,
++   resourceVisualScale(node)*(.055+.945*node.growth),REALM_FLORA[node.species],true,null,detail);
++  if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:rx,y:ry,v,detail});
++ }
+  const {vertices,faces}=stitchedRelief(s,terrainCells);
+  model.layer=0;
+  const colors=vertices.map(([x,y])=>shade(x,y));
+  for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+- return {model,native,falls};
++ return {model,native,falls,detailCount:levels.size};
+ }
+ const WATER_BATCH=12;
+ const waterBatch=(x,y)=>cellKey(Math.floor(x/WATER_BATCH),Math.floor(y/WATER_BATCH));
+ function affectWaterBatches(dirty,x,y){
+@@ -681,14 +702,14 @@
+   cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
+   const width=canvas.width,height=canvas.height;
+   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
+   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
+-  const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
++  const region={x:rx,y:ry,mist:cam.mist,art:cam.fp||cam.scale>=30?2:cam.scale>=16?1:0,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
++  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,region.art,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+    const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
+-   canvas.dataset.terrainVertices=String(land.model.values.length/6);
++   canvas.dataset.terrainVertices=String(land.model.values.length/6);canvas.dataset.resourceDetails=String(land.detailCount);
+    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+    const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+    if(!prior)waterCache?.clear();
+    waterCache=waterDrawCache(backend,land.native,region,sight,prior);
+@@ -700,11 +721,15 @@
+    if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y))return false;
+    if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
+    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
+   };
++  let detailedFalls=0;
+   if(falls.length)falls=falls.filter(q=>{
+    if(combatTime>=q.node.fellAt+TREE_FALL_SECONDS)return false;
+-   if(visible(q))addFallingTreeModel(scene,q.node,q.x,q.y,reliefHeight(s,q.x,q.y),q.v,c,combatTime);
++   if(visible(q)){
++    const detail=q.detail&&detailedFalls<3?q.detail:0;if(detail)detailedFalls++;
++    addFallingTreeModel(scene,q.node,q.x,q.y,reliefHeight(s,q.x,q.y),q.v,c,combatTime,detail);
++   }
+    return true;
+   });
+   for(const job of Object.values(s.construction??{}))if(visible(job))addWorldProp(scene,'construction',job,reliefHeight(s,job.x,job.y));
+   for(const b of Object.values(s.buildings))if(!b.buried&&visible(b)){
+@@ -742,9 +767,14 @@
+    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
+    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
+    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
+   }
+-  for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,'drop',o,realmVisualHeight(s,o));
++  let rawDetail=0;
++  for(const o of Object.values(s.drops))if(same(o)&&visible(o)){
++   const close=z>=18&&rawDetail<10&&distance(eye,o)<10&&!o.reserved&&resourceBundle(o.pack);
++   if(close)rawDetail++;
++   addWorldProp(scene,'drop',o,realmVisualHeight(s,o),close?1:0);
++  }
+   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
+   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
+    if(!fogShown(cam.mist,item.x,item.y,4))continue;
+    const o={...item,...units.get(item.id)};
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -1,9 +1,9 @@
+ import {existsSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','resource-art.mjs','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+--- a/worker/build-local.mjs
++++ b/worker/build-local.mjs
+@@ -3,9 +3,9 @@
+ 
+ const out=process.argv[2]??'dist/local';
+ const directory=new URL('../public/realms/',import.meta.url);
+ const read=name=>readFileSync(new URL(name,directory),'utf8');
+-const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','ui'];
++const names=['weather','wildlife','hydrology','ocean-swell','detail-water','waves','world','rules','campaign','radio','voxels','march','advisor','civic-economy','sim','render','terrain3d','assets3d','resource-art','render3d','display','motion','party-ui','gear','gear-ui','industry','industry-ui','architecture','shop','shop-ui','impact-audio','distance-fog','touch','road-alignment','ui'];
+ // Native ESM still resolves dependencies and checks exports. Embed rewritten
+ // modules via an import map so opening the result from file: needs no CORS server.
+ const imports=Object.fromEntries(names.map(name=>{
+  const code=read(name+'.mjs').replace(/^import (.+) from '\.\/([\w-]+)\.mjs';$/gm,
+@@ -19,8 +19,9 @@
+  .replace('<html lang="en">','<html lang="en" data-edition="local" data-release="living-frontier">')
+  .replace('<meta charset="utf-8">','<meta charset="utf-8">'+guard)
+  .replace('lead your company in live co-op.','lead your company offline.')
+  .replace('<link rel="stylesheet" href="/realms/view.css">','<style>'+read('view.css')+'</style>')
++ .replace('<link rel="stylesheet" href="/realms/touch.css">','<style>'+read('touch.css')+'</style>')
+  .replace('<a href="/"><span class="sigil">✶</span> NEW AGE <em>NIGHTS</em></a>',title)
+  .replace('FRONTIER CAMPAIGN','OFFLINE CAMPAIGN')
+  .replace('id="live" class="prim"','id="live" hidden')
+  .replace('<output id="lobbyStatus"', '<p class="dim">For multiplayer and optional GitHub features, open <b>Options → Connections &amp; saves</b>.</p><output id="lobbyStatus"')
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -15,9 +15,9 @@
+  const check=await import('../dist/server/index.js');
+  if(typeof check.default?.fetch!=='function')throw Error('The game server did not load.');
+  process.exit(0);
+ }
+-const release=process.env.ASHEN_HOST_RELEASE??'022';
++const release=process.env.ASHEN_HOST_RELEASE??'023';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+--- /dev/null
++++ b/public/realms/resource-art.mjs
+@@ -0,0 +1,295 @@
++// Original procedural field art. Samples are stable per node; no runtime asset fetches.
++const TAU=Math.PI*2;
++const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
++const mix=(a,b,t)=>a+(b-a)*t;
++const inkCache=new Map();
++export function resourceInk(a,b,t){
++ t=Math.round(clamp(t)*20);const key=a+b+t,cached=inkCache.get(key);if(cached)return cached;
++ let s='#';for(const i of [1,3,5])s+=Math.round(mix(parseInt(a.slice(i,i+2),16),parseInt(b.slice(i,i+2),16),t/20)).toString(16).padStart(2,'0');
++ if(inkCache.size>4096)inkCache.clear();inkCache.set(key,s);return s;
++}
++const light=(c,t)=>resourceInk(c,t<0?'#202936':'#fff1d0',Math.abs(t));
++const seedOf=(s,n)=>{let i=2166136261;for(const ch of s)i=Math.imul(i^ch.charCodeAt(0),16777619); return ((i^n)>>>0);};
++function dice(seed,i){
++ let h=Math.imul(seed^Math.imul(i+1,0x9e3779b1),0x85ebca6b);h=Math.imul(h^(h>>>15),0xc2b2ae35);return ((h^(h>>>16))>>>0)/4294967296;
++}
++const profile={
++ Oak:{form:'oak',bark:'#705039',leaf:'#66853d',fall:'#b77a31',width:.56,height:1.65},
++ Birch:{form:'birch',bark:'#ded5bf',leaf:'#82a750',fall:'#d4ad42',width:.36,height:1.93},
++ Aspen:{form:'aspen',bark:'#abae98',leaf:'#a4b74c',fall:'#e19c31',width:.41,height:1.81},
++ Alder:{form:'alder',bark:'#5f5041',leaf:'#4f8450',fall:'#a18741',width:.44,height:1.48},
++ Willow:{form:'willow',bark:'#7b6847',leaf:'#9bac53',fall:'#b5a64d',width:.58,height:1.63},
++ Spruce:{form:'spruce',bark:'#715343',leaf:'#406e59',fall:'#416d58',width:.43,height:2.13},
++ Blackberry:{form:'bramble',leaf:'#42784a',berry:'#362241',height:.44,width:.43},
++ Salmonberry:{form:'canes',leaf:'#6c9c46',berry:'#eea246',height:.67,width:.36},
++ Huckleberry:{form:'low',leaf:'#5f8050',berry:'#3a4287',height:.32,width:.38},
++ Serviceberry:{form:'upright',leaf:'#7b9955',berry:'#713451',height:.60,width:.31},
++ Wild:{form:'grain',leaf:'#79964c',berry:'#d7b477',height:.56,width:.36}
++};
++const stoneShapes=[
++ [.43,.28,.26,'#787b71'],[.32,.27,.49,'#7d8687'],[.42,.23,.32,'#8a796b'],[.33,.29,.40,'#8b9090'],
++ [.37,.34,.23,'#8c9082'],[.30,.30,.56,'#686e72'],[.44,.26,.33,'#9b917e'],[.32,.32,.36,'#727c76']
++];
++const rockColors={ore:['#72554d','#ad6749'],gold:['#827866','#d6ae56'],crystal:['#66787d','#a6e2e1']};
++const rawIllustrations={
++ wood:['logs','#95643e'],stone:['chips','#939e9a'],ore:['chips','#9b5d45'],crystal:['points','#9de1e8'],gold:['coins','#deb447'],
++ sand:['heap','#bf9c63'],clay:['clods','#b47154'],dirt:['clods','#8f6d49'],ash:['heap','#9e9992'],
++ fiber:['sheaf','#a2a860'],grain:['sheaf','#d0ab62'],seed:['seeds','#a48451'],bark:['bark','#8c5940'],
++ hide:['hide','#a77a53'],water:['jug','#72b3c8'],food:['produce','#c48c4e'],
++ blackberry:['produce','#583654'],salmonberry:['produce','#e6a653'],huckleberry:['produce','#6364a0'],serviceberry:['produce','#934064']
++};
++export function resourceBundle(pack){
++ const keys=Object.keys(pack??{}).filter(k=>pack[k]>0);
++ return keys.length===1&&Object.hasOwn(rawIllustrations,keys[0])?keys[0]:null;
++}
++const RINGS=Array.from({length:13},(_,n)=>Array.from({length:n},(_,i)=>[Math.cos(TAU*i/n),Math.sin(TAU*i/n)]));
++const circle=(a,b,z,r)=>[a+r*Math.cos(z),b+r*Math.sin(z)];
++function bands(mesh,rows,col,seed){
++ const n=rows[0].length;
++ for(let j=0;j<rows.length-1;j++)for(let i=0;i<n;i++){
++  const k=(i+1)%n,a=rows[j][i],b=rows[j][k],c=rows[j+1][k],d=rows[j+1][i];
++  const brightness=(dice(seed,j*n+i)-.52)*.23+(.5-i/n)*.09+(j===0?-.075:.023);
++  mesh.tri(a,b,c,light(col,brightness));mesh.tri(a,c,d,light(col,brightness+.033));
++ }
++}
++function taper(mesh,a,b,r,tip,c,n=5){
++ const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],plan=Math.hypot(dx,dy);
++ const m=Math.hypot(plan,dz)||1,u=plan>1e-5?[-dy/plan,dx/plan,0]:[1,0,0],
++  v=plan>1e-5?[-dx*dz/(m*plan),-dy*dz/(m*plan),plan/m]:[0,1,0];
++ const ring=(p,r)=>RINGS[n].map(([x,y])=>p.map((k,i)=>k+(u[i]*x+v[i]*y)*r));
++ const lo=ring(a,r),hi=ring(b,tip);
++ for(let i=0;i<n;i++){
++  const j=(i+1)%n;mesh.tri(lo[i],lo[j],hi[j],light(c,(i/n-.55)*.31));
++  if(tip>0)mesh.tri(lo[i],hi[j],hi[i],light(c,(i/n-.52)*.30));
++  if(tip>0)mesh.tri(hi[i],hi[j],b,light(c,.18));
++ }
++}
++function body(mesh,x,y,z,w,d,h,c,n,seed,style='stone'){
++ const spin=dice(seed,2)*TAU,ca=Math.cos(spin),sa=Math.sin(spin);
++ const ratios=style==='leaf'?[[.03,.30],[.32,1],[.70,.88],[.99,.04]]:
++   style==='point'?[[0,.76],[.19,1],[.71,.94],[1,.02]]:
++   [[0,.63],[.27,1],[.76,.75],[.98,.24]];
++ const rows=ratios.map(([q,r],j)=>RINGS[n].map(([a,b],i)=>{
++  const k=(.82+dice(seed,i+27*j)*.34)*r,u=a*w*k,v=b*d*k;
++  return [x+u*ca-v*sa+w*q*(dice(seed,13)-.5)*.48,y+u*sa+v*ca,z+h*(q+(j===0?0:(dice(seed,i+47*j)-.5)*.13))];
++ }));
++ bands(mesh,rows,c,seed);
++ const top=rows.at(-1);const m=top.reduce((a,p)=>a.map((v,i)=>v+p[i]/n),[0,0,0]);
++ for(let i=0;i<n;i++)mesh.tri(top[i],top[(i+1)%n],m,light(c,.17+dice(seed,i+400)*.12));
++}
++function leaflet(mesh,x,y,z,angle,length,width,rise,c){
++ const cs=Math.cos(angle),sn=Math.sin(angle),at=(a,b,h)=>[x+a*cs-b*sn,y+a*sn+b*cs,z+h];
++ const a=at(0,0,0),m=at(length*.53,0,rise*.78+.018),b=at(length,0,rise);
++ const l=at(length*.46,width,rise*.63),r=at(length*.46,-width,rise*.57);
++ mesh.tri(a,l,m,light(c,-.12));mesh.tri(l,b,m,c);mesh.tri(a,m,r,light(c,.19));mesh.tri(m,b,r,light(c,.075));
++}
++function barkMarks(mesh,zmax,w,seed,bark,form,lean,detail){
++ if(detail<2)return;
++ for(let i=0;i<(form==='birch'||form==='aspen'?14:8);i++){
++  const a=dice(seed,38+i)*TAU,zz=.16+dice(seed,60+i)*(zmax-.23),r=w*mix(1,.6,zz/zmax)*1.06,
++   [x,y]=circle(lean*zz/zmax,0,a,r);
++  const paper=form==='birch'||form==='aspen';
++  leaflet(mesh,x,y,zz,a+Math.PI/2,paper?.072:.025,.012,paper?.014:.16,light(bark,paper?-.54:.21));
++ }
++}
++export function sculptResource(mesh,kind,variation=.5,climate={},plant=null,hasFruit=true,deposit=null,detail=1){
++ const name=plant?.name?.split(' ')[0]??(kind==='bush'?'Blackberry':'Oak');
++ const seed=seedOf(name,Math.floor(variation*0xffffffff)),m=i=>dice(seed,i),snow=clamp(climate.snowCover??0);
++ const p=Object.hasOwn(profile,name)?profile[name]:profile.Oak,form=p.form;
++ const foliage=(value=0)=>light(resourceInk(resourceInk(p.leaf,p.fall??'#aa804e',(climate.index===2?.80:climate.blendTo===2?(climate.blend??0)*.55:0)),
++  '#d7e5e1',snow*(kind==='tree'?.34:.46)),value);
++ const lf=foliage(),low=detail===1;
++ if(kind==='tree'||kind==='sapling'){
++  const height=p.height*mix(.88,1.11,m(1)),width=p.width*mix(.85,1.13,m(2)),base=(form==='oak'?.13:form==='willow'?.114:form==='spruce'?.069:.080)*mix(.85,1.14,m(10)),
++   lean=(m(3)-.5)*.25,spin=m(7)*TAU;
++  const trunk=[lean,0,height*(form==='spruce'?.94:.71)];
++  taper(mesh,[0,0,0],trunk,base,base*.45,p.bark,low?5:8);
++  barkMarks(mesh,trunk[2],base,seed,p.bark,form,lean,detail);
++  if(!low&&['oak','willow','alder'].includes(form))for(let i=0;i<4;i++){
++   const [x,y]=circle(0,0,spin+i*TAU/4,base*(1.3+m(i)*1.2));
++   taper(mesh,[x,y,.012],[0,0,.22],.038,.049,light(p.bark,-.08),4);
++  }
++  if(form==='spruce'){
++   const tiers=low?4:6;
++   for(let j=0;j<tiers;j++){
++    const f=j/tiers,z=height*(.20+.71*f),w=width*mix(1,.17,f),n=low?7:11;
++    const peak=[lean*(.5+f*.5),0,z+height*mix(.26,.12,f)];
++    const tips=RINGS[n].map(([a,b],i)=>{const q=(i%2?.72:1)*mix(.84,1.04,m(j*18+i));return [peak[0]+a*w*q,peak[1]+b*w*q,z+(i%2?.055:-.016)];});
++    for(let i=0;i<n;i++){
++     const a=tips[i],b=tips[(i+1)%n],col=foliage(m(i+j*26)*.46-.23);
++     mesh.tri(a,b,peak,col);
++     if(!low){const l=a.map((x,j)=>mix(x,peak[j],.48)),r=b.map((x,j)=>mix(x,peak[j],.48));l[2]+=.006;r[2]+=.006;mesh.tri(l,r,[peak[0],peak[1],peak[2]+.01],resourceInk(col,'#e4edec',snow*.68));}
++    }
++   }
++   return;
++  }
++  const count=form==='oak'?7:form==='willow'?8:form==='alder'?6:form==='aspen'?5:5;
++  const much=low?Math.max(4,count-2):count;
++  for(let i=0;i<much;i++){
++   const a=spin+i*2.39996,limit=i===0?.11:width*(form==='willow'?mix(.55,.83,m(i+44)):mix(.26,.65,m(i+44)));
++   const [x,y]=circle(lean*.65,0,a,limit);
++   const z=height*(i===0?.72:form==='birch'||form==='aspen'?mix(.54,.78,m(i+56)):mix(.49,.67,m(i+56)));
++   const w=width*(i===0?.69:mix(.32,.57,m(i+72))),d=w*(form==='alder'?.96:.81),long=height*(form==='birch'?.34:form==='willow'?.31:.35);
++   taper(mesh,[lean*.45,0,z*.66],[x,y,z+.10],base*(i===0?.49:.36),.008,light(p.bark,-.08),low?4:5);
++   body(mesh,x,y,z-.10,w,d,long,foliage(m(i+84)*.39-.19),low?5:7,seed+i*193,'leaf');
++   if(!low){
++    const [u,v]=circle(x,y,a,w*.57);
++    body(mesh,u,v,z+(form==='willow'?-.26:long*.21),w*.60,d*.52,long*(form==='willow'?1.03:.69),foliage(m(i+102)*.4-.16),5,seed+i*1531,'leaf');
++    for(let j=0;j<(form==='willow'?7:5);j++){
++     const dir=a+(j-2.5)*.57,[sx,sy]=circle(x,y,dir,w*(.50+.31*m(i*11+j+18)));
++     leaflet(mesh,sx,sy,z+long*(.39+m(j+10)*.22),dir,w*mix(.52,.97,m(j+i*5)),w*(form==='willow'?.125:.216),form==='willow'?-.36:-.036,foliage(m(j+i*8)*.62-.28));
++    }
++   }
++  }
++  return;
++ }
++ if(kind==='bush'){
++  const count=low?5:10;
++  for(let i=0;i<count;i++){
++   const a=i*2.39996+m(7)*TAU,d=p.width*mix(.21,.85,m(i+5)),[x,y]=circle(0,0,a,d);
++   const z=p.height*mix(.55,1.04,m(i+21)),stem=form==='grain'?'#a99858':form==='canes'?'#9a6347':'#64543f';
++   taper(mesh,[x*.19,y*.19,.018],[x,y,z],form==='grain'?.013:.022,.004,stem,3);
++   for(let j=0;j<(low?2:4);j++){
++    const f=.25+j*.17,dir=a+(j%2?-.8:.80);
++    leaflet(mesh,x*f,y*f,z*f,dir,form==='grain'?.21:.16,form==='grain'?.017:form==='low'?.047:.060,.044,foliage(m(i*8+j+79)*.37-.19));
++   }
++   if(form==='grain'){
++    if(hasFruit)for(let j=0;j<(low?2:4);j++){
++     const f=.84+j*.050,dir=a+(j%2?-.9:.90);
++     leaflet(mesh,x*f,y*f,z*f,dir,.102,.020,.081,light(p.berry,m(i+j+30)*.30-.1));
++    }
++   }else{
++    const cap=form==='low'?.10:form==='bramble'?.14:.12;
++    body(mesh,x,y,z-.054,cap,cap*.79,.11,foliage(m(i+52)*.28-.12),low?4:5,seed+i*193,'leaf');
++    if(hasFruit&&(i+m(10))%3<1.75){
++     const color=light(p.berry,(m(i+33)-.5)*.37);
++     if(form==='canes'||form==='bramble')for(let j=0;j<(low?1:4);j++){
++      const [u,v]=circle(x+.064,y-.047,a+j*TAU/4,j===0?.008:.024);
++      body(mesh,u,v,z+.037-j*.009,.027,.024,.039,light(color,j*.055),4,seed+i*21+j,'leaf');
++     }else body(mesh,x+.051,y-.036,z+.032,.043,.038,.060,color,5,seed+i*101,'leaf');
++    }
++   }
++  }
++  return;
++ }
++ if(kind==='stump'){
++  taper(mesh,[0,0,0],[.009,-.004,.249],.215,.146,p.bark??'#79583d',9);
++  for(let j=0;j<(low?2:4);j++)for(let i=0;i<9;i++){
++   const k=RINGS[9][i],l=RINGS[9][(i+1)%9],r=.149-j*.031,u=r-.031,col=['#a16c45','#e6bf81','#bf8b58','#ddb479'][j];
++   const A=[k[0]*r,k[1]*r,.251],B=[l[0]*r,l[1]*r,.251],C=[l[0]*u,l[1]*u,.252],D=[k[0]*u,k[1]*u,.252];
++   mesh.tri(A,B,C,col);mesh.tri(A,C,D,col);
++  }
++  return;
++ }
++ if(kind==='spring'||kind==='drySpring'){
++  const wet=kind==='spring',n=9;
++  for(let i=0;i<n;i++){
++   const a=i*TAU/n,r=m(i+202)*.058+.27,A=[Math.cos(a)*r,Math.sin(a)*r,.046],B=[Math.cos(a+TAU/n)*r,Math.sin(a+TAU/n)*r,.047];
++   mesh.tri([0,0,.036],A,B,wet?light('#5daab0',m(i+13)*.29-.16):light('#6e685a',m(i+17)*.28-.12));
++   if(!low||i%2===0)body(mesh,A[0],A[1],.005,mix(.055,.12,m(i+3)),.075,mix(.08,.17,m(i+50)),light('#748778',m(i+26)*.34-.2),5,seed+i,'stone');
++  }
++  if(wet)for(let j=0;j<(low?1:3);j++){
++   const x=-.19+j*.11;
++   mesh.tri([x,-.089+j*.086,.052],[x+.168,-.063+j*.086,.053],[x+.029,-.047+j*.086,.053],'#adced0');
++  }
++  return;
++ }
++ if(kind==='stone'||kind==='rock'){
++  const [w,d,h,bare]=stoneShapes[Math.floor(m(2)*stoneShapes.length)],extra=rockColors[deposit];
++  const material=extra?.[0]??bare,base=resourceInk(material,'#dbe3de',snow*.20);
++  body(mesh,0,0,.007,w,d,h,base,low?6:8,seed);
++  for(let i=0;i<(low?1:3);i++){
++   const a=m(8)*TAU+i*2.38,[x,y]=circle(0,0,a,w*mix(.55,.88,m(10+i)));
++   body(mesh,x,y,0,mix(.08,.17,m(i+21)),mix(.07,.13,m(i+41)),mix(.096,.18,m(i+55)),light(base,m(i+14)*.40-.21),5,seed+i*71);
++  }
++  if(deposit==='crystal'){
++   for(let i=0;i<(low?2:5);i++){
++    const [x,y]=circle(-.015,-.014,i*2.396,mix(.02,.18,m(i+201)));
++    body(mesh,x,y,h*.54,mix(.040,.070,m(i+24)),.053,mix(.17,.36,m(i+40)),light(extra[1],m(i+17)*.33-.16),6,seed+i*311,'point');
++   }
++  }else if(extra){
++   // Embedded broken seams, not identical gems floating above every boulder.
++   const n=low?3:7;
++   for(let i=0;i<n;i++){
++    const t=(i/(n-1)-.5)*1.64,a=t+m(3)*TAU,[x,y]=circle(0,0,a,w*.63);
++    const z=h*mix(.44,.70,m(i+66));body(mesh,x,y,z,.053+(i%2)*.029,.042,.037,light(extra[1],m(i+17)*.49-.23),4,seed+i*177);
++   }
++  }else if(!low){
++   for(let i=0;i<7;i++){
++    const a=i*2.3999,[x,y]=circle(0,0,a,w*.58);
++    leaflet(mesh,x,y,h*.66,a,.098,.030,.014,light(base,m(i+26)*.64-.31));
++   }
++  }
++  return;
++ }
++}
++export function sculptBundle(mesh,key,variation=.5,detail=1){
++ const spec=rawIllustrations[key];if(!spec)return false;
++ const [form,col]=spec,seed=seedOf(key,Math.floor(variation*0xffffffff)),m=i=>dice(seed,i);
++ if(form==='logs'||form==='bark'){
++  for(let i=0;i<4;i++){
++   const y=(i%2-.5)*.15,z=.058+Math.floor(i/2)*.102,r=.056;
++   taper(mesh,[-.22,y,z],[.22,y-.015,z+.016],r,r*.82,col,6);
++   taper(mesh,[.215,y-.015,z+.016],[.225,y-.015,z+.016],r*.77,0,light(col,.43),6);
++  }
++ }else if(form==='sheaf'){
++  for(let i=0;i<7;i++){
++   const py=(i-3)*.034;
++   taper(mesh,[-.20,py*.72,.035],[.23,py,.092+m(i)*.05],.010,.003,col,3);
++   leaflet(mesh,.09,py,.10,m(i+25)*.70-.35,.13,.017,.038,light(col,m(i+2)*.49-.18));
++  }
++  taper(mesh,[0,-.124,.069],[0,.124,.07],.034,.027,'#6f523b',5);
++ }else if(form==='jug'){
++  body(mesh,0,0,.005,.15,.14,.22,col,7,seed);
++  taper(mesh,[0,0,.15],[0,0,.32],.073,.056,'#d4dbca',7);
++  taper(mesh,[0,0,.29],[0,0,.339],.053,.04,'#957049',7);
++ }else if(form==='hide'){
++  const n=8;
++  for(let i=0;i<n;i++){
++   const a=i*TAU/n,b=(i+1)*TAU/n;
++   mesh.tri([0,0,.106],[Math.cos(a)*.25,Math.sin(a)*.19,.027+m(i)*.058],[Math.cos(b)*.25,Math.sin(b)*.19,.027+m(i+1)*.058],light(col,m(i+21)*.38-.17));
++  }
++ }else{
++  const count=detail===1?4:6;
++  for(let i=0;i<count;i++){
++   const [x,y]=circle(0,0,i*2.39996,mix(.022,.166,m(i+8))),width=form==='heap'?.15:form==='coins'?.072:mix(.052,.10,m(i+23));
++   const h=form==='points'?.23:form==='coins'?.021:form==='heap'?.12:mix(.066,.14,m(i+38));
++   body(mesh,x,y,i%2*.024,width,width*.81,h,light(col,m(i)*.42-.18),form==='coins'?8:5,seed+i*321,form==='points'?'point':form==='produce'?'leaf':'stone');
++  }
++ }
++ return true;
++}
++const spriteBank=new Map(),SIZE=220,UNIT=71,BASE=195;
++// Classic view rasterizes the same sculpted forms once per variation.
++// Canvas caches keep the shaded detail off the frame-by-frame draw path.
++export function drawResourceSprite(ctx,kind,x,y,size,variation,climate,plant=null,hasFruit=true,deposit=null,bundle=null){
++ const doc=ctx.canvas?.ownerDocument;
++ if(!doc?.createElement||typeof ctx.drawImage!=='function'||!Number.isFinite(size)||size<6)return false;
++ const detail=size>=31?2:1,variant=Math.floor(clamp(variation,0,.999999)*12),p=plant?.name??'',snow=Math.round((climate?.snowCover??0)*3)/3,
++  season=climate?.index??0,seasonTo=climate?.blendTo??season,blend=Math.round((climate?.blend??0)*3)/3;
++ const id=[kind,variant,p,+hasFruit,deposit,bundle,detail,snow,season,seasonTo,blend].join('|');
++ let sprite=spriteBank.get(id);
++ if(!sprite){
++  sprite=doc.createElement('canvas');sprite.width=SIZE;sprite.height=SIZE;
++  const c=sprite.getContext('2d');if(!c?.createRadialGradient)return false;
++  const faces=[],project=p=>[SIZE/2+p[0]*UNIT,BASE+(p[1]*.57-p[2])*UNIT];
++  const edge=(a,b,g)=>(b[0]-a[0])*(g[1]-a[1])-(b[1]-a[1])*(g[0]-a[0]);
++  const mesh={tri(a,b,d,color){const p=project(a),q=project(b),r=project(d);
++   if(Math.abs(edge(p,q,r))<=.006)return;
++   faces.push({p,q,r,color,depth:a[1]+b[1]+d[1]+.57*(a[2]+b[2]+d[2])});
++  }};
++  if(bundle)sculptBundle(mesh,bundle,(variant+.5)/12,detail);
++  else sculptResource(mesh,kind,(variant+.5)/12,{snowCover:snow,index:season,blendTo:seasonTo,blend},plant,hasFruit,deposit,detail);
++  if(!faces.length)return false;
++  const shade=c.createRadialGradient(SIZE/2+4,BASE+2,1,SIZE/2+4,BASE+2,kind==='tree'?36:27);
++  shade.addColorStop(0,'#17271bb0');shade.addColorStop(1,'#17271b00');
++  c.save();c.translate(SIZE/2+4,BASE+2);c.scale(1,.46);c.translate(-SIZE/2-4,-BASE-2);c.fillStyle=shade;c.fillRect(65,BASE-45,97,90);c.restore();
++  faces.sort((a,b)=>a.depth-b.depth);
++  for(const {p,q,r,color} of faces){
++   c.fillStyle=color;c.strokeStyle=color;c.lineWidth=.55;c.beginPath();c.moveTo(...p);c.lineTo(...q);c.lineTo(...r);c.closePath();c.fill();c.stroke();
++  }
++  if(spriteBank.size>=144){const first=spriteBank.keys().next().value,old=spriteBank.get(first);spriteBank.delete(first);old.width=old.height=1;}
++  spriteBank.set(id,sprite);
++ }else{spriteBank.delete(id);spriteBank.set(id,sprite);}
++ const k=size/UNIT;ctx.drawImage(sprite,x-SIZE*.5*k,y-BASE*k,SIZE*k,SIZE*k);return true;
++}
