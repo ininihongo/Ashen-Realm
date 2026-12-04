@@ -1,0 +1,171 @@
+diff --git a/source files/package.json b/source files/package.json
+index 484c2b5..44a0afe 100644
+--- a/source files/package.json	
++++ b/source files/package.json	
+@@ -5,7 +5,7 @@
+   "scripts": {
+     "dev": "node worker/preview.mjs",
+     "build": "node worker/build.mjs",
+-    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs && node test-tavern.mjs && node test-impact-audio.mjs",
++    "test": "node test.mjs && node test-live.mjs && node test-realms.mjs && node test-combat.mjs && node test-continental.mjs && node test-display.mjs && node test-evolution.mjs && node test-factions.mjs && node test-construction.mjs && node test-response.mjs && node test-atlas.mjs && node test-party.mjs && node test-local.mjs && node test-local-host.mjs && node test-terrain-tiles.mjs && node test-frontier.mjs && node test-clock.mjs && node test-hub.mjs && node test-sandbox-rules.mjs && node test-realm-options.mjs && node test-seasons.mjs && node test-houses.mjs && node test-terrain3d.mjs && node test-assets3d.mjs && node test-architecture.mjs && node test-voxels.mjs && node test-view-motion.mjs && node test-hidden-frontier.mjs && node test-gear.mjs && node test-shop.mjs && node test-industry.mjs && node test-weather.mjs && node test-hydrology.mjs && node test-water-waves.mjs && node test-water-art.mjs && node test-coast-erosion.mjs && node test-fluid-detail.mjs && node test-ground-shading.mjs && node test-water-current.mjs && node test-water-presentation.mjs && node test-global-ocean.mjs && node test-camera-gather.mjs && node test-tectonics.mjs && node test-quake-surge.mjs && node test-resource-world.mjs && node test-perlin.mjs && node test-resource-gather.mjs && node test-basin-flow.mjs && node test-physical-surf.mjs && node test-foam-wake.mjs && node test-water-blocks.mjs && node test-placement-overlay.mjs && node test-dry-banks.mjs && node test-bridge-render.mjs && node test-march.mjs && node test-advisor.mjs && node test-civic-economy.mjs && node test-hostile-frontier.mjs && node test-retribution.mjs && node test-first-person.mjs && node test-fast-coop.mjs && node test-flat-bridges.mjs && node test-spellbook.mjs && node test-biomes.mjs && node test-tavern.mjs && node test-impact-audio.mjs && node test-idle-motion.mjs",
+     "build:local": "node worker/build-local.mjs",
+     "start:local": "node worker/local-host.mjs",
+     "sync:local": "node worker/local-host.mjs --sync-now"
+diff --git a/source files/public/realms/motion.mjs b/source files/public/realms/motion.mjs
+index 2b70336..22cb838 100644
+--- a/source files/public/realms/motion.mjs	
++++ b/source files/public/realms/motion.mjs	
+@@ -73,13 +73,54 @@ export function createCombatPresentation(){
+ // Keep the write lane ordered, but don't defer a moving hero to the older
+ // 340 ms or 675 ms idle schedule. At most one request is in flight per seat.
+ export function realmPollInterval({local=false,combat=false,urgent=false,party=false,rtt=0}={}){
+- const base=local?(urgent?64:combat?82:party?115:280):(urgent?96:combat?120:party?160:330);
++ const base=local?(urgent?64:combat?82:party?115:320):(urgent?96:combat?120:party?160:340);
+  return Math.max(base, Math.min(510, rtt*.85));
+ }
+ export function realmPeerDelay(average,local,fight){
+  return local?Math.min(.19,Math.max(.035,average*.00068)):
+   Math.min(fight?.23:.32,Math.max(fight?.065:.075,average*.00072));
+ }
++// The world clock advances on accepted snapshots, not on every poll.
++// A quiet server may return the prior timestamp, especially for two clients
++// polling against one authoritative world. Buffer the *accepted* intervals.
++export function createRealmPlayback(){
++ let latest=null,position=null,readAt=null,buffer=.028,rate=1;
++ const gaps=[];
++ return {
++  reset(){latest=null;position=null;readAt=null;buffer=.028;rate=1;gaps.length=0;},
++  sample(time,now){
++   if(!Number.isFinite(time)||!Number.isFinite(now))return;
++   if(latest&&time<latest.time)this.reset();
++   if(latest&&time===latest.time)return;
++   if(latest){
++    const wall=Math.max(1,now-latest.now);
++    const speed=(time-latest.time)*1000/wall;
++    if(wall>=1800){
++     // Coming back from a hidden tab or an interrupted connection.
++     this.reset();
++    }else{
++     gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
++     buffer=(Math.max(...gaps)+28)/1000;
++     rate=speed>2?Math.min(speed,12):1; // Sleep is deliberately accelerated.
++    }
++   }
++   latest={time,now};
++  },
++  read(now,fallback,delayFloor=0){
++   if(!latest)return fallback;
++   const delay=Math.max(delayFloor,buffer);
++   const wanted=Math.min(latest.time,latest.time+(Math.max(0,now-latest.now)/1000-delay)*rate);
++   if(position===null)position=latest.time;
++   if(readAt!==null){
++    const dt=Math.min(.1,Math.max(0,now-readAt)/1000);
++    const correction=Math.max(.6,Math.min(1.38,1+(wanted-position)*3/Math.max(1,rate)));
++    position=Math.min(latest.time,position+dt*rate*correction);
++   }
++   readAt=now;
++   return position;
++  }
++ };
++}
+ export function createRealmTransport({request,apply,motion,canPoll=()=>true,inCombat=()=>false,getAim=()=>null,hasPeers=()=>false,local=false,getRtt=()=>0,clock=()=>performance.now()}){
+ 
+  let serial=Promise.resolve(), key=null, running=false, queued=0, at=0, timer=null,seq=0;
+diff --git a/source files/public/realms/ui.mjs b/source files/public/realms/ui.mjs
+index c01b796..3ef4534 100644
+--- a/source files/public/realms/ui.mjs	
++++ b/source files/public/realms/ui.mjs	
+@@ -15,7 +15,7 @@ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {motionBuffer,createRealmTransport,realmPeerDelay,createCombatPresentation} from './motion.mjs';
++import {motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+@@ -52,11 +52,11 @@ const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-
+ const nice=n=>Number(n.toFixed(1));
+ let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+ let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
+-const travel=motionBuffer(),combatPresentation=createCombatPresentation();
++const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback();
+ let catalogBusy=false,catalogLine='Rules bundled with the game';
+ const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+ let connectionStatus=null,connectionError='',connectionBusy=false;
+-let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,playhead=0,localPose=null,correction=null;
++let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,localPose=null,correction=null;
+ const seenLetters=new Set();
+ let party={},guestRoom=null,createdPartyLink='';
+ const incoming=OFFLINE?null:readPartyInvite(location.hash);
+@@ -108,10 +108,10 @@ function receive(v,a={}){
+   }else s=v.world;
+   revision=v.revision??null;role=v.role;active=v.active;
+   const mark=performance.now();
+-  if(t>s.time){history=[];playhead=0;interpolated.clear();}
++  if(t>s.time){history=[];worldPlayback.reset();interpolated.clear();}
+   if(!history.length||history.at(-1).time<s.time){
+    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
+-   arrival=mark;history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
++   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
+    if(history.length>12)history.shift();
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+@@ -377,7 +377,7 @@ function begin(){
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);reveal(s,me());}
+  $('radio').textContent='Guide';
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+- $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;playhead=0;travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ $('lobby').hidden=true;interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -1688,9 +1688,7 @@ function frame(t){
+   const p=me(),seen=new Set();
+   const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
+   const delay=realmPeerDelay(averageArrival,SELF,fight);
+-  const range=history.length>1?history.at(-1).time-history[0].time:0;
+-  const cursorTime=range?Math.min(s.time,s.time-delay+Math.max(0,t-arrival)/1000):s.time;
+-  const renderTime=playhead=Math.max(playhead,cursorTime);
++  const renderTime=mode==='live'?worldPlayback.read(t,s.time,delay):s.time;
+   let prevSample=history[0],nextSample=history.at(-1);
+   for(let i=1;i<history.length;i++)if(history[i].time>=renderTime){prevSample=history[i-1];nextSample=history[i];break;}
+   const w=prevSample&&nextSample&&nextSample!==prevSample?
+diff --git a/source files/test-idle-motion.mjs b/source files/test-idle-motion.mjs
+new file mode 100644
+index 0000000..5a5e3b4
+--- /dev/null
++++ b/source files/test-idle-motion.mjs	
+@@ -0,0 +1,32 @@
++import assert from 'node:assert/strict';
++import {createRealmPlayback,realmPollInterval} from './public/realms/motion.mjs';
++assert(realmPollInterval({local:true})>300,'quiet local status should clear the server’s 300 ms reuse window');
++assert(realmPollInterval({local:true,urgent:true})<100,'player prediction is not traded for a slower input cadence');
++function run(gaps){
++ const clock=createRealmPlayback();let next=0,index=0,last=0,freeze=0,advanced=0;
++ for(let t=0;t<16000;t++){
++  if(t===next){clock.sample(t/1000,t);next+=gaps[index++%gaps.length];}
++  else if(t%113===0){ // Replies with unchanged world timestamps must not shift the arrival clock.
++   const lastNew=next-gaps[(index-1)%gaps.length];
++   clock.sample(lastNew/1000,t);
++  }
++  if(t%16)continue;
++  const time=clock.read(t,0);
++  assert(time>=last&&time<=t/1000);
++  if(t>3000){if(time===last)freeze++;else advanced++;}
++  last=time;
++ }
++ assert.equal(freeze,0,'idle rendering must not run out of animation time between normal snapshots');
++ assert(advanced>700);
++}
++run([320,335,350,313,352,302]);
++run([360,335,535,320,338,350]); // Different peers doing the actual server tick, also repeated replies.
++run([72,75,90,87,160,78]);
++{
++ const clock=createRealmPlayback();
++ clock.sample(5,100);clock.read(100,5);
++ clock.sample(6,1000);assert(clock.read(1000,6)>=5);
++ clock.sample(1,1100);assert.equal(clock.read(1100,1),1,'world rewind resets presentation');
++ clock.sample(3,4000);assert.equal(clock.read(4000,3),3,'returning from a hidden tab resets stale interpolation');
++}
++console.log('PASS: idle world, co-op jitter, repeat timestamps, active polling, and timeline reset.');
