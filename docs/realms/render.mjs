@@ -1,7 +1,7 @@
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+import {attackAnimationClock,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
@@ -106,7 +106,8 @@ function person(ctx,o,x,y,z,color,combatTime){
   ctx.save();ctx.translate(x,y);ctx.rotate(a);
   const size=beast.shape==='stinger'||beast.shape==='shell'?1.23:1;
   const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.19;
-  const cue=o.combatCue,leap=cue&&combatTime>=cue.impact&&combatTime<(cue.contactEnd??0)?r*.24:0;
+  const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
+  const leap=cue&&clock>=cue.impact&&clock<(cue.contactEnd??0)?r*.24:0;
   ellipse(ctx,0,0,r*1.35*size,r*.77,'#13212288');
   if(beast.shape==='spider'||beast.shape==='shell'){
    for(const side of [-1,1])for(let i=0;i<(beast.shape==='spider'?4:3);i++){
@@ -124,7 +125,7 @@ function person(ctx,o,x,y,z,color,combatTime){
  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
  const forward=Math.atan2(o.aimY??0,o.aimX??d);
- const cue=o.presentation?o.presentation.cue:o.combatCue;combatTime=o.presentation?.time??combatTime;
+ const cue=o.presentation?o.presentation.cue:o.combatCue;combatTime=attackAnimationClock(cue,o.presentation?.time??combatTime);
  const animated=cue&&combatTime>=cue.start-.03&&combatTime<cue.end;
  if((o.wardHP??0)>0){
   dot(ctx,x,y,z*.57,'#8574c72a');

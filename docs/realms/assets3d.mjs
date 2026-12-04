@@ -153,6 +153,12 @@ function idNumber(v){
  return n>>>0;
 }
 function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o.aimX||o.aimY))return Math.atan2(o.aimY,o.aimX);return o.face<0?Math.PI:0;}
+// Sample only the attack pose at 2x speed, anchored to the server's
+// impact/release time. No hitboxes, missiles, cooldowns or world time move.
+export function attackAnimationClock(cue,time){
+ if(!cue||!(cue.kind==='melee'||cue.kind==='ranged'||cue.kind==='magic'))return time;
+ return cue.impact+(time-cue.impact)*2;
+}
 function addBeastModel(mesh,o,h,spec,time,combatTime){
  const x=o.x,y=o.y,yaw=actorForward(o),c=Math.cos(yaw),s=Math.sin(yaw);
  const at=(a,b)=>[x+c*a-s*b,y+s*a+c*b];
@@ -161,7 +167,7 @@ function addBeastModel(mesh,o,h,spec,time,combatTime){
  const limb=(a,b,z,w,d,t,color)=>{const q=at(a,b);prism(mesh,...q,h+z,w,d,w*.63,d*.70,t,color,5,yaw);};
  const color=spec.color,light=spec.accent,shadow=shade(color,-.23),gait=Math.sin(o.gait??time*14)*(o.stride??0)*.10;
  if(o.dead||o.hp<=0){gem(0,0,0,.38,.25,.12,shadow);return;}
- const cue=o.combatCue,clock=o.presentation?.time??combatTime;
+ const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
  const snap=cue&&clock>=cue.start&&clock<(cue.contactEnd??0)? .12*Math.sin(Math.PI*minmax((clock-cue.start)/(cue.contactEnd-cue.start),0,1)):0;
  const eye=(a,b,z)=>box(a,b,z,.039,.033,.025,'#ffe09d');
  if(spec.shape==='ooze'){
@@ -241,7 +247,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   box(a,travel+.017,0,.119,.17,.105,boot);
   joint(a,travel*.7,.08,.067,.069,.062,.061,.31,pants,5);
  }
- const cue=o.presentation?o.presentation.cue:o.combatCue,clock=o.presentation?.time??combatTime;
+ const cue=o.presentation?o.presentation.cue:o.combatCue,clock=attackAnimationClock(cue,o.presentation?.time??combatTime);
  const active=cue&&clock>=cue.start-.03&&clock<cue.end;
  const guard=o.guardHeld||(o.guardUntil??0)>combatTime;
  const swing=active&&cue.kind==='melee';
