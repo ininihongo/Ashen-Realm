@@ -1,0 +1,49 @@
+NEW AGE NIGHTS: DEATH OF RETRIBUTION
+Preview 015 | Direct-connect Windows x64 Dedicated Server
+
+START
+1. Close any older New Age Nights host console. Extract the entire ZIP to a
+   new writable folder. Double-click Host Tools > Start Multiplayer Host.exe.
+   No runtime install, relay account, or Cloudflare tunnel is needed.
+2. Leave the server console open. It shows joins, save activity, and HTTPS
+   status. The local game opens in your browser at http://localhost:4182.
+3. Start or continue a hosted realm. Save and configuration files are created
+   in Host Tools\host-data, right beside the EXE.
+
+SAME NETWORK
+Open Realm > Players, invites and developer options. Choose Local network
+(LAN), select Wi-Fi or Ethernet, and copy a separate invite for each friend.
+If Windows prompts for Node.js access, allow it on your trusted Private
+network only. Guest Wi-Fi may isolate devices.
+
+OVER THE INTERNET (ONE-TIME SETUP)
+1. In your router, forward external TCP 443 to internal TCP 8443 at the host
+   PC's LAN IPv4, which the server console prints. Do not forward port 4182.
+   Use a DHCP reservation for the host PC so its LAN address stays the same.
+   If Windows blocks the HTTPS helper, permit inbound TCP 8443 on the host
+   PC's trusted network. The game does not modify router or firewall settings.
+2. In the game's invite menu choose Internet (HTTPS), enter the public WAN
+   IPv4 from your router, then click Save address and start HTTPS. A public
+   IPv4 and reachable TCP 443 are needed for Let's Encrypt validation.
+   The server automatically obtains and renews a short-lived certificate.
+3. When the console says Trusted HTTPS is ready, copy an Internet invite.
+   Open the full link on a phone with Wi-Fi OFF to test from outside your
+   network. Guests only need a browser and should not bypass TLS warnings.
+   LAN and internet guests can play in the same realm at the same time.
+
+If the router has only a private or carrier-grade NAT WAN address, or the ISP
+blocks inbound TCP 443, direct IPv4 hosting won't work on that connection.
+A public IP from the ISP, or a relay, is needed in that case. If the public
+IPv4 changes, stop HTTPS in the invite panel and configure the new address;
+old links no longer point to your server.
+
+SAVES / ITCH.IO
+- A clean extraction contains no saves. To keep a Preview 013/014 realm,
+  close both hosts, and copy the contents of the old local-data-013 folder
+  (including the installation key and SQLite files) into the new
+  Host Tools\host-data folder before first launch. Keep the original files
+  as a backup. Open host play in the same local browser/profile.
+- Upload the whole ZIP as a Windows host download, not the EXE alone.
+  Players join through their private invite, not the itch.io embed.
+- Never share your host-data folder, private resume code, or TLS keys.
+- Based on 014 for LAN and invite behavior, with the temporary relay removed.

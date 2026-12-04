@@ -1,0 +1,246 @@
+--- a/worker/local-host.mjs
++++ b/worker/local-host.mjs
+@@ -1,15 +1,15 @@
+-import {admit,makeListener,probeKey,startInternet,tunnel} from './internet-host.mjs';
++import {admit,makeListener,probeKey,startInternet,tunnel,publicAddress,gatewayKey,stopInternet} from './direct-host.mjs';
+ import {networkInterfaces} from 'node:os';
+ import {randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
+ import {execFileSync,execFile} from 'node:child_process';
+ import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
+-import {join} from 'node:path';
++import {join,resolve} from 'node:path';
+ import {fingerprint,makeTransfer,checkTransfer,transferKey,unwrapLocalState} from './local-transfer.mjs';
+ import {gzipSync,gunzipSync} from 'node:zlib';
+ import {DatabaseSync} from 'node:sqlite';
+ import {canSync,syncCampaignSaves,backupCredentials,checkBackupRepository} from './github-saves.mjs';
+ 
+-const arg=process.argv.slice(2),internet=arg.includes('--internet')||arg.includes('--dual'),lan=arg.includes('--lan')||arg.includes('--dual'),syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
++const arg=process.argv.slice(2),internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+ const localNames=new Set(['localhost','127.0.0.1']);
+@@ -26,8 +26,22 @@
+  lanChecked=Date.now();
+  try{return lanCached=Object.entries(networkInterfaces()).flatMap(([name,ifs])=>ifs.filter(x=>x.family==='IPv4'&&!x.internal&&privateIpv4(x.address)).map(x=>({name,address:x.address})));}catch{return [];}
+ };
+-const tunnelBin=process.env.ASHEN_TUNNEL_BIN??join(process.cwd(),'runtime',process.platform==='win32'?'cloudflared.exe':'cloudflared');
+-const directory=process.env.ASHEN_DATA_DIR??'local-data-013';
++const gatewayBin=process.env.ASHEN_HTTPS_BIN??join(process.cwd(),'runtime',process.platform==='win32'?'caddy.exe':'caddy');
++const directory=resolve(process.env.ASHEN_DATA_DIR??(internet?join('Host Tools','host-data'):'local-data-013'));
++const httpsDir=join(directory,'https'),directSettings=join(directory,'direct-address.json');
++let directAddress=null;
++if(internet){
++ mkdirSync(httpsDir,{recursive:true});
++ if(!existsSync(directSettings))writeFileSync(directSettings,'{"address":null}\n',{flag:'wx',mode:0o600});
++ try{directAddress=publicAddress(JSON.parse(readFileSync(directSettings,'utf8')).address);}catch{}
++}
++function configureDirect(address){
++ const temp=directSettings+'.'+randomBytes(8).toString('hex')+'.tmp';
++ try{
++  writeFileSync(temp,JSON.stringify({address})+'\n',{flag:'wx',mode:0o600});
++  renameSync(temp,directSettings);directAddress=address;
++ }finally{if(existsSync(temp))unlinkSync(temp);}
++}
+ mkdirSync(directory,{recursive:true});
+ const keyPath=join(directory,'installation.key');
+ if(!existsSync(keyPath))try{writeFileSync(keyPath,randomBytes(32),{flag:'wx',mode:0o600});}catch(err){if(err.code!=='EEXIST')throw err;}
+@@ -73,7 +87,7 @@
+ else {
+ execFileSync(process.execPath,['worker/build.mjs']);
+ const {default:handler}=await import('../dist/server/index.js');
+-const DB={prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>({meta:sqlite.prepare(sql).run(...a)})}}}}};
++const DB={prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>{const meta=sqlite.prepare(sql).run(...a);metrics.saved+=Number(meta.changes);return {meta};}}}}}};
+ // Preserve the existing SQLite gzip format. Fast native compression keeps
+ // local action acknowledgments out of the browser-style stream pipeline.
+ const localCodec={encode(raw){
+@@ -98,7 +112,16 @@
+  return true;
+ };
+ setInterval(sync,10*60_000).unref();void sync();
+-const guestRooms=new Map();
++sqlite.exec('CREATE TABLE IF NOT EXISTS direct_guests (identity TEXT NOT NULL, room TEXT NOT NULL, PRIMARY KEY(identity,room));');
++const invited=sqlite.prepare('SELECT 1 AS ok FROM direct_guests WHERE identity=? AND room=?');
++const recordInvite=sqlite.prepare('INSERT OR IGNORE INTO direct_guests(identity,room) VALUES (?,?)');
++const metrics={host:0,lan:0,wan:0,joins:0,saved:0};
++const logAt=()=>new Date().toLocaleTimeString();
++if(internet)setInterval(()=>{
++ console.log('['+logAt()+'] Running | game requests this window: host '+metrics.host+' / LAN '+metrics.lan+' / Internet '+metrics.wan+
++  ' | guest joins '+metrics.joins+' | saved revisions '+metrics.saved+' | HTTPS '+tunnel.state);
++ for(const key of Object.keys(metrics))metrics[key]=0;
++},20000).unref();
+ const route=async(req,res,external=false)=>{
+  let externalJoin=null;
+  if(external)res.setHeader('Referrer-Policy','no-referrer');
+@@ -109,20 +132,33 @@
+   const url=new URL(req.url,(external?'https://':'http://')+host),path=url.pathname;
+   const loop=loopback(req.socket.remoteAddress),onHost=!external&&loop&&localNames.has(url.hostname);
+   const listedLan=lan&&(loop||privateIpv4(req.socket.remoteAddress))&&lanAddresses().some(x=>x.address===url.hostname);
+-  if(url.host!==host.toLowerCase()||(external?url.hostname!==tunnel.candidate||url.host!==url.hostname:!onHost&&!listedLan))return no(403,'Wrong game address.');
++  if(url.host!==host.toLowerCase()||(external?!loop||req.headers['x-nan-public-gateway']!==gatewayKey||url.hostname!==tunnel.candidate||url.host!==url.hostname:!onHost&&!listedLan))return no(403,'Wrong game address.');
+   if(external&&path==='/api/internet-ready'&&req.method==='GET'&&req.headers['x-nan-self-check']===probeKey){
+    res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'});return res.end(probeKey);
+   }
+   if(onHost&&path==='/api/internet-link'){
+    if(req.method==='POST'){
+     if(!internet||req.headers.origin!==url.origin||(req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')||browserIdentity(req.headers.cookie,false).cookie)
+-      return no(403,'Open the host game on this PC to retry the link.');
+-    if(tunnel.state==='failed')startInternet(route,tunnelBin);
++      return no(403,'Open the host game on this PC to change the public address.');
++    if(req.headers['content-type']!=='application/json')return no(415,'Open the invite panel to configure HTTPS.');
++    let raw='',setup;
++    for await(const chunk of req){raw+=chunk;if(raw.length>256)return no(413,'Address too long.');}
++    try{setup=JSON.parse(raw);}catch{return no(400,'Enter a public IPv4 address.');}
++    if(setup?.address===null){
++     if(!(await stopInternet()))return no(409,'HTTPS is not running or is still starting.');
++     configureDirect(null);
++    }else{
++     if(!['local','failed'].includes(tunnel.state))return no(409,'Stop HTTPS before changing its address.');
++     const address=publicAddress(setup?.address);
++     if(!address)return no(400,'Enter your public IPv4, not the address from the LAN menu.');
++     configureDirect(address);
++     startInternet(route,gatewayBin,httpsDir,address);
++    }
+    }else if(req.method!=='GET')return no(405,'Method not supported.');
+    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});
+-   return res.end(JSON.stringify({state:internet?tunnel.state:'local',origin:tunnel.origin,reason:tunnel.reason,lan:lanAddresses()}));
++   return res.end(JSON.stringify({state:internet?tunnel.state:'local',origin:tunnel.origin,reason:tunnel.reason,address:directAddress,lan:lanAddresses()}));
+   }
+-  if(external&&(!tunnel.origin||!['GET','POST'].includes(req.method)||!admit(req.headers['cf-connecting-ip'],path)))return no(503,'Internet host unavailable or busy.');
++  if(external&&(!tunnel.origin||!['GET','POST'].includes(req.method)||!admit(req.headers['x-nan-remote-ip'],path)))return no(503,'Internet host unavailable or busy.');
+   if(external&&((path==='/api/realms'&&req.method!=='POST')||(path!=='/api/realms'&&(req.method!=='GET'||path!=='/'&&!/^\/realms\//.test(path)))))return no(404,'Not found.');
+   if(!endpoint.has(path)&&!/^\/realms\/[a-z0-9-]+\.(?:mjs|css)$/.test(path))return no(404,'Not found.');
+   if(req.method==='POST'&&(req.headers.origin!==url.origin||req.headers['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin'))return no(403,'Open the game at this address before playing.');
+@@ -145,16 +181,19 @@
+   const chunks=[];let length=0,limit=path==='/api/local-stage'?2_200_000:4096;
+   if(Number(req.headers['content-length'])>limit)return no(413,'Request too large.');
+   for await(const chunk of req){length+=chunk.length;if(length>limit){no(413,'Request too large.');return;}chunks.push(chunk);}
+-  if(external&&path==='/api/realms'){
++  let gameAction=null;
++  if(path==='/api/realms'){
++   metrics[external?'wan':onHost?'host':'lan']++;
+    let a;try{a=JSON.parse(Buffer.concat(chunks).toString());}catch{return no(400,'Invalid game request.');}
+-   if(!a||!/^[a-zA-Z]{1,32}$/.test(a.action??'')||!/^r[0-9a-f]{32}$/.test(a.room??'')||Object.hasOwn(a,'key')||cookie)
+-    return no(403,'Use an invite link to join a realm.');
+-   const membership=id+':'+a.room;
+-   if(a.action==='partyJoin'){
+-    if(!/^[0-9a-f]{32}$/.test(a.token??'')||!admit(req.headers['cf-connecting-ip'],path,a.action))return no(429,'Wait before trying another invitation.');
+-    if(!guestRooms.has(membership)&&guestRooms.size>=2048)return no(503,'Restart the internet host before admitting more guests.');
+-    externalJoin=membership;
+-   }else if(!guestRooms.has(membership))return no(403,'Use an invite link to join this realm.');
++   gameAction=a?.action;
++   if(external){
++    if(!a||!/^[a-zA-Z]{1,32}$/.test(a.action??'')||!/^r[0-9a-f]{32}$/.test(a.room??'')||Object.hasOwn(a,'key')||cookie)
++     return no(403,'Use an invite link to join a realm.');
++    if(a.action==='partyJoin'){
++     if(!/^[0-9a-f]{32}$/.test(a.token??'')||!admit(req.headers['x-nan-remote-ip'],path,a.action))return no(429,'Wait before trying another invitation.');
++     externalJoin=a.room;
++    }else if(!invited.get(id,a.room))return no(403,'Use an invite link to join this realm.');
++   }
+   }
+   if(path==='/api/local-settings'){
+    const args=JSON.parse(Buffer.concat(chunks).toString());
+@@ -187,10 +226,14 @@
+    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':'attachment; filename="Ashen-'+args.kind+'.json"'});return res.end(JSON.stringify(result));
+   }
+   const result=await handler.fetch(new Request(url,{method:req.method,headers,body:length?Buffer.concat(chunks):undefined}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_LOCAL_CODEC:localCodec});
+-  const payload=externalJoin?await result.text():null;
+-  if(externalJoin&&result.ok){
+-   const joined=JSON.parse(payload);
+-   if(joined.ok&&joined.role>=3)guestRooms.set(externalJoin,true);
++  const payload=['create','partyJoin'].includes(gameAction)?await result.text():null;
++  if(payload&&result.ok){
++   const view=JSON.parse(payload);
++   if(gameAction==='partyJoin'&&view.ok&&view.role>=3){
++    if(externalJoin)recordInvite.run(id,externalJoin);
++    metrics.joins++;
++    console.log('['+logAt()+'] '+(external?'Internet':'LAN')+' guest joined a realm.');
++   }else if(gameAction==='create'&&view.ok)console.log('['+logAt()+'] Created and saved a new hosted realm.');
+   }
+   const render=path==='/'&&result.ok&&req.method==='GET';
+   const out=Object.fromEntries(result.headers);
+@@ -198,7 +241,7 @@
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(payload??Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 014').replace('Preview 012','Preview 014').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
++  const html=(await result.text()).replace('PREVIEW 012','PREVIEW 015').replace('Preview 012','Preview 015').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+    .replace('Daedalus runs the campaign as Dungeon Master, without an avatar. The radio keeps messages without blocking play.','Host one realm and share LAN or internet invites. Friends only need a browser.')
+@@ -209,12 +252,14 @@
+ const hostListener=makeListener((req,res)=>route(req,res));
+ hostListener.on('error',err=>{console.error('Could not start the local host: '+err.message+' Close any other copy using this port.');process.exitCode=1;});
+ hostListener.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+- console.log('New Age Nights Preview 014 ready: host at http://localhost:'+port);
++ console.log('New Age Nights Dedicated Server Preview 015 at http://localhost:'+port);
+  if(arg.includes('--open-browser')&&process.platform==='win32')execFile('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],()=>{});
+  if(lan)for(const {name,address} of lanAddresses())console.log('LAN address ('+name+'): http://'+address+':'+port);
+  if(internet){
+-  console.log('Checking the public HTTPS link in the background. LAN stays available.');
+-  startInternet(route,tunnelBin);
++  console.log('Save and HTTPS files: '+directory);
++  console.log('LAN is ready. Keep this console open. This window reports joins and save activity.');
++  if(directAddress)startInternet(route,gatewayBin,httpsDir,directAddress);
++  else console.log('For internet play, forward TCP 443 to this PC on TCP 8443, then enter your public IPv4 in the game invite panel.');
+  }
+ });
+ }
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -68,17 +68,18 @@
+ const INTERNET_GUEST=document.documentElement.dataset.internetGuest==='true';
+ let party={},guestRoom=null,createdPartyLink='',inviteNetwork=null;
+ let inviteVia='lan',chosenLan='',networkTimer;
+-async function hostNetwork(verb='GET'){
++async function hostNetwork(verb='GET',address){
+  if(!ON_HOST)return null;
+  try{
+-  const r=await fetch('/api/internet-link',{method:verb,cache:'no-store',signal:AbortSignal.timeout(2500)});
+-  if(!r.ok)throw Error();
++  const r=await fetch('/api/internet-link',{method:verb,cache:'no-store',signal:AbortSignal.timeout(2500),
++   ...(address!==undefined?{headers:{'Content-Type':'application/json'},body:JSON.stringify({address})}:{})});
+   const a=await r.json();
++  if(!r.ok)throw Error(a.error??'Could not save the address.');
+   const lan=(Array.isArray(a.lan)?a.lan:[]).map(x=>typeof x==='string'?{name:'Private network',address:x}:x)
+    .filter(x=>/^\d{1,3}(\.\d{1,3}){3}$/.test(x?.address??''));
+-  return {lan,state:a.state,reason:a.reason,
+-   publicOrigin:a.state==='ready'&&/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(a.origin??'')?a.origin:null};
+- }catch{return {state:'unavailable',lan:[]};}
++  return {lan,state:a.state,reason:a.reason,address:a.address,
++   publicOrigin:a.state==='ready'&&/^https:\/\/\d{1,3}(?:\.\d{1,3}){3}$/.test(a.origin??'')?a.origin:null};
++ }catch(e){return {state:'unavailable',lan:[],reason:e.message};}
+ }
+ function networkHelp(){
+  if(!ON_HOST)return '';
+@@ -87,12 +88,15 @@
+  const address=a.lan.find(x=>x.address===chosenLan)?.address??a.lan[0]?.address;
+  const opts=a.lan.map(x=>'<option value="'+esc(x.address)+'"'+(x.address===address?' selected':'')+'>'+esc(x.name+' · '+x.address)+'</option>').join('');
+  const message=inviteVia==='lan'?(address?'LAN link for friends on your network.':'No private IPv4 address was found. Connect this PC to Wi-Fi or Ethernet.'):
+-  a.publicOrigin?'Public HTTPS link for friends outside your network.':a.state==='starting'?'Checking the internet link. LAN is available while this runs.':
++  a.publicOrigin?'Trusted HTTPS is ready. Confirm the invite works from cellular.':a.state==='starting'?(a.reason??'Waiting for a trusted certificate. LAN is available while this runs.'):
+   a.reason??'The internet link is offline. You can still invite players on LAN.';
+  return '<label>Invite link type <select id="hostInviteVia"><option value="lan"'+(inviteVia==='lan'?' selected':'')+'>Local network (LAN)</option><option value="internet"'+(inviteVia==='internet'?' selected':'')+'>Internet (HTTPS)</option></select></label>'+
+   (inviteVia==='lan'&&opts?'<label> Network <select id="hostInviteAddress">'+opts+'</select></label>':'')+
+   '<p class="dim" role="status">'+esc(message)+'</p>'+
+-  (inviteVia==='internet'&&['failed','unavailable'].includes(a.state)?button('Retry internet link',{act:'retryInternet'}):'');
++  (inviteVia==='internet'?'<p class="dim">Forward router TCP 443 to this PC on TCP 8443. Use the router’s public IPv4 below, not the LAN address.</p>':'')+
++  (inviteVia==='internet'&&['local','failed'].includes(a.state)?
++    '<label>Public IPv4 <input id="hostPublicAddress" placeholder="Public IPv4 from your router" autocomplete="off" maxlength="15" value="'+esc(a.address??'')+'"></label> '+button('Save address and start HTTPS',{act:'retryInternet'}):'')+
++  (inviteVia==='internet'&&['starting','ready'].includes(a.state)?button('Stop HTTPS',{act:'stopInternet'}):'');
+ }
+ function observeHostNetwork(){
+  clearTimeout(networkTimer);
+@@ -1482,8 +1486,11 @@
+  if(act==='partyOpen')return open('party');
+  if(act==='resumeCopy'){try{await navigator.clipboard.writeText(key);hint('Private resume code copied. Never share it.');}catch{hint('Clipboard access was blocked.');}return;}
+  if(act==='rejoinGuest'){const row=(get(LIVE+'-guest')??[])[Number(a.index)];if(!mode&&row?.room){$('dialog').close();await live(null,false,{action:'status',room:row.room});}return;}
+- if(act==='retryInternet'&&ON_HOST&&party.host){
+-  inviteNetwork=await hostNetwork('POST');createdPartyLink='';body();observeHostNetwork();return;
++ if(['retryInternet','stopInternet'].includes(act)&&ON_HOST&&party.host){
++  const addr=act==='stopInternet'?null:($('hostPublicAddress')?.value?.trim()??'');
++  const result=await hostNetwork('POST',addr);
++  if(result.state==='unavailable'){hint(result.reason);return;}
++  inviteNetwork=result;createdPartyLink='';body();observeHostNetwork();return;
+  }
+  if(act.startsWith('party')&&act!=='party'){
+   const kind=act==='partyLinkWorld'?'world':act==='partyLinkPlayer'?'player':null;
