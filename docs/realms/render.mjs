@@ -1,3 +1,4 @@
+import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
@@ -285,7 +286,7 @@ function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
 function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
- const roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
+ const mist=cam.mist,roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
  const plants=leafColors[c.index].map((v,i)=>seasonColor(v,leafColors[c.blendTo][i],b));
  const shade=makeGroundShading(s,c,snow,b);
  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
@@ -318,6 +319,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
      const bed=tileElevation(s,x,y),head=waterSurfaceLevel(s,x,y,bed,raw);
      if(head!==null){ctx.globalAlpha=waterOpacity(head-bed);ctx.fillStyle=waterColor(head-bed);ctx.fillRect(tx,ty,z,z);ctx.globalAlpha=1;}
     }
+    if(!fogShown(mist,x+.5,y+.5,6,true))continue;
     if(z>5&&t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
     if(claim){
      ctx.fillStyle='#e6b35028';ctx.fillRect(tx,ty,z,z);
@@ -383,7 +385,7 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
- const version=[s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -395,12 +397,39 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   if(surface.height!==sh)surface.height=sh;
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
-  const falls=[],bridges=[];
+  const falls=[],bridges=[],mistMask=cam.mist?exploredPath(p,{...cam,x:cx,y:cy,w:pw,h:ph}):null;
   mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges);
-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges};mapAtlases.set(canvas,atlas);
+  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges,mistMask};mapAtlases.set(canvas,atlas);
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
  return atlas;
+}
+function exploredPath(p,cam){
+ const path=new Path2D(),z=cam.scale;
+ const left=Math.floor(cam.x-cam.w/2/z)-1,right=Math.ceil(cam.x+cam.w/2/z)+1;
+ const bottom=Math.ceil(cam.y+cam.h/2/z)+1;
+ for(let y=Math.floor(cam.y-cam.h/2/z)-1;y<=bottom;y++){
+  let run=null;
+  for(let x=left;x<=right+1;x++){
+   if(x<=right&&explored(p,x,y)){run??=x;continue;}
+   if(run===null)continue;
+   path.rect((run-cam.x)*z+cam.w/2,(y-cam.y)*z+cam.h/2,(x-run)*z,z);run=null;
+  }
+ }
+ return path;
+}
+function drawClassicMist(ctx,cam,atlas,time){
+ const f=cam.mist;if(!f||!atlas?.mistMask)return;
+ const z=cam.scale,x=(f.x-cam.x)*z+cam.w/2,y=(f.y-cam.y)*z+cam.h/2;
+ const ox=(atlas.x-cam.x)*z-atlas.pad,oy=(atlas.y-cam.y)*z-atlas.pad;
+ const roll=.65*Math.sin(time*.34);
+ const gradient=ctx.createRadialGradient(x,y,(f.inner+roll)*z,x,y,f.outer*z);
+ gradient.addColorStop(0,'rgba(110,135,140,0)');
+ gradient.addColorStop(.30,'rgba(110,135,140,.17)');
+ gradient.addColorStop(.68,'rgba(110,135,140,.79)');
+ gradient.addColorStop(1,'rgba(110,135,140,.96)');
+ ctx.save();ctx.translate(ox,oy);ctx.clip(atlas.mistMask);ctx.translate(-ox,-oy);
+ ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
 }
 const waters2d=new WeakMap();
 const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
@@ -413,7 +442,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
  const z=cam.scale,w=cam.w,h=cam.h;
  const key=s.seed+'/'+p.id+'/'+p.role;
  const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
- const version=[key,rx,ry,rw,rh,p.fogRevision??0,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
+ const version=[fogStamp(cam.mist),key,rx,ry,rw,rh,p.fogRevision??0,s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
  let previous=waters2d.get(canvas);
  if(previous?.key!==key)previous=null;
  if(previous?.version!==version){
@@ -426,7 +455,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
   const sight=waterSightSnapshot(p,rx-rw,ry-rh,rx+rw,ry+rh);
   for(const id of ids){
    const old=previous?.cells.get(id),[x,y]=old?.point??id.split(',').map(Number);
-   if(!sight(x,y))continue;
+   if(!sight(x,y)||!fogShown(cam.mist,x+.5,y+.5,8,true))continue;
    const m=s.waterMotion?.[id],bed=tileElevation(s,x,y),base=waterSurfaceLevel(s,x,y,bed);
    const kind=base!==null?terrain(s,x,y):null;
    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
@@ -444,7 +473,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
  for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
   const phase=waterBlend(time,start,duration);
   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
-  if(x<xmin||x>xmax||y<ymin||y>ymax||!explored(p,x,y))continue;
+  if(x<xmin||x>xmax||y<ymin||y>ymax||!fogShown(cam.mist,x+.5,y+.5,3)||!explored(p,x,y))continue;
   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
   const sample=waterStyle(from,to,phase);
   if(sample.visible<=0)continue;
@@ -628,13 +657,13 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const c=realmClimate(s);
  const atlas=drawCachedMap(canvas,ctx,s,p,cam,c);
  drawMovingWater(canvas,ctx,s,p,cam,time);
- for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1)
+ for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1&&fogShown(cam.mist,bridge.x,bridge.y,2))
   drawClassicBridge(ctx,bridge,X,Y,z);
  if(atlas?.falls.length){
   const plants=leafColors[c.index].map((a,i)=>seasonColor(a,leafColors[c.blendTo][i],c.blend));
   atlas.falls=atlas.falls.filter(({node,x,y})=>{
    if(combatTime>=node.fellAt+TREE_FALL_SECONDS)return false;
-   drawFallingTree(ctx,node,X(x),Y(y),z,plants,c.snowCover,combatTime,hash(s.seed,Math.floor(x),Math.floor(y),82));
+   if(fogShown(cam.mist,x,y,2))drawFallingTree(ctx,node,X(x),Y(y),z,plants,c.snowCover,combatTime,hash(s.seed,Math.floor(x),Math.floor(y),82));
    return true;
   });
  }
@@ -644,14 +673,14 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  if(z>7){
   ctx.fillStyle='#ddab6a87';
   for(const job of Object.values(s.roadJobs))if(job.phase!=='complete'){
-   for(const tile of job.tiles.slice(job.i))if(explored(p,tile.x,tile.y)){
+   for(const tile of job.tiles.slice(job.i))if(fogShown(cam.mist,tile.x,tile.y,2)&&explored(p,tile.x,tile.y)){
     if(job.project==='wall'){ctx.setLineDash([z*.18,z*.12]);stroke(ctx,X(tile.a.x),Y(tile.a.y),X(tile.b.x),Y(tile.b.y),'#f0c48ba6',Math.max(1,z*.10));ctx.setLineDash([]);}
     else if(s.retribution&&tile===job.tiles[job.i])dot(ctx,X(tile.x+.5),Y(tile.y+.5),Math.max(2,z*.16),'#ffe3a8');
     else ctx.fillRect(X(tile.x+.42),Y(tile.y+.42),z*.16,z*.16);
    }
   }
  }
- const visible=o=>o.x>x0&&o.x<x1&&o.y>y0&&o.y<y1&&explored(p,o.x,o.y);
+ const visible=o=>o.x>x0&&o.x<x1&&o.y>y0&&o.y<y1&&fogShown(cam.mist,o.x,o.y,2)&&explored(p,o.x,o.y);
  for(const job of Object.values(s.construction??{}))if(visible(job)){
   const x=X(job.x),y=Y(job.y),r=job.radius*z*.75;
   ctx.strokeStyle='#e2b880';ctx.lineWidth=Math.max(1,z*.055);ctx.setLineDash([z*.14,z*.15]);ctx.strokeRect(x-r,y-r,2*r,2*r);ctx.setLineDash([]);
@@ -726,7 +755,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
  const carriers=constructionCarriers(s);
- const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].map(o=>({...o,...units.get(o.id)}))
+ const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].filter(o=>fogShown(cam.mist,o.x,o.y,4)).map(o=>({...o,...units.get(o.id)}))
  .filter(o=>visible(o)&&(o.id===p.id||visibleActor(o))).sort((a,b)=>a.y-b.y);
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
@@ -742,12 +771,12 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  }
  drawSky(ctx,s,c,cam,time,!!eye.inside);
  if(!eye.inside)for(const a of marchBanners(s,units))if(visible(a))drawMarchPennant(ctx,X(a.x),Y(a.y),z);
- if(selection?.x!=null){
+ if(selection?.x!=null&&visible(selection)){
   const x=X(selection.x),y=Y(selection.y);
   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
  }
  const drawMissile=(x,y,vx,vy,magic)=>{
-  if(!explored(p,x,y))return;
+  if(!visible({x,y}))return;
   const px=X(x),py=Y(y),shade=magic?'#ff9959':'#f5db9d';
   stroke(ctx,px,py,px-z*vx*(magic?.72:.48),py-z*vy*(magic?.72:.48),shade,Math.max(1.4,z*(magic?.077:.044)));
   if(magic){dot(ctx,px,py,Math.max(2,z*.14),'#f17845ab');dot(ctx,px,py,Math.max(1.5,z*.08),'#ffdc9b');}
@@ -759,7 +788,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    const age=combatTime-shot.born,travel=age*shot.speed;
    const max=Math.hypot(shot.x-shot.x0,shot.y-shot.y0)+Math.min(shot.left,shot.speed*.2),d=Math.min(travel,max);
    drawMissile(shot.x0+shot.vx*d,shot.y0+shot.vy*d,shot.vx,shot.vy,shot.w.line==='magic');
-  }else if(explored(p,shot.x,shot.y))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
+  }else if(visible(shot))dot(ctx,X(shot.x),Y(shot.y),Math.max(1.5,z*.085),shot.w.line==='magic'?'#a3fdf2':'#f5d88e');
  }
  for(const f of s.fx){
   if(!visibleActor(f))continue;
@@ -770,11 +799,12 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    }
    continue;
   }
-  if(!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime>f.t+.48)continue;
+  if(!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime>f.t+.48)continue;
   if(['heal','ward','strike','block','break','burst','whiff','gather','melee','ranged','magic'].includes(f.k)){
    const life=Math.max(0,Math.min(1,(combatTime-f.t)*2.5)),hue={heal:'#9fecba',ward:'#a597fc',strike:'#e9d0a2',block:'#d2eaf0',break:'#dfafb2',burst:'#ff9057',whiff:'#d5d2c1',gather:'#bed29d',melee:'#e9d0a2',ranged:'#efdb9b',magic:'#9deae6'}[f.k];
    ctx.globalAlpha=Math.max(.02,1-life);ctx.strokeStyle=hue;ctx.lineWidth=Math.max(1,z*.06);
    ctx.beginPath();ctx.arc(X(f.tx),Y(f.ty),Math.max(2,z*(.2+life*(f.k==='burst'?1.0:.48))),0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;
   }else stroke(ctx,X(f.x),Y(f.y),X(f.tx),Y(f.ty),f.k==='magic'?'#83f9df':f.k==='ranged'?'#f1d088':'#f6a493',Math.max(1,z*.05));
  }
+ drawClassicMist(ctx,cam,atlas,time);
 }

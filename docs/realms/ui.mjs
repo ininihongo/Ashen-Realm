@@ -1,3 +1,4 @@
+import {distanceFog,fogShown} from './distance-fog.mjs';
 import {attachTouchControls} from './touch.mjs';
 import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
 import {TAVERN_MENU} from './civic-economy.mjs';
@@ -40,6 +41,9 @@ impactAudio.settings(audioPref);
 for(const kind of ['pointerdown','keydown'])window.addEventListener(kind,e=>{if(e.isTrusted)impactAudio.unlock();},{capture:true,passive:true});
 const VIEW_PREF=KEY+'-view-style';
 let viewStyle=get(VIEW_PREF)==='flat'?'flat':'relief',drawingRelief=false;
+const FOG_PREF=KEY+'-distance-fog';
+const chooseFog=value=>['off','standard','low'].includes(value)?value:'standard';
+let fogPreference=chooseFog(get(FOG_PREF));
 const FIRST_VIEW_PREF=KEY+'-perspective-unlocked';
 let firstUnlocked=get(FIRST_VIEW_PREF)===true;
 const revealFirst=hiddenPerspectiveKeys(()=>{
@@ -514,6 +518,7 @@ function mapPoint(x,y,rise=.045){
 }
 function targetAt(pt){
  const x=Math.floor(pt.x),y=Math.floor(pt.y);
+ if(!fogShown(cam.mist,x+.5,y+.5,2))return null;
  const eye={...me(),...interpolated.get(me().id)},authed=x=>{
   const house=x.inside&&s.buildings[x.inside];
   return matchingHouseFloor(eye,x)&&(!houseSpec(s,house)||eye.inside===house.id||distance(eye,house)<=house.radius+1.15&&cam.scale>=12);
@@ -1219,6 +1224,7 @@ function body(){
   out='<form id="displayForm" class="display-settings"><label>Window mode <select name="mode">'+
    pick('windowed','Windowed',d.mode)+pick('borderless','Borderless Window',d.mode)+pick('fullscreen','Fullscreen',d.mode)+'</select></label>'+
    '<label>World view <select name="worldView">'+pick('relief','Orthographic 3D',viewStyle)+pick('flat','Classic 2D',viewStyle)+'</select></label>'+
+   '<label>Distance fog <select name="distanceFog">'+pick('standard','Standard',fogPreference)+pick('low','Low-power (closer fog)',fogPreference)+pick('off','Off',fogPreference)+'</select></label>'+
    '<label>Render resolution <select name="resolution">'+pick('auto','Match display (Auto)',d.resolution)+pick('custom','Custom',d.resolution)+'</select></label>'+
    '<div class="display-dimensions"'+(d.resolution==='auto'?' hidden':'')+'><label>Width <input name="width" type="number" min="320" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.width+'"></label>'+
    '<label>Height <input name="height" type="number" min="180" max="4096" step="1" required'+(d.resolution==='auto'?' disabled':'')+' value="'+d.height+'"></label></div>'+
@@ -1505,6 +1511,7 @@ $('body').addEventListener('submit',async e=>{
    const resolution=f.get('resolution'),result=await screenSettings.apply({mode:f.get('mode'),resolution,
     width:resolution==='custom'?Number(f.get('width')):prev.width,height:resolution==='custom'?Number(f.get('height')):prev.height});
    if(result.ok){
+    fogPreference=chooseFog(f.get('distanceFog'));put(FOG_PREF,fogPreference);
     viewStyle=f.get('worldView')==='flat'?'flat':'relief';if(viewStyle==='flat')changePerspective(false);put(VIEW_PREF,viewStyle);
     screenSettings.resize(cam);if(dialogContext?.which==='display')body();
    }
@@ -1722,6 +1729,7 @@ function frame(t){
   screenSettings.resize(cam);
   cam.scale=zoomScale();
   const p=me(),seen=new Set();
+  cam.mist=mode?distanceFog(fogPreference,localPose&&mode==='live'?localPose.x:p.x,localPose&&mode==='live'?localPose.y:p.y,cam.scale,!!cam.fp):null;
   const fight=mode==='live'&&(combatPresentation.busy()||combatIsHot(s,role));
   const delay=realmPeerDelay(averageArrival,SELF,fight);
   const renderTime=mode==='live'?worldPlayback.read(t,s.time,delay):s.time;
@@ -1752,6 +1760,7 @@ function frame(t){
    }
   }
   for(const o of [...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)]){
+   if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
    seen.add(o.id);
    const prev=interpolated.get(o.id);
    const a=prevSample?.actors.get(o.id),b=nextSample?.actors.get(o.id);
@@ -1774,6 +1783,8 @@ function frame(t){
   }
   for(const id of interpolated.keys())if(!seen.has(id))interpolated.delete(id);
   const v=interpolated.get(p.id)??p;
+  canvas.dataset.distanceFog=cam.mist?.mode??'off';
+  canvas.dataset.nearbyActors=String(seen.size);
   if(mode==='live'){
    v.presentation=combatPresentation.frame(t,p.combatCue);
    v.guardHeld=guardKey&&p.hp>0&&p.stamina>0;

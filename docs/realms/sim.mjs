@@ -2425,12 +2425,37 @@ function peopleTick(s,dt){
  sweepCivicResidents(s,depositDrop);
  if(usesDuels(s))watchAssignments(s);
  const npcs=Object.values(s.people);
+ let townsByFlag=null,roadsByFlag=null,residentsByFlag=null;
+ const townFor=flag=>{
+  if(!townsByFlag){
+   townsByFlag=new Map();
+   for(const t of Object.values(s.director?.towns??{}))if(!townsByFlag.has(t.flag))townsByFlag.set(t.flag,t);
+  }
+  return townsByFlag.get(flag);
+ };
+ const vacantRoad=flag=>{
+  if(!roadsByFlag){
+   roadsByFlag=new Map();
+   for(const r of Object.values(s.roadJobs)){
+    if(!roadsByFlag.has(r.flag))roadsByFlag.set(r.flag,[]);
+    roadsByFlag.get(r.flag).push(r);
+   }
+  }
+  return roadsByFlag.get(flag)?.find(r=>!r.worker&&r.phase!=='complete');
+ };
+ const countResidents=flag=>{
+  if(!residentsByFlag){
+   residentsByFlag=new Map();
+   for(const n of npcs)if(n.home||n.mode==='visiting')residentsByFlag.set(n.flag,(residentsByFlag.get(n.flag)??0)+1);
+  }
+  return residentsByFlag.get(flag)??0;
+ };
  for(const b of buildingsOf(s,'flag')){
-  const t=b.generated&&Object.values(s.director?.towns??{}).find(t=>t.flag===b.id);
-  if(b.generated&&(!t||t.kind==='warcamp'))continue;
   if(!option(s,'visitorRate')||(b.nextVisitor??0)>s.time)continue;
+  const t=b.generated&&townFor(b.id);
+  if(b.generated&&(!t||t.kind==='warcamp'))continue;
   const rooms=buildingsOf(s,null,b.id).filter(k=>HOUSING.includes(k.type)).reduce((v,a)=>v+BUILD[a.type][3],0);
-  const residents=npcs.filter(n=>n.flag===b.id&&(n.home||n.mode==='visiting')).length;
+  const residents=countResidents(b.id);
   if(residents<rooms&&residents<36&&(!t||buildingsOf(s,'store',b.id).some(d=>has(d.stock,{food:3,water:3}))))visitor(s,b,t);
   b.nextVisitor=s.time+rate(s,t?55:8,'visitorRate');
  }
@@ -2496,12 +2521,12 @@ function peopleTick(s,dt){
   }
   if(n.job&&(!b||b.hp<=0))n.job=null;
   if(!n.job){
-   const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
+   const r=vacantRoad(n.flag);
    if(r&&(!s.retribution||f.generated)){r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;}
    if(!s.directed||f.generated)n.job=chooseWork(s,n)?.id??null;
    else if(!n.leader){walk(s,n,atBuilding(f),dt);if(!n.askedJob&&distance(n,f)<2){n.askedJob=true;pushReport(s,n.name,'I’m looking for work. What job should I take?', 'dialogue',{person:n.id,town:f.id});}}
   }else if(b){
-   const r=Object.values(s.roadJobs).find(r=>r.flag===n.flag&&!r.worker&&r.phase!=='complete');
+   const r=vacantRoad(n.flag);
    if(r&&(!s.retribution||f.generated)&&b.type!=='market'&&!(b.type==='smith'&&b.queue?.length)&&!count(n.pack)&&!n.task&&!n.inside){
     r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;
    }

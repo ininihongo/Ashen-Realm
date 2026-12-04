@@ -1,3 +1,4 @@
+import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadLinked,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
@@ -50,7 +51,18 @@ export class RealmMesh {
 function makeGPU(canvas){
  const gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
  if(!gl)return null;
+ const mistGLSL=`
+ varying mediump vec2 mistOffset;
+ uniform highp vec4 worldMist;
+ uniform mediump float fogRoll;
+ vec3 distanceMist(vec3 color){
+  if(worldMist.w<=0.)return color;
+  float ripple=.7*sin(dot(mistOffset,vec2(.16,.09))+fogRoll);
+  return mix(color,vec3(.43,.53,.55),smoothstep(worldMist.z+ripple,worldMist.w,length(mistOffset))*.96);
+ }`;
  const lensGLSL=`
+ uniform highp vec4 worldMist;
+ varying mediump vec2 mistOffset;
  uniform vec2 perspective;
  uniform vec4 look;
  varying mediump float horizon;
@@ -67,9 +79,10 @@ function makeGPU(canvas){
  }`;
  const vertex=`attribute vec3 pos; attribute vec3 color; uniform vec3 eye; uniform vec2 unit; uniform vec3 ambient; varying mediump vec3 shade;
  ${lensGLSL}
- void main(){gl_Position=projectRealm(pos-eye);shade=color*ambient;}`;
+ void main(){gl_Position=projectRealm(pos-eye);shade=color*ambient;mistOffset=pos.xy-worldMist.xy;}`;
  const fragment=`precision mediump float; varying mediump vec3 shade; varying mediump float horizon; uniform mediump vec3 fogSky;
- void main(){gl_FragColor=vec4(mix(shade,fogSky,smoothstep(16.,35.,horizon)*.91),1.);}`;
+ ${mistGLSL}
+ void main(){gl_FragColor=vec4(distanceMist(mix(shade,fogSky,smoothstep(16.,35.,horizon)*.91)),1.);}`;
  function compile(type,code){
   const shader=gl.createShader(type);gl.shaderSource(shader,code);gl.compileShader(shader);
   if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
@@ -91,7 +104,7 @@ function makeGPU(canvas){
  void main(){
   float z=mix(surface.z,surface.w,phase);
   vec3 v=vec3(surface.xy,z+.012)-eye;
-  gl_Position=projectRealm(v);
+  gl_Position=projectRealm(v);mistOffset=surface.xy-worldMist.xy;
   depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
   shade=mix(fromColor.rgb,toColor.rgb,phase)*ambient;
   fill=mix(fromColor.a,toColor.a,phase);
@@ -100,6 +113,7 @@ function makeGPU(canvas){
  const fluidFragment=`precision mediump float;
  varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
  uniform mediump vec3 ambient; uniform mediump vec3 fogSky; varying mediump float horizon;
+ ${mistGLSL}
  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
  void main(){
   if(depth<=0.)discard;
@@ -119,7 +133,7 @@ function makeGPU(canvas){
    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
   }
   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
-  gl_FragColor=vec4(color,fill);
+  gl_FragColor=vec4(distanceMist(color),fill);
  }`;
  const fluid=gl.createProgram();
  gl.attachShader(fluid,compile(gl.VERTEX_SHADER,fluidVertex));
@@ -127,9 +141,10 @@ function makeGPU(canvas){
  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
  const attrs=['surface','bed','fromColor','toColor','foamDirection','foamStrength'].map(name=>gl.getAttribLocation(fluid,name));
  const [fe,fu,fa,fp]=['eye','unit','ambient','phase'].map(name=>gl.getUniformLocation(fluid,name));
- const lenses=[program,fluid].map(p=>['perspective','look','fogSky'].map(k=>gl.getUniformLocation(p,k)));
- const setLens=(i,b,cam,sky)=>{
-  const [perspective,look,fog]=lenses[i];
+ const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
+ const setLens=(i,b,cam,sky,time)=>{
+  const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
+  gl.uniform4f(mist,f?.x??0,f?.y??0,f?.inner??0,f?.outer??0);gl.uniform1f(roll,(time*.38)%6.2831853);
   gl.uniform3f(fog,...sky);
   gl.uniform2f(perspective,b?b.lens*cam.h/cam.w:0,b?.lens??0);
   if(b)gl.uniform4f(look,b.c,b.s,b.cp,b.sp);
@@ -171,12 +186,12 @@ function makeGPU(canvas){
    else gl.clearColor(.072,.114,.145,1);
    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
    const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(1-.37*night),lum*(1-.28*night),lum*(1-.13*night)];
-   gl.useProgram(program);setLens(0,basis,cam,sky);
+   gl.useProgram(program);setLens(0,basis,cam,sky,time);
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(ambient,...rgb);
    draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
    if(!fluidBatches.size)return true;
-   gl.useProgram(fluid);setLens(1,basis,cam,sky);
+   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
    for(const [id,w] of fluidBatches){
@@ -196,7 +211,7 @@ function makeGPU(canvas){
 }
 // Some embedded browsers restrict WebGL. Keep the same 3D geometry and
 // orthographic projection with an ordered Canvas software surface instead.
-function projectPolygons(mesh){
+function projectPolygons(mesh,mist=null){
  const m=mesh.values,items=[],S=Math.SQRT1_2,T=.72,R=Math.sqrt(1-T*T);
  for(let k=0;k<m.length;k+=18){
   let depth=0;const pane=[];
@@ -205,7 +220,9 @@ function projectPolygons(mesh){
    pane.push((m[i]-m[i+1])*S,p*T-m[i+2]*R);
    depth+=p*R+m[i+2]*T;
   }
-  const layer=mesh.layers[k/18]??2,n=(offset,j)=>Math.round(Math.max(0,Math.min(1,m[k+offset+j]))*255);
+  const layer=mesh.layers[k/18]??2;
+  const tint=mist?[0,6,12].map(o=>tintFog(mist,m[k+o],m[k+o+1],m[k+o+3],m[k+o+4],m[k+o+5])):null;
+  const n=(offset,j)=>Math.round(Math.max(0,Math.min(1,tint?tint[offset/6][j-3]:m[k+offset+j]))*255);
   const colors=layer===0?[0,6,12].map(offset=>[n(offset,3),n(offset,4),n(offset,5)]):null;
   const component=(i)=>colors?Math.round((colors[0][i]+colors[1][i]+colors[2][i])/3):n(0,i+3);
   const spread=colors?Math.max(...[0,1,2].map(i=>Math.max(colors[0][i],colors[1][i],colors[2][i])-Math.min(colors[0][i],colors[1][i],colors[2][i]))):0;
@@ -311,7 +328,8 @@ function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
    }
    const q=points.map(v=>[w*.5+v.x*f/v.z,h*.5-v.y*f/v.z]);
    if(q.every(v=>v[0]<0)||q.every(v=>v[0]>w)||q.every(v=>v[1]<0)||q.every(v=>v[1]>h))continue;
-   const rgb=[3,4,5].map((k,n)=>Math.round(Math.min(1,(values[i+k]+values[i+k+6]+values[i+k+12])/3*light*(1-night*[.37,.28,.13][n]))*255));
+   const shade=[3,4,5].map((k,n)=>(values[i+k]+values[i+k+6]+values[i+k+12])/3*light*(1-night*[.37,.28,.13][n]));
+   const rgb=tintFog(cam.mist,(values[i]+values[i+6]+values[i+12])/3,(values[i+1]+values[i+7]+values[i+13])/3,...shade).map(c=>Math.round(Math.max(0,Math.min(1,c))*255));
    faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1});
   }
  }
@@ -322,10 +340,10 @@ function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
  ctx.globalAlpha=1;
 }
 function makeSoftware(owner){
- let still=[],rawStill=null,wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
+ let still=[],rawStill=null,staticMist=null,wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
  const waters=new Map(),rawWet=new Map();
- return {kind:'canvas',setTerrain:m=>{rawStill=m;still=projectPolygons(m);for(const f of still)f.still=true;ground=null;},setWater(id,m){
-  if(m?.values.length){waters.set(id,projectPolygons(m));rawWet.set(id,m);}
+ return {kind:'canvas',setTerrain:(m,mist)=>{rawStill=m;staticMist=mist;still=projectPolygons(m,staticMist);for(const f of still)f.still=true;ground=null;},setWater(id,m){
+  if(m?.values.length){waters.set(id,projectPolygons(m,staticMist));rawWet.set(id,m);}
   else{waters.delete(id);rawWet.delete(id);}
   wetDirty=true;
  },render(cam,scene,c,night,ctx){
@@ -354,7 +372,7 @@ function makeSoftware(owner){
   }
   lastScale=scale;
   const cached=ground?.stamp===stamp&&Math.abs(dx-ground.dx)<SOFTWARE_PAD-2&&Math.abs(dy-ground.dy)<SOFTWARE_PAD-2;
-  const live=projectPolygons(scene),moving=[...mergeFaces(wet,live)];
+  const live=projectPolygons(scene,cam.mist),moving=[...mergeFaces(wet,live)];
   if(cached){
    ctx.drawImage(layer,dx-ground.dx-SOFTWARE_PAD,dy-ground.dy-SOFTWARE_PAD);
    if(!moving.length)return true;
@@ -381,9 +399,9 @@ function paintLand(s,p,cam,climate,region){
  const model=new RealmMesh(),terrainCells=[],native=[],falls=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
  for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
   if(!explored(p,x,y))continue;
-  const t=terrain(s,x,y),v=hash(s.seed,x,y,82);
-  const material=voxelType(s,x,y);
   terrainCells.push({x,y});
+  if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
+  const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
   const tidal=tidalCell(s,x,y,t);
   if(t==='river'||tidal)native.push({x,y,t,tidal});
   model.layer=1;
@@ -550,7 +568,7 @@ function waterDrawCache(backend,native,region,sight,prior){
    if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
    const signatures=new Map(),motions=new Map();
    const sampled=(id)=>{const [x,y]=id.split(',').map(Number);
-    return Math.abs(x-region.x)<=region.r+1&&Math.abs(y-region.y)<=region.r+1;};
+    return Math.abs(x-region.x)<=region.r+1&&Math.abs(y-region.y)<=region.r+1&&fogShown(region.mist,x+.5,y+.5,11,true);};
    for(const bank of [s.voxelWater,s.waterFeeds,s.waters,s.snowWater]){
     if(!bank)continue;
     for(const [id,v] of Object.entries(bank))if(sampled(id)){
@@ -577,6 +595,14 @@ function waterDrawCache(backend,native,region,sight,prior){
    });
    for(const b of queue){
     const existing=packets.get(b);
+    const [bx,by]=b.split(',').map(Number).map(v=>v*WATER_BATCH);
+    const f=region.mist;
+    if(f&&!fogRectangle({...f,x:f.sx,y:f.sy,outer:f.outer+8},bx,by,bx+WATER_BATCH,by+WATER_BATCH)){
+     packets.delete(b);active.delete(b);uploaded.delete(b);
+     backend.setWater(b,null);backend.setFluid?.(b,null);
+     if(snowDrawn.delete(b))backend.setWater(b+'/snow',null);
+     continue;
+    }
     const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time);
     if(built.snow.values.length||snowDrawn.has(b)){
      backend.setWater(b+'/snow',built.snow);
@@ -643,11 +669,12 @@ export function createRealm3d(canvas){
   const width=canvas.width,height=canvas.height;
   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
-  const region={x:rx,y:ry,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+  const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
-  const key=[s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+  const key=[fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
-   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model);falls=land.falls;
+   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
+   canvas.dataset.terrainVertices=String(land.model.values.length/6);
    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
    const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
    if(!prior)waterCache?.clear();
@@ -657,7 +684,7 @@ export function createRealm3d(canvas){
   waterCache.update(s,p,t);
   const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.fp?22:cam.scale;
   const visible=o=>{
-   if(!explored(p,o.x,o.y))return false;
+   if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y))return false;
    if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
   };
@@ -706,6 +733,7 @@ export function createRealm3d(canvas){
   for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,'drop',o,realmVisualHeight(s,o));
   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
+   if(!fogShown(cam.mist,item.x,item.y,4))continue;
    const o={...item,...units.get(item.id)};
    if(cam.fp&&o.id===eye.id)continue;
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
@@ -757,7 +785,7 @@ export function createRealm3d(canvas){
    }
    for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);if(a.behind)continue;drawMarchPennant(ctx,a.x,a.y,z);}
   }
-  if(selection?.x!=null){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+  if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
   const drawMissile=(o,vx=0,vy=0,magic=false)=>{
    if(!visible(o))return;
@@ -786,7 +814,7 @@ export function createRealm3d(canvas){
     }
     continue;
    }
-   if(!same(f)||!explored(p,f.tx,f.ty)||combatTime<f.t||combatTime-f.t>.43)continue;
+   if(!same(f)||!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime-f.t>.43)continue;
    const q=reliefProject(cam,f.tx,f.ty,realmVisualHeight(s,{...f,x:f.tx,y:f.ty},.6));
    if(q.behind)continue;
    const age=Math.max(0,(combatTime-f.t)/.43),size=Math.min(38,Math.max(4,(q.pixelScale??z)*.46));
