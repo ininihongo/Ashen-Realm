@@ -3100,7 +3100,7 @@ export function applyRealm(s,role,a){
   if(!spec)return msg(false,'This scroll does not describe a known spell.');
   if(known.includes(a.spell))return msg(false,'You already know '+spec.name+'.');
   if(!pay(p.pack,{[spec.scroll]:1}))return msg(false,'Keep a '+spec.name+' scroll in your pack.');
-  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press C to open your spellbook.');
+  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press X to open your spellbook.');
  }
  case 'readySpell':{
   if(a.spell!==null&&!learnsRealmSpell(p,a.spell))return msg(false,'Learn this spell first.');

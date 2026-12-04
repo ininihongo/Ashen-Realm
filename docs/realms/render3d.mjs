@@ -1,7 +1,7 @@
 import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {REALM_FLORA,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+import {REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
 import {houseView,drawSky,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
@@ -149,11 +149,11 @@ function makeGPU(canvas){
   gl.uniform2f(perspective,b?b.lens*cam.h/cam.w:0,b?.lens??0);
   if(b)gl.uniform4f(look,b.c,b.s,b.cp,b.sp);
  };
- const terrain=gl.createBuffer(),waters=new Map(),fluidBatches=new Map(),objects=gl.createBuffer();let count=0;
+ const terrain=gl.createBuffer(),groundBuffers=new Map(),waters=new Map(),fluidBatches=new Map(),objects=gl.createBuffer();let count=0,activeGround=[];
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(program);
  function upload(buffer,mesh,usage){
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh.values),usage);
+  gl.bufferData(gl.ARRAY_BUFFER,mesh.values instanceof Float32Array?mesh.values:new Float32Array(mesh.values),usage);
   return mesh.values.length/6;
  }
  function draw(buffer,n){
@@ -163,7 +163,23 @@ function makeGPU(canvas){
   gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);
   gl.drawArrays(gl.TRIANGLES,0,n);
  }
- return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},
+ return {kind:'webgl',setTerrain(m,mist,patches){
+   count=upload(terrain,m,gl.STATIC_DRAW);
+   activeGround=[];
+   for(const [id,mesh] of patches){
+    let q=groundBuffers.get(id);
+    if(q?.mesh!==mesh){
+     const buffer=q?.buffer??gl.createBuffer();
+     q={mesh,buffer,count:upload(buffer,mesh,gl.STATIC_DRAW)};
+    }
+    groundBuffers.delete(id);groundBuffers.set(id,q);activeGround.push(q);
+   }
+   const bound=Math.max(192,patches.size);
+   while(groundBuffers.size>bound){
+    const id=groundBuffers.keys().next().value;
+    gl.deleteBuffer(groundBuffers.get(id).buffer);groundBuffers.delete(id);
+   }
+  },
   setWater(id,m){
    const prior=waters.get(id);
    if(!m?.values.length){if(prior){gl.deleteBuffer(prior.buffer);waters.delete(id);}return;}
@@ -188,7 +204,7 @@ function makeGPU(canvas){
    const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(1-.37*night),lum*(1-.28*night),lum*(1-.13*night)];
    gl.useProgram(program);setLens(0,basis,cam,sky,time);
    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(ambient,...rgb);
-   draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+   for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
    if(!fluidBatches.size)return true;
    gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
@@ -341,13 +357,23 @@ function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
 }
 function makeSoftware(owner){
  let still=[],rawStill=null,staticMist=null,wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
- const waters=new Map(),rawWet=new Map();
- return {kind:'canvas',setTerrain:(m,mist)=>{rawStill=m;staticMist=mist;still=projectPolygons(m,staticMist);for(const f of still)f.still=true;ground=null;},setWater(id,m){
+ const waters=new Map(),rawWet=new Map(),projected=new WeakMap();
+ let patches=[];
+ return {kind:'canvas',setTerrain(m,mist,groundPatches){
+  rawStill=m;patches=[...groundPatches.values()];staticMist=mist;
+  const stamp=fogStamp(mist),all=projectPolygons(m,mist);
+  for(const mesh of patches){
+   let item=projected.get(mesh);
+   if(!item||item.stamp!==stamp){item={stamp,faces:projectPolygons(mesh,mist)};projected.set(mesh,item);}
+   for(const f of item.faces)all.push(f);
+  }
+  still=all.sort(reliefDepthOrder);for(const f of still)f.still=true;ground=null;
+ },setWater(id,m){
   if(m?.values.length){waters.set(id,projectPolygons(m,staticMist));rawWet.set(id,m);}
   else{waters.delete(id);rawWet.delete(id);}
   wetDirty=true;
  },render(cam,scene,c,night,ctx){
-  if(cam.fp){paintPerspectiveSoftware(ctx,cam,[rawStill,...rawWet.values(),scene].filter(Boolean),night,c);return true;}
+  if(cam.fp){paintPerspectiveSoftware(ctx,cam,[...patches,rawStill,...rawWet.values(),scene].filter(Boolean),night,c);return true;}
   if(wetDirty){wet=[...waters.values()].flat().sort(reliefDepthOrder);wetDirty=false;}
   const scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72),w=cam.w,h=cam.h;
   const dx=w*.5-(cam.x-cam.y)*S*scale,dy=h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
@@ -396,10 +422,21 @@ function ribbon(mesh,s,x,y,u,v,width,color){
  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
 }
 function paintLand(s,p,cam,climate,region){
- const model=new RealmMesh(),terrainCells=[],native=[],falls=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
- for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
-  if(!explored(p,x,y))continue;
-  terrainCells.push({x,y});
+ const model=new RealmMesh(),native=[],falls=[];
+ const left=region.x-region.r,right=region.x+region.r,top=region.y-region.r,bottom=region.y+region.r;
+ const cx0=Math.floor(left/SIDE),cx1=Math.floor(right/SIDE);
+ const charts=[];
+ for(let y=top;y<=bottom;y++){
+  const cy=Math.floor(y/SIDE),row=y-cy*SIDE;
+  if(y===top||row===0)for(let cx=cx0;cx<=cx1;cx++)charts[cx-cx0]=p.vision[cellKey(cx,cy)];
+  for(let cx=cx0;cx<=cx1;cx++){
+   let mask=charts[cx-cx0]?.[row]??0;
+   if(!mask)continue;
+   const offset=cx*SIDE;
+   while(mask){
+    const x=offset+31-Math.clz32(mask&-mask);mask&=mask-1;
+    if(x<left||x>right)continue;
+
   if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
   const tidal=tidalCell(s,x,y,t);
@@ -432,10 +469,8 @@ function paintLand(s,p,cam,climate,region){
    }
   }
  }
- const {vertices,faces}=stitchedRelief(s,terrainCells);
- model.layer=0;
- const colors=vertices.map(([x,y])=>shade(x,y));
- for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+  }
+ }
  return {model,native,falls};
 }
 const WATER_BATCH=12;
@@ -646,9 +681,65 @@ export function realmVisualHeight(s,o,offset=0){
 function ring(ctx,q,r,color){
  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
 }
+// Neighboring ground patches share the same corner and color samplers.
+// Only explored faces are compiled. New sight or earthwork replaces the
+// affected patch, not every landscape buffer in the viewport.
+export function createGroundChunks(limit=192){
+ let world=null,hero=null;
+ const cache=new Map();
+ return (s,p,region,c)=>{
+  if(s!==world||p!==hero){cache.clear();world=s;hero=p;}
+  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,s.geology,s.atlas,
+   c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
+  const {x,y,r}=region,active=new Map();
+  let shade;
+  for(let cy=Math.floor((y-r)/SIDE);cy<=Math.floor((y+r)/SIDE);cy++)
+   for(let cx=Math.floor((x-r)/SIDE);cx<=Math.floor((x+r)/SIDE);cx++){
+    const id=cellKey(cx,cy),rows=p.vision[id];
+    if(!rows?.some(Boolean))continue;
+    const x0=cx*SIDE,y0=cy*SIDE,fog=rows.join(',');
+    let entry=cache.get(id);
+    if(!entry||entry.rev!==s.mapRevision||entry.env!==environment||entry.fog!==fog){
+     // A one-tile halo covers shared corners and the central normals.
+     const banks=[s.tileEarth,s.sedimentBed,s.footpaths,s.voxelStrata];
+     const edits=[];
+     for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++)edits.push(s.earth?.[cellKey(i,j)]??0);
+     if(banks.some(Boolean))for(let v=y0-1;v<=y0+SIDE;v++)for(let u=x0-1;u<=x0+SIDE;u++){
+      const key=cellKey(u,v),level=s.tileEarth?.[key]??0;
+      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key];
+      if(level||soil||foot||bed)edits.push(key,level,soil,foot,bed);
+     }
+     const data=edits.join('|');
+     if(!entry||entry.env!==environment||entry.fog!==fog||entry.data!==data){
+      const terrainCells=[];
+      for(let j=0;j<SIDE;j++){
+       const row=rows[j]??0;
+       if(!row)continue;
+       for(let i=0;i<SIDE;i++)if(row&(1<<i))terrainCells.push({x:x0+i,y:y0+j});
+      }
+      shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
+      const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
+      const colors=vertices.map(([x,y])=>shade(x,y));
+      model.layer=0;
+      for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+      model.values=new Float32Array(model.values);
+      entry={env:environment,fog,data,model};
+     }
+     entry.rev=s.mapRevision;
+    }
+    cache.delete(id);cache.set(id,entry);
+    active.set(id,entry.model);
+   }
+  // One full visible set always fits; recent off-screen patches occupy
+  // only the remainder and are evicted least-recently-used.
+  const bound=Math.max(limit,active.size);
+  while(cache.size>bound)cache.delete(cache.keys().next().value);
+  return active;
+ };
+}
 export function createRealm3d(canvas){
  let surface=null,backend=null,version=null,waterCache=null,falls=[];
- const buildingModels=new Map(),regionStamp={};
+ const buildingModels=new Map(),regionStamp={},groundChunks=createGroundChunks();
  const ready=()=>{
   if(!backend){
    try{
@@ -674,8 +765,9 @@ export function createRealm3d(canvas){
   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
   const key=[fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
   if(version!==key){
-   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
-   canvas.dataset.terrainVertices=String(land.model.values.length/6);
+   const patches=groundChunks(s,p,region,c);
+   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
+   canvas.dataset.terrainVertices=String((land.model.values.length+[...patches.values()].reduce((n,m)=>n+m.values.length,0))/6);
    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
    const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
    if(!prior)waterCache?.clear();

@@ -291,6 +291,24 @@ function atlasSite(a,q){
  const [cx,cy]=chunkAt(x,y);
  return {...q,id:cellKey(cx,cy),cx,cy,x,y};
 }
+// A small, lazy working set keyed by seed, generator, layer and chunk.
+// Cached samples are immutable: terraforming and plate offsets stay outside.
+const proceduralChunks=new Map();
+let lastProceduralKey,lastProceduralChunk;
+function proceduralSample(seed,x,y,gen,layer,calculate){
+ const cx=Math.floor(x/SIDE),cy=Math.floor(y/SIDE);
+ const key=seed+'/'+gen+'/'+layer+'/'+cx+'/'+cy;
+ let chunk=key===lastProceduralKey?lastProceduralChunk:proceduralChunks.get(key);
+ if(key!==lastProceduralKey){
+  if(!chunk)chunk=new Array(SIDE*SIDE);
+  else proceduralChunks.delete(key);
+  proceduralChunks.set(key,chunk);
+  if(proceduralChunks.size>192)proceduralChunks.delete(proceduralChunks.keys().next().value);
+  lastProceduralKey=key;lastProceduralChunk=chunk;
+ }
+ const i=(Math.floor(y)-cy*SIDE)*SIDE+Math.floor(x)-cx*SIDE;
+ return chunk[i]??(chunk[i]=calculate());
+}
 export function terrain(seed,x,y,gen=1){
  if(typeof seed==='object'){
   const a=atlasHere(seed,x,y);
@@ -304,6 +322,11 @@ export function terrain(seed,x,y,gen=1){
   const s=seed;
   return mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1));
  }
+ if(Number.isInteger(x)&&Number.isInteger(y))
+  return proceduralSample(seed,x,y,gen,'terrain',()=>proceduralTerrain(seed,x,y,gen));
+ return proceduralTerrain(seed,x,y,gen);
+}
+function proceduralTerrain(seed,x,y,gen){
  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
  const height=continentalHeight(seed,x,y,gen);
  const h=height*(1-anchor)+(.52+.09*mapNoise(seed,x,y,18,22,gen))*anchor;
@@ -1064,6 +1087,11 @@ export function elevation(seed,x,y,gen=1){
   }
   gen=seed.settlementGen??1;seed=seed.seed;
  }
+ if(x-Math.floor(x)===.5&&y-Math.floor(y)===.5)
+  return proceduralSample(seed,x,y,gen,'bed',()=>proceduralElevation(seed,x,y,gen));
+ return proceduralElevation(seed,x,y,gen);
+}
+function proceduralElevation(seed,x,y,gen){
  const d=Math.hypot(x,y),anchor=Math.max(0,Math.min(1,(70-d)/38));
  const h=blend(continentalHeight(seed,x,y,gen),.52+.09*mapNoise(seed,x,y,18,22,gen),anchor);
  const raw=(h-.38)*6,depth=Math.abs(raw);

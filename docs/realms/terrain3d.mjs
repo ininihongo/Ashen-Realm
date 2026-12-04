@@ -6,7 +6,7 @@ const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
 function sampleCache(bank,s){
- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed];
+ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
  let value=bank.get(s);
  if(!value||signature.some((v,i)=>v!==value.signature[i])){
   value={signature,map:new Map()};bank.set(s,value);
@@ -34,7 +34,12 @@ export function regionMapStamp(cache,s,p,l,t,r,b){
  };
  for(const field of stampCellFields)section(s[field],1);
  for(const field of stampChunkFields)section(s[field],16);
- section(p.vision,16);
+ for(let cy=Math.floor(oy/SIDE);cy<=Math.floor(ey/SIDE);cy++)
+  for(let cx=Math.floor(ox/SIDE);cx<=Math.floor(ex/SIDE);cx++){
+   const id=cellKey(cx,cy),rows=p.vision[id];
+   if(rows)details.push(id,...rows);
+  }
+ details.push(';');
  const geo=g=>{
   details.push(g?.version??0,g?.drift??0);
   for(const f of g?.faults??[])if(f.x+f.radius+2>=ox&&f.x-f.radius-2<=ex&&f.y+f.radius+2>=oy&&f.y-f.radius-2<=ey)
@@ -74,10 +79,11 @@ export const waterBlendDuration=(t,previous)=>previous===null||t<=previous?0:Mat
 // entering the view with land is already wet; only a known dry bed animates.
 export function waterSightSnapshot(p,l,t,r,b){
  const rows=new Map();
- for(const id in p.vision){
-  const k=id.indexOf(','),x=Number(id.slice(0,k))*SIDE,y=Number(id.slice(k+1))*SIDE;
-  if(x+SIDE>l&&x<=r&&y+SIDE>t&&y<=b)rows.set(id,p.vision[id].slice());
- }
+ for(let cy=Math.floor(t/SIDE);cy<=Math.floor(b/SIDE);cy++)
+  for(let cx=Math.floor(l/SIDE);cx<=Math.floor(r/SIDE);cx++){
+   const id=cellKey(cx,cy),row=p.vision[id];
+   if(row)rows.set(id,row.slice());
+  }
  return (x,y)=>{
   if(x<l||x>r||y<t||y>b)return false;
   const a=Math.floor(x/SIDE),c=Math.floor(y/SIDE);

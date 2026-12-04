@@ -1,0 +1,346 @@
+--- a/public/realms/index.html
++++ b/public/realms/index.html
+@@ -23,7 +23,7 @@
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+- <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>C</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
++ <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -3,7 +3,7 @@
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_FLORA,DAY,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
++import {exactRoadAt,REALM_FLORA,DAY,SIDE,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+@@ -153,11 +153,11 @@
+   gl.uniform2f(perspective,b?b.lens*cam.h/cam.w:0,b?.lens??0);
+   if(b)gl.uniform4f(look,b.c,b.s,b.cp,b.sp);
+  };
+- const terrain=gl.createBuffer(),waters=new Map(),fluidBatches=new Map(),objects=gl.createBuffer();let count=0;
++ const terrain=gl.createBuffer(),groundBuffers=new Map(),waters=new Map(),fluidBatches=new Map(),objects=gl.createBuffer();let count=0,activeGround=[];
+  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.useProgram(program);
+  function upload(buffer,mesh,usage){
+   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
+-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(mesh.values),usage);
++  gl.bufferData(gl.ARRAY_BUFFER,mesh.values instanceof Float32Array?mesh.values:new Float32Array(mesh.values),usage);
+   return mesh.values.length/6;
+  }
+  function draw(buffer,n){
+@@ -167,7 +167,23 @@
+   gl.enableVertexAttribArray(c);gl.vertexAttribPointer(c,3,gl.FLOAT,false,24,12);
+   gl.drawArrays(gl.TRIANGLES,0,n);
+  }
+- return {kind:'webgl',setTerrain:m=>{count=upload(terrain,m,gl.STATIC_DRAW);},
++ return {kind:'webgl',setTerrain(m,mist,patches){
++   count=upload(terrain,m,gl.STATIC_DRAW);
++   activeGround=[];
++   for(const [id,mesh] of patches){
++    let q=groundBuffers.get(id);
++    if(q?.mesh!==mesh){
++     const buffer=q?.buffer??gl.createBuffer();
++     q={mesh,buffer,count:upload(buffer,mesh,gl.STATIC_DRAW)};
++    }
++    groundBuffers.delete(id);groundBuffers.set(id,q);activeGround.push(q);
++   }
++   const bound=Math.max(192,patches.size);
++   while(groundBuffers.size>bound){
++    const id=groundBuffers.keys().next().value;
++    gl.deleteBuffer(groundBuffers.get(id).buffer);groundBuffers.delete(id);
++   }
++  },
+   setWater(id,m){
+    const prior=waters.get(id);
+    if(!m?.values.length){if(prior){gl.deleteBuffer(prior.buffer);waters.delete(id);}return;}
+@@ -192,7 +208,7 @@
+    const lum=1-Math.min(.16,c.cloud*.12),rgb=[lum*(1-.37*night),lum*(1-.28*night),lum*(1-.13*night)];
+    gl.useProgram(program);setLens(0,basis,cam,sky,time);
+    gl.uniform3f(eye,cam.x,cam.y,cam.h3??0);gl.uniform2f(unit,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(ambient,...rgb);
+-   draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
++   for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
+    if(!fluidBatches.size)return true;
+    gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
+@@ -345,13 +361,23 @@
+ }
+ function makeSoftware(owner){
+  let still=[],rawStill=null,staticMist=null,wet=[],wetDirty=false,ground=null,layer=null,layerCtx=null,lastScale=null;
+- const waters=new Map(),rawWet=new Map();
+- return {kind:'canvas',setTerrain:(m,mist)=>{rawStill=m;staticMist=mist;still=projectPolygons(m,staticMist);for(const f of still)f.still=true;ground=null;},setWater(id,m){
++ const waters=new Map(),rawWet=new Map(),projected=new WeakMap();
++ let patches=[];
++ return {kind:'canvas',setTerrain(m,mist,groundPatches){
++  rawStill=m;patches=[...groundPatches.values()];staticMist=mist;
++  const stamp=fogStamp(mist),all=projectPolygons(m,mist);
++  for(const mesh of patches){
++   let item=projected.get(mesh);
++   if(!item||item.stamp!==stamp){item={stamp,faces:projectPolygons(mesh,mist)};projected.set(mesh,item);}
++   for(const f of item.faces)all.push(f);
++  }
++  still=all.sort(reliefDepthOrder);for(const f of still)f.still=true;ground=null;
++ },setWater(id,m){
+   if(m?.values.length){waters.set(id,projectPolygons(m,staticMist));rawWet.set(id,m);}
+   else{waters.delete(id);rawWet.delete(id);}
+   wetDirty=true;
+  },render(cam,scene,c,night,ctx){
+-  if(cam.fp){paintPerspectiveSoftware(ctx,cam,[rawStill,...rawWet.values(),scene].filter(Boolean),night,c);return true;}
++  if(cam.fp){paintPerspectiveSoftware(ctx,cam,[...patches,rawStill,...rawWet.values(),scene].filter(Boolean),night,c);return true;}
+   if(wetDirty){wet=[...waters.values()].flat().sort(reliefDepthOrder);wetDirty=false;}
+   const scale=cam.scale,S=Math.SQRT1_2,R=Math.sqrt(1-.72*.72),w=cam.w,h=cam.h;
+   const dx=w*.5-(cam.x-cam.y)*S*scale,dy=h*.5-((cam.x+cam.y)*S*.72-(cam.h3??0)*R)*scale;
+@@ -423,10 +449,21 @@
+  return {rich:richArt?(modest?8:10):0,detail:modest?13:16,outer:modest?19:26,extra:modest?18:36,drop:modest?14:20};
+ }
+ function paintLand(s,p,cam,climate,region,art,priorLevels){
+- const model=new RealmMesh(),terrainCells=[],native=[],falls=[],plants=[],shade=makeGroundShading(s,climate,Math.round(climate.snowCover*10)/10);
+- for(let y=region.y-region.r;y<=region.y+region.r;y++)for(let x=region.x-region.r;x<=region.x+region.r;x++){
+-  if(!explored(p,x,y))continue;
+-  terrainCells.push({x,y});
++ const model=new RealmMesh(),native=[],falls=[],plants=[];
++ const left=region.x-region.r,right=region.x+region.r,top=region.y-region.r,bottom=region.y+region.r;
++ const cx0=Math.floor(left/SIDE),cx1=Math.floor(right/SIDE);
++ const charts=[];
++ for(let y=top;y<=bottom;y++){
++  const cy=Math.floor(y/SIDE),row=y-cy*SIDE;
++  if(y===top||row===0)for(let cx=cx0;cx<=cx1;cx++)charts[cx-cx0]=p.vision[cellKey(cx,cy)];
++  for(let cx=cx0;cx<=cx1;cx++){
++   let mask=charts[cx-cx0]?.[row]??0;
++   if(!mask)continue;
++   const offset=cx*SIDE;
++   while(mask){
++    const x=offset+31-Math.clz32(mask&-mask);mask&=mask-1;
++    if(x<left||x>right)continue;
++
+   if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
+   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
+   const tidal=tidalCell(s,x,y,t);
+@@ -464,6 +501,8 @@
+    }
+   }
+  }
++  }
++ }
+  model.layer=2;
+  const levels=new Map(),outer=[];
+  for(const q of plants){
+@@ -486,10 +525,6 @@
+    resourceVisualScale(node)*(.055+.945*node.growth),REALM_FLORA[node.species],true,null,detail);
+   if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:rx,y:ry,v,detail});
+  }
+- const {vertices,faces}=stitchedRelief(s,terrainCells);
+- model.layer=0;
+- const colors=vertices.map(([x,y])=>shade(x,y));
+- for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+  return {model,native,falls,levels};
+ }
+ const WATER_BATCH=12;
+@@ -700,9 +735,65 @@
+ function ring(ctx,q,r,color){
+  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
+ }
++// Neighboring ground patches share the same corner and color samplers.
++// Only explored faces are compiled. New sight or earthwork replaces the
++// affected patch, not every landscape buffer in the viewport.
++export function createGroundChunks(limit=192){
++ let world=null,hero=null;
++ const cache=new Map();
++ return (s,p,region,c)=>{
++  if(s!==world||p!==hero){cache.clear();world=s;hero=p;}
++  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,s.geology,s.atlas,
++   c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
++  const {x,y,r}=region,active=new Map();
++  let shade;
++  for(let cy=Math.floor((y-r)/SIDE);cy<=Math.floor((y+r)/SIDE);cy++)
++   for(let cx=Math.floor((x-r)/SIDE);cx<=Math.floor((x+r)/SIDE);cx++){
++    const id=cellKey(cx,cy),rows=p.vision[id];
++    if(!rows?.some(Boolean))continue;
++    const x0=cx*SIDE,y0=cy*SIDE,fog=rows.join(',');
++    let entry=cache.get(id);
++    if(!entry||entry.rev!==s.mapRevision||entry.env!==environment||entry.fog!==fog){
++     // A one-tile halo covers shared corners and the central normals.
++     const banks=[s.tileEarth,s.sedimentBed,s.footpaths,s.voxelStrata];
++     const edits=[];
++     for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++)edits.push(s.earth?.[cellKey(i,j)]??0);
++     if(banks.some(Boolean))for(let v=y0-1;v<=y0+SIDE;v++)for(let u=x0-1;u<=x0+SIDE;u++){
++      const key=cellKey(u,v),level=s.tileEarth?.[key]??0;
++      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key];
++      if(level||soil||foot||bed)edits.push(key,level,soil,foot,bed);
++     }
++     const data=edits.join('|');
++     if(!entry||entry.env!==environment||entry.fog!==fog||entry.data!==data){
++      const terrainCells=[];
++      for(let j=0;j<SIDE;j++){
++       const row=rows[j]??0;
++       if(!row)continue;
++       for(let i=0;i<SIDE;i++)if(row&(1<<i))terrainCells.push({x:x0+i,y:y0+j});
++      }
++      shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
++      const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
++      const colors=vertices.map(([x,y])=>shade(x,y));
++      model.layer=0;
++      for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
++      model.values=new Float32Array(model.values);
++      entry={env:environment,fog,data,model};
++     }
++     entry.rev=s.mapRevision;
++    }
++    cache.delete(id);cache.set(id,entry);
++    active.set(id,entry.model);
++   }
++  // One full visible set always fits; recent off-screen patches occupy
++  // only the remainder and are evicted least-recently-used.
++  const bound=Math.max(limit,active.size);
++  while(cache.size>bound)cache.delete(cache.keys().next().value);
++  return active;
++ };
++}
+ export function createRealm3d(canvas){
+  let surface=null,backend=null,version=null,waterCache=null,falls=[];
+- const buildingModels=new Map(),regionStamp={};
++ const buildingModels=new Map(),regionStamp={},groundChunks=createGroundChunks();
+  let priorLevels=new Map(),dropLevels=new Set(),artRealm=null,ax,ay;
+  const ready=()=>{
+   if(!backend){
+@@ -734,8 +825,9 @@
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+   const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+-   const land=paintLand(s,p,cam,c,region,art,priorLevels);priorLevels=land.levels;backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null);falls=land.falls;
+-   canvas.dataset.terrainVertices=String(land.model.values.length/6);canvas.dataset.resourceDetails=String(land.levels.size);
++   const patches=groundChunks(s,p,region,c);
++   const land=paintLand(s,p,cam,c,region,art,priorLevels);priorLevels=land.levels;backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
++   canvas.dataset.terrainVertices=String((land.model.values.length+[...patches.values()].reduce((n,m)=>n+m.values.length,0))/6);canvas.dataset.resourceDetails=String(land.levels.size);
+    const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+    const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+    if(!prior)waterCache?.clear();
+--- a/public/realms/terrain3d.mjs
++++ b/public/realms/terrain3d.mjs
+@@ -6,7 +6,7 @@
+ export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
+ const centers=new WeakMap(),edges=new WeakMap();
+ function sampleCache(bank,s){
+- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed];
++ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
+  let value=bank.get(s);
+  if(!value||signature.some((v,i)=>v!==value.signature[i])){
+   value={signature,map:new Map()};bank.set(s,value);
+@@ -34,7 +34,12 @@
+  };
+  for(const field of stampCellFields)section(s[field],1);
+  for(const field of stampChunkFields)section(s[field],16);
+- section(p.vision,16);
++ for(let cy=Math.floor(oy/SIDE);cy<=Math.floor(ey/SIDE);cy++)
++  for(let cx=Math.floor(ox/SIDE);cx<=Math.floor(ex/SIDE);cx++){
++   const id=cellKey(cx,cy),rows=p.vision[id];
++   if(rows)details.push(id,...rows);
++  }
++ details.push(';');
+  const geo=g=>{
+   details.push(g?.version??0,g?.drift??0);
+   for(const f of g?.faults??[])if(f.x+f.radius+2>=ox&&f.x-f.radius-2<=ex&&f.y+f.radius+2>=oy&&f.y-f.radius-2<=ey)
+@@ -74,10 +79,11 @@
+ // entering the view with land is already wet; only a known dry bed animates.
+ export function waterSightSnapshot(p,l,t,r,b){
+  const rows=new Map();
+- for(const id in p.vision){
+-  const k=id.indexOf(','),x=Number(id.slice(0,k))*SIDE,y=Number(id.slice(k+1))*SIDE;
+-  if(x+SIDE>l&&x<=r&&y+SIDE>t&&y<=b)rows.set(id,p.vision[id].slice());
+- }
++ for(let cy=Math.floor(t/SIDE);cy<=Math.floor(b/SIDE);cy++)
++  for(let cx=Math.floor(l/SIDE);cx<=Math.floor(r/SIDE);cx++){
++   const id=cellKey(cx,cy),row=p.vision[id];
++   if(row)rows.set(id,row.slice());
++  }
+  return (x,y)=>{
+   if(x<l||x>r||y<t||y>b)return false;
+   const a=Math.floor(x/SIDE),c=Math.floor(y/SIDE);
+--- a/public/realms/world.mjs
++++ b/public/realms/world.mjs
+@@ -291,6 +291,24 @@
+  const [cx,cy]=chunkAt(x,y);
+  return {...q,id:cellKey(cx,cy),cx,cy,x,y};
+ }
++// A small, lazy working set keyed by seed, generator, layer and chunk.
++// Cached samples are immutable: terraforming and plate offsets stay outside.
++const proceduralChunks=new Map();
++let lastProceduralKey,lastProceduralChunk;
++function proceduralSample(seed,x,y,gen,layer,calculate){
++ const cx=Math.floor(x/SIDE),cy=Math.floor(y/SIDE);
++ const key=seed+'/'+gen+'/'+layer+'/'+cx+'/'+cy;
++ let chunk=key===lastProceduralKey?lastProceduralChunk:proceduralChunks.get(key);
++ if(key!==lastProceduralKey){
++  if(!chunk)chunk=new Array(SIDE*SIDE);
++  else proceduralChunks.delete(key);
++  proceduralChunks.set(key,chunk);
++  if(proceduralChunks.size>192)proceduralChunks.delete(proceduralChunks.keys().next().value);
++  lastProceduralKey=key;lastProceduralChunk=chunk;
++ }
++ const i=(Math.floor(y)-cy*SIDE)*SIDE+Math.floor(x)-cx*SIDE;
++ return chunk[i]??(chunk[i]=calculate());
++}
+ export function terrain(seed,x,y,gen=1){
+  if(typeof seed==='object'){
+   const a=atlasHere(seed,x,y);
+@@ -304,6 +322,11 @@
+   const s=seed;
+   return mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1));
+  }
++ if(Number.isInteger(x)&&Number.isInteger(y))
++  return proceduralSample(seed,x,y,gen,'terrain',()=>proceduralTerrain(seed,x,y,gen));
++ return proceduralTerrain(seed,x,y,gen);
++}
++function proceduralTerrain(seed,x,y,gen){
+  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
+  const height=continentalHeight(seed,x,y,gen);
+  const h=height*(1-anchor)+(.52+.09*mapNoise(seed,x,y,18,22,gen))*anchor;
+@@ -1256,6 +1279,11 @@
+   }
+   gen=seed.settlementGen??1;basinRelief=seed.basinRelief;seed=seed.seed;
+  }
++ if(x-Math.floor(x)===.5&&y-Math.floor(y)===.5)
++  return proceduralSample(seed,x,y,gen,basinRelief===1?'deep-bed':'bed',()=>proceduralElevation(seed,x,y,gen,basinRelief));
++ return proceduralElevation(seed,x,y,gen,basinRelief);
++}
++function proceduralElevation(seed,x,y,gen,basinRelief){
+  const d=Math.hypot(x,y),anchor=Math.max(0,Math.min(1,(70-d)/38));
+  const h=blend(continentalHeight(seed,x,y,gen),.52+.09*mapNoise(seed,x,y,18,22,gen),anchor);
+  const raw=(h-.38)*6,depth=Math.abs(raw);
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -3227,7 +3227,7 @@
+   if(!spec)return msg(false,'This scroll does not describe a known spell.');
+   if(known.includes(a.spell))return msg(false,'You already know '+spec.name+'.');
+   if(!pay(p.pack,{[spec.scroll]:1}))return msg(false,'Keep a '+spec.name+' scroll in your pack.');
+-  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press C to open your spellbook.');
++  p.learnedSpells=[...known,a.spell];return msg(true,'Learned '+spec.name+'. Press X to open your spellbook.');
+  }
+  case 'readySpell':{
+   if(a.spell!==null&&!learnsRealmSpell(p,a.spell))return msg(false,'Learn this spell first.');
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -1433,7 +1433,7 @@
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>C</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
++ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ 
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+@@ -1917,7 +1917,8 @@
+  }
+  if(k==='escape'){if(me().rest){void action({action:'wake'},true);return;}if(placing?.type==='marketZone'&&placing.pending)return;placing=null;army=null;selected=null;pan=false;}
+  if(/^[123]$/.test(k))chooseArmy({1:'melee',2:'ranged',3:'magic'}[k]);
+- if(k==='c'){if(e.shiftKey)order('charge');else if(!placing)open('spellbook');return;}
++ if(k==='x'&&!placing&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();open('spellbook');return;}
++ if(k==='c'&&e.shiftKey){order('charge');return;}
+  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ const touchControls=attachTouchControls({

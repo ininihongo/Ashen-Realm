@@ -70,6 +70,11 @@ if(mode==='test'){
   for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
    execFileSync(process.execPath,[fixture,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=38){
+  const fixture=join(root,'on-going work','038-smoother-terrain','test-ground-cache.mjs');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[fixture,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');
