@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {metersHTML,unlockedMoves,presentAbilities} from './public/realms/hud-ui.mjs';
+const p={hp:120,mana:65.7,water:22,food:115,stamina:51,xp:101,stats:{strength:3,perception:7,agility:4,endurance:4},cooldowns:{agility:12.02}};
+const meters=metersHTML(p,200,150);
+assert.equal((meters.match(/role="meter"/g)||[]).length,6);
+assert.match(meters,/aria-label="Health" aria-valuemin="0" aria-valuemax="200" aria-valuenow="120"/);
+assert.match(meters,/aria-label="Water" aria-valuemin="0" aria-valuemax="150" aria-valuenow="22"/);
+assert.match(meters,/aria-label="XP" aria-valuemin="0" aria-valuemax="50" aria-valuenow="1"/);
+const ready=unlockedMoves(p,10);
+assert.deepEqual(ready.map(x=>[x.stat,x.hotkey,x.seconds]),[['perception',2,0],['endurance',3,0],['agility',6,3]]);
+assert.equal(unlockedMoves(p,13).at(-1).seconds,0);
+let count=0;const buttons={};
+const mock={dataset:{},set innerHTML(markup){count++; for(const [,id] of markup.matchAll(/data-special="(\w+)"/g)){
+ const small={textContent:''};buttons[id]={dataset:{},small,querySelector:()=>small,setAttribute(){}};
+}},querySelector:q=>buttons[q.match(/"(\w+)"/)[1]]};
+presentAbilities(mock,p,10);assert.equal(count,1);assert.equal(buttons.agility.disabled,true);
+presentAbilities(mock,p,12);assert.equal(count,1);assert.equal(buttons.agility.small.textContent,'1');
+presentAbilities(mock,p,13);assert.equal(count,1);assert.equal(buttons.agility.disabled,false);
+p.stats.strength=4;presentAbilities(mock,p,13);assert.equal(count,2);assert(buttons.strength);
+presentAbilities(mock,{hp:100,stats:{}},10);assert.equal(mock.hidden,true);
+console.log('PASS: six HUD meters, stable SPECIAL slots, rank-four + cooldown behavior, and no duplicate render.');

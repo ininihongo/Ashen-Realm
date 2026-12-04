@@ -75,6 +75,7 @@ export function createDisplay(root,viewport,canvas,ctx,storageKey=k=>k){
  return {
   resize,apply,
   current:()=>({...prefs,mode:layout}),
+  normalLayout:()=>returnTo,
   status:()=>box&&[box.width,box.height],
  };
 }
