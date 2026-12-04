@@ -1,6 +1,7 @@
 import {mkdirSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
+import {installTouchHooks} from './touch-build.mjs';
 const [source,out]=process.argv.slice(2);
 if(!source||!out)throw Error('Usage: node build.mjs <public/realms folder> <empty output folder>');
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
@@ -20,6 +21,7 @@ for(const name of readdirSync(source).sort()){
    throw Error('Unexpected offline connections menu');
   data=data.slice(0,panelStart)+" if(OFFLINE)return '<h3>Browser solo play</h3><p>This browser keeps your solo save. Export or import it from the title screen.</p><p>This preview does not host multiplayer or connect to GitHub backups.</p>'+back;\n"+data.slice(panelEnd);
 
+  data=installTouchHooks(data);
  }
  files['realms/'+name]=data;
 }
@@ -27,6 +29,7 @@ let html=readFileSync(join(source,'index.html'),'utf8');
 html=html.replace('<html lang="en">','<html lang="en" data-edition="local" data-release="browser-preview">')
  .replaceAll('"/realms/','"./realms/')
  .replace('href="/"','href="./"')
+ .replace('</head>','<link rel="stylesheet" href="./touch.css"></head>')
  .replace('id="live" class="prim"','id="live" hidden')
  .replace('id="solo">Start solo realm','id="solo" class="prim">Start a Solo Realm')
  .replace('Continue saved realm','Continue a Previous Realm')
@@ -37,6 +40,8 @@ html=html.replace('<html lang="en">','<html lang="en" data-edition="local" data-
 if(!html.includes('id="offlineStatus"')||!html.includes('data-edition="local"'))throw Error('Unexpected game page');
 files['index.html']=html;
 files['browser.mjs']=read('browser.mjs');
+files['realms/touch.mjs']=read('touch.mjs');
+files['touch.css']=read('touch.css');
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const manifest=Object.entries(files).map(([path,data])=>[path,sha(data)]);
 for(const [path,data] of Object.entries(files))writeFileSync(join(out,path),data);

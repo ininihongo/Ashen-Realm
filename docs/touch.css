@@ -1,0 +1,16 @@
+.touch-controls{position:absolute;inset:0;z-index:4;pointer-events:none}
+.touch-controls button{pointer-events:auto;touch-action:manipulation}
+.touch-menu-button{position:absolute;right:12px;top:12px;width:44px;padding:0;background:#16232ae8;font-size:1.2rem}
+.viewport:has(.touch-controls:not([hidden])) .scale{top:63px}
+.touch-menu{position:absolute;pointer-events:auto;right:12px;top:63px;width:min(315px,calc(100% - 24px));max-height:calc(100% - 76px);overflow:auto;overscroll-behavior:contain;padding:12px;background:#131f29dc;border:1px solid #ac9b70;border-radius:10px;color:#fff3d7;box-shadow:0 12px 35px #0007;touch-action:pan-y}
+.touch-menu-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}
+.touch-menu-grid button{min-height:44px;padding:5px;font-size:.86rem;background:#263938e8}
+.touch-pad{position:absolute;transform:translate(-50%,-50%);width:92px;height:92px;border:2px solid #e2c68690;border-radius:50%;background:#17252e75}
+.touch-pad i{display:block;position:absolute;top:50%;left:50%;width:30px;height:30px;border-radius:50%;background:#edcf8bdc;transform:translate(calc(-50% + var(--stick-x,0px)),calc(-50% + var(--stick-y,0px)))}
+@media (max-width:700px) and (any-pointer:coarse){
+ .mast{flex-wrap:wrap}
+ .lobby{overflow:auto}
+ .lobby h1{font-size:clamp(2rem,10vw,3.5rem)}
+}
+
+.touch-menu p{font-size:.78rem;margin:5px 0 9px;line-height:1.35;color:#ebdfc3}

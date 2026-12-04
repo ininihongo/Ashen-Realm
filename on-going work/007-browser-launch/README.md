@@ -37,8 +37,9 @@ The branch's /docs game layers the 006 Living Shorelines changes over Living Fro
 The preview uses its own solo save namespace. It can import a supported raw
 realm JSON file or an exported Browser Preview JSON backup. An existing
 downloaded HTML game's browser storage is a separate origin; there is no
-automatic migration from portable saves. Keyboard and mouse are recommended
-for this first preview. Public internet multiplayer, passwordless joining,
+automatic migration from portable saves. Touchscreens have a drag joystick, tap-to-attack or gather, and a top-right
+Interaction menu. Desktop mouse and keyboard remain available. Local QA
+uses Chromium touch emulation, not physical iOS or Android devices. Public internet multiplayer, passwordless joining,
 and standalone private GitHub backup sign-in are **not** included in this
 preview. The existing portable host supports trusted LAN/private-VPN play
 independently; do not expose that launcher to the public internet.
