@@ -831,6 +831,37 @@ export function addWorldProp(mesh,kind,o,h){
   }
   return;
  }
+ if(kind==='corpse'){
+  const c=o.corpse;if(!c)return;
+  const a=c.angle??0,box=localBoxes(mesh,x,y,h,a),col=c.color??'#806b59';
+  if(c.shape==='ooze'){
+   jewel(mesh,x,y,h,.40,.29,.105,shade(col,-.18),7,a);
+   box(-.27,.13,0,.23,.16,.039,shade(col,.02));
+   return;
+  }
+  if(c.shape==='person'){
+   box(-.03,0,.025,.53,.33,.17,shade(col,-.13));
+   box(-.40,-.08,.014,.37,.10,.12,shade(col,-.34),.18);
+   box(-.42,.079,.015,.34,.10,.12,shade(col,-.40),-.16);
+   box(.004,-.23,.015,.36,.09,.10,shade(col,-.04),-.15);
+   box(.12,.21,.013,.31,.09,.095,shade(col,-.17),.33);
+   jewel(mesh,x+Math.cos(a)*.35,y+Math.sin(a)*.35,h+.016,.112,.11,.18,'#8c895c',6,a);
+   return;
+  }
+  const big=['tusk','stinger','shell'].includes(c.shape)?1.16:.90;
+  const p=(u,v)=>[x+Math.cos(a)*u-Math.sin(a)*v,y+Math.sin(a)*u+Math.cos(a)*v];
+  const [hx,hy]=p(.39*big,.03);
+  jewel(mesh,x,y,h+.016,.43*big,.255*big,.24,shade(col,-.14),7,a);
+  jewel(mesh,hx,hy,h+.009,.18*big,.135*big,.14,shade(col,.04),6,a);
+  if(c.shape!=='shell'){
+   const legs=c.shape==='spider'?4:2;
+   for(const side of [-1,1])for(let j=0;j<legs;j++)
+    box((j-(legs-1)/2)*.24*big,side*.26*big,.014,.074,.23*big,.065,shade(col,-.35),side*(j%2?.22:-.30));
+  }
+  if(c.shape==='tusk')for(const sign of [-1,1])box(.55*big,sign*.094,.052,.121,.030,.038,'#d7c4a0',sign*.36);
+  if(['hound','raptor','stinger'].includes(c.shape))box(-.53*big,.077,.025,.31*big,.070,.075,shade(col,-.30),-.33);
+  return;
+ }
  if(kind==='drop'){
   const cols=o.reserved?['#91866d','#b0a087']:['#9b7650','#d5a175'];
   jewel(mesh,x,y,h,.21,.165,.28,cols[0],7,.4);

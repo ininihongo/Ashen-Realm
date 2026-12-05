@@ -236,6 +236,12 @@ if(mode==='test'){
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=67){
+  const tests=join(root,'on-going work','067-elite-hostiles');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-hostile-ranks.mjs','test-hostile-remains.mjs'])
+    execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

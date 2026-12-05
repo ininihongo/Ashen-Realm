@@ -3,7 +3,7 @@ import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
 import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
-import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+import {hostileRankLabel,isWildPackAlpha,wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
@@ -855,7 +855,24 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   }
   ctx.restore();
  }
- for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d))ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
+ for(const o of Object.values(s.foes))
+  if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&visible(o)&&visibleActor(o))
+   ellipse(ctx,X(o.x),Y(o.y),Math.max(2,z*.34),Math.max(1,z*.19),'#596848');
+ for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d)){
+  if(d.corpse){
+   const c=d.corpse,col=c.color??'#806b59';
+   ctx.save();ctx.translate(X(d.x),Y(d.y));ctx.rotate(c.angle??0);
+   ellipse(ctx,0,0,Math.max(2,z*.52),Math.max(1,z*.26),'#303224');
+   ellipse(ctx,0,0,Math.max(2,z*.41),Math.max(1,z*.195),col);
+   if(c.shape!=='ooze'){
+    const limbs=c.shape==='spider'?4:2;
+    for(const sign of [-1,1])for(let j=0;j<limbs;j++)stroke(ctx,(j-(limbs-1)/2)*z*.18,sign*z*.12,(j-(limbs-1)/2)*z*.22,sign*z*.28,'#4e4838',Math.max(1,z*.054));
+    ellipse(ctx,z*.38,0,Math.max(1,z*.155),Math.max(1,z*.108),c.shape==='person'?'#8c895c':col);
+   }
+   ctx.restore();continue;
+  }
+  ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
+ }
  for(const g of Object.values(s.ballistae))if(visible(g)){
   const x=X(g.x),y=Y(g.y);stroke(ctx,x-z*.26,y,x+z*.26,y,'#402c25',Math.max(2,z*.12));stroke(ctx,x,y-z*.33,x,y+z*.27,'#c39052',Math.max(2,z*.10));
  }
@@ -868,8 +885,12 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
+  if(o.hp>0&&z>=8&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+   const spin=time*2+i*Math.PI/2;
+   dot(ctx,x+Math.cos(spin)*z*.46,y-z*(.40+(1+Math.sin(spin*1.5))*.16),Math.max(1,z*.053),i%2?'#edc47e':'#fff0ad');
+  }
   if(!hudless&&o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
-  if(!hudless&&(o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
+  if(!hudless&&(o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):hostileRankLabel(o),x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
   if(o.task?.kind==='caravan'&&z>6){
    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
   }

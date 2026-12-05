@@ -22,7 +22,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
@@ -680,7 +680,7 @@ function targetAt(pt){
   ...Object.values(s.players).filter(x=>x.role!==role&&authed(x)).map(x=>({...x,sel:'partner',label:x.name??'Host',r:.47})),
   ...Object.values(s.foes).filter(x=>!x.dead&&authed(x)).map(x=>({...x,sel:'enemy',label:x.creature,r:.56})),
   ...Object.values(s.people).filter(x=>!x.bed&&x.hp>0&&authed(x)).map(x=>({...x,sel:'person',label:x.name,r:.47})),
-  ...Object.values(s.drops).filter(authed).map(x=>({...x,sel:'drop',label:'Dropped supplies',r:.4})),
+  ...Object.values(s.drops).filter(authed).map(x=>({...x,sel:x.corpse?'corpse':'drop',label:x.corpse?x.corpse.name+' · remains':'Dropped supplies',r:x.corpse?(x.corpse.shape==='ooze'?.48:.68):.4})),
   ...Object.values(s.ballistae).filter(authed).map(x=>({...x,sel:'ballista',label:'Mini-ballista',r:.5})),
   ...(s.retribution?Object.values(s.roadJobs??{}).map(j=>workSite(s,j.id)).filter(Boolean).map(j=>({...j,sel:'project',r:.60})):[]),
   ...Object.values(s.construction??{}).map(x=>({...x,sel:'project',label:display(x.type)+' site',r:x.radius+.18})),
@@ -767,7 +767,7 @@ function mapPress(e,isPointer=false){
  // building, gathering and touch gestures on their existing release path.
  if(e.button===0&&!e.sourceCapabilities?.firesTouchEvents&&!drag.touch&&!placing&&!touchInspect&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&s.combatRules===2){
   const picked=targetAt(screen(e));
-  if(!['building','drop','ballista','site','project','bed','door','person','partner'].includes(picked?.sel)&&primaryAction(picked,true)){
+  if(!['building','drop','corpse','ballista','site','project','bed','door','person','partner'].includes(picked?.sel)&&primaryAction(picked,true)){
    drag.didAttack=true;selected=picked;canvas.focus({preventScroll:true});hud(true);
   }
  }
@@ -963,7 +963,7 @@ function mapRelease(e){
  if(guardKey)return;
  const picked=targetAt(screen(e));
  selected=picked?.sel==='node'?null:picked;hud(true);
- if(['building','drop','ballista','site','project','bed'].includes(picked?.sel)||picked?.sel==='door'&&s.buildings[picked.id]?.door?.locked)void useSelected();
+ if(['building','drop','corpse','ballista','site','project','bed'].includes(picked?.sel)||picked?.sel==='door'&&s.buildings[picked.id]?.door?.locked)void useSelected();
  else if(!['door','person','partner'].includes(picked?.sel))void primaryAction(picked);
 }
 window.addEventListener('mouseup',e=>{if(e.button===2)blockInput('mouse',false);else mapRelease(e);});
@@ -978,10 +978,11 @@ blockButton.addEventListener('pointerdown',e=>{
 for(const type of ['pointerup','pointercancel','lostpointercapture'])blockButton.addEventListener(type,()=>blockInput('button',false));
 function targetNow(){
  if(!selected)return null;
+ if(selected.sel==='corpse'&&!s.drops[selected.id]?.corpse)return null;
  if(selected.sel==='project'&&s.retribution){const j=workSite(s,selected.id);return j?{...selected,...j}:null;}
  if(selected.sel==='door'){const b=s.buildings[selected.id];return b&&!houseLevel({...me(),...interpolated.get(me().id)})?{...selected,...doorPoint(b),door:b.door}:null;}
  if(selected.sel==='partner'){const q=Object.values(s.players).find(v=>v.id===selected.id);return q&&matchingHouseFloor({...me(),...interpolated.get(me().id)},q)?{...selected,...q}:null;}
- const d={enemy:s.foes,building:s.buildings,drop:s.drops,person:s.people,ballista:s.ballistae}[selected.sel]?.[selected.id];
+ const d={enemy:s.foes,building:s.buildings,drop:s.drops,corpse:s.drops,person:s.people,ballista:s.ballistae}[selected.sel]?.[selected.id];
  return d?matchingHouseFloor({...me(),...interpolated.get(me().id)},d)?{...selected,...d}:null:selected;
 }
 function visualRoom(){const v=interpolated.get(me().id)??me();return roomAt(s,v.x,v.y);}
@@ -996,8 +997,8 @@ async function attack(){
  if(door)return action({action:'door',id:door.id,mode:'strike'});
  if(a?.sel==='enemy')await action({action:'attack',target:a.id});else hint('Select a hostile creature or door first.');
 }
-const interactionReach={bed:.83,project:2.75,door:1.2,building:2.4,drop:1.7,person:2.2,partner:1.8,ballista:1.4,node:1.7,site:2.4,enemy:2};
-const keyboardInteraction=new Set(['door','person','partner','bed']);
+const interactionReach={bed:.83,project:2.75,door:1.2,building:2.4,drop:1.7,corpse:1.7,person:2.2,partner:1.8,ballista:1.4,node:1.7,site:2.4,enemy:2};
+const keyboardInteraction=new Set(['door','person','partner','bed','corpse']);
 function interactionTarget(eye,aim){
 
  let best=null;
@@ -1008,6 +1009,7 @@ function interactionTarget(eye,aim){
  };
  for(const n of Object.values(s.people))if(n.hp>0&&!n.bed&&(eye.inside??null)===(n.inside??null)&&matchingHouseFloor(eye,n))consider(n,'person',2.2);
  for(const q of Object.values(s.players))if(q.role!==role&&matchingHouseFloor(eye,q))consider(q,'partner',1.8);
+ for(const d of Object.values(s.drops))if(canReachCorpse(s,eye,d))consider(d,'corpse',1.7,{label:d.corpse.name+' · remains'});
  if(!houseLevel(eye)){
   for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0)
    consider(doorPoint(b),'door',1.2,{id:b.id});
@@ -1030,7 +1032,7 @@ async function interact(){
  const a=manual&&keyboardInteraction.has(manual.sel)&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
  const bed=s.retribution&&heroBed(s,eye);
  if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
- if(!a){hint('Face a door or a person within reach, then press E.');return;}
+ if(!a){hint('Face a door, a person, or remains within reach, then press E.');return;}
  return useTarget(a);
 }
 function useSelected(){
@@ -1051,6 +1053,10 @@ async function useTarget(a){
  }
  if(a.sel==='project')return open('construction',a.id);
  if(a.sel==='bed')return open('bed');
+ if(a.sel==='corpse'){
+  if(!canReachCorpse(s,me(),s.drops[a.id]))return hint('Stand within reach of the remains on the same floor.');
+  return open('corpse',a.id);
+ }
  if(a.sel==='enemy'){if(s.combatRules===2){hint('Left-click to attack, or press Space.');return;}return attack();}
  if(a.sel==='site'){if(await action({action:'visit',id:a.id}))open('site',a);}
  if(a.sel==='drop'){if(!canTakeDrop(s,me(),s.drops[a.id]))return hint('These belongings are not yours.');if(await action({action:'pickup',id:a.id}))selected=null;}
@@ -1427,11 +1433,12 @@ function body(){
   if(!panel){panel=document.createElement('div');panel.className='lobby-history release-notes-panel';h.replaceChildren(panel);}
   releaseNotices.render(panel);return;
  }
- const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const corpse=which==='corpse'?s.drops[context]:null;
+ const title=which==='corpse'?(corpse?.corpse?.name??'Remains')+' · loot':b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=which==='pack'?'Inventory':title;
  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
-  lockedDoor:'Interaction',bed:'Interaction',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
+  lockedDoor:'Interaction',bed:'Interaction',corpse:'Scavenging',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
   party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
   gameOptions:'Settings',display:'Settings',sound:'Settings',help:'System'};
  const shell=$('dialog');shell.dataset.sheet=which;
@@ -1439,6 +1446,16 @@ function body(){
  shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
   which==='building'&&['market','smith'].includes(b?.type));
  let out='';
+ if(which==='corpse'){
+  const c=corpse?.corpse;
+  const rows=c?Object.entries(corpse.pack??{}).filter(([k,n])=>COMMODITIES.includes(k)&&n>0):[];
+  const accessible=c&&canReachCorpse(s,p,corpse);
+  out=!c?'<p class="dim">The body is no longer here.</p>':!accessible?'<p class="dim">Stand within reach of the remains to take anything.</p>':
+   (rows.length?'<div class="loot-grid">'+rows.map(([k,n])=>'<article class="loot-card"><strong>'+esc(display(k))+' × '+n+'</strong>'+
+    button('Take one',{act:'corpseLoot',id:context,item:k,qty:1})+(n>1?' '+button('Take stack',{act:'corpseLoot',id:context,item:k,stack:'yes'}):'')+
+    '</article>').join('')+'</div><p>'+button('Loot all',{act:'corpseLoot',id:context,all:'yes'})+'</p>':'<p class="dim">No belongings remain.</p>')+
+   (c.meat>0?'<p><strong>Meat available: '+c.meat+'</strong></p>'+button('Harvest 1 Meat',{act:'harvestCorpse',id:context}):'');
+ }
  if(which==='fallen'){
   const advisors=successionAdvisors(s,p);
   out='<p>'+esc(p.name??'Your wayfarer')+' has fallen. This life and its carried belongings are over. The realm and its settlements remain.</p>'+
@@ -1740,6 +1757,10 @@ $('body').addEventListener('click',async e=>{
   $('dialog').close();hint(act==='placement'?'Click a green site.':act==='zoning'?'Left-click adds a corner. Right-click removes it. E finalizes. Esc cancels.':'Click the '+placing.type+' start, then the endpoint.');return;
  }
  if(act==='goto'){action({action:'move',x:Number(a.x),y:Number(a.y)});$('dialog').close();pan=false;return;}
+ if(act==='corpseLoot'||act==='harvestCorpse'){
+  const here=dialogContext,ok=await action({action:act,id:a.id,item:a.item,qty:Number(a.qty)||1,all:a.all==='yes',stack:a.stack==='yes'});
+  if(ok&&dialogContext===here)body();return;
+ }
  if(a.qty)a.qty=Number(a.qty);if(a.self)a.self=true;
  if(act==='ability')a.target=selected?.sel==='enemy'?selected.id:null;
  if(act==='plant'){a.x=me().x;a.y=me().y;}

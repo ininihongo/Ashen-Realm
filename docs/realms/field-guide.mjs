@@ -1,3 +1,4 @@
+import {hostileLevel,hostileVeteran} from './wildlife.mjs';
 import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
 import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
 import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
@@ -180,11 +181,17 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
     ['Food',q?.food],['Fiber',k==='grass'?q?.amount:q?.fiber],['Yield',q?.deposit?display(q.deposit):null],
     ['Growth',q?.growth!=null?Math.round(q.growth*100)+'%':null]]);
  }
+ if(sel==='corpse'){
+  const d=own(s.drops,id)??o;
+  card=caption(d.corpse?.name??'Remains','Open the body to loot what it carried. Harvest one portion at a time from a hunted animal.',
+   [['Loot',quantities(d.pack)||null],['Meat',d.corpse?.meat>0?d.corpse.meat:null]]);
+ }
  if(sel==='enemy'){
   const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
   const hints=[[/Chieftain/i,'A spellcaster who leads foragers and can rally rival warband survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
    [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
-  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
+  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),number(n.maxHp))],['Level',hostileLevel(n)+' / 10'],
+   ['Rank',hostileVeteran(n)?n.chieftain?'Veteran chieftain':n.eliteUnder||/Goblin/i.test(name)?'Elite':'Alpha':null],
    ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
  }
  if(sel==='drop'){

@@ -23,6 +23,7 @@ const ordinary={
  crystal:'A magical material for spell implements and forge runes.',
  fiber:'Used for binding gear, making arrows, and spinning yarn.',
  food:'A ration you can eat, cook with, or stock in a settlement.',
+ meat:'Fresh meat from a hunted animal. Eat it from your inventory to restore food, or trade it as a separate good.',
  water:'Drink it to restore thirst, or use it in recipes and farming.',
  seed:'Plant a tree on suitable open ground outdoors.',
  gold:'Currency for market purchases and paid services.',

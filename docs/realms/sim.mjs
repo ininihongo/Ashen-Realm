@@ -1,5 +1,5 @@
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
@@ -499,7 +499,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   // Combat/needs have already driven this particular actor this step.
   if(campaignWalkPass.has(s)&&foeDrivenAt.get(p)===s.time)return reached();
  }
- if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed')*(p.creature?WAR_KIN[smartHostileKin(p)]?.speed??1:1);
+ if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed')*hostilePower(p)*(p.creature?WAR_KIN[smartHostileKin(p)]?.speed??1:1);
  if(s.directed&&!jamb){
   const x=p.x,y=p.y,r=indoorWalk(s,p,d,dt,speed);if(r!==null){if(p.role)rememberMarchBearing(p,p.x-x,p.y-y);return r;}
  }
@@ -2143,7 +2143,7 @@ function enemy(s,key,x,y,tier=1){
  if(s.foes[key])return s.foes[key];
  const e=actor(key,x,y,null);
  Object.assign(e,{x0:x,y0:y,hp:27+tier*15,maxHp:27+tier*15,tier,creature:tier===1?'Briar goblin':tier===2?'Wight bowman':'Ogre hexer',dead:false});
- s.foes[key]=e;return e;
+ e.hostileBirth=realmCalendarTime(s);s.foes[key]=e;return e;
 }
 function quest(s,p,q,a){
  const rng=hash(s.seed,Math.floor(q.x),Math.floor(q.y),57);
@@ -2172,8 +2172,12 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
  const armorItem=gearEquippedItem(target,'armor'),armor=armorItem?gearStats(armorItem).defense:GEAR[target.armor]?.defense??0;
  const guarded=(target.buffs?.guard??0)>s.time;
  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
- const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+ const wasAlive=target.hp>0&&!target.dead;
+ const hostileSource=s.foes[attacker.id],power=hostileSource?hostilePower(hostileSource):1;
+ const tune=damageScale(s,w)*affinity*power,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+ const earned=wasAlive&&!!hostileSource&&isEnemyOf(s,hostileSource,target);
  target.hp=Math.max(0,target.hp-force);
+ if(earned&&target.hp===0)creditHostileVictory(s,hostileSource);
  if(force>0){
   gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);
   if(realmWildHostiles(s)&&!target.dead&&target.bandId)wildBandDamage(s,attacker,target,target.hp===0,message=>log(s,message));
@@ -2187,20 +2191,51 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
    attacker.food=Math.min(100,(attacker.food??100)+30);
    attacker.water=Math.min(100,(attacker.water??100)+20);
    eventPoint(s,'melee',attacker.x,attacker.y,target.x,target.y,target,'absorb');
+   target.absorbedAt=s.time;
    log(s,attacker.creature+' absorbed '+target.creature.toLowerCase()+'.');return;
   }
   if(oozeType(attacker))attacker.food=Math.min(100,(attacker.food??100)+15);
-  const beast=wildType(target);
-  const loot=beast?{...beast.loot}:{gold:4+target.tier*2,food:1};
-  if(!beast&&target.tier>1)loot.crystal=1;
-  if(s.settlementGen>=3&&target.creature==='Ogre hexer')loot.hide=1;
-  if(target.warKind)for(const [key,n] of things(target.pack??{}))add(loot,key,n);
-  if(target.warKind)target.pack={};
-  const pile=depositDrop(s,target,realmCost(s,loot,'lootYield'),null);if(pile){pile.unclaimed=true;if(beast&&loot.food>0)pile.wildPrey=target.wild;}
+  leaveHostileBody(s,target,true);
   if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
  }
  eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
+}
+// Corpses use the normal authoritative ground-inventory channel. Keep the
+// container after it is looted, even when it was empty on death.
+const wildMeat={wolf:2,tusker:4,spider:1,manticore:3,raptor:2};
+function leaveHostileBody(s,target,hunted){
+ if(target.corpseId)return;
+ const beast=wildType(target),equipment=beast?{...beast.loot}:{
+  gold:4+(target.tier??1)*2,...((target.tier??1)>1?{crystal:1}:{})
+ };
+ if(!target.warKind&&target.creature==='Ogre hexer')equipment.hide=1;
+ delete equipment.food; // edible flesh is finite, separate from carried supplies
+ if(!beast&&hostileVeteran(target)&&target.weapon&&Object.hasOwn(GEAR,target.weapon)&&!(target.pack?.[target.weapon]>0))
+  equipment[target.weapon]=1;
+ const pack=hunted?{...realmCost(s,equipment,'lootYield')}:{};
+ for(const [item,n] of things(target.pack??{}))if(COMMODITIES.includes(item))add(pack,item,n);
+ target.pack={};
+ const id=next(s,'d'),wound=target.aimX||target.aimY?Math.atan2(target.aimY??0,target.aimX??1):hash(s.seed,Math.floor(target.x),Math.floor(target.y),2806)*Math.PI*2;
+ const body={id,x:target.x,y:target.y,flag:null,reserved:null,unclaimed:true,pack,
+  corpse:{name:target.creature??beast?.label??'Hostile',wild:target.wild??null,shape:beast?.shape??'person',
+   color:beast?.color??(smartHostileKin(target)==='Orc'?'#795948':'#82734d'),
+   meat:hunted?(record(wildMeat,target.wild)??0):0,angle:wound,fadesAt:realmCalendarTime(s)+DAY*4}};
+ if(target.inside&&s.buildings[target.inside]?.hp>0)body.inside=target.inside;
+ if(body.inside&&houseLevel(target))body.houseHeight=houseLevel(target);
+ target.corpseId=id;s.drops[id]=body;
+}
+const corpseSurvey=new WeakMap();
+function settleOldCorpses(s){
+ if((corpseSurvey.get(s)??-Infinity)>s.time)return;
+ corpseSurvey.set(s,s.time+12);
+ const now=realmCalendarTime(s);
+ for(const [id,d] of Object.entries(s.drops))if(d.corpse?.fadesAt<=now){
+  if(count(d.pack))delete d.corpse;else delete s.drops[id];
+ }
+}
+export function canReachCorpse(s,p,d){
+ return !!(p?.hp>0&&!p.ghost&&d?.corpse&&!d.reserved&&canReachDrop(s,p,d));
 }
 function towerHit(s,tower,force){
  tower.hp=Math.max(0,tower.hp-force);
@@ -2301,6 +2336,8 @@ function aimVector(n){
 }
 function isEnemyOf(s,a,b){
  if(a===b||a.id===b.id)return false;
+ if(wildPackAllies(s,a,b))return false;
+ if(wildPackRivals(s,a,b))return true;
  if(wildType(a)||wildType(b))return wildFoes(a,b);
  if(rivalWildWarbands(s,a,b))return true;
  if(a.creature||b.creature){
@@ -2938,13 +2975,14 @@ function ability(s,p,a){
  else if(k==='luck')p.buffs.fortune=s.time+35;
  (p.cooldowns??={})[k]=s.time+35;return null;
 }
+const veteranRecovery=(n,w)=>hostilePower(n)===1?w:{...w,time:w.time/hostilePower(n)};
 function enemyStyle(e){
- const beast=wildType(e);if(beast)return wildWeapon(beast);
- if(e.chieftain&&smartHostileKin(e)==='Orc')return WEAPONS.spellstaff;
+ const beast=wildType(e);if(beast)return veteranRecovery(e,wildWeapon(beast));
+ if(e.chieftain&&smartHostileKin(e)==='Orc')return veteranRecovery(e,WEAPONS.spellstaff);
  const profile=WAR_KIN[smartHostileKin(e)];
- return e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
+ return veteranRecovery(e,e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
  :e.tier===2?{damage:profile?.ranged??13,time:profile?.bowRecovery??1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
- :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13};
+ :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13});
 }
 const WAR_CRY_RADIUS=12,WAR_CRY_LEASH=17,WAR_CRY_DURATION=6,warSightRetry=new WeakMap();
 function warbandAllies(s,n,peer){
@@ -3084,11 +3122,11 @@ function oozeTick(s,e,dt){
  if(attackInProgress(e,s.time))return;
  // Touch, never sight, acquires a target. A ranged glob is committed at
  // that touch, but travels with its own speed after the wind-up.
- const touch=nearest(nearCombat(s,e.x,e.y,r+1).filter(a=>a!==e&&a.hp>0&&!a.dead&&oozeActorContact(s,e,a)),e);
+ const touch=nearest(nearCombat(s,e.x,e.y,r+1).filter(a=>a!==e&&a.hp>0&&!a.dead&&isEnemyOf(s,e,a)&&oozeActorContact(s,e,a)),e);
  if(touch){
   if(e.nextHit>s.time)return;
   const spit=type.line==='ranged'&&!oozeType(touch);
-  const w={damage:type.damage*oozeStrength(e),time:type.time,line:spit?'ranged':'melee',range:spit?6.2:1.5,
+  const w={damage:type.damage*oozeStrength(e),time:type.time/hostilePower(e),line:spit?'ranged':'melee',range:spit?6.2:1.5,
    stat:'strength',...(spit?{speed:8,spit:e.oozeColor,element:'acid'}:{oozeBite:true})};
   aimToward(e,touch.x-e.x,touch.y-e.y);
   if(!startDuelAttack(s,e,spit?'oozeSpit':'oozeBite',w,{unlimited:true}))
@@ -3099,12 +3137,15 @@ function oozeTick(s,e,dt){
   e.oozeTouchAt=s.time+.34;
   const target=oozeTerrainContact(s,e);
   if(target){
-   const w={damage:type.damage*oozeStrength(e),time:type.time,line:'melee',range:1.5,stat:'strength',oozeBite:true};
+   const w={damage:type.damage*oozeStrength(e),time:type.time/hostilePower(e),line:'melee',range:1.5,stat:'strength',oozeBite:true};
    aimToward(e,target.x-e.x,target.y-e.y);
    if(!startDuelAttack(s,e,'oozeBite',w))e.combat.oozeTarget=target;
    return;
   }
  }
+ // Only alpha packs use a long-range direction; a strike still begins at contact.
+ const band=s.hostileBands?.[e.bandId];
+ if((band?.alphaClash?.until>s.time||band?.alpha&&wildPackAllies(s,e,s.foes[band.alpha]))&&hostileBandWalk(s,e,dt,blocked,walk))return;
  // Blind drift. Reds roam faster and more often, not farther by sight.
  if(!e.wanderGoal&&s.time>=(e.wanderAt??0)){
   const phase=Math.floor(s.time/2),a=hash(s.seed,Math.floor(e.x*3),Math.floor(e.y*3),phase+981)*Math.PI*2;
@@ -3120,7 +3161,7 @@ function duelFoes(s,dt){
   const kin=smartHostileKin(e),profile=WAR_KIN[kin];
   if(e.chieftain&&kin==='Orc')equipOrcChieftain(e);
   const oldTop=e.wild==='raptor'?33:profile?.formerHp;
-  if(oldTop&&e.maxHp===oldTop){
+  if(oldTop&&hostilePower(e)===1&&e.maxHp===oldTop){
    const top=e.wild==='raptor'?WILD_BEASTS.raptor.hp:profile.hp;
    e.hp=Math.min(top,top*e.hp/oldTop);e.maxHp=top;
   }
@@ -3136,6 +3177,11 @@ function duelFoes(s,dt){
   const desperate=sustained&&Math.min(e.food??100,e.water??100)<24;
   const sight=beast?.sight??(e.event?10:7.4),reach=desperate?Math.min(sight,3.4):sight;
   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
+  if(e.chieftain&&e.bandId&&!e.camp&&!e.event&&(e.nextEliteSurvey??0)<=s.time){
+   e.nextEliteSurvey=s.time+5;
+   const seen=nearCombat(s,e.x,e.y,15).filter(n=>alive(n)&&!n.bed&&!n.offline&&!n.ghost&&isEnemyOf(s,e,n)&&seenWarEnemy(s,e,n));
+   wildEliteScout(s,e,seen);
+  }
   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
   if(danger&&kin)warnWarband(s,e,danger,true);
   // A nearby fight takes priority over the campaign route. The later
@@ -3683,19 +3729,24 @@ function nibbleSupplies(s,e,source=e.pack){
  if(used)e.nextMeal=s.time+1.5;
  return used;
 }
+const meatLeft=d=>d?.corpse?.meat??(d?.wildPrey?d.pack.food??0:0);
 function hostileCorpse(s,e,r){
- return nearest(Object.values(s.drops).filter(d=>d.wildPrey&&d.pack.food>0&&!d.reserved&&
-  distance(d,e)<=r&&(d.inside??null)===(e.inside??null)),e);
+ return nearest(Object.values(s.drops).filter(d=>meatLeft(d)>0&&!d.reserved&&
+  distance(d,e)<=r&&matchingHouseFloor(d,e)&&(d.inside??null)===(e.inside??null)),e);
+}
+function eatCarcass(s,e,d){
+ if(meatLeft(d)<=0)return false;
+ if(d.corpse)d.corpse.meat--;else{
+  add(d.pack,'food',-1);if(!count(d.pack))delete s.drops[d.id];
+ }
+ e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;return true;
 }
 function drinkablePool(s,x,y){
  const t=terrain(s,x,y);return t!=='ocean'&&!marineWaterAt(s,x,y,t)&&waterAt(s,x,y)>=1;
 }
 function hostileEatAtContact(s,e){
  const body=hostileCorpse(s,e,.84);
- if(body&&e.food<74){
-  add(body.pack,'food',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;
-  if(!count(body.pack))delete s.drops[body.id];
- }
+ if(body&&e.food<74)eatCarcass(s,e,body);
  const x=Math.floor(e.x),y=Math.floor(e.y);
  if(e.water<74&&drinkablePool(s,x,y)){harvest(s,e,cellKey(x,y),'scoop');nibbleSupplies(s,e);}
 }
@@ -3712,8 +3763,7 @@ function hostileMetabolism(s,e,dt){
  e.hp=Math.max(0,e.hp-elapsed*pressure*.6*option(s,'starvationDamage'));
  if(e.hp>0)return;
  e.dead=true;e.wildFellDay=realmCalendarTime(s)/DAY;e.frontierNeed=null;e.combat=null;e.guardHeld=false;
- const pack=e.pack??{};e.pack={};
- const pile=depositDrop(s,e,pack,null);if(pile){pile.unclaimed=true;if(hostilePrey.has(e.wild)){pile.wildPrey=e.wild;}}
+ leaveHostileBody(s,e,false);
  if(Object.values(s.players).some(p=>!p.offline&&distance(p,e)<18))log(s,e.creature+(e.water<=0?' died of thirst.':' starved.'));
 }
 function shareBandRations(s,e){
@@ -3738,7 +3788,7 @@ function hostileNeeds(s,e,dt,collect=false){
  let goal=e.frontierNeed;
  if(goal&&(goal.kind==='food'?!wantFood:!wantWater)){e.frontierNeed=null;goal=null;}
  if(goal&&(s.time>=goal.until||goal.stock&&!(s.buildings[goal.stock]?.stock?.[goal.kind]>0)||goal.kind==='water'&&!goal.stock&&!drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))||
-  goal.pile&&!s.drops[goal.pile]?.pack?.food)){
+  goal.pile&&!meatLeft(s.drops[goal.pile]))){
   e.frontierNeed=null;goal=null;
  }
  if(!goal&&(e.nextNeedSearch??0)<=s.time){
@@ -3782,7 +3832,7 @@ function hostileNeeds(s,e,dt,collect=false){
   const b=s.buildings[goal.stock];if(b?.hp>0&&(b.stock[goal.kind]??0)>0){shift(b.stock,e.pack,goal.kind,1);success=nibbleSupplies(s,e);}
  }else if(goal.pile){
   const pile=s.drops[goal.pile];
-  if(pile?.pack?.food>0){shift(pile.pack,e.pack,'food',1);success=nibbleSupplies(s,e);if(!count(pile.pack))delete s.drops[pile.id];}
+  success=!!pile&&eatCarcass(s,e,pile);
  }else if(goal.kind==='water'){
   if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop')){success=true;nibbleSupplies(s,e);}
  }else if(diet==='minerals'){
@@ -3797,7 +3847,22 @@ function hostileNeeds(s,e,dt,collect=false){
  return true;
 }
 function foesTick(s,dt){
+ const rankAudit=(s.hostileRankAt??-Infinity)<=s.time;
+ if(rankAudit){
+  s.hostileRankAt=s.time+2;
+  for(const e of Object.values(s.foes))if(alive(e)){
+   growHostileRank(s,e);
+   if(!hostileVeteran(e))continue;
+   if(promoteVeteranOrc(s,e))noteWorld(s,'orc.veteran_chieftain',{id:e.id,camp:e.camp??null,band:e.bandId??null});
+   const hometown=s.director?.towns[e.camp],band=s.hostileBands?.[e.bandId];
+   const chief=hometown?.roster?.map(id=>s.foes[id]).find(n=>alive(n)&&n.chieftain)??(!hometown&&band?.members?.map(id=>s.foes[id]).find(n=>alive(n)&&n.bandId===band.id&&n.chieftain));
+   const superior=chief&&chief!==e?chief.id:null;
+   if(superior&&e.eliteUnder!==superior){e.eliteUnder=superior;noteWorld(s,'hostile.elite',{id:e.id,chief:superior});}
+   else if(!superior&&e.eliteUnder)delete e.eliteUnder;
+  }
+ }
  if(realmWildHostiles(s)){
+  advanceWildAlphaPacks(s,n=>nearCombat(s,n.x,n.y,13));
   for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
   advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
  }
@@ -3876,6 +3941,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    }
   }
   s.time=start+dt;
+  settleOldCorpses(s);
   // Resolve delayed visual transitions once, not on every renderer frame.
   if((s.resourceMaturesAfter??0)<=s.time){
    s.resourceMaturesAfter=s.time+.6;
@@ -4218,8 +4284,28 @@ export function applyRealm(s,role,a){
   if(!p.pack[item]&&p.weapon===item&&!gearEquippedItem(p,'weapon'))p.weapon=null;if(!p.pack[item]&&p.armor===item&&!gearEquippedItem(p,'armor'))p.armor=null;
   break;
  }
+ case 'corpseLoot':case 'harvestCorpse':{
+  const d=record(s.drops,a.id);
+  if(!canReachCorpse(s,p,d))return msg(false,'Stand within reach of the body on the same floor to scavenge.');
+  if(type==='harvestCorpse'){
+   if(d.corpse.meat<=0)return msg(false,'There is no meat to harvest.');
+   d.corpse.meat--;add(p.pack,'meat',1);grant(s,p,2);
+   eventPoint(s,'gather',p.x,p.y,d.x,d.y,d,'gather',true,'foliage');
+   return msg(true,'Harvested one Meat.');
+  }
+  const loot=things(d.pack).filter(([k])=>COMMODITIES.includes(k));
+  const all=a.all===true,stack=a.stack===true;
+  if((!all&&!item)||!loot.some(([k])=>all||k===item))return msg(false,'That part of the inventory is already empty.');
+  let taken=0;
+  for(const [k,n] of loot)if(all||k===item){
+   taken+=shift(d.pack,p.pack,k,all||stack?n:qty);
+   if(d.qualities?.[k])p.quality[k]=Math.max(p.quality[k]??0,d.qualities[k]);
+  }
+  return msg(taken>0,taken>0?'Moved loot into your inventory.':'There is no loot left.');
+ }
  case 'pickup':{
-  const d=record(s.drops,a.id);if(!d||d.reserved||!canReachDrop(s,p,d)){err='Walk to an unreserved pile.';break;}
+  const d=record(s.drops,a.id);if(d?.corpse)return msg(false,'Open the body’s loot inventory first.');
+  if(!d||d.reserved||!canReachDrop(s,p,d)){err='Walk to an unreserved pile.';break;}
   if(!canTakeDrop(s,p,d)){err='Those belongings are not yours to take.';break;}
   for(const [k,n] of things(d.pack)){shift(d.pack,p.pack,k,n);if(d.qualities?.[k])p.quality[k]=d.qualities[k];}
   delete s.drops[d.id];break;
@@ -4905,11 +4991,11 @@ function runCampaignEvent(s,d,e,dt){
  }
  if(plan.coalition&&e.stage==='outbound'&&orcColumnSkirmish(s,e,roster,dt))return;
  if(plan.kind==='adventure')for(const n of roster)if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
- if(usesDuels(s)&&t.kind!=='warcamp'&&townMarches.has(plan.kind)&&!e.tavernStop&&
+ if(usesDuels(s)&&(t.kind!=='warcamp'&&townMarches.has(plan.kind)||plan.regiment)&&!e.tavernStop&&
     ['outbound','return'].includes(e.stage)&&roadBattle(s,e,roster,dt))return;
  if(plan.kind==='adventure'&&expeditionTavern(s,d,e,t,roster,dt))return;
  function group(point,rate=3.2,cart=plan.kind==='trade'){
-  if(t.kind!=='warcamp'&&townMarches.has(plan.kind)&&['outbound','return'].includes(e.stage))
+  if((t.kind!=='warcamp'&&townMarches.has(plan.kind)||plan.regiment)&&['outbound','return'].includes(e.stage))
    return marchTownCompany(s,e,roster,point,dt,rate);
   let count=0;
   for(let i=0;i<roster.length;i++){
@@ -5269,6 +5355,7 @@ function carryPlateSurface(s,d,g,mutate,f=null){
    if(!o.hp||o.ghost)return;
    o.hp=0;if(!o.role)o.dead=true;
    o.goal=null;o.combat=null;o.guardHeld=false;o.inside=null;delete o.houseHeight;delete o.houseRamp;
+   if(s.foes[o.id]===o)leaveHostileBody(s,o,false);
    if(o.role)log(s,'The shifting ground crushed an adventurer.');
   }else return;
   broken++;
@@ -6187,7 +6274,7 @@ function closeCampaign(s,d,e,outcome){
  finishEvent(s,e,outcome);
 }
 function armedResidents(s,t,deployed=false){
- if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event&&!n.orcChallenge)&&!n.arriving&&!n.chieftain&&n.militia);
+ if(t.kind==='warcamp')return t.roster.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead&&(deployed||!n.event&&!n.orcChallenge)&&!n.arriving&&!n.chieftain&&(n.militia||hostileVeteran(n)));
  return Object.values(s.people).filter(n=>n.flag===t.flag&&n.hp>0&&n.settled&&(deployed||!n.event)&&!n.party&&!n.messenger&&
   (n.unit&&n.weapon||n.watch?.issued));
 }
@@ -7276,18 +7363,50 @@ function resolveWarbandInterception(s,d,e,t,roster,dt){
  delete e.intercept;e.nextIntercept=s.time+24;
  return false;
 }
+function eliteRegiment(s,t,ranks,size){
+ const chief=orcChief(s,t);
+ const ready=ranks.filter(n=>!n.frontierNeed&&!n.arriving&&!n.task&&!n.event);
+ if(!chief)return ready.slice(0,size);
+ const veteran=ready.find(n=>hostileVeteran(n)&&n.eliteUnder===chief.id&&n.id!==chief.id);
+ if(!veteran)return ready.slice(0,size);
+ // The patrol owns its own list, not the chief's entire field army.
+ const reserve=ready.length>3?1:0;
+ const slots=Math.min(size,ready.length-reserve);
+ return [veteran,...ready.filter(n=>n!==veteran).sort((a,b)=>
+  Number(hostileVeteran(a))-Number(hostileVeteran(b))||distance(veteran,a)-distance(veteran,b)||a.id.localeCompare(b.id))].slice(0,slots);
+}
+function planCampRegiment(s,t,kind,workers,to){
+ const chief=orcChief(s,t),lead=workers[0];
+ const regiment=chief&&hostileVeteran(lead)&&lead.eliteUnder===chief.id?{chief:chief.id,leader:lead.id}:null;
+ return planEvent(s,t,kind,workers,{...to,...(regiment?{regiment}:{})});
+}
+function eliteThreatSortie(s,d,t,army,depot){
+ const chief=orcChief(s,t);
+ if(!chief||(t.eliteSortieAt??0)>s.time||livingEvent(d,p=>p.origin===t.id)||!has(depot.stock,EVENT_PLANS.patrol.goods))return false;
+ const group=eliteRegiment(s,t,army,4);
+ if(!hostileVeteran(group[0])||group[0].eliteUnder!==chief.id||group.length<2)return false;
+ t.eliteSortieAt=s.time+20;
+ const scouts=[chief,...army.filter(n=>distance(t,n)<12).slice(0,5)];
+ const threats=nearCombat(s,t.x,t.y,19).filter(n=>alive(n)&&!n.ghost&&!n.offline&&!n.bed&&
+   distance(t,n)>4&&distance(t,n)<=19&&sameRealmLand(s,t,n)&&
+   scouts.some(a=>distance(a,n)<=11&&isEnemyOf(s,a,n)&&seenWarEnemy(s,a,n)));
+ const mark=nearest(threats,t);if(!mark)return false;
+ const expedition=planCampRegiment(s,t,'patrol',group,{x:mark.x,y:mark.y,foe:mark.id});
+ if(expedition)t.eliteSortieAt=s.time+95;
+ return !!expedition;
+}
 function sendRoadWarband(s,d,t,army,depot){
  if((t.roadPatrolAt??0)>s.time||army.length<2||!has(depot.stock,EVENT_PLANS.warband.goods)||livingEvent(d,p=>p.origin===t.id))return false;
  t.roadPatrolAt=s.time+rate(s,85*strategicPace(s),'raidFrequency');
  const near=Object.values(d.towns).filter(other=>other!==t&&other.flag&&distance(t,other)<185&&sameRealmLand(s,t,other)&&!alliedTowns(s,d,t,other));
- const rival=nearest(near,t),idle=army.filter(n=>!n.event&&!n.arriving).slice(0,Math.min(4,army.length-1));
+ const rival=nearest(near,t),idle=eliteRegiment(s,t,army,Math.min(4,army.length-1));
  if(idle.length<2)return false;
  let point=rival?{x:t.x+(rival.x-t.x)*.58,y:t.y+(rival.y-t.y)*.58}:outskirts(s,t,21,39,18+Math.floor(s.time/80));
  if(!point)return false;
  const road=nearestRoad(s,point,7);
  point=road??outskirts(s,point,.4,5,45);
  if(!point||wetPlacementTile(s,point.x,point.y))return false;
- const event=planEvent(s,t,'warband',idle,point);
+ const event=planCampRegiment(s,t,'warband',idle,point);
  if(event)noteWorld(s,'warband.departure_planned',{town:t.id,event:event.plan.id,members:idle.length,x:point.x,y:point.y});
  return !!event;
 }
@@ -7334,10 +7453,10 @@ function startRaid(s,target,r,origin=null){
  if(target.kind==='warcamp'&&(d.wars?.[warKey(camp.flag,target.flag)]?.after??0)>s.time)return false;
  const depot=buildingsOf(s,'store',camp.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
  const size=seededHostileSize(s.seed,Math.floor(camp.x),Math.floor(camp.y),'raid',Math.floor(s.time/realmDayLength(s)));
- const party=armedResidents(s,camp).filter(n=>!n.frontierNeed).slice(0,size);
+ const party=eliteRegiment(s,camp,armedResidents(s,camp),size);
  const flag=s.buildings[target.flag],approach=flag&&nearestRoad(s,flag,7)||target;
  const conflict=target.kind==='warcamp'?warKey(camp.flag,target.flag):null;
- const e=planEvent(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});
+ const e=planCampRegiment(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});
  if(!e)return false;
  if(conflict)(d.wars??={})[conflict]={origin:camp.id,target:target.id,state:'active',event:e.plan.id,since:s.time};
  camp.raidAt=s.time+rate(s,DAY*.72*strategicPace(s),'raidFrequency');
@@ -7555,11 +7674,11 @@ function orcCoalition(s,d,camps,towns){
    if(livingEvent(d,p=>p.origin===t.id))continue;
    const ranks=armedResidents(s,t).filter(n=>!n.frontierNeed&&!n.arriving&&!n.chieftain);
    const depot=buildingsOf(s,'store',t.flag)[0];
-   const count=Math.min(ranks.length,8);
+   const column=eliteRegiment(s,t,ranks,8),count=column.length;
    const cargo={food:Math.ceil(count/2),water:Math.ceil(count/2)};
    if(count<3||!depot||!has(depot.stock,cargo))continue;
    const pole=s.buildings[target.flag],goal=nearestRoad(s,pole,7)??target;
-   const e=planEvent(s,t,'raid',ranks.slice(0,count),{x:goal.x,y:goal.y,town:target.id,coalition:pact.id,exactCargo:true,cargo});
+   const e=planCampRegiment(s,t,'raid',column,{x:goal.x,y:goal.y,town:target.id,coalition:pact.id,exactCargo:true,cargo});
    if(!e)continue;
    pact.sent[t.id]=e.plan.id;t.raidAt=Math.max(t.raidAt??0,s.time+DAY*.65);
    noteWorld(s,'orc.coalition_mustered',{coalition:pact.id,town:t.id,target:target.id,raiders:count,event:e.plan.id});
@@ -7642,7 +7761,10 @@ function evolutionTick(s,d,dt){
   if(coalition)continue;
   const targets=[...towns,...camps].filter(t=>t!==c&&t.flag&&!alliedTowns(s,d,t,c)&&distance(t,c)<88).sort((a,b)=>distance(a,c)-distance(b,c));
   for(const target of targets.slice(0,3))if(startRaid(s,target,.76,c))return;
-  if(realmWildHostiles(s)&&sendRoadWarband(s,d,c,armedResidents(s,c),depot))return;
+  if(realmWildHostiles(s)){
+   const ranks=armedResidents(s,c);
+   if(eliteThreatSortie(s,d,c,ranks,depot)||sendRoadWarband(s,d,c,ranks,depot))return;
+  }
  }
  if(option(s,'raidFrequency')&&(d.nextCampSeed??115)<=s.time&&camps.length<9){
   d.nextCampSeed=s.time+rate(s,135*strategicPace(s),'raidFrequency');

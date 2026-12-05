@@ -359,12 +359,12 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
  let memo=bandCircles.get(band);
  if(memo?.time!==s.time){
   const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
-  const lead=units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
+  const lead=units.find(o=>o.id===band.alpha&&hostileVeteran(o))??units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
   memo={time:s.time,units,lead};bandCircles.set(band,memo);
  }
  const {units,lead}=memo;if(!lead)return false;
  const roving=band.kind==='orc',period=roving?24:10;
- if(!band.clash&&!band.founding&&s.time>=band.moveAt){
+ if(!band.clash&&!band.founding&&!(band.alphaClash?.until>s.time)&&s.time>=band.moveAt){
   band.turn++;band.moveAt=s.time+period;band.goal=null;
   const cell=realmLocalCoordinates(s,lead.x,lead.y);
   for(let i=0;i<15;i++){
@@ -376,13 +376,23 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
    band.goal=spot;break;
   }
  }
- const goal=band.clash??band.founding??band.goal;
+ const alphaFight=band.alphaClash?.until>s.time?band.alphaClash:null;
+ const scout=band.eliteScout,scoutChief=s.foes[scout?.chief],scoutLead=s.foes[scout?.leader];
+ const dispatch=!band.clash&&!band.founding&&scout?.until>s.time&&scoutChief?.hp>0&&scoutLead?.hp>0&&
+  scoutChief.bandId===band.id&&scoutLead.bandId===band.id&&scout.members.includes(n.id)?scout:null;
+ const captain=dispatch?scoutLead:lead;
+ if(dispatch){
+  const target=s.foes[dispatch.target]??s.people[dispatch.target]??Object.values(s.players).find(p=>p.id===dispatch.target);
+  if(!(target?.hp>0)||target.offline||target.ghost||distance(target,scoutChief)>22){dispatch.x=scoutChief.x;dispatch.y=scoutChief.y;}
+  else{dispatch.x=target.x;dispatch.y=target.y;}
+ }
+ const goal=band.clash??band.founding??alphaFight??dispatch??band.goal;
  if(!goal)return false;
- const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
- const prior=bandRejoin.get(n),gap=distance(n,lead);
- const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
- bandRejoin.set(n,{leader:lead,catching:catchUp});
- const center=catchUp?lead:goal;
+ const slot=dispatch?dispatch.members.indexOf(n):units.indexOf(n),i=n===captain||alphaFight&&oozeType(n)?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+ const prior=bandRejoin.get(n),gap=distance(n,captain);
+ const catchUp=n!==captain&&gap>(prior?.leader===captain&&prior.catching?4.4:8.4);
+ bandRejoin.set(n,{leader:captain,catching:catchUp});
+ const center=catchUp?captain:goal;
  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
  if(distance(n,at)>.24){
@@ -410,4 +420,142 @@ export function wildIdle(s,e,dt,blocked,walk){
   if(wetPlacementTile(s,q.x,q.y)||blocked(s,q.x,q.y)||!sameRealmLand(s,origin,q))continue;
   e.wanderGoal=q;e.wanderLimit=s.time+7;break;
  }
+}
+
+// Combat and age are independent requirements. Save the date of first life
+// observed and the actual credited kills, not time spent near a player.
+export const HOSTILE_MAX_LEVEL=10, HOSTILE_KILLS_PER_LEVEL=2, HOSTILE_AGE_PER_LEVEL=DAY*.16;
+export const hostileLevel=n=>Math.max(1,Math.min(HOSTILE_MAX_LEVEL,Math.floor(n?.hostileLevel??1)));
+export const hostilePower=n=>1+(hostileLevel(n)-1)/18;
+export const hostileVeteran=n=>hostileLevel(n)===HOSTILE_MAX_LEVEL;
+export function hostileRankLabel(n){
+ const level=hostileLevel(n);
+ return (hostileVeteran(n)?(n.chieftain?'Veteran ':n.eliteUnder||smartHostileKin(n)==='Goblin'?'Elite ':'Alpha '):'')+
+  (n.creature??'Hostile')+' · Lv '+level;
+}
+export function growHostileRank(s,n){
+ if(!n||n.dead||!(n.hp>0)||hostileVeteran(n))return false;
+ const now=realmCalendarTime(s);n.hostileBirth??=now;
+ const age=Math.max(0,now-n.hostileBirth),kills=n.hostileKills??0;
+ const wanted=Math.min(HOSTILE_MAX_LEVEL,1+Math.floor(age/HOSTILE_AGE_PER_LEVEL+1e-9),1+Math.floor(kills/HOSTILE_KILLS_PER_LEVEL));
+ if(wanted<=hostileLevel(n))return false;
+ const before=hostilePower(n);
+ n.hostileLevel=wanted;
+ const after=hostilePower(n),hp=n.maxHp??n.hp;
+ n.maxHp=hp/before*after;n.hp=Math.min(n.maxHp,n.hp*after/before);
+ return true;
+}
+export function creditHostileVictory(s,source){
+ if(!source||source.dead||!(source.hp>0))return false;
+ source.hostileBirth??=realmCalendarTime(s);
+ source.hostileKills=Math.min(65535,(source.hostileKills??0)+1);
+ growHostileRank(s,source);return true;
+}
+const wildSpecies=n=>oozeType(n)?'ooze:'+(n.oozeColor??'green'):wildType(n)?n.wild:
+ /^Wight\b/i.test(n?.creature??'')?'wight':/^Ogre\b/i.test(n?.creature??'')?'ogre':null;
+export const isWildPackAlpha=(s,n)=>!!wildSpecies(n)&&hostileVeteran(n)&&(n.wildAlpha===true||s.hostileBands?.[n.bandId]?.alpha===n.id);
+const activeWildUnit=n=>!!wildSpecies(n)&&n.hp>0&&!n.dead&&!n.camp&&!n.event;
+const alphaPeers=(s,band)=>[...new Set(band?.members??[])].map(id=>s.foes[id]).filter(n=>activeWildUnit(n)&&n.bandId===band.id);
+export function wildPackAllies(s,a,b){
+ if(!a?.bandId||a.bandId!==b?.bandId)return false;
+ const leader=s.foes[s.hostileBands?.[a.bandId]?.alpha];
+ return activeWildUnit(leader)&&hostileVeteran(leader);
+}
+export function wildPackRivals(s,a,b){
+ if(!a?.bandId||!b?.bandId||a.bandId===b.bandId)return false;
+ const clash=s.hostileBands?.[a.bandId]?.alphaClash;
+ return clash?.other===b.bandId&&clash.until>s.time;
+}
+export function promoteVeteranOrc(s,n){
+ if(!hostileVeteran(n)||n.dead||n.hp<=0||n.chieftain||smartHostileKin(n)!=='Orc')return false;
+ const town=s.director?.towns?.[n.camp];
+ if(town?.kind==='warcamp'&&town.warKind==='Orc'){
+  if(town.roster.some(id=>{const e=s.foes[id];return e?.hp>0&&!e.dead&&e.chieftain&&e.camp===town.id;}))return false;
+  crownBandOrc({leader:n.id},n);town.leader=n.id;n.leader=true;return true;
+ }
+ let band=roamingBand(s,n);
+ if(!band&&!n.camp&&!n.flag&&!n.event&&!n.bandId){
+  const id='chief:'+n.id;
+  band=(s.hostileBands??={})[id]={id,kind:'orc',members:[n.id],x:n.x,y:n.y,turn:0,moveAt:s.time};
+  n.bandId=id;
+ }
+ if(!band||bandChief(s,band))return false;
+ crownBandOrc(band,n);return true;
+}
+const alphaAudit=new WeakMap();
+function registerAlphaPack(s,n,bands){
+ const id='alpha:'+n.id;
+ n.bandId=id;
+ return bands[id]={id,kind:oozeType(n)?n.oozeColor??'green':wildSpecies(n),members:[n.id],x:n.x,y:n.y,turn:0,moveAt:s.time};
+}
+export function advanceWildAlphaPacks(s,nearby){
+ if((alphaAudit.get(s)??-Infinity)>s.time)return;
+ alphaAudit.set(s,s.time+1.8);
+ const bands=s.hostileBands??={};
+ const leaders=new Map();
+ for(const n of Object.values(s.foes)){
+  if(!activeWildUnit(n)||!hostileVeteran(n))continue;
+  let band=bands[n.bandId];
+  if(!band||band.mergedInto||band.settled){
+   band=registerAlphaPack(s,n,bands);
+  }
+  const prior=leaders.get(band.id);
+  if(!prior||n.id===band.alpha||prior.id!==band.alpha&&(n.hostileKills??0)>(prior.hostileKills??0))leaders.set(band.id,n);
+ }
+ for(const [id,lead] of leaders)bands[id].alpha=lead.id;
+ for(const n of Object.values(s.foes))if(hostileVeteran(n)&&wildSpecies(n)){
+  if(leaders.get(n.bandId)===n)n.wildAlpha=true;
+  else if(n.wildAlpha)delete n.wildAlpha;
+ }
+ for(const [id,lead] of leaders){
+  const band=bands[id],ownPack=alphaPeers(s,band),species=wildSpecies(lead);
+  if(band.alphaClash?.until>s.time){
+   const rival=bands[band.alphaClash.other],prey=alphaPeers(s,rival),near=prey.filter(e=>distance(e,lead)<=24&&sameRealmLand(s,e,lead));
+   if(near.length){
+    const preyLead=near.reduce((a,b)=>distance(a,lead)<distance(b,lead)?a:b);
+    band.alphaClash.x=preyLead.x;band.alphaClash.y=preyLead.y;
+    if(rival.alphaClash?.other===id)Object.assign(rival.alphaClash,{x:lead.x,y:lead.y});
+    continue;
+   }
+  }
+  if(band.alphaClash){
+   const other=bands[band.alphaClash.other];if(other?.alphaClash?.other===id)delete other.alphaClash;
+   delete band.alphaClash;band.alphaCheckAt=s.time+22;
+  }
+  if((band.alphaCheckAt??0)>s.time)continue;
+  band.alphaCheckAt=s.time+10;
+  const contacts=nearby(lead).filter(n=>activeWildUnit(n)&&wildSpecies(n)===species&&n.bandId!==id&&
+   distance(lead,n)<=12&&sameRealmLand(s,lead,n)&&!bands[n.bandId]?.alphaClash);
+  contacts.sort((a,b)=>distance(lead,a)-distance(lead,b)||a.id.localeCompare(b.id));
+  const peer=contacts[0];if(!peer)continue;
+  const rival=bands[peer.bandId]??registerAlphaPack(s,peer,bands);
+  if(rival.mergedInto||rival.settled)continue;
+  const other=alphaPeers(s,rival);if(!other.length||other.some(n=>wildSpecies(n)!==species))continue;
+  const {seed}=realmLocalCoordinates(s,lead.x,lead.y);
+  const roll=hash(seed,wildNameSeed(id),wildNameSeed(rival.id),Math.floor(realmCalendarTime(s)/DAY)+16881);
+  const limit=Math.min(20,Math.max(6,2*(HOSTILE_GROUP_RANGES[band.kind]?.[1]??5)));
+  if(!leaders.has(rival.id)&&ownPack.length+other.length<=limit&&roll<.56){
+   for(const n of other){n.bandId=id;if(!band.members.includes(n.id))band.members.push(n.id);}
+   rival.mergedInto=id;band.goal??={x:lead.x,y:lead.y};
+  }else{
+   const until=s.time+44,otherId=rival.id;
+   band.alphaClash={other:otherId,until,x:peer.x,y:peer.y};
+   rival.alphaClash={other:id,until,x:lead.x,y:lead.y};
+   band.alphaCheckAt=rival.alphaCheckAt=until+22;
+  }
+ }
+}
+export function wildEliteScout(s,chief,seen){
+ const band=roamingBand(s,chief);
+ if(!band||bandChief(s,band)!==chief||band.clash||band.founding||band.eliteScout?.until>s.time||(band.eliteScoutAt??0)>s.time)return;
+ band.eliteScoutAt=s.time+6;
+ const pool=bandMembers(s,band).filter(n=>n!==chief&&!n.frontierNeed&&!n.combat&&distance(chief,n)<10);
+ const captain=pool.find(hostileVeteran);
+ if(!captain||pool.length<4)return;
+ const target=seen.find(n=>distance(chief,n)>=8&&distance(chief,n)<=15&&sameRealmLand(s,chief,n));
+ if(!target)return;
+ const members=[captain,...pool.filter(n=>n!==captain&&!hostileVeteran(n)).slice(0,2)];
+ if(members.length<2)return;
+ band.eliteScout={leader:captain.id,chief:chief.id,members:members.map(n=>n.id),target:target.id,x:target.x,y:target.y,until:s.time+32};
+ band.eliteScoutAt=s.time+60;
 }

@@ -1,3 +1,4 @@
+import {hostileRankLabel,isWildPackAlpha} from './wildlife.mjs';
 import {createTerrainRoadPainter,roadFinish} from './road-surfaces.mjs';
 import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
@@ -1007,14 +1008,20 @@ export function createRealm3d(canvas){
    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
   }
-  for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,'drop',o,realmVisualHeight(s,o));
+  for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,o.corpse?'corpse':'drop',o,realmVisualHeight(s,o));
   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
    if(!fogShown(cam.mist,item.x,item.y,4))continue;
    const o={...item,...units.get(item.id)};
    if(cam.fp&&o.id===eye.id)continue;
+   if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&same(o)&&visible(o))
+    addWorldProp(scene,'corpse',{...o,corpse:{shape:'ooze',color:'#687556',angle:0}},realmVisualHeight(s,o));
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
     const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
+    if(o.hp>0&&z>=9&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+     const spin=t*2+i*Math.PI/2;
+     scene.box(o.x+Math.cos(spin)*.47,o.y+Math.sin(spin)*.47,h+.67+(1+Math.sin(spin*1.5))*.19,.071,.071,.071,i%2?'#edc47e':'#fff0ad');
+    }
     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
     if(o.wardHP>0)wards.push({o,h});
     if(!hudless&&o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
@@ -1043,7 +1050,7 @@ export function createRealm3d(canvas){
    drawEntrancePlaque(ctx,sign,a.x,a.y,z);
   }
   for(const {o,h} of labels){
-   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):o.creature;
+   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
    if(v.behind||cam.fp&&v.forward>17)continue;
    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);

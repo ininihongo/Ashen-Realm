@@ -5,7 +5,7 @@ export const REALM_FORAGE={
 };
 export const INDUSTRY_RAW={
  ...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[name,price]])=>[k,[name,price]])),
- sand:['Sand',1],clay:['Clay',2],hide:['Raw hide',4],grain:['Grain',2],bark:['Tannin bark',2],ash:['Wood ash',1]
+ meat:['Meat',4],sand:['Sand',1],clay:['Clay',2],hide:['Raw hide',4],grain:['Grain',2],bark:['Tannin bark',2],ash:['Wood ash',1]
 };
 export const INDUSTRY_STATIONS={
  bloomery:'Bloomery',joinery:'Joinery',tannery:'Tannery',loomhouse:'Loomhouse',dyehouse:'Dyehouse',
@@ -54,7 +54,7 @@ const industrialCanPay=(pack,cost)=>Object.entries(cost).every(([k,n])=>industri
 const industrialCanAdd=(pack,k,n)=>Number.isSafeInteger(industrialQty(pack,k)+n);
 const industrialPay=(pack,cost)=>{for(const [k,n] of Object.entries(cost))industrialSet(pack,k,industrialQty(pack,k)-n);};
 
-export const INDUSTRY_FOOD={bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
+export const INDUSTRY_FOOD={meat:30,bread:46,stew:52,...Object.fromEntries(Object.entries(REALM_FORAGE).map(([k,[,,nutrition]])=>[k,nutrition]))};
 export const LOCKPICK_SKILL_TEXT='Requires Perception 5, or Perception 3 and 6 crafted trigger assemblies.';
 export function lockpickCraftReady(p){
  const perception=p.stats?.perception??1,practice=p.gearSkills?.latch??0;

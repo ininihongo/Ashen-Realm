@@ -1739,7 +1739,7 @@ function chartWorld(s){
    point(v,Number.isFinite(v.radius)?v.radius:0);point(v.a);point(v.b);
    if(field==='buildings')for(const q of [...(v.marketZone?.points??[]),...(v.marketZone?.slots??[])])point(q);
    if(field==='people')point(v.civicStall);
-   if(field==='foes'){point({x:v.x0,y:v.y0});point(v.campDuty?.target);point(v.den);point(v.wanderGoal);}
+   if(field==='foes'){if(Number.isFinite(v.absorbedAt))v.absorbedAt+=timeDelta;point({x:v.x0,y:v.y0});point(v.campDuty?.target);point(v.den);point(v.wanderGoal);}
    if(field==='formations'){point(v.base);for(const o of Object.values(v.anchored??{}))point(o);}
    if(field==='roadJobs'){
     for(const o of [...(v.route??[]),...(v.tiles??[])]){point(o);point(o.a);point(o.b);}
@@ -1863,13 +1863,17 @@ export function annexWorld(host,source){
      at(row);move(row,'a');move(row,'b');if(row.id)row.id=wallId(row.id);
     }
    }
-   if(field==='drops'){v.reserved=null;idFields(v,['inside']);}
+   if(field==='drops'){
+    v.reserved=null;idFields(v,['inside']);
+    if(v.corpse&&Number.isFinite(v.corpse.fadesAt))v.corpse={...v.corpse,fadesAt:v.corpse.fadesAt+(realmCalendarTime(host)-realmCalendarTime(source))};
+   }
    if(field==='ballistae')v.role=2;
    if(field==='formations'){
     v.role=2;v.order='hold';v.members=idList(v.members);
     move(v,'base');v.anchored=Object.fromEntries(Object.entries(v.anchored??{}).flatMap(([key,pt])=>name(key)?[[name(key),at(pt)]]:[]));
    }
    if(field==='people'||field==='foes'){
+    if(field==='foes'){idFields(v,['corpseId']);clock(v,['absorbedAt']);}
     idFields(v,['home','job','town','inside','formerCivicJob','adventurer']);
     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
     delete v.counsel;delete v.royalFavor;delete v.talking;
