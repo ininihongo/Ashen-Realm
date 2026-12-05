@@ -1,3 +1,4 @@
+import {installReleaseNotices} from './release-notices.mjs';
 import {createRealmHover} from './hover-card.mjs';
 import {realmControlCard,realmWorldCard} from './field-guide.mjs';
 import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
@@ -597,6 +598,8 @@ async function order(o){if(!army)return;const k=army;army=null;commands();if(awa
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
 for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
 $('help').onclick=()=>open('radio');
+const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
+$('recentChanges').onclick=()=>open('releaseNotes');
 for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
 $('options').onclick=()=>open('settings');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
@@ -1416,6 +1419,14 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+ if(which==='releaseNotes'){
+  const shell=$('dialog');
+  $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
+  shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
+  let panel=h.querySelector('.release-notes-panel');
+  if(!panel){panel=document.createElement('div');panel.className='lobby-history release-notes-panel';h.replaceChildren(panel);}
+  releaseNotices.render(panel);return;
+ }
  const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=which==='pack'?'Inventory':title;
  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',

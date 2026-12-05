@@ -325,3 +325,16 @@ html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button
 @media(max-height:590px){
  .minimal-shell .lobby{place-items:start center}
 }
+
+/* Version notices share the existing title-screen patch history. */
+.minimal-shell .patch-notice{position:absolute;z-index:9;top:var(--safe-top);left:50%;transform:translateX(-50%);max-width:calc(100% - 28px);background:#192822f7;color:#e7dfa9;border:1px solid #8d9876;border-radius:6px;min-height:36px;padding:5px 13px;box-shadow:0 3px 18px #02070a9c;white-space:normal}
+.minimal-shell .patch-notice[hidden]{display:none}
+.minimal-shell .patch-notice:hover,.minimal-shell .patch-notice:focus-visible{background:#2d4233}
+.patch-notice-a11y{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.minimal-shell .release-notes-panel{background:transparent;border:0;box-shadow:none;}
+.minimal-shell .release-notes-panel .lobby-history-list{max-height:min(66dvh,580px);}
+.minimal-shell .release-history-status{margin:6px 0 3px;color:var(--soft);font-size:.82rem}
+.minimal-shell .release-note-state{display:block;color:var(--soft);font:500 .72rem/1.45 system-ui,sans-serif;}
+.minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
+.minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
+@media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}

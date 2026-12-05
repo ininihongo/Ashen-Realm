@@ -1,0 +1,479 @@
+--- a/docs/browser.mjs
++++ b/docs/browser.mjs
+@@ -41,7 +41,10 @@
+ if('serviceWorker' in navigator&&window.isSecureContext){
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
+   function reflect(){
+-   if(reg.waiting&&navigator.serviceWorker.controller)offline.textContent='Update ready. Close all game tabs, then reopen your bookmark.';
++   if(reg.waiting&&navigator.serviceWorker.controller){
++    offline.textContent='Update ready. Close all game tabs, then reopen your bookmark.';
++    reg.waiting.postMessage({type:'realm-release-query'});
++   }
+    else if(navigator.serviceWorker.controller)offline.textContent='Ready for offline play in this browser.';
+   }
+   const watch=()=>{
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -17,11 +17,15 @@
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
++<button id="patchNotice" class="patch-notice" type="button" aria-label="Open Recent changes" hidden></button>
++<div id="patchNoticeStatus" class="patch-notice-a11y" aria-live="polite"></div>
+ <div class="lobby" id="lobby"><div class="lobby-layout"><section class="lobby-launch" aria-label="Realm options"><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" hidden>Host a realm</button><button id="solo" class="prim">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><details class="save-tools"><summary>Save tools</summary><div><button id="exportRealm">Export save</button><button id="importRealm">Import save</button><input id="importRealmFile" type="file" accept=".json,application/json" hidden></div><p id="browserStatus" role="status"></p><small id="offlineStatus" role="status">Preparing offline play…</small></details><output id="lobbyStatus" role="status"></output></section>
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
++<ul><li>The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.</li><li>Open Recent changes from the Field Menu any time without leaving your realm.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
+ <ul><li>Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.</li><li>Pinch or spread to zoom. Start walking to bring the camera back to your hero.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 062">062</span><span>Mobile Facing &amp; Patch History</span></summary>
+ <ul><li>On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.</li><li>Browse recent patch notes beside the main menu. Open a preview to see what changed.</li></ul></details>
+@@ -68,7 +72,7 @@
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- /dev/null
++++ b/docs/realms/release-notices.mjs
+@@ -0,0 +1,146 @@
++// Release notices are edge-triggered: service-worker readiness or a relay
++// event. There is deliberately no timed fetch loop.
++export const NOTICE_MS=5000;
++const REPO='https://ininihongo.github.io/New-Age-Nights--Death-of-Retribution/';
++const label=n=>String(n).padStart(3,'0');
++const positive=n=>Number.isInteger(n)&&n>0&&n<=9999;
++function cleanText(v,n){return typeof v==='string'&&v.length<=n?v.trim():'';}
++export function validateReleaseNotice(data){
++ if(!positive(data?.version)||!Array.isArray(data.patches)||!data.patches.length||data.patches.length>50)return null;
++ const patches=[],seen=new Set();
++ for(const row of data.patches){
++  const title=cleanText(row?.title,120);
++  if(!positive(row?.version)||row.version>data.version||seen.has(row.version)||!title||
++     !Array.isArray(row.bullets)||!row.bullets.length||row.bullets.length>10)return null;
++  const bullets=row.bullets.map(b=>cleanText(b,400));
++  if(bullets.some(b=>!b))return null;
++  seen.add(row.version);patches.push({version:row.version,title,bullets});
++ }
++ if(!seen.has(data.version))return null;
++ return {version:data.version,patches:patches.sort((a,b)=>b.version-a.version)};
++}
++export function relayEventsURL(config){
++ try{
++  const url=new URL(config?.url);
++  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/')return null;
++  return new URL('events',url).href;
++ }catch{return null;}
++}
++export function releaseRowState(version,installed,latest){
++ return version>installed?'available':version===installed?latest>installed?'outdated':'current':'';
++}
++function makePanelList(doc,rows,installed,latest,openSet=null){
++ const list=doc.createElement('div');list.className='lobby-history-list release-history-list';
++ list.tabIndex=0;list.setAttribute('role','region');list.setAttribute('aria-label','Scrollable patch notes');
++ for(const row of rows){
++  const details=doc.createElement('details'),summary=doc.createElement('summary'),version=doc.createElement('span');
++  const state=releaseRowState(row.version,installed,latest);
++  details.className='lobby-patch';
++  details.dataset.version=String(row.version);
++  if(state)details.dataset.releaseState=state;
++  details.open=openSet?openSet.has(row.version):row.version===latest;
++  version.className='lobby-patch-version';version.textContent=label(row.version);version.setAttribute('aria-label','Preview '+label(row.version));
++  const title=doc.createElement('span');title.className='release-note-title';title.textContent=row.title;
++  if(state){
++   const status=doc.createElement('small');status.className='release-note-state';
++   status.textContent=state==='available'?'Available':state==='outdated'?'Your version (outdated)':'Your version';
++   title.append(status);
++  }
++  summary.append(version,title);
++  const bullets=doc.createElement('ul');
++  for(const text of row.bullets){const li=doc.createElement('li');li.textContent=text;bullets.append(li);}
++  details.append(summary,bullets);list.append(details);
++ }
++ return list;
++}
++function drawHistory(doc,root,rows,installed,latest){
++ let current=root.querySelector('.lobby-history-list');
++ const previous=current?.dataset.releaseRevision;
++ if(previous===String(latest))return;
++ const oldVersion=previous?Number(previous):null,scroll=current?.scrollTop??0;
++ const isFocused=current?.contains(doc.activeElement)?doc.activeElement:null;
++ const focusedVersion=Number(isFocused?.closest('details')?.dataset.version);
++ const openSet=oldVersion?new Set([latest,...[...current.querySelectorAll('details[open]')].map(e=>Number(e.dataset.version))]):null;
++ const heading=root.querySelector('.lobby-history-heading');
++ let subtitle=root.querySelector('.release-history-status');
++ if(!subtitle){
++  subtitle=doc.createElement('p');subtitle.className='release-history-status';
++  if(heading)heading.append(subtitle);
++  else if(current)current.before(subtitle);
++  else root.prepend(subtitle);
++ }
++ subtitle.textContent=latest>installed?'Playing Preview '+label(installed)+' · Latest Preview '+label(latest):
++  'You’re playing Preview '+label(installed)+'.';
++ const list=makePanelList(doc,rows,installed,latest,openSet);list.dataset.releaseRevision=String(latest);
++ if(current)current.replaceWith(list);else root.append(list);
++ // If the user opened an older patch, do not take their place or focus away.
++ if(scroll&&isFocused)list.scrollTop=scroll;
++ if(isFocused){const focus=positive(focusedVersion)?list.querySelector('[data-version="'+focusedVersion+'"] summary'):list;focus?.focus({preventScroll:true});}
++}
++
++export function installReleaseNotices({doc=document,win=window,onOpen}={}){
++ const banner=doc.getElementById('patchNotice'),liveText=doc.getElementById('patchNoticeStatus');
++ const history=doc.querySelector('#lobby .lobby-history');
++ const lobbyRows=[...history.querySelectorAll('.lobby-patch')].map(d=>({
++  version:Number(d.querySelector('.lobby-patch-version').textContent),
++  title:d.querySelector('summary span:nth-child(2)').textContent,
++  bullets:[...d.querySelectorAll('li')].map(li=>li.textContent)
++ }));
++ const installed=lobbyRows[0].version,rows=new Map(lobbyRows.map(row=>[row.version,row]));
++ let latest=installed,shown=installed,hideTimer=0,handshake=false,stream=null,epoch=0;
++ let panel=null;
++ const list=()=>[...rows.values()].sort((a,b)=>b.version-a.version);
++ function hide(){win.clearTimeout(hideTimer);hideTimer=0;banner.hidden=true;liveText.textContent='';}
++ function showIfPlaying(){
++  if(doc.body.dataset.playing!=='true'){if(!banner.hidden)hide();return;}
++  if(latest<=shown||doc.hidden||doc.getElementById('dialog').open)return;
++  hide();
++  const text='New update · Preview '+label(latest);
++  banner.textContent=text;banner.hidden=false;liveText.textContent=text+'. Open Recent changes for details.';
++  shown=latest;hideTimer=win.setTimeout(hide,NOTICE_MS);
++ }
++ function draw(root){drawHistory(doc,root,list(),installed,latest);}
++ function accept(value){
++  const data=validateReleaseNotice(value);
++  if(!data||data.version<=latest)return false;
++  for(const row of data.patches)rows.set(row.version,row);
++  latest=data.version;
++  draw(history);
++  if(panel?.isConnected)draw(panel);
++  showIfPlaying();return true;
++ }
++ banner.onclick=()=>{hide();onOpen?.();};
++ new win.MutationObserver(showIfPlaying).observe(doc.body,{attributes:true,attributeFilter:['data-playing']});
++ doc.addEventListener('visibilitychange',showIfPlaying);
++ doc.getElementById('dialog').addEventListener('close',showIfPlaying);
++ const sw=win.navigator.serviceWorker;
++ if(sw)sw.addEventListener('message',e=>{
++  if(e.data?.type!=='realm-release-ready')return;
++  try{const at=new URL(e.source?.scriptURL);
++   if(at.origin!==win.location.origin||!at.pathname.endsWith('/sw.js'))return;
++   accept(e.data.release);
++  }catch{}
++ });
++ async function connect(){
++  if(handshake||typeof win.EventSource!=='function')return;
++  handshake=true;const started=epoch;
++  try{
++   // One public configuration read on launch, never a GitHub polling loop.
++   const source=doc.documentElement.dataset.release==='browser-preview'?new URL('./patch-stream.json',win.location.href):new URL('patch-stream.json',REPO);
++   const response=await win.fetch(source,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(6000)});
++   if(!response.ok)return;
++   const url=relayEventsURL(await response.json());
++   if(!url||epoch!==started)return;
++   stream=new win.EventSource(url);
++   stream.addEventListener('patch',e=>{
++    if(typeof e.data!=='string'||e.data.length>128000)return;
++    try{accept(JSON.parse(e.data));}catch{}
++   });
++  }catch{/* Offline and unconfigured play are still available. */}
++ }
++ win.addEventListener('online',()=>{if(!stream){handshake=false;epoch++;void connect();}});
++ win.addEventListener('pagehide',()=>{if(stream){stream.close();stream=null;}epoch++;handshake=false;});
++ win.addEventListener('pageshow',()=>void connect());
++ draw(history);void connect();
++ return {render(root){panel=root;draw(root);}};
++}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+ import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
+@@ -597,6 +598,8 @@
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+ $('help').onclick=()=>open('radio');
++const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
++$('recentChanges').onclick=()=>open('releaseNotes');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1416,6 +1419,14 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
++ if(which==='releaseNotes'){
++  const shell=$('dialog');
++  $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
++  shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
++  let panel=h.querySelector('.release-notes-panel');
++  if(!panel){panel=document.createElement('div');panel.className='lobby-history release-notes-panel';h.replaceChildren(panel);}
++  releaseNotices.render(panel);return;
++ }
+  const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -325,3 +325,16 @@
+ @media(max-height:590px){
+  .minimal-shell .lobby{place-items:start center}
+ }
++
++/* Version notices share the existing title-screen patch history. */
++.minimal-shell .patch-notice{position:absolute;z-index:9;top:var(--safe-top);left:50%;transform:translateX(-50%);max-width:calc(100% - 28px);background:#192822f7;color:#e7dfa9;border:1px solid #8d9876;border-radius:6px;min-height:36px;padding:5px 13px;box-shadow:0 3px 18px #02070a9c;white-space:normal}
++.minimal-shell .patch-notice[hidden]{display:none}
++.minimal-shell .patch-notice:hover,.minimal-shell .patch-notice:focus-visible{background:#2d4233}
++.patch-notice-a11y{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
++.minimal-shell .release-notes-panel{background:transparent;border:0;box-shadow:none;}
++.minimal-shell .release-notes-panel .lobby-history-list{max-height:min(66dvh,580px);}
++.minimal-shell .release-history-status{margin:6px 0 3px;color:var(--soft);font-size:.82rem}
++.minimal-shell .release-note-state{display:block;color:var(--soft);font:500 .72rem/1.45 system-ui,sans-serif;}
++.minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
++.minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
++@media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -17,11 +17,15 @@
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
++<button id="patchNotice" class="patch-notice" type="button" aria-label="Open Recent changes" hidden></button>
++<div id="patchNoticeStatus" class="patch-notice-a11y" aria-live="polite"></div>
+ <div class="lobby" id="lobby"><div class="lobby-layout"><section class="lobby-launch" aria-label="Realm options"><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" class="prim">Host a realm</button><button id="solo">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><details class="manual-join"><summary>Join by invite code</summary><form id="manualInviteCode" hidden><label>Invite code <input name="code" maxlength="17" pattern="[pw][A-Za-z0-9_\-]{16}" autocomplete="off" required></label> <button>Enter invite</button></form></details><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><small class="lobby-build">PREVIEW 012</small><output id="lobbyStatus" role="status"></output></section>
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
++<ul><li>The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.</li><li>Open Recent changes from the Field Menu any time without leaving your realm.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
+ <ul><li>Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.</li><li>Pinch or spread to zoom. Start walking to bring the camera back to your hero.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 062">062</span><span>Mobile Facing &amp; Patch History</span></summary>
+ <ul><li>On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.</li><li>Browse recent patch notes beside the main menu. Open a preview to see what changed.</li></ul></details>
+@@ -68,7 +72,7 @@
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- /dev/null
++++ b/host/public/realms/release-notices.mjs
+@@ -0,0 +1,146 @@
++// Release notices are edge-triggered: service-worker readiness or a relay
++// event. There is deliberately no timed fetch loop.
++export const NOTICE_MS=5000;
++const REPO='https://ininihongo.github.io/New-Age-Nights--Death-of-Retribution/';
++const label=n=>String(n).padStart(3,'0');
++const positive=n=>Number.isInteger(n)&&n>0&&n<=9999;
++function cleanText(v,n){return typeof v==='string'&&v.length<=n?v.trim():'';}
++export function validateReleaseNotice(data){
++ if(!positive(data?.version)||!Array.isArray(data.patches)||!data.patches.length||data.patches.length>50)return null;
++ const patches=[],seen=new Set();
++ for(const row of data.patches){
++  const title=cleanText(row?.title,120);
++  if(!positive(row?.version)||row.version>data.version||seen.has(row.version)||!title||
++     !Array.isArray(row.bullets)||!row.bullets.length||row.bullets.length>10)return null;
++  const bullets=row.bullets.map(b=>cleanText(b,400));
++  if(bullets.some(b=>!b))return null;
++  seen.add(row.version);patches.push({version:row.version,title,bullets});
++ }
++ if(!seen.has(data.version))return null;
++ return {version:data.version,patches:patches.sort((a,b)=>b.version-a.version)};
++}
++export function relayEventsURL(config){
++ try{
++  const url=new URL(config?.url);
++  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/')return null;
++  return new URL('events',url).href;
++ }catch{return null;}
++}
++export function releaseRowState(version,installed,latest){
++ return version>installed?'available':version===installed?latest>installed?'outdated':'current':'';
++}
++function makePanelList(doc,rows,installed,latest,openSet=null){
++ const list=doc.createElement('div');list.className='lobby-history-list release-history-list';
++ list.tabIndex=0;list.setAttribute('role','region');list.setAttribute('aria-label','Scrollable patch notes');
++ for(const row of rows){
++  const details=doc.createElement('details'),summary=doc.createElement('summary'),version=doc.createElement('span');
++  const state=releaseRowState(row.version,installed,latest);
++  details.className='lobby-patch';
++  details.dataset.version=String(row.version);
++  if(state)details.dataset.releaseState=state;
++  details.open=openSet?openSet.has(row.version):row.version===latest;
++  version.className='lobby-patch-version';version.textContent=label(row.version);version.setAttribute('aria-label','Preview '+label(row.version));
++  const title=doc.createElement('span');title.className='release-note-title';title.textContent=row.title;
++  if(state){
++   const status=doc.createElement('small');status.className='release-note-state';
++   status.textContent=state==='available'?'Available':state==='outdated'?'Your version (outdated)':'Your version';
++   title.append(status);
++  }
++  summary.append(version,title);
++  const bullets=doc.createElement('ul');
++  for(const text of row.bullets){const li=doc.createElement('li');li.textContent=text;bullets.append(li);}
++  details.append(summary,bullets);list.append(details);
++ }
++ return list;
++}
++function drawHistory(doc,root,rows,installed,latest){
++ let current=root.querySelector('.lobby-history-list');
++ const previous=current?.dataset.releaseRevision;
++ if(previous===String(latest))return;
++ const oldVersion=previous?Number(previous):null,scroll=current?.scrollTop??0;
++ const isFocused=current?.contains(doc.activeElement)?doc.activeElement:null;
++ const focusedVersion=Number(isFocused?.closest('details')?.dataset.version);
++ const openSet=oldVersion?new Set([latest,...[...current.querySelectorAll('details[open]')].map(e=>Number(e.dataset.version))]):null;
++ const heading=root.querySelector('.lobby-history-heading');
++ let subtitle=root.querySelector('.release-history-status');
++ if(!subtitle){
++  subtitle=doc.createElement('p');subtitle.className='release-history-status';
++  if(heading)heading.append(subtitle);
++  else if(current)current.before(subtitle);
++  else root.prepend(subtitle);
++ }
++ subtitle.textContent=latest>installed?'Playing Preview '+label(installed)+' · Latest Preview '+label(latest):
++  'You’re playing Preview '+label(installed)+'.';
++ const list=makePanelList(doc,rows,installed,latest,openSet);list.dataset.releaseRevision=String(latest);
++ if(current)current.replaceWith(list);else root.append(list);
++ // If the user opened an older patch, do not take their place or focus away.
++ if(scroll&&isFocused)list.scrollTop=scroll;
++ if(isFocused){const focus=positive(focusedVersion)?list.querySelector('[data-version="'+focusedVersion+'"] summary'):list;focus?.focus({preventScroll:true});}
++}
++
++export function installReleaseNotices({doc=document,win=window,onOpen}={}){
++ const banner=doc.getElementById('patchNotice'),liveText=doc.getElementById('patchNoticeStatus');
++ const history=doc.querySelector('#lobby .lobby-history');
++ const lobbyRows=[...history.querySelectorAll('.lobby-patch')].map(d=>({
++  version:Number(d.querySelector('.lobby-patch-version').textContent),
++  title:d.querySelector('summary span:nth-child(2)').textContent,
++  bullets:[...d.querySelectorAll('li')].map(li=>li.textContent)
++ }));
++ const installed=lobbyRows[0].version,rows=new Map(lobbyRows.map(row=>[row.version,row]));
++ let latest=installed,shown=installed,hideTimer=0,handshake=false,stream=null,epoch=0;
++ let panel=null;
++ const list=()=>[...rows.values()].sort((a,b)=>b.version-a.version);
++ function hide(){win.clearTimeout(hideTimer);hideTimer=0;banner.hidden=true;liveText.textContent='';}
++ function showIfPlaying(){
++  if(doc.body.dataset.playing!=='true'){if(!banner.hidden)hide();return;}
++  if(latest<=shown||doc.hidden||doc.getElementById('dialog').open)return;
++  hide();
++  const text='New update · Preview '+label(latest);
++  banner.textContent=text;banner.hidden=false;liveText.textContent=text+'. Open Recent changes for details.';
++  shown=latest;hideTimer=win.setTimeout(hide,NOTICE_MS);
++ }
++ function draw(root){drawHistory(doc,root,list(),installed,latest);}
++ function accept(value){
++  const data=validateReleaseNotice(value);
++  if(!data||data.version<=latest)return false;
++  for(const row of data.patches)rows.set(row.version,row);
++  latest=data.version;
++  draw(history);
++  if(panel?.isConnected)draw(panel);
++  showIfPlaying();return true;
++ }
++ banner.onclick=()=>{hide();onOpen?.();};
++ new win.MutationObserver(showIfPlaying).observe(doc.body,{attributes:true,attributeFilter:['data-playing']});
++ doc.addEventListener('visibilitychange',showIfPlaying);
++ doc.getElementById('dialog').addEventListener('close',showIfPlaying);
++ const sw=win.navigator.serviceWorker;
++ if(sw)sw.addEventListener('message',e=>{
++  if(e.data?.type!=='realm-release-ready')return;
++  try{const at=new URL(e.source?.scriptURL);
++   if(at.origin!==win.location.origin||!at.pathname.endsWith('/sw.js'))return;
++   accept(e.data.release);
++  }catch{}
++ });
++ async function connect(){
++  if(handshake||typeof win.EventSource!=='function')return;
++  handshake=true;const started=epoch;
++  try{
++   // One public configuration read on launch, never a GitHub polling loop.
++   const source=doc.documentElement.dataset.release==='browser-preview'?new URL('./patch-stream.json',win.location.href):new URL('patch-stream.json',REPO);
++   const response=await win.fetch(source,{cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(6000)});
++   if(!response.ok)return;
++   const url=relayEventsURL(await response.json());
++   if(!url||epoch!==started)return;
++   stream=new win.EventSource(url);
++   stream.addEventListener('patch',e=>{
++    if(typeof e.data!=='string'||e.data.length>128000)return;
++    try{accept(JSON.parse(e.data));}catch{}
++   });
++  }catch{/* Offline and unconfigured play are still available. */}
++ }
++ win.addEventListener('online',()=>{if(!stream){handshake=false;epoch++;void connect();}});
++ win.addEventListener('pagehide',()=>{if(stream){stream.close();stream=null;}epoch++;handshake=false;});
++ win.addEventListener('pageshow',()=>void connect());
++ draw(history);void connect();
++ return {render(root){panel=root;draw(root);}};
++}
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+ import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
+@@ -681,6 +682,8 @@
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+ $('help').onclick=()=>open('radio');
++const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
++$('recentChanges').onclick=()=>open('releaseNotes');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1511,6 +1514,14 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
++ if(which==='releaseNotes'){
++  const shell=$('dialog');
++  $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
++  shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
++  let panel=h.querySelector('.release-notes-panel');
++  if(!panel){panel=document.createElement('div');panel.className='lobby-history release-notes-panel';h.replaceChildren(panel);}
++  releaseNotices.render(panel);return;
++ }
+  const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -325,3 +325,16 @@
+ @media(max-height:590px){
+  .minimal-shell .lobby{place-items:start center}
+ }
++
++/* Version notices share the existing title-screen patch history. */
++.minimal-shell .patch-notice{position:absolute;z-index:9;top:var(--safe-top);left:50%;transform:translateX(-50%);max-width:calc(100% - 28px);background:#192822f7;color:#e7dfa9;border:1px solid #8d9876;border-radius:6px;min-height:36px;padding:5px 13px;box-shadow:0 3px 18px #02070a9c;white-space:normal}
++.minimal-shell .patch-notice[hidden]{display:none}
++.minimal-shell .patch-notice:hover,.minimal-shell .patch-notice:focus-visible{background:#2d4233}
++.patch-notice-a11y{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
++.minimal-shell .release-notes-panel{background:transparent;border:0;box-shadow:none;}
++.minimal-shell .release-notes-panel .lobby-history-list{max-height:min(66dvh,580px);}
++.minimal-shell .release-history-status{margin:6px 0 3px;color:var(--soft);font-size:.82rem}
++.minimal-shell .release-note-state{display:block;color:var(--soft);font:500 .72rem/1.45 system-ui,sans-serif;}
++.minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
++.minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
++@media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

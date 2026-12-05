@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: host-release
+    outputs:
+      signed_commit: ${{ steps.publish.outputs.signed_commit }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -23,6 +25,7 @@ jobs:
           node-version: '24'
       - name: Verify and test the selected host build
         run: |
+          node --test update-relay/*.test.mjs
           mkdir "$RUNNER_TEMP/host-app"
           node 'on-going work/host-release-v2/prepare-release.mjs' test "$GITHUB_WORKSPACE" "$RUNNER_TEMP/host-app"
       - name: Sign the verified host build
@@ -30,7 +33,30 @@ jobs:
           HOST_RELEASE_SIGNING_KEY: ${{ secrets.HOST_RELEASE_SIGNING_KEY }}
         run: node 'on-going work/host-release-v2/prepare-release.mjs' sign "$GITHUB_WORKSPACE" "$RUNNER_TEMP/host-app"
       - name: Publish both signed files together
+        id: publish
         run: |
           git add -- 'on-going work/host-release-v2/feed'
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish signed host preview"
           git push origin HEAD:refs/heads/browser-preview
+          echo "signed_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  announce:
+    name: Send the live patch alert
+    needs: publish
+    if: ${{ vars.PATCH_RELAY_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.publish.outputs.signed_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea528caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Wait for the exact public release, then send it to the relay
+        env:
+          PATCH_RELAY_URL: ${{ vars.PATCH_RELAY_URL }}
+          PATCH_RELAY_TOKEN: ${{ secrets.PATCH_RELAY_TOKEN }}
+        run: node update-relay/announce.mjs

@@ -41,7 +41,10 @@ const offline=$('offlineStatus');
 if('serviceWorker' in navigator&&window.isSecureContext){
  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
   function reflect(){
-   if(reg.waiting&&navigator.serviceWorker.controller)offline.textContent='Update ready. Close all game tabs, then reopen your bookmark.';
+   if(reg.waiting&&navigator.serviceWorker.controller){
+    offline.textContent='Update ready. Close all game tabs, then reopen your bookmark.';
+    reg.waiting.postMessage({type:'realm-release-query'});
+   }
    else if(navigator.serviceWorker.controller)offline.textContent='Ready for offline play in this browser.';
   }
   const watch=()=>{
