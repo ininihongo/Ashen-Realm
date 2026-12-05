@@ -1,0 +1,206 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
++<ul><li>Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
+ <ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
+ <ul><li>All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.</li><li>Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.</li><li>Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves.</li></ul></details>
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -17,7 +17,7 @@
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,npcBridgeStep,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+-import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
++import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,refillRiverIntake,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+@@ -770,9 +770,13 @@
+ // debit for players, gathering workers and wells; no resource-yield multiplier.
+ export function takeSurfaceWater(s,x,y){
+  if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return false;
+- if(looseWaterAt(s,x,y)>=1)return placeLooseWater(s,x,y,-1);
+- if(!consumeNativeWater(s,x,y,1))return false;
+- wakeVoxel(s,x,y);return true;
++ if(looseWaterAt(s,x,y)>=1){
++  if(!placeLooseWater(s,x,y,-1))return false;
++ }else{
++  if(!consumeNativeWater(s,x,y,1))return false;
++  wakeVoxel(s,x,y);
++ }
++ refillRiverIntake(s,x,y);return true;
+ }
+ function harvestResourcePatch(s,p,k,x,y,mode,works){
+  const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -290,6 +290,59 @@
+ function spillColumn(s,x,y){
+  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
+  return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
++}
++// A bucket creates a local head deficit even when the rotating solver
++// is busy elsewhere. Redistribute real freshwater along at most three
++// connected edges immediately. A one-packet difference is allowed for
++// this vacancy only; the ordinary solver still rests at that precision.
++export function refillRiverIntake(s,x,y){
++ if(!s.waterFeeds||!realmOption(s,'voxelDynamics'))return 0;
++ const surveyed=id=>!!s.riverBeds?.[id]||Object.hasOwn(s.waterFeeds,id);
++ if(!surveyed(cellKey(x,y)))return 0;
++ const unit=waterUnitHeight(s),initial=spillColumn(s,x,y),seen=new Set([initial.id]);
++ const channel=q=>!q.sea&&(!!s.riverBeds?.[q.id]||q.kind==='river'&&Object.hasOwn(s.waterFeeds,q.id));
++ if(!channel(initial))return 0;
++ const column=(u,v)=>spillColumn(s,u,v);
++ const choose=(to,headGap)=>{
++  if(looseWaterAt(s,to.x,to.y)>=MOBILE_WATER_LIMIT)return null;
++  const target=to.head??to.bed;
++  let best=null,back=null;
++  for(const [dx,dy] of voxelOffsets){
++   const u=to.x+dx,v=to.y+dy,id=cellKey(u,v);
++   if(seen.has(id)||!surveyed(id)||!(s.waterFeeds[id]>0||s.voxelWater?.[id]>0))continue;
++   const from=column(u,v);
++   if(!channel(from)||from.head===null)continue;
++   const loose=looseWaterAt(s,from.x,from.y),drop=from.head-target;
++   if(drop+vsEps<headGap||!loose&&!nativeWaterAt(s,from.x,from.y))continue;
++   const rim=waterEdgeRim(s,from,to,column);
++   if(from.head<=rim+vsEps||to.bed>from.bed+.006&&from.head<=bankHead(from,to,Math.max(rim,to.bed),unit)+vsEps)continue;
++   // Avoid undoing the current if another viable route is open.
++   const candidate={from,drop,native:!loose};
++   if(isReturnRoute(s,from,to)){if(!back||drop>back.drop+vsEps)back=candidate;}
++   else if(!best||drop>best.drop+vsEps)best=candidate;
++  }
++  return best??back;
++ };
++ const pull=(to,gap)=>{
++  const z=choose(to,gap);
++  if(!z||!transferVoxelWater(s,z.from.x,z.from.y,to.x,to.y,1,z.native,z.drop))return null;
++  return column(z.from.x,z.from.y);
++ };
++ let to=initial,filled=0;
++ for(let hop=0;hop<3;hop++){
++  const from=pull(to,unit);if(!from)break;
++  if(!hop)filled++;
++  seen.add(from.id);to=from;
++ }
++ // Also help level a hole left by earlier draws. Unlike the new single
++ // vacancy, these extra transfers need a two-packet gap, so they cannot
++ // just move a dip from one equally low stack to the next.
++ seen.clear();seen.add(initial.id);
++ for(let i=0;i<3;i++){
++  const from=pull(column(x,y),2*unit);if(!from)break;
++  filled++;
++ }
++ return filled;
+ }
+ function spillEdge(s,a,b){
+  const unit=waterUnitHeight(s);
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
++<ul><li>Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
+ <ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
+ <ul><li>All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.</li><li>Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.</li><li>Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -18,7 +18,7 @@
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+ import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,npcBridgeStep,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+-import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
++import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,refillRiverIntake,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+ import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
+@@ -786,9 +786,13 @@
+ // debit for players, gathering workers and wells; no resource-yield multiplier.
+ export function takeSurfaceWater(s,x,y){
+  if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return false;
+- if(looseWaterAt(s,x,y)>=1)return placeLooseWater(s,x,y,-1);
+- if(!consumeNativeWater(s,x,y,1))return false;
+- wakeVoxel(s,x,y);return true;
++ if(looseWaterAt(s,x,y)>=1){
++  if(!placeLooseWater(s,x,y,-1))return false;
++ }else{
++  if(!consumeNativeWater(s,x,y,1))return false;
++  wakeVoxel(s,x,y);
++ }
++ refillRiverIntake(s,x,y);return true;
+ }
+ function harvestResourcePatch(s,p,k,x,y,mode,works){
+  const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -290,6 +290,59 @@
+ function spillColumn(s,x,y){
+  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
+  return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
++}
++// A bucket creates a local head deficit even when the rotating solver
++// is busy elsewhere. Redistribute real freshwater along at most three
++// connected edges immediately. A one-packet difference is allowed for
++// this vacancy only; the ordinary solver still rests at that precision.
++export function refillRiverIntake(s,x,y){
++ if(!s.waterFeeds||!realmOption(s,'voxelDynamics'))return 0;
++ const surveyed=id=>!!s.riverBeds?.[id]||Object.hasOwn(s.waterFeeds,id);
++ if(!surveyed(cellKey(x,y)))return 0;
++ const unit=waterUnitHeight(s),initial=spillColumn(s,x,y),seen=new Set([initial.id]);
++ const channel=q=>!q.sea&&(!!s.riverBeds?.[q.id]||q.kind==='river'&&Object.hasOwn(s.waterFeeds,q.id));
++ if(!channel(initial))return 0;
++ const column=(u,v)=>spillColumn(s,u,v);
++ const choose=(to,headGap)=>{
++  if(looseWaterAt(s,to.x,to.y)>=MOBILE_WATER_LIMIT)return null;
++  const target=to.head??to.bed;
++  let best=null,back=null;
++  for(const [dx,dy] of voxelOffsets){
++   const u=to.x+dx,v=to.y+dy,id=cellKey(u,v);
++   if(seen.has(id)||!surveyed(id)||!(s.waterFeeds[id]>0||s.voxelWater?.[id]>0))continue;
++   const from=column(u,v);
++   if(!channel(from)||from.head===null)continue;
++   const loose=looseWaterAt(s,from.x,from.y),drop=from.head-target;
++   if(drop+vsEps<headGap||!loose&&!nativeWaterAt(s,from.x,from.y))continue;
++   const rim=waterEdgeRim(s,from,to,column);
++   if(from.head<=rim+vsEps||to.bed>from.bed+.006&&from.head<=bankHead(from,to,Math.max(rim,to.bed),unit)+vsEps)continue;
++   // Avoid undoing the current if another viable route is open.
++   const candidate={from,drop,native:!loose};
++   if(isReturnRoute(s,from,to)){if(!back||drop>back.drop+vsEps)back=candidate;}
++   else if(!best||drop>best.drop+vsEps)best=candidate;
++  }
++  return best??back;
++ };
++ const pull=(to,gap)=>{
++  const z=choose(to,gap);
++  if(!z||!transferVoxelWater(s,z.from.x,z.from.y,to.x,to.y,1,z.native,z.drop))return null;
++  return column(z.from.x,z.from.y);
++ };
++ let to=initial,filled=0;
++ for(let hop=0;hop<3;hop++){
++  const from=pull(to,unit);if(!from)break;
++  if(!hop)filled++;
++  seen.add(from.id);to=from;
++ }
++ // Also help level a hole left by earlier draws. Unlike the new single
++ // vacancy, these extra transfers need a two-packet gap, so they cannot
++ // just move a dip from one equally low stack to the next.
++ seen.clear();seen.add(initial.id);
++ for(let i=0;i<3;i++){
++  const from=pull(column(x,y),2*unit);if(!from)break;
++  filled++;
++ }
++ return filled;
+ }
+ function spillEdge(s,a,b){
+  const unit=waterUnitHeight(s);

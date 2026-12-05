@@ -291,6 +291,59 @@ function spillColumn(s,x,y){
  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
  return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
 }
+// A bucket creates a local head deficit even when the rotating solver
+// is busy elsewhere. Redistribute real freshwater along at most three
+// connected edges immediately. A one-packet difference is allowed for
+// this vacancy only; the ordinary solver still rests at that precision.
+export function refillRiverIntake(s,x,y){
+ if(!s.waterFeeds||!realmOption(s,'voxelDynamics'))return 0;
+ const surveyed=id=>!!s.riverBeds?.[id]||Object.hasOwn(s.waterFeeds,id);
+ if(!surveyed(cellKey(x,y)))return 0;
+ const unit=waterUnitHeight(s),initial=spillColumn(s,x,y),seen=new Set([initial.id]);
+ const channel=q=>!q.sea&&(!!s.riverBeds?.[q.id]||q.kind==='river'&&Object.hasOwn(s.waterFeeds,q.id));
+ if(!channel(initial))return 0;
+ const column=(u,v)=>spillColumn(s,u,v);
+ const choose=(to,headGap)=>{
+  if(looseWaterAt(s,to.x,to.y)>=MOBILE_WATER_LIMIT)return null;
+  const target=to.head??to.bed;
+  let best=null,back=null;
+  for(const [dx,dy] of voxelOffsets){
+   const u=to.x+dx,v=to.y+dy,id=cellKey(u,v);
+   if(seen.has(id)||!surveyed(id)||!(s.waterFeeds[id]>0||s.voxelWater?.[id]>0))continue;
+   const from=column(u,v);
+   if(!channel(from)||from.head===null)continue;
+   const loose=looseWaterAt(s,from.x,from.y),drop=from.head-target;
+   if(drop+vsEps<headGap||!loose&&!nativeWaterAt(s,from.x,from.y))continue;
+   const rim=waterEdgeRim(s,from,to,column);
+   if(from.head<=rim+vsEps||to.bed>from.bed+.006&&from.head<=bankHead(from,to,Math.max(rim,to.bed),unit)+vsEps)continue;
+   // Avoid undoing the current if another viable route is open.
+   const candidate={from,drop,native:!loose};
+   if(isReturnRoute(s,from,to)){if(!back||drop>back.drop+vsEps)back=candidate;}
+   else if(!best||drop>best.drop+vsEps)best=candidate;
+  }
+  return best??back;
+ };
+ const pull=(to,gap)=>{
+  const z=choose(to,gap);
+  if(!z||!transferVoxelWater(s,z.from.x,z.from.y,to.x,to.y,1,z.native,z.drop))return null;
+  return column(z.from.x,z.from.y);
+ };
+ let to=initial,filled=0;
+ for(let hop=0;hop<3;hop++){
+  const from=pull(to,unit);if(!from)break;
+  if(!hop)filled++;
+  seen.add(from.id);to=from;
+ }
+ // Also help level a hole left by earlier draws. Unlike the new single
+ // vacancy, these extra transfers need a two-packet gap, so they cannot
+ // just move a dip from one equally low stack to the next.
+ seen.clear();seen.add(initial.id);
+ for(let i=0;i<3;i++){
+  const from=pull(column(x,y),2*unit);if(!from)break;
+  filled++;
+ }
+ return filled;
+}
 function spillEdge(s,a,b){
  const unit=waterUnitHeight(s);
  if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
