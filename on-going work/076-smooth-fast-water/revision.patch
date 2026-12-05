@@ -1,0 +1,753 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -26,7 +26,7 @@
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+ <details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 076">076</span><span>Smooth, Faster Water</span></summary>
+-<ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li></ul></details>
++<ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li><li>Fixed river mouths drying into disconnected pools during normal flow.</li><li>Added Bug report and Recommendation forms under Menu → Feedback.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 075">075</span><span>Steady Water Flow</span></summary>
+ <ul><li>Moving water takes another open outlet before reversing through its recent inlet.</li><li>Small staggered work batches spread out liquid updates while water levels still balance and flood spillways remain immediate.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 074">074</span><span>Quarter-Size Water Voxels</span></summary>
+@@ -99,6 +99,7 @@
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
++ <div class="menu-section"><h2>Feedback</h2><div><button id="bugReport" type="button">Bug report</button><button id="recommendation" type="button">Recommendation</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- /dev/null
++++ b/docs/realms/feedback.mjs
+@@ -0,0 +1,85 @@
++// Players approve all outgoing feedback themselves; this module only
++// prepares a public GitHub issue. It does not access the realm or auth state.
++export const FEEDBACK_REPO='https://github.com/ininihongo/New-Age-Nights--Death-of-Retribution';
++const ISSUE_URL=FEEDBACK_REPO+'/issues/new';
++export const FEEDBACK_FORMS=Object.freeze({
++ bug:Object.freeze({title:'Bug report',fields:[
++  {name:'type',label:'What type of bug was it?',max:64,required:true},
++  {name:'where',label:'Where did you run into the bug?',max:130,required:true},
++  {name:'detail',label:'What happened to cause the bug? (if you know)',max:380,required:false,multiline:true}
++ ]}),
++ recommendation:Object.freeze({title:'Recommendation',fields:[
++  {name:'type',label:'What type of recommendation are you giving?',max:64,required:true},
++  {name:'detail',label:'What is your recommendation?',max:430,required:true,multiline:true},
++  {name:'name',label:'In-game name for recognition? (optional)',max:48,required:false}
++ ]})
++});
++function safeField(value,max){
++ return String(value??'').replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim().slice(0,max);
++}
++function literal(value){
++ const run=Math.max(2,...Array.from(value.matchAll(/~+/g),m=>m[0].length));
++ const fence='~'.repeat(run+1);
++ return fence+'\n'+value+'\n'+fence;
++}
++export function feedbackDraft(kind,values){
++ if(!Object.hasOwn(FEEDBACK_FORMS,kind))return null;
++ const spec=FEEDBACK_FORMS[kind],clean=Object.fromEntries(spec.fields.map(f=>[f.name,safeField(values?.[f.name],f.max)]));
++ if(spec.fields.some(f=>f.required&&!clean[f.name]))return null;
++ const title=spec.title+': '+clean.type.replace(/\s+/g,' ');
++ const body=spec.fields.filter(f=>clean[f.name]).map(f=>'### '+f.label+'\n'+literal(clean[f.name])).join('\n\n');
++ const url=new URL(ISSUE_URL);
++ url.search=new URLSearchParams({title,body}).toString();
++ const manual=url.href.length>3400;
++ return {title,body,href:manual?ISSUE_URL:url.href,manual};
++}
++export function makeFeedbackPanel(owner,kind){
++ const spec=FEEDBACK_FORMS[kind];
++ const make=(tag,text='',klass='')=>{
++  const node=owner.createElement(tag);if(text)node.textContent=text;if(klass)node.className=klass;return node;
++ };
++ const panel=make('section','','realm-feedback'),form=make('form'),fields=Object.create(null);
++ panel.append(make('p','Nothing is sent as you type. Continue opens a draft in this game’s public GitHub Issues. Sign in to GitHub if prompted, review the draft and choose Create to post it. Your GitHub username and the submitted text will be public.','dim'));
++ panel.append(make('p','The game attaches no save, logs, device location, screenshot, or account data. Only the answers you enter are included. Please leave out private information.','dim'));
++ for(const field of spec.fields){
++  const wrap=make('label',field.label),input=make(field.multiline?'textarea':'input');
++  input.name=field.name;input.maxLength=field.max;input.required=field.required;
++  if(field.multiline)input.rows=4;else input.type='text';
++  wrap.append(input);form.append(wrap);fields[field.name]=input;
++ }
++ const prepare=make('button','Prepare GitHub draft','prim');
++ prepare.type='submit';
++ const review=make('section');review.hidden=true;
++ const explainer=make('p'),draftText=make('textarea');draftText.readOnly=true;draftText.rows=7;
++ draftText.setAttribute('aria-label','Exact title and content for GitHub');
++ const link=make('a','Continue to GitHub ↗');
++ link.target='_blank';link.rel='noopener noreferrer';link.className='feedback-link';
++ const copy=make('button','Copy draft');copy.type='button';
++ const status=make('p');status.setAttribute('role','status');
++ review.append(explainer,draftText,link,copy,status);
++ form.append(prepare);
++ form.addEventListener('submit',e=>{
++  e.preventDefault();
++  const draft=feedbackDraft(kind,Object.fromEntries(Object.entries(fields).map(([name,input])=>[name,input.value])));
++  if(!draft){
++   const missing=spec.fields.find(f=>f.required&&!fields[f.name].value.trim());
++   if(missing){fields[missing.name].setCustomValidity('Please enter an answer.');fields[missing.name].reportValidity();}
++   return;
++  }
++  explainer.textContent=draft.manual?
++   'This draft is too long for a prefilled link. Copy the text below, open GitHub, and paste the first line into the title and the rest into the description. Nothing has been posted.':
++   'This is exactly what the game will pass to GitHub. Nothing has been posted.';
++  draftText.value=draft.title+'\n\n'+draft.body;
++  link.href=draft.href;
++  review.hidden=false;status.textContent='';link.focus({preventScroll:false});
++ });
++ form.addEventListener('input',e=>{
++  e.target.setCustomValidity?.('');
++  review.hidden=true;link.removeAttribute('href');
++ });
++ copy.onclick=async()=>{
++  try{await owner.defaultView.navigator.clipboard.writeText(draftText.value);status.textContent='Draft copied. Nothing posted.';}
++  catch{draftText.focus();draftText.select();status.textContent='Copy the selected draft text. Nothing posted.';}
++ };
++ panel.append(form,review);return panel;
++}
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,groundCornerHeight} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -10,15 +10,81 @@
+ const hydroFarRadii=[...hydroNearRadii,3400,4800,6800,9600,13600,19200,27200,38400];
+ const riverSurveyAt=new WeakMap(),dryMainland=new Set(), RIVER_CHART_LIMIT=4096;
+ export const riverStreaming=s=>!!s.waterCycle&&s.localDialogue&&s.settlementGen>=3;
++// A thin channel can cross the narrow sand band between the generated
++// river and the tide. Only retain water on short, open natural reaches.
++const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
++function hydroNaturalRiverTile(s,x,y){
++ return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
++}
++function hydroRiverMouth(s,x,y){
++ if(groundHeight(s,x+.5,y+.5)>.24||!hydroNaturalRiverTile(s,x,y))return false;
++ function connect(ocean){
++  const seen=new Set([cellKey(x,y)]),queue=[[x,y,0]];
++  for(let i=0;i<queue.length;i++){
++   const [u,v,step]=queue[i],bed=groundHeight(s,u+.5,v+.5);
++   for(const [dx,dy] of riverSteps){
++    const a=u+dx,b=v+dy,k=cellKey(a,b);
++    if(seen.has(k)||!hydroNaturalRiverTile(s,a,b))continue;
++    const kind=terrain(s,a,b);
++    if(kind!=='sand'&&kind!==(ocean?'ocean':'river'))continue;
++    if(!sameRealmLand(s,{x:u+.5,y:v+.5},{x:a+.5,y:b+.5})||
++       wallBlocks(s,(u+a)/2+.5,(v+b)/2+.5))continue;
++    const edgeX=u+(dx>0?1:0),edgeY=v+(dy>0?1:0);
++    const lip=Math.min(groundCornerHeight(s,edgeX,edgeY),groundCornerHeight(s,edgeX+Math.abs(dy),edgeY+Math.abs(dx)));
++    const next=groundHeight(s,a+.5,b+.5);
++    if(lip>Math.max(bed,next)+.085||ocean&&next>bed+.035||!ocean&&next<bed-.035)continue;
++    if(kind==='river'||kind==='ocean'&&next<0)return true;
++    if(kind==='sand'&&step<4){seen.add(k);queue.push([a,b,step+1]);}
++   }
++  }
++  return false;
++ }
++ return connect(true)&&connect(false);
++}
++function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
++ const existing=chart[id]===1;
++ if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
++ const pools=s.voxelWater??={},feeds=s.waterFeeds??={},pending=[];
++ let need=0,channel=false,newWet=0;
++ for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
++  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
++  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
++  channel=true;
++  const k=cellKey(x,y),loose=pools[k]??0,held=feeds[k]??0;
++  if(!hydroNaturalRiverTile(s,x,y)||marineWaterAt(s,x,y,kind)||held>=2)continue;
++  const keep=2-held,move=Math.min(keep,loose);
++  // Upgrade an old channel by retaining its own water first. A genuinely
++  // dry gap or newly charted channel takes real units from the finite sea
++  // ledger once, never water that is created by the renderer or each tick.
++  const run=!existing&&kind==='river'&&!loose?1+Math.floor(hash(s.seed,x,y,907)*2):0;
++  pending.push([x,y,k,held+keep,loose-move+run]);
++  if(!loose&&run)newWet++;
++  need+=keep-move+run;
++ }
++ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=2;return true;}
++ const extra=pending.filter(([, ,k])=>!feeds[k]).length;
++ if(extra&&Object.keys(feeds).length+extra>VOXEL_EDIT_MAX||newWet&&Object.keys(pools).length+newWet>VOXEL_EDIT_MAX||
++    need&&!drawOceanWater(s,need))return true;
++ chart[id]=2;
++ for(const [x,y,k,stored,mobile] of pending){
++  feeds[k]=stored;
++  if(mobile)pools[k]=mobile;else delete pools[k];
++ }
++ pending.forEach(([x,y],i)=>{if(i%8===0)wakeVoxel(s,x,y);});
++ if(pending.length)markWaterChanged(s);
++ return true;
++}
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- if(chart[id])return false;
++ const connected=s.waterFlowPace===2;
++ if(chart[id]&&(!connected||chart[id]===2))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+  if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
+- const dry=known?.dry??dryMainland,keyForDry=atlas?id:s.seed+'/'+s.settlementGen+'/'+id;
++ const dry=known?.dry??dryMainland,keyForDry=(connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
+  if(dry.has(keyForDry))return false;
++ if(connected)return prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+  const pools=s.voxelWater??={},pending=[];
+  let need=0,channel=false;
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+@@ -42,9 +108,34 @@
+  if(need)markWaterChanged(s);
+  return true;
+ }
+-function hydroStockRivers(s,state){
++function hydroStockRivers(s,state,active){
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
++ if(s.waterFlowPace===2){
++  // Repair existing saves near the player first, then visit older charted
++  // chunks with the same bounded budget whether or not they are rendered.
++  const chart=s.riverChart??={};
++  for(const role of active.slice(0,4)){
++   const p=s.players?.[role];
++   if(!p||p.offline||p.hp<=0)continue;
++   const [cx,cy]=chunkAt(p.x,p.y);
++   const step=(state.riverNearCursor??0)%9;
++   state.riverNearCursor=step+1;
++   const offset=[0,-1,1];
++   const x=cx+offset[step%3],y=cy+offset[Math.floor(step/3)];
++   if(chart[cellKey(x,y)]===1){prepareRiverChunk(s,x,y);break;}
++  }
++  const keys=Object.keys(chart);
++  if(keys.length){
++   const cursor=(state.riverRepairCursor??0)%keys.length;
++   for(let i=0;i<Math.min(12,keys.length);i++){
++    const index=(cursor+i)%keys.length,id=keys[index];
++    state.riverRepairCursor=index+1;
++    if(chart[id]!==1)continue;
++    prepareRiverChunk(s,...id.split(',').map(Number));break;
++   }
++  }
++ }
+  const towns=Object.values(s.director?.towns??{}).filter(t=>!t.lost&&Number.isFinite(t.x+t.y));
+  // Simulate distant materialized towns as well, but exploration itself
+  // stocks its chunks before it publishes any new sight bits.
+@@ -162,7 +253,7 @@
+ }
+ export function advanceOceanCycle(s,active,c){
+  const state=s.waterCycle;if(!state)return;
+- hydroStockRivers(s,state);
++ hydroStockRivers(s,state,active);
+  if(s.time+hydroEps<state.next)return;
+  state.next=s.time+HYDRO_STEP;state.tick++;
+  const fresh=new Set();
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -560,7 +560,7 @@
+  const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0,old=prior?.pairs.get(id);
+-  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
++  if((t===undefined&&!s.voxelWater?.[id]&&!s.waterFeeds?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+--- a/docs/realms/rpg-menu.css
++++ b/docs/realms/rpg-menu.css
+@@ -161,3 +161,12 @@
+ @media(prefers-reduced-motion:reduce) {
+  .minimal-shell dialog,.minimal-shell .game-menu {scroll-behavior:auto;}
+ }
++
++/* Public feedback uses the game's normal dialog, never an embedded sign-in. */
++.realm-feedback form,.realm-feedback section:not([hidden]){display:grid;gap:.7rem;}
++.realm-feedback label{display:grid;gap:.25rem;}
++.realm-feedback :is(input,textarea){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#111a1d;border:1px solid var(--ui-line);border-radius:.3rem;padding:.55rem;}
++.realm-feedback textarea{resize:vertical;}
++.realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
++.realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
++.realm-feedback [role=status]:empty{display:none;}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {makeFeedbackPanel} from './feedback.mjs';
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+@@ -607,6 +608,8 @@
+ $('help').onclick=()=>open('radio');
+ const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
+ $('recentChanges').onclick=()=>open('releaseNotes');
++$('bugReport').onclick=()=>open('feedback','bug');
++$('recommendation').onclick=()=>open('feedback','recommendation');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1560,6 +1563,14 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
++ if(which==='feedback'){
++  const shell=$('dialog');
++  $('title').textContent=context==='bug'?'Bug report':'Recommendation';
++  $('sheetSection').textContent='Feedback';shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
++  const panel=dialogContext.feedbackPanel??=makeFeedbackPanel(document,context);
++  if(h.firstElementChild!==panel){delete h.dataset.rendered;h.replaceChildren(panel);}
++  return;
++ }
+  if(which==='releaseNotes'){
+   const shell=$('dialog');
+   $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -363,6 +363,12 @@
+  }
+  if(n)markVoxelSpill(s);
+ }
++// The bed stock is drawn explicitly by gatherers, not scheduled as a
++// moving packet. A real new loose packet wakes the channel normally.
++function heldRiverBed(s,x,y,id=cellKey(x,y),kind=terrain(s,x,y)){
++ const held=s.waterFeeds?.[id]??0;
++ return s.waterFlowPace===2&&held>0&&held<=2&&(kind==='river'||kind==='sand')&&s.riverChart?.[cellKey(...chunkAt(x,y))]===2;
++}
+ // Seed a bounded drip of finite springs and streams around active heroes.
+ // Already-running fronts continue in fog. No atlas-wide scan per frame.
+ export function noticeVoxelSources(s,active){
+@@ -381,7 +387,9 @@
+    const i=(f.remoteCursor??0)%total,id=i<pools.length?pools[i]:stored[i-pools.length];
+    f.remoteCursor=(i+1)%total;scanned++;
+    if((f.front[id]??-1)>=f.tick)continue;
+-   const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
++   const [u,v]=id.split(',').map(Number);
++   if(!s.voxelWater?.[id]&&heldRiverBed(s,u,v,id))continue;
++   const head=waterSurfaceLevel(s,u,v);
+    if(head===null||voxelObstruction(s,u,v,null,false))continue;
+    const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
+    const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
+@@ -401,7 +409,7 @@
+   for(let j=tick;j<121;j+=7){
+    const u=x+j%11,v=y+Math.floor(j/11);
+    // Skip sea without loading any water state and do not wake dry sinks.
+-   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick)wakeVoxel(s,u,v);
++   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick&&!heldRiverBed(s,u,v))wakeVoxel(s,u,v);
+   }
+  }
+ }
+@@ -427,7 +435,13 @@
+   const a=water(x,y),{id,bed,head,loose,sea}=a;
+   if(head===null||voxelObstruction(s,x,y,null,false))continue;
+   if(sea){if(loose&&s.waterCycle)outlet.push(a);continue;}
+-  const stock=loose||nativeWaterAt(s,x,y);
++  const native=loose?0:nativeWaterAt(s,x,y);
++  // The finite shallow stock of a surveyed channel is its wetted bed,
++  // not a detached packet. Only runoff above it travels as bulk flow.
++  // The player can still withdraw that stock; the solver never refills
++  // it magically after the one-time survey.
++  const held=!loose&&heldRiverBed(s,x,y,id,a.kind);
++  const stock=loose||(held?0:native);
+   if(!stock)continue;
+   const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
+   let backwash=null;
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1441,6 +1441,8 @@
+  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
++ // Surveyed estuary water is finite river water on a coastal sand bed.
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return 2;
+  return t==='river'?35:0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+@@ -1822,7 +1824,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2)throw Error('A saved river survey is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
+--- /dev/null
++++ b/host/public/realms/feedback.mjs
+@@ -0,0 +1,85 @@
++// Players approve all outgoing feedback themselves; this module only
++// prepares a public GitHub issue. It does not access the realm or auth state.
++export const FEEDBACK_REPO='https://github.com/ininihongo/New-Age-Nights--Death-of-Retribution';
++const ISSUE_URL=FEEDBACK_REPO+'/issues/new';
++export const FEEDBACK_FORMS=Object.freeze({
++ bug:Object.freeze({title:'Bug report',fields:[
++  {name:'type',label:'What type of bug was it?',max:64,required:true},
++  {name:'where',label:'Where did you run into the bug?',max:130,required:true},
++  {name:'detail',label:'What happened to cause the bug? (if you know)',max:380,required:false,multiline:true}
++ ]}),
++ recommendation:Object.freeze({title:'Recommendation',fields:[
++  {name:'type',label:'What type of recommendation are you giving?',max:64,required:true},
++  {name:'detail',label:'What is your recommendation?',max:430,required:true,multiline:true},
++  {name:'name',label:'In-game name for recognition? (optional)',max:48,required:false}
++ ]})
++});
++function safeField(value,max){
++ return String(value??'').replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim().slice(0,max);
++}
++function literal(value){
++ const run=Math.max(2,...Array.from(value.matchAll(/~+/g),m=>m[0].length));
++ const fence='~'.repeat(run+1);
++ return fence+'\n'+value+'\n'+fence;
++}
++export function feedbackDraft(kind,values){
++ if(!Object.hasOwn(FEEDBACK_FORMS,kind))return null;
++ const spec=FEEDBACK_FORMS[kind],clean=Object.fromEntries(spec.fields.map(f=>[f.name,safeField(values?.[f.name],f.max)]));
++ if(spec.fields.some(f=>f.required&&!clean[f.name]))return null;
++ const title=spec.title+': '+clean.type.replace(/\s+/g,' ');
++ const body=spec.fields.filter(f=>clean[f.name]).map(f=>'### '+f.label+'\n'+literal(clean[f.name])).join('\n\n');
++ const url=new URL(ISSUE_URL);
++ url.search=new URLSearchParams({title,body}).toString();
++ const manual=url.href.length>3400;
++ return {title,body,href:manual?ISSUE_URL:url.href,manual};
++}
++export function makeFeedbackPanel(owner,kind){
++ const spec=FEEDBACK_FORMS[kind];
++ const make=(tag,text='',klass='')=>{
++  const node=owner.createElement(tag);if(text)node.textContent=text;if(klass)node.className=klass;return node;
++ };
++ const panel=make('section','','realm-feedback'),form=make('form'),fields=Object.create(null);
++ panel.append(make('p','Nothing is sent as you type. Continue opens a draft in this game’s public GitHub Issues. Sign in to GitHub if prompted, review the draft and choose Create to post it. Your GitHub username and the submitted text will be public.','dim'));
++ panel.append(make('p','The game attaches no save, logs, device location, screenshot, or account data. Only the answers you enter are included. Please leave out private information.','dim'));
++ for(const field of spec.fields){
++  const wrap=make('label',field.label),input=make(field.multiline?'textarea':'input');
++  input.name=field.name;input.maxLength=field.max;input.required=field.required;
++  if(field.multiline)input.rows=4;else input.type='text';
++  wrap.append(input);form.append(wrap);fields[field.name]=input;
++ }
++ const prepare=make('button','Prepare GitHub draft','prim');
++ prepare.type='submit';
++ const review=make('section');review.hidden=true;
++ const explainer=make('p'),draftText=make('textarea');draftText.readOnly=true;draftText.rows=7;
++ draftText.setAttribute('aria-label','Exact title and content for GitHub');
++ const link=make('a','Continue to GitHub ↗');
++ link.target='_blank';link.rel='noopener noreferrer';link.className='feedback-link';
++ const copy=make('button','Copy draft');copy.type='button';
++ const status=make('p');status.setAttribute('role','status');
++ review.append(explainer,draftText,link,copy,status);
++ form.append(prepare);
++ form.addEventListener('submit',e=>{
++  e.preventDefault();
++  const draft=feedbackDraft(kind,Object.fromEntries(Object.entries(fields).map(([name,input])=>[name,input.value])));
++  if(!draft){
++   const missing=spec.fields.find(f=>f.required&&!fields[f.name].value.trim());
++   if(missing){fields[missing.name].setCustomValidity('Please enter an answer.');fields[missing.name].reportValidity();}
++   return;
++  }
++  explainer.textContent=draft.manual?
++   'This draft is too long for a prefilled link. Copy the text below, open GitHub, and paste the first line into the title and the rest into the description. Nothing has been posted.':
++   'This is exactly what the game will pass to GitHub. Nothing has been posted.';
++  draftText.value=draft.title+'\n\n'+draft.body;
++  link.href=draft.href;
++  review.hidden=false;status.textContent='';link.focus({preventScroll:false});
++ });
++ form.addEventListener('input',e=>{
++  e.target.setCustomValidity?.('');
++  review.hidden=true;link.removeAttribute('href');
++ });
++ copy.onclick=async()=>{
++  try{await owner.defaultView.navigator.clipboard.writeText(draftText.value);status.textContent='Draft copied. Nothing posted.';}
++  catch{draftText.focus();draftText.select();status.textContent='Copy the selected draft text. Nothing posted.';}
++ };
++ panel.append(form,review);return panel;
++}
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,groundCornerHeight} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -10,15 +10,81 @@
+ const hydroFarRadii=[...hydroNearRadii,3400,4800,6800,9600,13600,19200,27200,38400];
+ const riverSurveyAt=new WeakMap(),dryMainland=new Set(), RIVER_CHART_LIMIT=4096;
+ export const riverStreaming=s=>!!s.waterCycle&&s.localDialogue&&s.settlementGen>=3;
++// A thin channel can cross the narrow sand band between the generated
++// river and the tide. Only retain water on short, open natural reaches.
++const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
++function hydroNaturalRiverTile(s,x,y){
++ return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
++}
++function hydroRiverMouth(s,x,y){
++ if(groundHeight(s,x+.5,y+.5)>.24||!hydroNaturalRiverTile(s,x,y))return false;
++ function connect(ocean){
++  const seen=new Set([cellKey(x,y)]),queue=[[x,y,0]];
++  for(let i=0;i<queue.length;i++){
++   const [u,v,step]=queue[i],bed=groundHeight(s,u+.5,v+.5);
++   for(const [dx,dy] of riverSteps){
++    const a=u+dx,b=v+dy,k=cellKey(a,b);
++    if(seen.has(k)||!hydroNaturalRiverTile(s,a,b))continue;
++    const kind=terrain(s,a,b);
++    if(kind!=='sand'&&kind!==(ocean?'ocean':'river'))continue;
++    if(!sameRealmLand(s,{x:u+.5,y:v+.5},{x:a+.5,y:b+.5})||
++       wallBlocks(s,(u+a)/2+.5,(v+b)/2+.5))continue;
++    const edgeX=u+(dx>0?1:0),edgeY=v+(dy>0?1:0);
++    const lip=Math.min(groundCornerHeight(s,edgeX,edgeY),groundCornerHeight(s,edgeX+Math.abs(dy),edgeY+Math.abs(dx)));
++    const next=groundHeight(s,a+.5,b+.5);
++    if(lip>Math.max(bed,next)+.085||ocean&&next>bed+.035||!ocean&&next<bed-.035)continue;
++    if(kind==='river'||kind==='ocean'&&next<0)return true;
++    if(kind==='sand'&&step<4){seen.add(k);queue.push([a,b,step+1]);}
++   }
++  }
++  return false;
++ }
++ return connect(true)&&connect(false);
++}
++function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
++ const existing=chart[id]===1;
++ if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
++ const pools=s.voxelWater??={},feeds=s.waterFeeds??={},pending=[];
++ let need=0,channel=false,newWet=0;
++ for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
++  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
++  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
++  channel=true;
++  const k=cellKey(x,y),loose=pools[k]??0,held=feeds[k]??0;
++  if(!hydroNaturalRiverTile(s,x,y)||marineWaterAt(s,x,y,kind)||held>=2)continue;
++  const keep=2-held,move=Math.min(keep,loose);
++  // Upgrade an old channel by retaining its own water first. A genuinely
++  // dry gap or newly charted channel takes real units from the finite sea
++  // ledger once, never water that is created by the renderer or each tick.
++  const run=!existing&&kind==='river'&&!loose?1+Math.floor(hash(s.seed,x,y,907)*2):0;
++  pending.push([x,y,k,held+keep,loose-move+run]);
++  if(!loose&&run)newWet++;
++  need+=keep-move+run;
++ }
++ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=2;return true;}
++ const extra=pending.filter(([, ,k])=>!feeds[k]).length;
++ if(extra&&Object.keys(feeds).length+extra>VOXEL_EDIT_MAX||newWet&&Object.keys(pools).length+newWet>VOXEL_EDIT_MAX||
++    need&&!drawOceanWater(s,need))return true;
++ chart[id]=2;
++ for(const [x,y,k,stored,mobile] of pending){
++  feeds[k]=stored;
++  if(mobile)pools[k]=mobile;else delete pools[k];
++ }
++ pending.forEach(([x,y],i)=>{if(i%8===0)wakeVoxel(s,x,y);});
++ if(pending.length)markWaterChanged(s);
++ return true;
++}
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- if(chart[id])return false;
++ const connected=s.waterFlowPace===2;
++ if(chart[id]&&(!connected||chart[id]===2))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+  if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
+- const dry=known?.dry??dryMainland,keyForDry=atlas?id:s.seed+'/'+s.settlementGen+'/'+id;
++ const dry=known?.dry??dryMainland,keyForDry=(connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
+  if(dry.has(keyForDry))return false;
++ if(connected)return prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+  const pools=s.voxelWater??={},pending=[];
+  let need=0,channel=false;
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+@@ -42,9 +108,34 @@
+  if(need)markWaterChanged(s);
+  return true;
+ }
+-function hydroStockRivers(s,state){
++function hydroStockRivers(s,state,active){
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
++ if(s.waterFlowPace===2){
++  // Repair existing saves near the player first, then visit older charted
++  // chunks with the same bounded budget whether or not they are rendered.
++  const chart=s.riverChart??={};
++  for(const role of active.slice(0,4)){
++   const p=s.players?.[role];
++   if(!p||p.offline||p.hp<=0)continue;
++   const [cx,cy]=chunkAt(p.x,p.y);
++   const step=(state.riverNearCursor??0)%9;
++   state.riverNearCursor=step+1;
++   const offset=[0,-1,1];
++   const x=cx+offset[step%3],y=cy+offset[Math.floor(step/3)];
++   if(chart[cellKey(x,y)]===1){prepareRiverChunk(s,x,y);break;}
++  }
++  const keys=Object.keys(chart);
++  if(keys.length){
++   const cursor=(state.riverRepairCursor??0)%keys.length;
++   for(let i=0;i<Math.min(12,keys.length);i++){
++    const index=(cursor+i)%keys.length,id=keys[index];
++    state.riverRepairCursor=index+1;
++    if(chart[id]!==1)continue;
++    prepareRiverChunk(s,...id.split(',').map(Number));break;
++   }
++  }
++ }
+  const towns=Object.values(s.director?.towns??{}).filter(t=>!t.lost&&Number.isFinite(t.x+t.y));
+  // Simulate distant materialized towns as well, but exploration itself
+  // stocks its chunks before it publishes any new sight bits.
+@@ -162,7 +253,7 @@
+ }
+ export function advanceOceanCycle(s,active,c){
+  const state=s.waterCycle;if(!state)return;
+- hydroStockRivers(s,state);
++ hydroStockRivers(s,state,active);
+  if(s.time+hydroEps<state.next)return;
+  state.next=s.time+HYDRO_STEP;state.tick++;
+  const fresh=new Set();
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -26,7 +26,7 @@
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+ <details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 076">076</span><span>Smooth, Faster Water</span></summary>
+-<ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li></ul></details>
++<ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li><li>Fixed river mouths drying into disconnected pools during normal flow.</li><li>Added Bug report and Recommendation forms under Menu → Feedback.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 075">075</span><span>Steady Water Flow</span></summary>
+ <ul><li>Moving water takes another open outlet before reversing through its recent inlet.</li><li>Small staggered work batches spread out liquid updates while water levels still balance and flood spillways remain immediate.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 074">074</span><span>Quarter-Size Water Voxels</span></summary>
+@@ -99,6 +99,7 @@
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
++ <div class="menu-section"><h2>Feedback</h2><div><button id="bugReport" type="button">Bug report</button><button id="recommendation" type="button">Recommendation</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -622,7 +622,7 @@
+  const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0,old=prior?.pairs.get(id);
+-  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
++  if((t===undefined&&!s.voxelWater?.[id]&&!s.waterFeeds?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+--- a/host/public/realms/rpg-menu.css
++++ b/host/public/realms/rpg-menu.css
+@@ -166,3 +166,12 @@
+ .minimal-shell .rpg-invite-output label {display:grid;gap:.22rem;color:var(--soft);}
+ .minimal-shell .rpg-invite-output input {width:100%;min-width:0;}
+ .minimal-shell .rpg-invite-output button {justify-self:start;}
++
++/* Public feedback uses the game's normal dialog, never an embedded sign-in. */
++.realm-feedback form,.realm-feedback section:not([hidden]){display:grid;gap:.7rem;}
++.realm-feedback label{display:grid;gap:.25rem;}
++.realm-feedback :is(input,textarea){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#111a1d;border:1px solid var(--ui-line);border-radius:.3rem;padding:.55rem;}
++.realm-feedback textarea{resize:vertical;}
++.realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
++.realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
++.realm-feedback [role=status]:empty{display:none;}
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {makeFeedbackPanel} from './feedback.mjs';
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+@@ -691,6 +692,8 @@
+ $('help').onclick=()=>open('radio');
+ const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
+ $('recentChanges').onclick=()=>open('releaseNotes');
++$('bugReport').onclick=()=>open('feedback','bug');
++$('recommendation').onclick=()=>open('feedback','recommendation');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1655,6 +1658,14 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
++ if(which==='feedback'){
++  const shell=$('dialog');
++  $('title').textContent=context==='bug'?'Bug report':'Recommendation';
++  $('sheetSection').textContent='Feedback';shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
++  const panel=dialogContext.feedbackPanel??=makeFeedbackPanel(document,context);
++  if(h.firstElementChild!==panel){delete h.dataset.rendered;h.replaceChildren(panel);}
++  return;
++ }
+  if(which==='releaseNotes'){
+   const shell=$('dialog');
+   $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -363,6 +363,12 @@
+  }
+  if(n)markVoxelSpill(s);
+ }
++// The bed stock is drawn explicitly by gatherers, not scheduled as a
++// moving packet. A real new loose packet wakes the channel normally.
++function heldRiverBed(s,x,y,id=cellKey(x,y),kind=terrain(s,x,y)){
++ const held=s.waterFeeds?.[id]??0;
++ return s.waterFlowPace===2&&held>0&&held<=2&&(kind==='river'||kind==='sand')&&s.riverChart?.[cellKey(...chunkAt(x,y))]===2;
++}
+ // Seed a bounded drip of finite springs and streams around active heroes.
+ // Already-running fronts continue in fog. No atlas-wide scan per frame.
+ export function noticeVoxelSources(s,active){
+@@ -381,7 +387,9 @@
+    const i=(f.remoteCursor??0)%total,id=i<pools.length?pools[i]:stored[i-pools.length];
+    f.remoteCursor=(i+1)%total;scanned++;
+    if((f.front[id]??-1)>=f.tick)continue;
+-   const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
++   const [u,v]=id.split(',').map(Number);
++   if(!s.voxelWater?.[id]&&heldRiverBed(s,u,v,id))continue;
++   const head=waterSurfaceLevel(s,u,v);
+    if(head===null||voxelObstruction(s,u,v,null,false))continue;
+    const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
+    const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
+@@ -401,7 +409,7 @@
+   for(let j=tick;j<121;j+=7){
+    const u=x+j%11,v=y+Math.floor(j/11);
+    // Skip sea without loading any water state and do not wake dry sinks.
+-   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick)wakeVoxel(s,u,v);
++   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick&&!heldRiverBed(s,u,v))wakeVoxel(s,u,v);
+   }
+  }
+ }
+@@ -427,7 +435,13 @@
+   const a=water(x,y),{id,bed,head,loose,sea}=a;
+   if(head===null||voxelObstruction(s,x,y,null,false))continue;
+   if(sea){if(loose&&s.waterCycle)outlet.push(a);continue;}
+-  const stock=loose||nativeWaterAt(s,x,y);
++  const native=loose?0:nativeWaterAt(s,x,y);
++  // The finite shallow stock of a surveyed channel is its wetted bed,
++  // not a detached packet. Only runoff above it travels as bulk flow.
++  // The player can still withdraw that stock; the solver never refills
++  // it magically after the one-time survey.
++  const held=!loose&&heldRiverBed(s,x,y,id,a.kind);
++  const stock=loose||(held?0:native);
+   if(!stock)continue;
+   const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
+   let backwash=null;
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1688,6 +1688,8 @@
+  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?expandedSpringCapacity(realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
++ // Surveyed estuary water is finite river water on a coastal sand bed.
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return 2;
+  return t==='river'?35:0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+@@ -2075,7 +2077,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.wildernessGrowth===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2)throw Error('A saved river survey is invalid.');
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','feedback.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

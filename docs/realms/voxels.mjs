@@ -363,6 +363,12 @@ function instantOverflowAt(s,x,y){
  }
  if(n)markVoxelSpill(s);
 }
+// The bed stock is drawn explicitly by gatherers, not scheduled as a
+// moving packet. A real new loose packet wakes the channel normally.
+function heldRiverBed(s,x,y,id=cellKey(x,y),kind=terrain(s,x,y)){
+ const held=s.waterFeeds?.[id]??0;
+ return s.waterFlowPace===2&&held>0&&held<=2&&(kind==='river'||kind==='sand')&&s.riverChart?.[cellKey(...chunkAt(x,y))]===2;
+}
 // Seed a bounded drip of finite springs and streams around active heroes.
 // Already-running fronts continue in fog. No atlas-wide scan per frame.
 export function noticeVoxelSources(s,active){
@@ -381,7 +387,9 @@ export function noticeVoxelSources(s,active){
    const i=(f.remoteCursor??0)%total,id=i<pools.length?pools[i]:stored[i-pools.length];
    f.remoteCursor=(i+1)%total;scanned++;
    if((f.front[id]??-1)>=f.tick)continue;
-   const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
+   const [u,v]=id.split(',').map(Number);
+   if(!s.voxelWater?.[id]&&heldRiverBed(s,u,v,id))continue;
+   const head=waterSurfaceLevel(s,u,v);
    if(head===null||voxelObstruction(s,u,v,null,false))continue;
    const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
    const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
@@ -401,7 +409,7 @@ export function noticeVoxelSources(s,active){
   for(let j=tick;j<121;j+=7){
    const u=x+j%11,v=y+Math.floor(j/11);
    // Skip sea without loading any water state and do not wake dry sinks.
-   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick)wakeVoxel(s,u,v);
+   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick&&!heldRiverBed(s,u,v))wakeVoxel(s,u,v);
   }
  }
 }
@@ -427,7 +435,13 @@ function vsWaterPass(s,cells,budget){
   const a=water(x,y),{id,bed,head,loose,sea}=a;
   if(head===null||voxelObstruction(s,x,y,null,false))continue;
   if(sea){if(loose&&s.waterCycle)outlet.push(a);continue;}
-  const stock=loose||nativeWaterAt(s,x,y);
+  const native=loose?0:nativeWaterAt(s,x,y);
+  // The finite shallow stock of a surveyed channel is its wetted bed,
+  // not a detached packet. Only runoff above it travels as bulk flow.
+  // The player can still withdraw that stock; the solver never refills
+  // it magically after the one-time survey.
+  const held=!loose&&heldRiverBed(s,x,y,id,a.kind);
+  const stock=loose||(held?0:native);
   if(!stock)continue;
   const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
   let backwash=null;

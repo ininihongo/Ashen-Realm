@@ -560,7 +560,7 @@ function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,ti
  const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
   const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0,old=prior?.pairs.get(id);
-  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+  if((t===undefined&&!s.voxelWater?.[id]&&!s.waterFeeds?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
   const shape=waterDiamond(s,x,y,head,corner);
   if(shape||old){
    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);

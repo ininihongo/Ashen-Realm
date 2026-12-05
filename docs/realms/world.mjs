@@ -1441,6 +1441,8 @@ export function waterCapacity(s,x,y){
  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
+ // Surveyed estuary water is finite river water on a coastal sand bed.
+ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return 2;
  return t==='river'?35:0;
 }
 // A mapped channel is protected even before its river water is surveyed.
@@ -1822,7 +1824,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
-   if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
+   if(field==='riverChart'&&value!==1&&value!==2)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
