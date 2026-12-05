@@ -4,7 +4,7 @@ import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,clea
 import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
 import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
 import {distanceFog,fogShown} from './distance-fog.mjs';
-import {attachTouchControls} from './touch.mjs';
+import {attachTouchControls,touchFacingBearing,touchTravelBearing} from './touch.mjs';
 import {createScreenshotControl} from './screenshot.mjs';
 import {realmGameplayGuide} from './gameplay-guide.mjs';
 import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
@@ -90,6 +90,8 @@ $('partyJoin').onsubmit=e=>{
  const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
 };
 let guardKey=false,pointer=null,localAim=null,gatherPending=false;
+let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
+function releaseTouchFacing(){touchOwnsFacing=false;touchHeading=null;touchStrike=null;}
 const guardInputs=new Set();
 let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
 const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
@@ -215,6 +217,7 @@ const shiftKeys=new Set();
  const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
  if(mode==='solo'){
   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
+  if(onTouch)touchHeading=touchTravelBearing(touchHeading,p.x-ox,p.y-oy);
   snapPanOnMove(ox,oy,p);return;
  }
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
@@ -224,6 +227,7 @@ const shiftKeys=new Set();
  const ox=localPose.x,oy=localPose.y;
  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
+ if(onTouch)touchHeading=touchTravelBearing(touchHeading,dx,dy);
  if(step>1e-6){
   strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
  }
@@ -238,7 +242,7 @@ function snapPanOnMove(ox,oy,pose){
 }
 function updateMouseAim(e){
  if(cam.fp)return;
- if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
+ if(e.pointerType!=='touch'&&!e.sourceCapabilities?.firesTouchEvents){releaseTouchFacing();pointer={x:e.clientX,y:e.clientY};}
 }
 function canvasPoint(e){
  const box=canvas.getBoundingClientRect();
@@ -246,6 +250,7 @@ function canvasPoint(e){
 }
 function aimHero(hero,relief=drawingRelief){
  if(cam.fp)return [Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
+ if(touchOwnsFacing)return touchFacingBearing(touchHeading,touchStrike?.aim,me().combatCue,s.time,localAim);
  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
   const {x,y}=canvasPoint(pointer);
   if(x>=0&&y>=0&&x<=cam.w&&y<=cam.h){
@@ -257,8 +262,9 @@ function aimHero(hero,relief=drawingRelief){
 }
 function pendingAim(){
  const p=me();
- if(!localAim||p.hp<=0)return null;
- return !p.mouseFacing||Math.hypot(localAim[0]-p.aimX,localAim[1]-p.aimY)>.025?localAim:null;
+ const aim=touchOwnsFacing?aimHero(p):localAim;
+ if(!aim||p.hp<=0)return null;
+ return !p.mouseFacing||Math.hypot(aim[0]-p.aimX,aim[1]-p.aimY)>.025?aim:null;
 }
 function blockInput(source,on){
  if(on&&(!mode||$('dialog').open||s.combatRules!==2||me().hp<=0))return;
@@ -278,6 +284,7 @@ function stopMotion(){
  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
 }
 function presentNewLife(){
+ releaseTouchFacing();
  setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;
  const p=me();
  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
@@ -290,7 +297,7 @@ function presentNewLife(){
 function action(a,quiet=false){
  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
  return (async()=>{
-  let feedback=null;
+  let feedback=null,strike=null;
   try{
    let res;
    if(mode==='solo'){
@@ -313,7 +320,10 @@ function action(a,quiet=false){
      if(combatPresentation.busy())return false;
      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
      setRealmFacing(actor,aim);
-     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE),mark);
+     const cue=previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE);
+     feedback=combatPresentation.begin(cue,mark);
+     if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
+      touchStrike=strike={aim:[cue.x,cue.y]};
     }
     if(a.action==='move'&&!movingInput()){
      const visual=interpolated.get(me().id)??me();
@@ -329,6 +339,7 @@ function action(a,quiet=false){
    if(mode==='solo'&&res?.ok&&!['stop','move','guard','keepSpeak'].includes(a.action)&&$('dialog').open)put(KEY,s);
    return !!res?.ok;
   }catch{combatPresentation.settle(feedback,false);if(!quiet)hint(mode==='solo'?'The local action could not be completed.':'Could not reach the realm. Your confirmed progress is still on the server.');return false;}
+  finally{if(strike&&touchStrike===strike)touchStrike=null;}
  })();
 }
 async function refreshBackupStatus(){
@@ -465,7 +476,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
- setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+ releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -600,7 +611,7 @@ function requestLookLock(){
 }
 function changePerspective(enable,lock=true){
  if(!!cam.fp===enable||enable&&(viewStyle!=='relief'||!firstUnlocked||!mode))return false;
- stopMotion();pan=false;drag=null;pointer=null;localAim=null;
+ stopMotion();releaseTouchFacing();pan=false;drag=null;pointer=null;localAim=null;
  if(enable){
   const p=localPose??me(),yaw=Math.atan2(p.aimY??0,p.aimX??p.face??1);
   cam.fp={yaw,pitch:-.12,fov:Math.PI/3};
@@ -1887,7 +1898,7 @@ function keydown(e){
  if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
- if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);}
+ if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
  if(e.repeat)return;
  if(k==='e')interact();if(k===' '&&!placing)attack();if(k==='b')open('build');
  if(s.combatRules===2){
@@ -1915,12 +1926,13 @@ const touchControls=attachTouchControls({
  move(x,y){
   const held=touchX!==0||touchY!==0;
   sample(performance.now());touchX=x;touchY=y;
+  if(x||y){touchOwnsFacing=true;pointer=null;}
   if(held&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
  },
- tap(e){drag={button:0,directTap:true};mapRelease(e);},
+ tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
  doubleTap(e){
   if(guardKey||placing||touchInspect)return;
-  sample(performance.now());
+  sample(performance.now());touchOwnsFacing=true;pointer=null;
   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
   const point=canvasPoint({x:e.clientX,y:e.clientY});
   // Use the player's plane, not the distant terrain behind the touch.
@@ -1986,6 +1998,7 @@ function pollRealmGamepad(now){
  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
  padReady=true;
  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
+ if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
  if(!state.down(PAD.guard))padGuardNeedsRelease=false;
  if(root){
@@ -2298,7 +2311,11 @@ function frame(t){
    if(!aim||p.hp<=0)return;
    if(mode==='solo')setRealmFacing(p,aim);
    else if(localPose)setRealmFacing(localPose,aim);
-   v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+   // Match the held attack direction to the presented swing, even while
+   // hosted combat is a few frames behind authoritative simulation time.
+   const shown=touchOwnsFacing&&mode==='live'?touchFacingBearing(touchHeading,touchStrike?.aim,
+    v.presentation?v.presentation.cue:p.combatCue,v.presentation?.time??renderTime,aim):aim;
+   v.aimX=shown[0];v.aimY=shown[1];if(Math.abs(shown[0])>.02)v.face=Math.sign(shown[0]);
   };
   applyAim();
   const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();

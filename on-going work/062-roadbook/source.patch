@@ -1,0 +1,542 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -17,7 +17,45 @@
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
+-<div class="lobby" id="lobby"><section><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" hidden>Host a realm</button><button id="solo" class="prim">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><details class="save-tools"><summary>Save tools</summary><div><button id="exportRealm">Export save</button><button id="importRealm">Import save</button><input id="importRealmFile" type="file" accept=".json,application/json" hidden></div><p id="browserStatus" role="status"></p><small id="offlineStatus" role="status">Preparing offline play…</small></details><output id="lobbyStatus" role="status"></output></section></div>
++<div class="lobby" id="lobby"><div class="lobby-layout"><section class="lobby-launch" aria-label="Realm options"><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" hidden>Host a realm</button><button id="solo" class="prim">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><details class="save-tools"><summary>Save tools</summary><div><button id="exportRealm">Export save</button><button id="importRealm">Import save</button><input id="importRealmFile" type="file" accept=".json,application/json" hidden></div><p id="browserStatus" role="status"></p><small id="offlineStatus" role="status">Preparing offline play…</small></details><output id="lobbyStatus" role="status"></output></section>
++<aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
++<div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
++<div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 062">062</span><span>Mobile Facing &amp; Patch History</span></summary>
++<ul><li>On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.</li><li>Browse recent patch notes beside the main menu. Open a preview to see what changed.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 061">061</span><span>Banner Reputation</span></summary>
++<ul><li>Smaller roaming Goblin and Orc bands without a chief can sometimes join a much larger chieftain without fighting.</li><li>Recruits walk to the new party. Rival chieftains still challenge each other.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 060">060</span><span>Goblin Morale</span></summary>
++<ul><li>Roaming Goblins can surrender to the nearby Orc chieftain after losing two bandmates in the same clash, even if they still outnumber the Orcs.</li><li>Only losses to that warband count toward this early surrender. Camp diplomacy and succession are unchanged.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 059">059</span><span>Lived-in Roads</span></summary>
++<ul><li>Road edges follow the ground and blend into the terrain in Classic and 3D views.</li><li>Town workers build handcarts, baskets, shelves, cooking gear and other props with supplies they haul from the local Storehouse.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 058">058</span><span>Controller, Mouse &amp; Touch Handoff</span></summary>
++<ul><li>An idle connected controller no longer takes over placement.</li><li>Switch between a controller, mouse and touch without unplugging the controller.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 057">057</span><span>Browser Gamepad Controls</span></summary>
++<ul><li>Standard Xbox and PlayStation controllers can move, aim, sprint, fight, interact and place structures in compatible browsers.</li><li>Use a controller to navigate menus and enter text. See Field Guide → Controls for the bindings.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 056">056</span><span>Field Guide Handbook</span></summary>
++<ul><li>The Field Guide now has expandable chapters on survival, combat, quests, trade, settlements and controls.</li><li>Includes shortcuts to the Quest Journal, Town Ledger and detailed controls. Works offline once cached.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 055">055</span><span>Steady Sprint &amp; Screenshots</span></summary>
++<ul><li>Late multiplayer updates no longer pull the hero backward while a valid sprint step is advancing.</li><li>Use the camera button for a HUD-free PNG. The owner can also save captures to the hosting PC.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 054">054</span><span>Camp to Citizen</span></summary>
++<ul><li>Release a companion near your own town to make them a resident instead of sending them home.</li><li>New residents take a free bed if available and can work even if housing is full.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 053">053</span><span>Touch Zoom</span></summary>
++<ul><li>Pinch in or spread two fingers to zoom the map in Classic and Orthographic 3D.</li><li>A finished pinch will not accidentally move or attack when one finger lifts first.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 052">052</span><span>Roaming Founders</span></summary>
++<ul><li>Distant terrain loads in small visual batches while the realm continues to simulate. The Field Guide opens after one second of steady hover.</li><li>Orc chieftains cast spells. Their traveling parties forage, and a chief with enough Goblin followers can found a defended camp.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 051">051</span><span>Field Guide</span></summary>
++<ul><li>Hover over items, creatures, structures, abilities or terrain for details. Build cards show costs and estimated work time.</li><li>Detailed scenery and dropped items stay visible from farther away in the hosted 3D views.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 050">050</span><span>Meadow Fiber &amp; Chieftain Rivalries</span></summary>
++<ul><li>Harvest grass for fiber. Clumps regrow on dry ground but die after a prolonged flood. Roads stay clear.</li><li>Independent Orc and Goblin bands can fight over a chieftain. Survivors can yield, or a new Orc can take command.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 049">049</span><span>Battle Lines</span></summary>
++<ul><li>Melee fighters spread across the front instead of crowding one target. Bowmen form lines and coordinate shots.</li><li>Wounded fighters may withdraw to recover or seek healing from a nearby friendly mage.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 048">048</span><span>Watch and Banners</span></summary>
++<ul><li>Guards patrol in pairs and call for backup. Captains muster larger responses while some guards stay on patrol.</li><li>Towns build and recruit as supplies allow. Choose your faction color and name when placing your first flag.</li><li>New worlds have more room between settlements. Finished buildings can claim adjacent neutral land, including diagonals.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 047">047</span><span>Deep Groves and Warbands</span></summary>
++<ul><li>Forests are denser. Trees, bushes and mineral deposits vary in size and hold more resources.</li><li>Orcs are slower and tougher. Goblins are faster and gather in larger groups. Nearby allies can answer a rally call.</li><li>Reed raptors are weaker individually, but their packs can be larger.</li></ul></details>
++</div>
++</aside>
++</div></div>
+ <div class="shell-actions">
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ <button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
+--- a/docs/realms/touch.mjs
++++ b/docs/realms/touch.mjs
+@@ -1,5 +1,18 @@
+ export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
+ const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
++// A touch attack temporarily owns facing; joystick steering continues to
++// update the travel bearing underneath it without redirecting the strike.
++export function touchFacingBearing(heading,pending,cue,time,fallback=null){
++ if(pending)return pending;
++ if(cue&&['melee','ranged','magic'].includes(cue.kind)&&cue.end>time&&
++    Number.isFinite(cue.x)&&Number.isFinite(cue.y))return [cue.x,cue.y];
++ return heading??fallback;
++}
++export function touchTravelBearing(heading,dx,dy){
++ const length=Math.hypot(dx,dy);
++ return length>1e-6?[dx/length,dy/length]:heading;
++}
++
+ // Recognize two taps in roughly the same direction without issuing a
+ // gather/talk/door action on the first half of an intended attack.
+ export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -4,7 +4,7 @@
+ import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+-import {attachTouchControls} from './touch.mjs';
++import {attachTouchControls,touchFacingBearing,touchTravelBearing} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
+@@ -90,6 +90,8 @@
+  const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
+ };
+ let guardKey=false,pointer=null,localAim=null,gatherPending=false;
++let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
++function releaseTouchFacing(){touchOwnsFacing=false;touchHeading=null;touchStrike=null;}
+ const guardInputs=new Set();
+ let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
+ const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
+@@ -215,6 +217,7 @@
+  const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+  if(mode==='solo'){
+   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
++  if(onTouch)touchHeading=touchTravelBearing(touchHeading,p.x-ox,p.y-oy);
+   snapPanOnMove(ox,oy,p);return;
+  }
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+@@ -224,6 +227,7 @@
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
++ if(onTouch)touchHeading=touchTravelBearing(touchHeading,dx,dy);
+  if(step>1e-6){
+   strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
+  }
+@@ -238,7 +242,7 @@
+ }
+ function updateMouseAim(e){
+  if(cam.fp)return;
+- if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
++ if(e.pointerType!=='touch'&&!e.sourceCapabilities?.firesTouchEvents){releaseTouchFacing();pointer={x:e.clientX,y:e.clientY};}
+ }
+ function canvasPoint(e){
+  const box=canvas.getBoundingClientRect();
+@@ -246,6 +250,7 @@
+ }
+ function aimHero(hero,relief=drawingRelief){
+  if(cam.fp)return [Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
++ if(touchOwnsFacing)return touchFacingBearing(touchHeading,touchStrike?.aim,me().combatCue,s.time,localAim);
+  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
+   const {x,y}=canvasPoint(pointer);
+   if(x>=0&&y>=0&&x<=cam.w&&y<=cam.h){
+@@ -257,8 +262,9 @@
+ }
+ function pendingAim(){
+  const p=me();
+- if(!localAim||p.hp<=0)return null;
+- return !p.mouseFacing||Math.hypot(localAim[0]-p.aimX,localAim[1]-p.aimY)>.025?localAim:null;
++ const aim=touchOwnsFacing?aimHero(p):localAim;
++ if(!aim||p.hp<=0)return null;
++ return !p.mouseFacing||Math.hypot(aim[0]-p.aimX,aim[1]-p.aimY)>.025?aim:null;
+ }
+ function blockInput(source,on){
+  if(on&&(!mode||$('dialog').open||s.combatRules!==2||me().hp<=0))return;
+@@ -278,6 +284,7 @@
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
++ releaseTouchFacing();
+  setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+@@ -290,7 +297,7 @@
+ function action(a,quiet=false){
+  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
+  return (async()=>{
+-  let feedback=null;
++  let feedback=null,strike=null;
+   try{
+    let res;
+    if(mode==='solo'){
+@@ -313,7 +320,10 @@
+      if(combatPresentation.busy())return false;
+      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+      setRealmFacing(actor,aim);
+-     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE),mark);
++     const cue=previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE);
++     feedback=combatPresentation.begin(cue,mark);
++     if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
++      touchStrike=strike={aim:[cue.x,cue.y]};
+     }
+     if(a.action==='move'&&!movingInput()){
+      const visual=interpolated.get(me().id)??me();
+@@ -329,6 +339,7 @@
+    if(mode==='solo'&&res?.ok&&!['stop','move','guard','keepSpeak'].includes(a.action)&&$('dialog').open)put(KEY,s);
+    return !!res?.ok;
+   }catch{combatPresentation.settle(feedback,false);if(!quiet)hint(mode==='solo'?'The local action could not be completed.':'Could not reach the realm. Your confirmed progress is still on the server.');return false;}
++  finally{if(strike&&touchStrike===strike)touchStrike=null;}
+  })();
+ }
+ async function refreshBackupStatus(){
+@@ -465,7 +476,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -600,7 +611,7 @@
+ }
+ function changePerspective(enable,lock=true){
+  if(!!cam.fp===enable||enable&&(viewStyle!=='relief'||!firstUnlocked||!mode))return false;
+- stopMotion();pan=false;drag=null;pointer=null;localAim=null;
++ stopMotion();releaseTouchFacing();pan=false;drag=null;pointer=null;localAim=null;
+  if(enable){
+   const p=localPose??me(),yaw=Math.atan2(p.aimY??0,p.aimX??p.face??1);
+   cam.fp={yaw,pitch:-.12,fov:Math.PI/3};
+@@ -1887,7 +1898,7 @@
+  if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
+  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
+  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
+- if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);}
++ if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
+  if(e.repeat)return;
+  if(k==='e')interact();if(k===' '&&!placing)attack();if(k==='b')open('build');
+  if(s.combatRules===2){
+@@ -1915,12 +1926,13 @@
+  move(x,y){
+   const held=touchX!==0||touchY!==0;
+   sample(performance.now());touchX=x;touchY=y;
++  if(x||y){touchOwnsFacing=true;pointer=null;}
+   if(held&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
+  },
+- tap(e){drag={button:0,directTap:true};mapRelease(e);},
++ tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
+  doubleTap(e){
+   if(guardKey||placing||touchInspect)return;
+-  sample(performance.now());
++  sample(performance.now());touchOwnsFacing=true;pointer=null;
+   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
+   const point=canvasPoint({x:e.clientX,y:e.clientY});
+   // Use the player's plane, not the distant terrain behind the touch.
+@@ -1986,6 +1998,7 @@
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
+  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
++ if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+  if(!state.down(PAD.guard))padGuardNeedsRelease=false;
+  if(root){
+@@ -2298,7 +2311,11 @@
+    if(!aim||p.hp<=0)return;
+    if(mode==='solo')setRealmFacing(p,aim);
+    else if(localPose)setRealmFacing(localPose,aim);
+-   v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
++   // Match the held attack direction to the presented swing, even while
++   // hosted combat is a few frames behind authoritative simulation time.
++   const shown=touchOwnsFacing&&mode==='live'?touchFacingBearing(touchHeading,touchStrike?.aim,
++    v.presentation?v.presentation.cue:p.combatCue,v.presentation?.time??renderTime,aim):aim;
++   v.aimX=shown[0];v.aimY=shown[1];if(Math.abs(shown[0])>.02)v.face=Math.sign(shown[0]);
+   };
+   applyAim();
+   const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -296,3 +296,32 @@
+ html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
+  outline:2px solid #f8cb79;outline-offset:2px
+ }
++
++/* Lobby patch history: desktop side rail, stacked below realm actions on narrow screens. */
++.minimal-shell .lobby-layout{display:grid;grid-template-columns:minmax(0,390px) minmax(0,414px);align-items:start;gap:14px;width:min(100%,818px);min-width:0}
++.minimal-shell .lobby-layout .lobby-launch{width:100%;min-width:0}
++.minimal-shell .lobby-history{display:block;min-width:0;margin:0;padding:0;border:1px solid var(--ui-line);border-radius:12px;background:#141e20ef;box-shadow:0 22px 65px #040b0f75;overflow:hidden}
++.minimal-shell .lobby-history-heading{padding:15px 17px 12px;border-bottom:1px solid var(--ui-line)}
++.minimal-shell .lobby-history-heading .rpg-kicker{margin:0 0 4px;color:var(--gold)}
++.minimal-shell .lobby-history-heading h2{font:600 1.16rem/1.2 Georgia,serif;color:var(--ink)}
++.minimal-shell .lobby-history-list{max-height:clamp(185px,50vh,390px);overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y;scrollbar-color:#68746c #141e20;padding:5px 9px 8px}
++.minimal-shell .lobby-history-list:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
++.minimal-shell .lobby-history .lobby-patch{margin:0;border-bottom:1px solid var(--ui-line)}
++.minimal-shell .lobby-history .lobby-patch:last-child{border-bottom:0}
++.minimal-shell .lobby-patch summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:9px;padding:8px 7px;min-height:44px;border-radius:4px;color:var(--ink);font-size:.86rem;font-weight:600;list-style:none;overflow-wrap:anywhere}
++.minimal-shell .lobby-patch summary::-webkit-details-marker{display:none}
++.minimal-shell .lobby-patch summary::after{content:"";width:6px;height:6px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg);margin:0 4px 3px}
++.minimal-shell .lobby-patch[open] summary::after{transform:rotate(225deg);margin-top:5px}
++.minimal-shell .lobby-patch summary:hover,.minimal-shell .lobby-patch[open] summary{background:#263332;color:var(--gold)}
++.minimal-shell .lobby-patch summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
++.minimal-shell .lobby-patch-version{font-size:.71rem;font-variant-numeric:tabular-nums;letter-spacing:.05em;color:var(--gold);padding:2px 4px;border:1px solid var(--ui-line);border-radius:3px}
++.minimal-shell .lobby-patch ul{margin:8px 6px 10px;padding-left:1.2rem;color:var(--soft);font-size:.82rem;line-height:1.45}
++.minimal-shell .lobby-patch li+li{margin-top:4px}
++@media(max-width:680px){
++ .minimal-shell .lobby{place-items:start center}
++ .minimal-shell .lobby-layout{grid-template-columns:minmax(0,1fr);width:min(100%,390px);gap:11px}
++ .minimal-shell .lobby-history-list{max-height:clamp(178px,39vh,320px)}
++}
++@media(max-height:590px){
++ .minimal-shell .lobby{place-items:start center}
++}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -17,7 +17,45 @@
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
+-<div class="lobby" id="lobby"><section><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" class="prim">Host a realm</button><button id="solo">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><details class="manual-join"><summary>Join by invite code</summary><form id="manualInviteCode" hidden><label>Invite code <input name="code" maxlength="17" pattern="[pw][A-Za-z0-9_\-]{16}" autocomplete="off" required></label> <button>Enter invite</button></form></details><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><small class="lobby-build">PREVIEW 012</small><output id="lobbyStatus" role="status"></output></section></div>
++<div class="lobby" id="lobby"><div class="lobby-layout"><section class="lobby-launch" aria-label="Realm options"><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" class="prim">Host a realm</button><button id="solo">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><details class="manual-join"><summary>Join by invite code</summary><form id="manualInviteCode" hidden><label>Invite code <input name="code" maxlength="17" pattern="[pw][A-Za-z0-9_\-]{16}" autocomplete="off" required></label> <button>Enter invite</button></form></details><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><small class="lobby-build">PREVIEW 012</small><output id="lobbyStatus" role="status"></output></section>
++<aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
++<div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
++<div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 062">062</span><span>Mobile Facing &amp; Patch History</span></summary>
++<ul><li>On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.</li><li>Browse recent patch notes beside the main menu. Open a preview to see what changed.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 061">061</span><span>Banner Reputation</span></summary>
++<ul><li>Smaller roaming Goblin and Orc bands without a chief can sometimes join a much larger chieftain without fighting.</li><li>Recruits walk to the new party. Rival chieftains still challenge each other.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 060">060</span><span>Goblin Morale</span></summary>
++<ul><li>Roaming Goblins can surrender to the nearby Orc chieftain after losing two bandmates in the same clash, even if they still outnumber the Orcs.</li><li>Only losses to that warband count toward this early surrender. Camp diplomacy and succession are unchanged.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 059">059</span><span>Lived-in Roads</span></summary>
++<ul><li>Road edges follow the ground and blend into the terrain in Classic and 3D views.</li><li>Town workers build handcarts, baskets, shelves, cooking gear and other props with supplies they haul from the local Storehouse.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 058">058</span><span>Controller, Mouse &amp; Touch Handoff</span></summary>
++<ul><li>An idle connected controller no longer takes over placement.</li><li>Switch between a controller, mouse and touch without unplugging the controller.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 057">057</span><span>Browser Gamepad Controls</span></summary>
++<ul><li>Standard Xbox and PlayStation controllers can move, aim, sprint, fight, interact and place structures in compatible browsers.</li><li>Use a controller to navigate menus and enter text. See Field Guide → Controls for the bindings.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 056">056</span><span>Field Guide Handbook</span></summary>
++<ul><li>The Field Guide now has expandable chapters on survival, combat, quests, trade, settlements and controls.</li><li>Includes shortcuts to the Quest Journal, Town Ledger and detailed controls. Works offline once cached.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 055">055</span><span>Steady Sprint &amp; Screenshots</span></summary>
++<ul><li>Late multiplayer updates no longer pull the hero backward while a valid sprint step is advancing.</li><li>Use the camera button for a HUD-free PNG. The owner can also save captures to the hosting PC.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 054">054</span><span>Camp to Citizen</span></summary>
++<ul><li>Release a companion near your own town to make them a resident instead of sending them home.</li><li>New residents take a free bed if available and can work even if housing is full.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 053">053</span><span>Touch Zoom</span></summary>
++<ul><li>Pinch in or spread two fingers to zoom the map in Classic and Orthographic 3D.</li><li>A finished pinch will not accidentally move or attack when one finger lifts first.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 052">052</span><span>Roaming Founders</span></summary>
++<ul><li>Distant terrain loads in small visual batches while the realm continues to simulate. The Field Guide opens after one second of steady hover.</li><li>Orc chieftains cast spells. Their traveling parties forage, and a chief with enough Goblin followers can found a defended camp.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 051">051</span><span>Field Guide</span></summary>
++<ul><li>Hover over items, creatures, structures, abilities or terrain for details. Build cards show costs and estimated work time.</li><li>Detailed scenery and dropped items stay visible from farther away in the hosted 3D views.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 050">050</span><span>Meadow Fiber &amp; Chieftain Rivalries</span></summary>
++<ul><li>Harvest grass for fiber. Clumps regrow on dry ground but die after a prolonged flood. Roads stay clear.</li><li>Independent Orc and Goblin bands can fight over a chieftain. Survivors can yield, or a new Orc can take command.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 049">049</span><span>Battle Lines</span></summary>
++<ul><li>Melee fighters spread across the front instead of crowding one target. Bowmen form lines and coordinate shots.</li><li>Wounded fighters may withdraw to recover or seek healing from a nearby friendly mage.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 048">048</span><span>Watch and Banners</span></summary>
++<ul><li>Guards patrol in pairs and call for backup. Captains muster larger responses while some guards stay on patrol.</li><li>Towns build and recruit as supplies allow. Choose your faction color and name when placing your first flag.</li><li>New worlds have more room between settlements. Finished buildings can claim adjacent neutral land, including diagonals.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 047">047</span><span>Deep Groves and Warbands</span></summary>
++<ul><li>Forests are denser. Trees, bushes and mineral deposits vary in size and hold more resources.</li><li>Orcs are slower and tougher. Goblins are faster and gather in larger groups. Nearby allies can answer a rally call.</li><li>Reed raptors are weaker individually, but their packs can be larger.</li></ul></details>
++</div>
++</aside>
++</div></div>
+ <div class="shell-actions">
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ <button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
+--- a/host/public/realms/touch.mjs
++++ b/host/public/realms/touch.mjs
+@@ -1,5 +1,18 @@
+ export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
+ const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
++// A touch attack temporarily owns facing; joystick steering continues to
++// update the travel bearing underneath it without redirecting the strike.
++export function touchFacingBearing(heading,pending,cue,time,fallback=null){
++ if(pending)return pending;
++ if(cue&&['melee','ranged','magic'].includes(cue.kind)&&cue.end>time&&
++    Number.isFinite(cue.x)&&Number.isFinite(cue.y))return [cue.x,cue.y];
++ return heading??fallback;
++}
++export function touchTravelBearing(heading,dx,dy){
++ const length=Math.hypot(dx,dy);
++ return length>1e-6?[dx/length,dy/length]:heading;
++}
++
+ // Recognize two taps in roughly the same direction without issuing a
+ // gather/talk/door action on the first half of an intended attack.
+ export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -4,7 +4,7 @@
+ import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+-import {attachTouchControls} from './touch.mjs';
++import {attachTouchControls,touchFacingBearing,touchTravelBearing} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
+@@ -159,6 +159,8 @@
+  const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',...(incoming.short?{short:incoming.short}:{room:incoming.room,token:incoming.token}),name:f.get('name'),...(home?{home}:{})});
+ };
+ let guardKey=false,pointer=null,localAim=null,gatherPending=false;
++let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
++function releaseTouchFacing(){touchOwnsFacing=false;touchHeading=null;touchStrike=null;}
+ const guardInputs=new Set();
+ let selected=null,placing=null,army=null,keys=new Set(),noticeUntil=0,dialogContext=null,drag=null,pan=false,cursor=null;
+ const interpolated=new Map(),cam={x:0,y:0,w:800,h:530,f:.64,scale:24};
+@@ -285,6 +287,7 @@
+  const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+  if(mode==='solo'){
+   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
++  if(onTouch)touchHeading=touchTravelBearing(touchHeading,p.x-ox,p.y-oy);
+   snapPanOnMove(ox,oy,p);return;
+  }
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+@@ -294,6 +297,7 @@
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
++ if(onTouch)touchHeading=touchTravelBearing(touchHeading,dx,dy);
+  if(step>1e-6){
+   strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
+  }
+@@ -308,7 +312,7 @@
+ }
+ function updateMouseAim(e){
+  if(cam.fp)return;
+- if(e.pointerType!=='touch')pointer={x:e.clientX,y:e.clientY};
++ if(e.pointerType!=='touch'&&!e.sourceCapabilities?.firesTouchEvents){releaseTouchFacing();pointer={x:e.clientX,y:e.clientY};}
+ }
+ function canvasPoint(e){
+  const box=canvas.getBoundingClientRect();
+@@ -316,6 +320,7 @@
+ }
+ function aimHero(hero,relief=drawingRelief){
+  if(cam.fp)return [Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
++ if(touchOwnsFacing)return touchFacingBearing(touchHeading,touchStrike?.aim,me().combatCue,s.time,localAim);
+  if(mode&&!document.hidden&&!$('dialog').open&&me().hp>0&&pointer&&!drag?.travel){
+   const {x,y}=canvasPoint(pointer);
+   if(x>=0&&y>=0&&x<=cam.w&&y<=cam.h){
+@@ -327,8 +332,9 @@
+ }
+ function pendingAim(){
+  const p=me();
+- if(!localAim||p.hp<=0)return null;
+- return !p.mouseFacing||Math.hypot(localAim[0]-p.aimX,localAim[1]-p.aimY)>.025?localAim:null;
++ const aim=touchOwnsFacing?aimHero(p):localAim;
++ if(!aim||p.hp<=0)return null;
++ return !p.mouseFacing||Math.hypot(aim[0]-p.aimX,aim[1]-p.aimY)>.025?aim:null;
+ }
+ function blockInput(source,on){
+  if(on&&(!mode||$('dialog').open||s.combatRules!==2||me().hp<=0))return;
+@@ -348,6 +354,7 @@
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
++ releaseTouchFacing();
+  setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+@@ -360,7 +367,7 @@
+ function action(a,quiet=false){
+  if(!mode){if(!quiet)hint('Start or continue a realm first.');return Promise.resolve(false);}
+  return (async()=>{
+-  let feedback=null;
++  let feedback=null,strike=null;
+   try{
+    let res;
+    if(mode==='solo'){
+@@ -383,7 +390,10 @@
+      if(combatPresentation.busy())return false;
+      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+      setRealmFacing(actor,aim);
+-     feedback=combatPresentation.begin(previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE),mark);
++     const cue=previewCombatCue(s,actor,a,s.time+Math.min(.36,Math.max(0,mark-arrival)*.001)*REALM_PLAY_RATE);
++     feedback=combatPresentation.begin(cue,mark);
++     if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
++      touchStrike=strike={aim:[cue.x,cue.y]};
+     }
+     if(a.action==='move'&&!movingInput()){
+      const visual=interpolated.get(me().id)??me();
+@@ -399,6 +409,7 @@
+    if(mode==='solo'&&res?.ok&&!['stop','move','guard','keepSpeak'].includes(a.action)&&$('dialog').open)put(KEY,s);
+    return !!res?.ok;
+   }catch{combatPresentation.settle(feedback,false);if(!quiet)hint(mode==='solo'?'The local action could not be completed.':'Could not reach the realm. Your confirmed progress is still on the server.');return false;}
++  finally{if(strike&&touchStrike===strike)touchStrike=null;}
+  })();
+ }
+ async function refreshBackupStatus(){
+@@ -536,7 +547,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -684,7 +695,7 @@
+ }
+ function changePerspective(enable,lock=true){
+  if(!!cam.fp===enable||enable&&(viewStyle!=='relief'||!firstUnlocked||!mode))return false;
+- stopMotion();pan=false;drag=null;pointer=null;localAim=null;
++ stopMotion();releaseTouchFacing();pan=false;drag=null;pointer=null;localAim=null;
+  if(enable){
+   const p=localPose??me(),yaw=Math.atan2(p.aimY??0,p.aimX??p.face??1);
+   cam.fp={yaw,pitch:-.12,fov:Math.PI/3};
+@@ -2034,7 +2045,7 @@
+  if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
+  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
+  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
+- if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());keys.add(k);}
++ if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
+  if(e.repeat)return;
+  if(k==='e')interact();if(k===' '&&!placing)attack();if(k==='b')open('build');
+  if(s.combatRules===2){
+@@ -2062,12 +2073,13 @@
+  move(x,y){
+   const held=touchX!==0||touchY!==0;
+   sample(performance.now());touchX=x;touchY=y;
++  if(x||y){touchOwnsFacing=true;pointer=null;}
+   if(held&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
+  },
+- tap(e){drag={button:0,directTap:true};mapRelease(e);},
++ tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
+  doubleTap(e){
+   if(guardKey||placing||touchInspect)return;
+-  sample(performance.now());
++  sample(performance.now());touchOwnsFacing=true;pointer=null;
+   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
+   const point=canvasPoint({x:e.clientX,y:e.clientY});
+   // Use the player's plane, not the distant terrain behind the touch.
+@@ -2133,6 +2145,7 @@
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
+  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
++ if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+  if(!state.down(PAD.guard))padGuardNeedsRelease=false;
+  if(root){
+@@ -2462,7 +2475,11 @@
+    if(!aim||p.hp<=0)return;
+    if(mode==='solo')setRealmFacing(p,aim);
+    else if(localPose)setRealmFacing(localPose,aim);
+-   v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
++   // Match the held attack direction to the presented swing, even while
++   // hosted combat is a few frames behind authoritative simulation time.
++   const shown=touchOwnsFacing&&mode==='live'?touchFacingBearing(touchHeading,touchStrike?.aim,
++    v.presentation?v.presentation.cue:p.combatCue,v.presentation?.time??renderTime,aim):aim;
++   v.aimX=shown[0];v.aimY=shown[1];if(Math.abs(shown[0])>.02)v.face=Math.sign(shown[0]);
+   };
+   applyAim();
+   const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -296,3 +296,32 @@
+ html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
+  outline:2px solid #f8cb79;outline-offset:2px
+ }
++
++/* Lobby patch history: desktop side rail, stacked below realm actions on narrow screens. */
++.minimal-shell .lobby-layout{display:grid;grid-template-columns:minmax(0,390px) minmax(0,414px);align-items:start;gap:14px;width:min(100%,818px);min-width:0}
++.minimal-shell .lobby-layout .lobby-launch{width:100%;min-width:0}
++.minimal-shell .lobby-history{display:block;min-width:0;margin:0;padding:0;border:1px solid var(--ui-line);border-radius:12px;background:#141e20ef;box-shadow:0 22px 65px #040b0f75;overflow:hidden}
++.minimal-shell .lobby-history-heading{padding:15px 17px 12px;border-bottom:1px solid var(--ui-line)}
++.minimal-shell .lobby-history-heading .rpg-kicker{margin:0 0 4px;color:var(--gold)}
++.minimal-shell .lobby-history-heading h2{font:600 1.16rem/1.2 Georgia,serif;color:var(--ink)}
++.minimal-shell .lobby-history-list{max-height:clamp(185px,50vh,390px);overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y;scrollbar-color:#68746c #141e20;padding:5px 9px 8px}
++.minimal-shell .lobby-history-list:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
++.minimal-shell .lobby-history .lobby-patch{margin:0;border-bottom:1px solid var(--ui-line)}
++.minimal-shell .lobby-history .lobby-patch:last-child{border-bottom:0}
++.minimal-shell .lobby-patch summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:9px;padding:8px 7px;min-height:44px;border-radius:4px;color:var(--ink);font-size:.86rem;font-weight:600;list-style:none;overflow-wrap:anywhere}
++.minimal-shell .lobby-patch summary::-webkit-details-marker{display:none}
++.minimal-shell .lobby-patch summary::after{content:"";width:6px;height:6px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg);margin:0 4px 3px}
++.minimal-shell .lobby-patch[open] summary::after{transform:rotate(225deg);margin-top:5px}
++.minimal-shell .lobby-patch summary:hover,.minimal-shell .lobby-patch[open] summary{background:#263332;color:var(--gold)}
++.minimal-shell .lobby-patch summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
++.minimal-shell .lobby-patch-version{font-size:.71rem;font-variant-numeric:tabular-nums;letter-spacing:.05em;color:var(--gold);padding:2px 4px;border:1px solid var(--ui-line);border-radius:3px}
++.minimal-shell .lobby-patch ul{margin:8px 6px 10px;padding-left:1.2rem;color:var(--soft);font-size:.82rem;line-height:1.45}
++.minimal-shell .lobby-patch li+li{margin-top:4px}
++@media(max-width:680px){
++ .minimal-shell .lobby{place-items:start center}
++ .minimal-shell .lobby-layout{grid-template-columns:minmax(0,1fr);width:min(100%,390px);gap:11px}
++ .minimal-shell .lobby-history-list{max-height:clamp(178px,39vh,320px)}
++}
++@media(max-height:590px){
++ .minimal-shell .lobby{place-items:start center}
++}

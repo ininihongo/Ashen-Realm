@@ -1,5 +1,18 @@
 export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
 const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
+// A touch attack temporarily owns facing; joystick steering continues to
+// update the travel bearing underneath it without redirecting the strike.
+export function touchFacingBearing(heading,pending,cue,time,fallback=null){
+ if(pending)return pending;
+ if(cue&&['melee','ranged','magic'].includes(cue.kind)&&cue.end>time&&
+    Number.isFinite(cue.x)&&Number.isFinite(cue.y))return [cue.x,cue.y];
+ return heading??fallback;
+}
+export function touchTravelBearing(heading,dx,dy){
+ const length=Math.hypot(dx,dy);
+ return length>1e-6?[dx/length,dy/length]:heading;
+}
+
 // Recognize two taps in roughly the same direction without issuing a
 // gather/talk/door action on the first half of an intended attack.
 export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){

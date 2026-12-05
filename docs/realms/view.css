@@ -296,3 +296,32 @@ html[data-viewport-fit=true] .minimal-shell .viewport{border-radius:0}
 html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
  outline:2px solid #f8cb79;outline-offset:2px
 }
+
+/* Lobby patch history: desktop side rail, stacked below realm actions on narrow screens. */
+.minimal-shell .lobby-layout{display:grid;grid-template-columns:minmax(0,390px) minmax(0,414px);align-items:start;gap:14px;width:min(100%,818px);min-width:0}
+.minimal-shell .lobby-layout .lobby-launch{width:100%;min-width:0}
+.minimal-shell .lobby-history{display:block;min-width:0;margin:0;padding:0;border:1px solid var(--ui-line);border-radius:12px;background:#141e20ef;box-shadow:0 22px 65px #040b0f75;overflow:hidden}
+.minimal-shell .lobby-history-heading{padding:15px 17px 12px;border-bottom:1px solid var(--ui-line)}
+.minimal-shell .lobby-history-heading .rpg-kicker{margin:0 0 4px;color:var(--gold)}
+.minimal-shell .lobby-history-heading h2{font:600 1.16rem/1.2 Georgia,serif;color:var(--ink)}
+.minimal-shell .lobby-history-list{max-height:clamp(185px,50vh,390px);overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y;scrollbar-color:#68746c #141e20;padding:5px 9px 8px}
+.minimal-shell .lobby-history-list:focus-visible{outline:2px solid var(--gold);outline-offset:-3px}
+.minimal-shell .lobby-history .lobby-patch{margin:0;border-bottom:1px solid var(--ui-line)}
+.minimal-shell .lobby-history .lobby-patch:last-child{border-bottom:0}
+.minimal-shell .lobby-patch summary{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:9px;padding:8px 7px;min-height:44px;border-radius:4px;color:var(--ink);font-size:.86rem;font-weight:600;list-style:none;overflow-wrap:anywhere}
+.minimal-shell .lobby-patch summary::-webkit-details-marker{display:none}
+.minimal-shell .lobby-patch summary::after{content:"";width:6px;height:6px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(45deg);margin:0 4px 3px}
+.minimal-shell .lobby-patch[open] summary::after{transform:rotate(225deg);margin-top:5px}
+.minimal-shell .lobby-patch summary:hover,.minimal-shell .lobby-patch[open] summary{background:#263332;color:var(--gold)}
+.minimal-shell .lobby-patch summary:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.minimal-shell .lobby-patch-version{font-size:.71rem;font-variant-numeric:tabular-nums;letter-spacing:.05em;color:var(--gold);padding:2px 4px;border:1px solid var(--ui-line);border-radius:3px}
+.minimal-shell .lobby-patch ul{margin:8px 6px 10px;padding-left:1.2rem;color:var(--soft);font-size:.82rem;line-height:1.45}
+.minimal-shell .lobby-patch li+li{margin-top:4px}
+@media(max-width:680px){
+ .minimal-shell .lobby{place-items:start center}
+ .minimal-shell .lobby-layout{grid-template-columns:minmax(0,1fr);width:min(100%,390px);gap:11px}
+ .minimal-shell .lobby-history-list{max-height:clamp(178px,39vh,320px)}
+}
+@media(max-height:590px){
+ .minimal-shell .lobby{place-items:start center}
+}
