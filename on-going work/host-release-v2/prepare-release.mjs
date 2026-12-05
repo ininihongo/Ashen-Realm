@@ -23,6 +23,14 @@ if(mode==='test'){
  if(sum!==c.sha256)throw Error('Source archive checksum does not match.');
  execFileSync('unzip',['-q',zip,'-d',temp],{stdio:'inherit'});
  execFileSync(process.execPath,[join(app,'worker','local-host.mjs'),'--validate-release'],{cwd:app,stdio:'inherit',timeout:15000});
+ if(c.sequence>=91){
+  const dir=join(root,'on-going work','090-living-bonds-and-hauling');
+  execFileSync(process.execPath,[join(dir,'test-bonds-menu.mjs'),join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:20000});
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-social-engine.mjs','test-body-hauling.mjs'])
+    execFileSync(process.execPath,[join(dir,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(dir,'test-hosted-bonds.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
+ }
  if(c.sequence>=90){
   execFileSync(process.execPath,[join(root,'on-going work','089-movable-interface','test-layout.mjs'),join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:15000});
  }

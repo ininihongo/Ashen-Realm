@@ -72,7 +72,7 @@ assert.equal(display('meat'),'Meat');
  assert(applyRealm(restored,2,{action:'harvestCorpse',id:r.id,qty:999}).ok);
  assert.equal(q.pack.meat,1,'one portion per action regardless of requested quantity');
  assert(!applyRealm(restored,1,{action:'harvestCorpse',id:r.id}).ok,'carcass is finite and shared across seats');
- assert(restored.drops[r.id]?.corpse,'empty remains persist visibly for a while');
+ assert(!restored.drops[r.id],'an empty corpse immediately leaves the world');
  q.food=60;assert(applyRealm(restored,2,{action:'eat',item:'meat'}).ok);
  assert(q.food>60&&!q.pack.meat);
  restored.time+=DAY*24;
@@ -110,5 +110,5 @@ assert.equal(display('meat'),'Meat');
 }
 const ui=readFileSync(resolve(dir,'ui.mjs'),'utf8');
 for(const label of ['Loot all','Take one','Take stack','Harvest 1 Meat'])assert(ui.includes(label));
-assert(ui.includes("return open('corpse',a.id)")&&ui.includes("keyboardInteraction=new Set(['door','person','partner','bed','corpse'])"));
+assert(ui.includes("return open('corpse',a.id)")&&/keyboardInteraction=new Set\(\[[^\]]*'corpse'/.test(ui));
 console.log('PASS: real hostile kills, shared corpse loot, finite hunted Meat, no live harvesting, save/reload, floor and reach checks, body decay and visible body mesh.');

@@ -190,7 +190,7 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
  }
  if(sel==='corpse'){
   const d=own(s.drops,id)??o;
-  card=caption(d.corpse?.name??'Remains','Open the body to loot what it carried. Harvest one portion at a time from a hunted animal.',
+  card=caption(d.corpse?.name??'Remains','Open the body to loot, harvest, or carry it. A handcart holds three bodies. A carcass is gone when all its contents are taken.',
    [['Loot',quantities(d.pack)||null],['Meat',d.corpse?.meat>0?d.corpse.meat:null]]);
  }
  if(sel==='enemy'){

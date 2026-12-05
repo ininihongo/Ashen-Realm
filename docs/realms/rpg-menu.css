@@ -292,3 +292,7 @@
   max-height:calc(100dvh - clamp(65px,14dvh,115px));
  }
 }
+
+.minimal-shell .social-list {list-style:none;padding:0;margin:0;display:grid;gap:9px;}
+.minimal-shell .social-list li {padding:10px 12px;border:1px solid var(--ui-line);border-radius:5px;}
+.minimal-shell .social-list p {margin:4px 0 7px;}

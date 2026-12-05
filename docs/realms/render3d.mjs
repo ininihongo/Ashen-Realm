@@ -6,7 +6,7 @@ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,hash,distance} from './world.mjs';
-import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt,corpseOnGround,corpseOnActor,corpseCarryPose,bodyCartViews} from './sim.mjs';
 import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_OPAQUE_AT,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
@@ -964,7 +964,7 @@ function groupRelief(active,old,outer){
 }
 export function createRealm3d(canvas){
  let surface=null,backend=null,version=null,waterCache=null,falls=[];
- const buildingModels=new Map(),schedule=createReliefSchedule(),groups=new Map(),blank=new RealmMesh();
+ const bodyCartModels=new Map(),buildingModels=new Map(),schedule=createReliefSchedule(),groups=new Map(),blank=new RealmMesh();
  const ready=()=>{
   if(!backend){
    try{
@@ -1054,7 +1054,7 @@ export function createRealm3d(canvas){
     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
    }
    scene.append(prior.model);
-   const yard=b.hp>0&&b.yardClutter&&yardPropAt(b);
+   const yard=b.hp>0&&b.yardClutter&&b.yardClutter.kind!=='handcart'&&yardPropAt(b);
    if(yard&&(z>=8||cam.fp)&&visible(yard)&&distance(eye,yard)<105&&!roadAt(s,Math.floor(yard.x),Math.floor(yard.y))){
     const ground=reliefHeight(s,yard.x,yard.y),mark=[yard.x,yard.y,yard.angle,yard.kind,yard.variant,ground].join('/');
     if(prior.yardStamp!==mark){prior.yardStamp=mark;prior.yardModel=new RealmMesh();addYardProp(prior.yardModel,yard,ground);}
@@ -1089,7 +1089,29 @@ export function createRealm3d(canvas){
    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
    scene.box(a.x+.40,a.y+.17,h,.27,.24,.28,'#b8864f');
   }
-  for(const o of Object.values(s.drops))if(same(o)&&visible(o))addWorldProp(scene,o.corpse?'corpse':'drop',o,realmVisualHeight(s,o));
+  if(z>=8||cam.fp)for(const c of bodyCartViews(s,units))if(visible(c)&&distance(eye,c)<105){
+   const h=reliefHeight(s,c.x,c.y);
+   if(c.driverRole)addYardProp(scene,c,h);
+   else{
+    const stamp=[s.seed,c.x,c.y,c.angle,c.variant,h].join('/');
+    let prior=bodyCartModels.get(c.id);
+    if(prior?.stamp!==stamp){
+     const model=new RealmMesh();addYardProp(model,c,h);prior={stamp,model};
+     if(bodyCartModels.size>=180)bodyCartModels.clear();
+     bodyCartModels.set(c.id,prior);
+    }
+    scene.append(prior.model);
+   }
+   if(c.bodyIds?.length){
+    const a=c.angle??0;
+    for(const [i,id] of c.bodyIds.entries()){
+     const d=s.drops[id];if(!d?.corpse)continue;
+     const offset=(i-(c.bodyIds.length-1)/2)*.15;
+     scene.box(c.x-Math.sin(a)*offset,c.y+Math.cos(a)*offset,h+.39,.44,.14,.13,d.corpse.color??'#665c4b',a);
+    }
+   }
+  }
+  for(const o of Object.values(s.drops))if(corpseOnGround(o)&&same(o)&&visible(o))addWorldProp(scene,o.corpse?'corpse':'drop',o,realmVisualHeight(s,o));
   for(const o of Object.values(s.ballistae))if(same(o)&&visible(o))addWorldProp(scene,'ballista',o,realmVisualHeight(s,o));
   for(const item of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
    if(!fogShown(cam.mist,item.x,item.y,4))continue;
@@ -1104,6 +1126,8 @@ export function createRealm3d(canvas){
      const spin=t*2+i*Math.PI/2;
      scene.box(o.x+Math.cos(spin)*.47,o.y+Math.sin(spin)*.47,h+.67+(1+Math.sin(spin*1.5))*.19,.071,.071,.071,i%2?'#edc47e':'#fff0ad');
     }
+    const held=corpseOnActor(s,o);
+    if(held)addWorldProp(scene,'corpse',corpseCarryPose(held,o),h+.43);
     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
     if(o.wardHP>0)wards.push({o,h});
     if(!hudless&&o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});

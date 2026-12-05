@@ -1817,7 +1817,7 @@ const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
 const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth','riverChart'];
-const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
+const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs','bodyCarts'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
 function chartWorld(s){
  const bounds={l:Infinity,r:-Infinity,t:Infinity,b:-Infinity};let count=0;
@@ -1977,8 +1977,20 @@ export function annexWorld(host,source){
     }
    }
    if(field==='drops'){
-    v.reserved=null;idFields(v,['inside']);
+    v.reserved=null;idFields(v,['inside','bodyBench','cartId','carriedByPerson']);
+    if(raw.carriedByRole){
+     const p=source.players?.[raw.carriedByRole];
+     if(Number.isFinite(p?.x)&&Number.isFinite(p?.y)){v.x=p.x+dx;v.y=p.y+dy;v.inside=name(p.inside);v.houseHeight=p.houseHeight;}
+     delete v.carriedByRole;
+    }
     if(v.corpse&&Number.isFinite(v.corpse.fadesAt))v.corpse={...v.corpse,fadesAt:v.corpse.fadesAt+(realmCalendarTime(host)-realmCalendarTime(source))};
+   }
+   if(field==='bodyCarts'){
+    const p=source.players?.[raw.driverRole];
+    if(Number.isFinite(p?.bodyCartX)&&Number.isFinite(p?.bodyCartY)){v.x=p.bodyCartX+dx;v.y=p.bodyCartY+dy;}
+    if(!Array.isArray(v.bodyIds)||v.bodyIds.length>3)throw Error('A handcart cargo list is invalid.');
+    v.bodyIds=idList(v.bodyIds.filter(key=>Object.hasOwn(source.drops??{},key)&&source.drops[key].cartId===k));
+    delete v.driverRole;
    }
    if(field==='ballistae')v.role=2;
    if(field==='formations'){
@@ -1987,7 +1999,7 @@ export function annexWorld(host,source){
    }
    if(field==='people'||field==='foes'){
     if(field==='foes'){idFields(v,['corpseId']);clock(v,['absorbedAt']);}
-    idFields(v,['home','job','town','inside','formerCivicJob','adventurer']);
+    idFields(v,['home','job','town','inside','formerCivicJob','adventurer','bodyCarry']);
     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
     delete v.counsel;delete v.royalFavor;delete v.talking;
     delete v.royalDuty;delete v.royalCrown;delete v.royalTitle;delete v.royalDeployment;delete v.royalRegiment;

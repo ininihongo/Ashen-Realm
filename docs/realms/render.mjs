@@ -8,7 +8,7 @@ import {architectureStyle,architectureOutline,entranceSign} from './architecture
 import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,roadSurfaceHeight} from './world.mjs';
-import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt,corpseOnGround,corpseOnActor,corpseCarryPose,bodyCartViews} from './sim.mjs';
 import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
@@ -916,8 +916,19 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
  }
- if(z>=8)for(const b of Object.values(s.buildings))if(b.hp>0&&!b.buried&&b.yardClutter){
+ if(z>=8)for(const b of Object.values(s.buildings))if(b.hp>0&&!b.buried&&b.yardClutter&&b.yardClutter.kind!=='handcart'){
   const p=yardPropAt(b);if(visible(p)&&distance(eye,p)<105&&!roadAt(s,Math.floor(p.x),Math.floor(p.y)))drawYardProp(ctx,p,X(p.x),Y(p.y),z);
+ }
+ if(z>=8)for(const cart of bodyCartViews(s,units))if(visible(cart)&&distance(eye,cart)<105){
+  drawYardProp(ctx,cart,X(cart.x),Y(cart.y),z);
+  if(cart.bodyIds?.length){
+   const angle=cart.angle??0;
+   for(const [i,id] of cart.bodyIds.entries()){
+    const body=s.drops[id];if(!body?.corpse)continue;
+    const d=(i-(cart.bodyIds.length-1)/2)*.18,x=cart.x-Math.sin(angle)*d,y=cart.y+Math.cos(angle)*d;
+    ellipse(ctx,X(x),Y(y),Math.max(2,z*.27),Math.max(1,z*.11),body.corpse.color??'#665c4b');
+   }
+  }
  }
  const entranceLabels=[];
  for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){
@@ -958,7 +969,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  for(const o of Object.values(s.foes))
   if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&visible(o)&&visibleActor(o))
    ellipse(ctx,X(o.x),Y(o.y),Math.max(2,z*.34),Math.max(1,z*.19),'#596848');
- for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d)){
+ for(const d of Object.values(s.drops))if(corpseOnGround(d)&&visible(d)&&visibleActor(d)){
   if(d.corpse){
    const c=d.corpse,col=c.color??'#806b59';
    ctx.save();ctx.translate(X(d.x),Y(d.y));ctx.rotate(c.angle??0);
@@ -984,6 +995,11 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
   if(o.ghost)ctx.globalAlpha=.42;
   const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+  const held=corpseOnActor(s,o);
+  if(held&&z>=8){
+   const d=corpseCarryPose(held,o);
+   ellipse(ctx,X(d.x),Y(d.y)-z*.22,Math.max(2,z*.40),Math.max(1,z*.13),d.corpse.color??'#665c4b');
+  }
   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
   if(o.hp>0&&z>=8&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
