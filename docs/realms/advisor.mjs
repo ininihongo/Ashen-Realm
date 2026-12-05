@@ -28,13 +28,13 @@ export function revokeAdvisor(s,n){
 
 export function designateAdvisor(s,p,n,api){
  const f=s.buildings[n.flag];
- if(!adOwnsClaim(p,f)||!adWorkers(n)||!n.settled||!s.buildings[n.home]?.hp||n.unit||
+ if(!(api.canManageFactionJobs?.(s,p,f)??adOwnsClaim(p,f))||!adWorkers(n)||!n.settled||!s.buildings[n.home]?.hp||n.unit||
   n.task?.kind==='road'||adReservedWorker(s,n)||n.civicStall)
   return {ok:false,message:'Choose a settled resident of your own town who is free to take office.'};
  const prior=adActiveAdvisor(s,f);
  if(prior===n)return {ok:false,message:'They are already your advisor.'};
  if(prior)return {ok:false,message:'Reassign your current advisor before appointing another.'};
- if(adCountPack(n))api.dropBag(s,n);
+ if(adCountPack(n)&&!api.dropBag(s,n))return {ok:false,message:'Their supplies need a dry place to unload first.'};
  api.releaseDuty(s,n);
  n.job=null;n.watch=null;n.goal=null;n.bed=false;n.askedJob=false;
  n.advisor={next:s.time,briefedDay:null};

@@ -37,7 +37,7 @@ function marry(s){
 {
  const {s,p,q,r,f}=setup();
  const actor=(id)=>s.players[id];
- assert.deepEqual(realmSocialView(s,2),{incoming:[],outgoing:[],party:null,faction:null,grants:{pickup:[],build:[]},friends:[],spouse:null,sharedHome:null,canTrySharedChild:false});
+ assert.deepEqual(realmSocialView(s,2),{incoming:[],outgoing:[],party:null,faction:null,grants:{pickup:[],build:[],interact:[],jobs:[]},friends:[],spouse:null,sharedHome:null,canTrySharedChild:false});
  r.offline=true;assert(!offer(s,2,4,'friend').ok);r.offline=false;
  r.ghost=true;assert(!offer(s,2,4,'friend').ok);r.ghost=false;
  r.x=100;assert(!offer(s,2,4,'friend').ok);r.x=5.9;
@@ -62,8 +62,10 @@ function marry(s){
  assert(!offer(s,3,4,'party').ok,'members cannot extend their leader’s sharing permissions');
  assert(!act(s,4,'socialKick',{kind:'party',target:3}).ok);
  assert(offer(s,2,3,'faction').ok);assert(accept(s,3,'faction').ok);
+ assert(!canBuildProperty(s,q,f),'joining alone grants no build rights');
+ assert(act(s,2,'socialFactionPermission',{target:3,permission:'build',enabled:true}).ok);
  assert(canBuildProperty(s,q,f));assert(!ownsProperty(s,q,f),'faction invite does not transfer ownership or sovereign controls');
- assert.deepEqual(realmSocialView(s,3).grants,{pickup:[2],build:[2]});
+ assert.deepEqual(realmSocialView(s,3).grants,{pickup:[2],build:[2],interact:[],jobs:[]});
  const at=[8,10];
  assert(inspectStructurePlacement(s,q,'tent',...at).ok,inspectStructurePlacement(s,q,'tent',...at).reason);
  q.pack={wood:10,stone:10,fiber:10};q.x=at[0]+.1;q.y=at[1]+.1;

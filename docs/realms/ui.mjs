@@ -30,7 +30,7 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {sealRealmAppearances,realmHeirs,familyOptions,familyEligibleBed,sharedHeroHome,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canBuildSite,canTakeDrop,canReachCorpse,corpseOnGround,corpseOnActor,bodyCartViews,canReachBodyCart,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {sealRealmAppearances,realmHeirs,familyOptions,familyEligibleBed,sharedHeroHome,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canBuildSite,canBuildProperty,canInteractProperty,canManageFactionJobs,canUseFactionService,canOpenFactionDoor,canTakeDrop,canReachCorpse,corpseOnGround,corpseOnActor,bodyCartViews,canReachBodyCart,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight,drawHeroPreview} from './render3d.mjs';
 import {createCharacterCreator} from './character-create.mjs';
@@ -1168,7 +1168,7 @@ function useSelected(){
 async function useTarget(a){
  if(a.sel==='door'){
   const b=s.buildings[a.id],p=me(),spouse=s.people[p.spouse];
-  const homeKey=sharedHeroHome(s,p,b)||s.dynasty===1&&p.home===b?.id&&spouse?.hp>0&&spouse.home===b.id&&familyOptions(s,p,spouse)?.married;
+  const homeKey=canOpenFactionDoor(s,p,b)||sharedHeroHome(s,p,b)||s.dynasty===1&&p.home===b?.id&&spouse?.hp>0&&spouse.home===b.id&&familyOptions(s,p,spouse)?.married;
   if(b?.door?.locked&&b.door.hp>0&&!homeKey)return open('lockedDoor',b.id);
   return action({action:'door',id:a.id});
  }
@@ -1262,10 +1262,11 @@ function realmSpellbook(p){
 
 function storage(b){
  const p=me(),items=b.type==='bank'?['gold']:b.type==='smith'?Object.keys(b.stock):COMMODITIES.filter(k=>p.pack[k]||b.stock[k]);
- const permitted=!['store','bank'].includes(b.type)||ownsProperty(s,p,b);
+ const permitted=canInteractProperty(s,p,b);
+ if(!permitted&&b.type!=='smith')return '<p>Only players with Interaction permission may use these stores.</p>';
  return renderRpgDossier(items.map(k=>({id:k,name:display(k),icon:k==='gold'?'coin':'pack',label:'Stored goods',
   tag:'×'+(b.stock[k]??0),info:[['In storage',b.stock[k]??0],['In your pack',p.pack[k]??0]],
-  actions:[p.pack[k]&&b.type!=='smith'?rpgButton('Deposit all','deposit',{id:b.id,item:k,qty:Math.min(500,p.pack[k])},true):'',
+  actions:[p.pack[k]&&permitted&&b.type!=='smith'?rpgButton('Deposit all','deposit',{id:b.id,item:k,qty:Math.min(500,p.pack[k])},true):'',
    b.stock[k]&&permitted?rpgButton('Withdraw one','withdraw',{id:b.id,item:k}):'',
    b.stock[k]&&permitted?rpgButton('Withdraw all','withdraw',{id:b.id,item:k,qty:Math.min(500,b.stock[k])}):'']})),
   dialogContext.rpgFocus?.storage,{section:'storage',name:'Stored goods',empty:'Inventory is empty.',art:false});
@@ -1331,7 +1332,11 @@ function civicMarketStock(n,p){
 function buildingPane(b){
  if(!b)return '<p>This structure no longer exists.</p>';
  const n=Object.values(s.people).filter(n=>n.job===b.id||n.home===b.id||n.unit?.base===b.id);
+ if(b.hp<=0)return '<p>This building has been demolished or destroyed.</p>';
+ const mayBuild=canBuildProperty(s,me(),b),mayUse=canUseFactionService(s,me(),b);
  let top='<p class="dim">Health '+Math.ceil(b.hp)+' · '+n.length+' assigned or resident</p>';
+ if(!mayUse&&!['flag','tavern','school'].includes(b.type)&&!HOUSING.includes(b.type))
+  return top+'<p>This faction has not given you Interaction permission.</p>';
  if(b.type==='flag'){
   const style=factionVisuals(s).banner(b.id);
   if(style)top+='<p><span style="color:'+style.color+'">&#9670;</span> <b>'+esc(style.name)+'</b></p>';
@@ -1344,15 +1349,15 @@ function buildingPane(b){
     (!guards?button('Claim camp',{act:'captureCamp',id:b.id}):'');
   }
   const f=Object.values(s.formations).filter(f=>f.flag===b.id);
-  return top+'<p>'+Object.values(s.claims).filter(x=>x===b.id).length+' chunks claimed.</p>'+button('Muster army',{act:'muster',id:b.id})+
+  return top+'<p>'+Object.values(s.claims).filter(x=>x===b.id).length+' chunks claimed.</p>'+(ownsProperty(s,me(),b)?button('Muster army',{act:'muster',id:b.id}):'')+
    (f.some(f=>f.role===role)?' '+button('Form up behind me',{act:'marchAll'}):'')+
    '<p class="dim">'+f.length+' formations. 1 / 2 / 3 select companies; C / G / F give orders.</p>'+
-   ((b.owner??2)===role&&s.localDialogue?button(b.marketZone?'Redraw market zone':'Define market zone',{act:'zoning',id:b.id}):'')+'<h3>Road orders</h3>'+
+   (mayBuild?(s.localDialogue?button(b.marketZone?'Redraw market zone':'Define market zone',{act:'zoning',id:b.id}):'')+'<h3>Road orders</h3>'+
    '<p class="dim">Pick a green starting tile, then check the route for red obstacles. Faint numbers show terrain height. Major roads carry trade; home lanes reach doorways.</p>'+
    ['major','town','home'].map(t=>'<div class="row"><span>'+display(t)+' road</span><span>'+
     ['dirt','wood','stone'].map(k=>button(display(k),{act:'roadmode',id:b.id,kind:k,tier:t})).join(' ')+'</span></div>').join('')+
    '<h3>Wall orders</h3><p class="dim">Pick two points along one axis. Sections snap every 2 tiles; keep streets open. Each section costs 1 wood or stone plus labor.</p>'+
-   ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+   ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' '):'')+
    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
  }
  if(b.type==='school'){
@@ -1373,7 +1378,7 @@ function buildingPane(b){
    (b.reservedHome===role?'<p>Reserved as your home.</p>'+button('Release my home',{act:'reserveHome',id:b.id,reserve:'no'}):
     ownsProperty(s,me(),b)&&!n.some(v=>v.home===b.id&&v.hp>0)?button('Reserve as my home',{act:'reserveHome',id:b.id,reserve:'yes'}):'')+
    (project?button('View upgrade',{act:'viewConstruction',id:project.id}):
-   t?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
+   t&&mayBuild?button('Upgrade to '+display(t)+' · '+showQty(realmCost(s,BUILD[t][1],'constructionCost'))+(usesConstruction(s)?' · '+structureLabor(t)+' s labor':''),{act:'upgrade',id:b.id}):'');
  }
  const workshop=industryStation(b.type)?industryPane(s,me(),b,{button,esc,display}):'';
  if(scripted()&&b.type==='tavern')return top+(me().inside!==b.id?'<p>Open the door and enter to see the menu.</p>':'<p>The innkeeper carries supplies from the storehouse. The banker collects a quarter of sales each evening.</p><h3>Food &amp; drink</h3>'+Object.entries(TAVERN_MENU).map(([k,price])=>'<div class="row"><span>'+esc(display(k))+' · '+(b.stock[k]??0)+' available</span>'+((b.stock[k]??0)>0?button('Buy · '+price+'g',{act:'tavernBuy',id:b.id,item:k}):'<small>Sold out</small>')+'</div>').join(''));
@@ -1490,7 +1495,7 @@ function localResident(n,qs,p){
  const title=n.royalCrown||n.royalTitle?'King':n.royalDeputy?'Stand-in king':isCivicCaptain(n)?'Captain':null;
  const b=(s.royalRealms===1&&n.settled?'<p class="dim">Level '+civicRankLevel(n)+(title?' · '+esc(title):'')+'</p>':'')+
   '<blockquote class="rpg-voice">'+esc(n.persona?.voice??'Good to see you.')+'</blockquote>';
- const govern=town&&!town.generated&&(town.owner??2)===p.role;
+ const govern=town&&!town.generated&&(town.owner??2)===p.role,jobAccess=canManageFactionJobs(s,p,town);
  const counsel=n.advisor&&govern?n.counsel:null;
  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
  const back='';
@@ -1507,7 +1512,8 @@ function localResident(n,qs,p){
   [choice('Accept the request',n.id,'accept'),choice('Ask for better terms',n.id,'negotiate'),choice('Decline politely',n.id,'decline')].join(' ')+back;
  if(mission?.phase==='returning')return '<p>I’m on my way home with your answer.</p>'+back;
  if(scope.page==='jobs'){
-  const types={...JOBS,planter:'Planter',...(govern?{advisor:'Advisor',...(town.marketZone?{civicMerchant:'Market stall vendor'}:{})}:{})};
+  if(!jobAccess)return '<p>This faction has not given you Jobs permission.</p>'+button('Back to conversation',{act:'talkPage',kind:''});
+  const types={...JOBS,planter:'Planter',...(jobAccess?{advisor:'Advisor',...(town.marketZone?{civicMerchant:'Market stall vendor'}:{})}:{})};
   return '<p>Choose a job. The resident walks to the workplace and carries out its normal duties.</p>'+
    Object.entries(types).filter(([k])=>['advisor','civicMerchant'].includes(k)||buildingsOf(s,k==='planter'?'store':k,n.flag).length) .map(([k,label])=>k==='civicMerchant'?button(label,{act:'civicMerchant',id:n.id}):choice(label,n.id,'job',{job:k})).join(' ')+
    '<p>'+button('Back to conversation',{act:'talkPage',kind:''})+'</p>';
@@ -1530,7 +1536,7 @@ function localResident(n,qs,p){
   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
   (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
   '</div>':'';
- const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&!n.royalRegiment&&!n.royalDuty&&govern;
+ const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&!n.royalRegiment&&!n.royalDuty&&jobAccess;
  const readiness=residentPartyReadiness(s,p,n);
  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
  const invite=n.party===p.role?button('Release from party',{act:'party',id:n.id}):
@@ -1709,7 +1715,7 @@ function body(){
   const q=s.players[context],near=q&&!q.ghost&&!q.offline&&q.hp>0&&active.includes(Number(context))&&distance(p,q)<=1.85&&
    (p.inside??null)===(q.inside??null)&&matchingHouseFloor(p,q);
   const peers=q&&!q.ghost?{...socialPeers,[context]:{name:q.name??'Wayfarer',online:active.includes(Number(context)),...socialPeers[context]}}:socialPeers;
-  out=socialPane({role,target:context,view:s.socialView,peers,near,button,esc});
+  out=socialPane({role,target:context,view:s.socialView,peers,near,button,esc,memberTabs:dialogContext.factionMemberTabs});
  }
  if(which==='corpse'){
   const c=corpse?.corpse;
@@ -1796,10 +1802,10 @@ function body(){
     (q.autonomous?'<p>The town crew brings these supplies and builds on site.'+(q.need?' '+esc(q.need)+'.':'')+'</p>':
      '<p>Unload only from your pack. When the site is supplied, stay beside it to work, or let a Builder do it.</p>')+
     (canBuildSite(s,p,context)&&Object.keys(q.required??q.materials).length?button('Unload from my pack',{act:'deliverConstruction',id:context})+' ':'')+
-    (owner===role?button(q.kind==='road'?'Cancel remaining segments':'Cancel site',{act:q.kind==='road'?'cancelRoad':'cancelConstruction',id:context}):''):
+    (canBuildSite(s,p,context)?button(q.kind==='road'?'Cancel remaining segments':'Cancel site',{act:q.kind==='road'?'cancelRoad':'cancelConstruction',id:context}):''):
     '<p>No pending work remains at this site.</p>';
   }else out=q?'<p><b>'+esc(display(q.type))+'</b> · '+Math.floor(q.work/q.labor*100)+'% · '+esc(q.state)+'</p><p>Materials on site: '+esc(showQty(q.materials))+'. Stand within reach to work, or leave the site to an available resident.</p>'+
-   (q.role===role?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
+   (canBuildSite(s,p,q.id)?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
  }
  if(which==='foundFaction'){
   const mark=factionVisuals(s),color=mark.color(playerFactionKey(role));
@@ -1841,11 +1847,11 @@ function body(){
  }
  if(which==='ledger')out=summary()+worldLedger()+(s.directed?'<hr><p class="dim">'+esc(catalogLine)+'</p>'+button('Export campaign journal',{act:'exportJournal'}):'');
  if(which==='building'){
-  const inside=p.inside&&p.inside===b?.id;
+  const inside=p.inside&&p.inside===b?.id&&b.hp>0;
   const people=inside?Object.values(s.people).filter(n=>n.inside===b.id&&n.hp>0&&matchingHouseFloor(p,n)):[];
   out=(inside?'<h3>Inside '+esc(display(b.type))+'</h3>'+
    people.map(n=>button('Talk to '+n.name,{act:'converse',id:n.id})).join(' ')+
-   (s.retribution&&heroBed(s,p)?' '+button('Rest in bed',{act:'openBed'}):'')+'<hr>':'')+buildingPane(b);
+   (s.retribution&&heroBed(s,p)?' '+button('Rest in bed',{act:'openBed'}):'')+'<hr>':'')+buildingPane(b)+(canBuildProperty(s,p,b)&&b.type!=='flag'?'<p>'+button('Demolish building',{act:'demolish',id:b.id})+'</p>':'');
  }
  if(which==='terrain'){
   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
@@ -1890,11 +1896,24 @@ function body(){
  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
 }
 $('body').addEventListener('toggle',e=>{
+ const member=e.target.dataset?.factionMember;
+ if(member&&dialogContext?.which==='social'&&e.target.isConnected)(dialogContext.factionMemberTabs??={})[member]=e.target.open;
  const group=e.target.dataset?.familyGroup;
  if(group!==undefined&&['familyTree','fallen'].includes(dialogContext?.which)){
   (dialogContext.familyGroups??={})[group]=e.target.open;
  }
 },true);
+$('body').addEventListener('change',async e=>{
+ const box=e.target.closest('input[data-faction-seat][data-faction-permission]');
+ if(!box||dialogContext?.which!=='social'||dialogContext.factionBusy)return;
+ const here=dialogContext;
+ (here.factionMemberTabs??={})[box.dataset.factionSeat]=true;
+ const controls=[...$('body').querySelectorAll('input[data-faction-permission]')],enabled=box.checked;
+ for(const c of controls)c.disabled=true;here.factionBusy=true;
+ try{const ok=await action({action:'socialFactionPermission',target:Number(box.dataset.factionSeat),permission:box.dataset.factionPermission,enabled});
+  if(!ok&&box.isConnected)box.checked=!enabled;
+ }finally{here.factionBusy=false;for(const c of controls)if(c.isConnected)c.disabled=false;if(dialogContext===here)body();}
+});
 installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,checkout:a=>action(a)});
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
@@ -1997,6 +2016,12 @@ $('body').addEventListener('click',async e=>{
  if(act==='hubOffer'){
   const previous=dialogContext;
   if(await action({action:'hubOffer',id:a.id,quest:a.quest})&&dialogContext===previous){previous.line='Quest added as an offer. Accept it below to begin.';previous.error=false;body();}
+  return;
+ }
+ if(act==='demolish'){
+  if(!confirm('Demolish this building? Its stock will be left outside for the faction owner. This cannot be undone.'))return;
+  const here=dialogContext;
+  if(await action({action:'demolish',id:a.id})&&here===dialogContext)$('dialog').close();
   return;
  }
  if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}

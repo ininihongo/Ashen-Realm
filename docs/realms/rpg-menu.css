@@ -296,3 +296,8 @@
 .minimal-shell .social-list {list-style:none;padding:0;margin:0;display:grid;gap:9px;}
 .minimal-shell .social-list li {padding:10px 12px;border:1px solid var(--ui-line);border-radius:5px;}
 .minimal-shell .social-list p {margin:4px 0 7px;}
+
+.minimal-shell .faction-permissions {display:grid;gap:8px;margin:8px 0 12px;}
+.minimal-shell .faction-permissions label {display:grid;grid-template-columns:auto 1fr;align-items:start;gap:10px;cursor:pointer;}
+.minimal-shell .faction-permissions input {width:19px;height:19px;min-height:0;accent-color:#cfa661;margin:2px 0;}
+.minimal-shell .faction-permissions small {display:block;color:var(--soft);}

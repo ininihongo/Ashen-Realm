@@ -70,9 +70,9 @@ function civStallGround(s,x,y,places){
  return !wetPlacementFootprint(s,x,y,.75)&&[null,undefined,'clear'].includes(nodeAt(s,i,j))&&!roadTier(s,i,j)&&!wallBlocks(s,x,y,.8)&&
   !places.some(b=>civGap({x,y},b)<b.radius+.95);
 }
-export function defineMarketZone(s,p,id,input){
+export function defineMarketZone(s,p,id,input,canBuild=null){
  const f=civValidId(s.buildings,id);
- if(!s.localDialogue||!f||f.type!=='flag'||f.generated||f.hp<=0||(f.owner??2)!==p.role||p.ghost||p.hp<=0||civGap(f,p)>8)
+ if(!s.localDialogue||!f||f.type!=='flag'||f.generated||f.hp<=0||!(canBuild?canBuild(s,p,f):(f.owner??2)===p.role)||p.ghost||p.hp<=0||civGap(f,p)>8)
   return civicNo('Stand at your own claim banner to mark a market zone.');
  if(!Array.isArray(input)||input.length<3||input.length>12)return civicNo('Place between three and twelve flags to mark the market.');
  const points=[];
@@ -298,9 +298,9 @@ export function buyCivicSmithGear(s,p,b,id,h={}){
 function civicPurse(n){
  return n.role?civEnsure(n,'pack'):civEnsure(civEnsure(n,'civic'),'purse');
 }
-export function assignCivicMerchant(s,p,n){
+export function assignCivicMerchant(s,p,n,canAssign=null){
  const f=s.buildings[n?.flag];
- if(!s.localDialogue||!f||!f.marketZone||f.generated||(f.owner??2)!==p.role||!n.settled||!n.hp||n.unit||n.watch||n.event||n.messenger||n.party||n.advisor||n.task?.kind==='road'||p.ghost||civGap(p,n)>2.5||(p.inside??null)!==(n.inside??null))
+ if(!s.localDialogue||!f||!f.marketZone||f.generated||!(canAssign?canAssign(s,p,f):(f.owner??2)===p.role)||!n.settled||!n.hp||n.unit||n.watch||n.event||n.messenger||n.party||n.advisor||n.task?.kind==='road'||p.ghost||civGap(p,n)>2.5||(p.inside??null)!==(n.inside??null))
   return civicNo('Speak to an available resident of your own market zone.');
  if(n.civicStall)return civicNo('This merchant is already tending a stall.');
  if(Object.values(s.markets).some(o=>o.runner===n.id||Object.hasOwn(o.errands??{},n.id)))return civicNo('Wait for this merchant to finish the caravan.');

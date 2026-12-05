@@ -81,7 +81,13 @@ try{
  assert((await guest({action:'status'})).ok,'gameplay party kick does not remove a hosted seat');
  const faction=await proposal('faction');
  const accepted=ok(await guest({action:'socialReply',id:faction.id,accept:true}));
- assert(accepted.socialView.grants.build.includes(2));
+ assert.deepEqual(accepted.socialView.grants,{pickup:[],build:[],interact:[],jobs:[]});
+ denied(await guest({action:'socialFactionPermission',target,permission:'build',enabled:true}));
+ denied(await guest({action:'pickup',id:'testtwo'}));
+ ok(await host({action:'socialFactionPermission',target,permission:'build',enabled:true}));
+ assert((await guest({action:'status'})).socialView.grants.build.includes(2));
+ denied(await guest({action:'pickup',id:'testtwo'}),'Building alone does not grant pickup');
+ ok(await host({action:'socialFactionPermission',target,permission:'interact',enabled:true}));
  ok(await guest({action:'pickup',id:'testtwo'}));
  denied(await observer({action:'pickup',id:'testthree'}));
  ok(await host({action:'socialKick',kind:'faction',target}));

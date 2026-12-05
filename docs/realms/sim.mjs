@@ -258,6 +258,12 @@ const restUnsafe=(s,p)=>p.hp<=0||p.ghost||p.offline||p.combat||Object.values(s.f
 // expedition invite is not a new login, admin role, or invitation to the host.
 const socialKinds=Object.freeze({party:'party',faction:'faction',friend:'friendship',marriage:'marriage'});
 const socialOffersMax=64,socialOfferDuration=108;
+const factionPermissionBits=Object.freeze({build:1,interact:2,jobs:4});
+const factionPermissions=(raw,role)=>{
+ const mask=record(raw?.factionAccess??{},String(role));
+ return Number.isSafeInteger(mask)&&mask>=0&&mask<=7?mask:0;
+};
+const factionPermissionOn=(raw,role,key)=>!!(factionPermissions(raw,role)&(factionPermissionBits[key]??0));
 const socialSeat=(s,role)=>Number.isSafeInteger(role)&&role>=2?record(s.players,String(role))??null:null;
 const socialNear=(s,a,b)=>!!(a&&b&&a!==b&&alive(a)&&alive(b)&&!a.ghost&&!b.ghost&&!a.offline&&!b.offline&&
  (a.inside??null)===(b.inside??null)&&matchingHouseFloor(a,b)&&distance(a,b)<=2.2);
@@ -271,7 +277,10 @@ function socialGroup(s,role,kind){
 function sharedProperty(s,p,owner,mode){
  if(!Number.isSafeInteger(owner)||owner<2||!Number.isSafeInteger(p?.role)||p.role<2||p.ghost)return false;
  if(owner===p.role)return true;
- if(s.social)return record(s.social.faction??{},String(p.role))===owner||(mode==='pickup'&&record(s.social.party??{},String(p.role))===owner);
+ if(s.social){
+  if(mode==='pickup'&&record(s.social.party??{},String(p.role))===owner)return true;
+  return record(s.social.faction??{},String(p.role))===owner&&factionPermissionOn(s.social,p.role,mode==='pickup'?'interact':mode);
+ }
  return !!s.socialView?.grants?.[mode]?.includes(owner);
 }
 function propertyOwner(s,b){
@@ -284,12 +293,32 @@ function propertyOwner(s,b){
 export function canBuildProperty(s,p,b){
  return !!(b&&b.hp>0&&sharedProperty(s,p,propertyOwner(s,b),'build'));
 }
+export function canInteractProperty(s,p,b){
+ return !!(b&&b.hp>0&&sharedProperty(s,p,propertyOwner(s,b),'interact'));
+}
+export function canManageFactionJobs(s,p,flag){
+ return !!(flag?.type==='flag'&&flag.hp>0&&sharedProperty(s,p,propertyOwner(s,flag),'jobs'));
+}
+export function canUseFactionService(s,p,b){
+ return propertyOwner(s,b)==null||canInteractProperty(s,p,b);
+}
+export function canOpenFactionDoor(s,p,b){
+ return !!b&&canInteractProperty(s,p,b)&&(!HOUSING.includes(b.type)||ownsProperty(s,p,b)&&b.reservedHome===p.role);
+}
 export function realmSocialView(s,role){
  const p=socialSeat(s,role),raw=s.social;
  const offers=(Array.isArray(raw?.offers)?raw.offers:[]).filter(o=>o?.until>s.time).slice(0,socialOffersMax);
  const packOffer=({id,from,to,kind})=>({id,from,to,kind});
- const party=socialGroup(s,role,'party'),faction=socialGroup(s,role,'faction'),build=[],pickup=[];
- if(faction&&faction.owner!==role){build.push(faction.owner);pickup.push(faction.owner);}
+ const party=socialGroup(s,role,'party'),faction=socialGroup(s,role,'faction'),build=[],pickup=[],interact=[],jobs=[];
+ if(faction){
+  const keys=faction.owner===role?faction.members.filter(i=>i!==role):[role];
+  faction.permissions=Object.fromEntries(keys.map(i=>[i,Object.keys(factionPermissionBits).filter(key=>factionPermissionOn(raw,i,key))]));
+  if(faction.owner!==role){
+   if(factionPermissionOn(raw,role,'build'))build.push(faction.owner);
+   if(factionPermissionOn(raw,role,'interact')){interact.push(faction.owner);pickup.push(faction.owner);}
+   if(factionPermissionOn(raw,role,'jobs'))jobs.push(faction.owner);
+  }
+ }
  if(party&&party.owner!==role&&!pickup.includes(party.owner))pickup.push(party.owner);
  const spouse=p&&familyMember(s,p.spouse);
  const married=spouse?.role>=2&&alive(spouse)&&familyBond(p,spouse);
@@ -297,7 +326,7 @@ export function realmSocialView(s,role){
  const canTrySharedChild=!!(sharedHome&&familyAvailable(s,p)&&familyAvailable(s,spouse)&&
   (p.children?.length??0)<FAMILY_MAX_CHILDREN&&(spouse.children?.length??0)<FAMILY_MAX_CHILDREN);
  return {incoming:offers.filter(o=>o.to===role).map(packOffer),outgoing:offers.filter(o=>o.from===role).map(packOffer),
-  party,faction,grants:{pickup,build},friends:Object.keys(s.players).map(Number)
+  party,faction,grants:{pickup,build,interact,jobs},friends:Object.keys(s.players).map(Number)
    .filter(other=>other!==role&&other>=2&&socialFriend(raw,role,other)),
   spouse:married?spouse.role:null,sharedHome,canTrySharedChild};
 }
@@ -317,9 +346,17 @@ function socialInviteReason(s,p,q,kind){
 function socialAction(s,p,a,type){
  if(p.role<2||!alive(p)||p.ghost||p.offline)return msg(false,'A present player is required.');
  const raw=s.social&&typeof s.social==='object'&&!Array.isArray(s.social)?s.social:s.social={};
- for(const key of ['party','faction','friends'])if(!raw[key]||typeof raw[key]!=='object'||Array.isArray(raw[key]))raw[key]={};
+ for(const key of ['party','faction','friends','factionAccess'])if(!raw[key]||typeof raw[key]!=='object'||Array.isArray(raw[key]))raw[key]={};
  const offers=raw.offers=(Array.isArray(raw.offers)?raw.offers:[]).filter(o=>o?.until>s.time).slice(0,socialOffersMax);
  const kind=Object.hasOwn(socialKinds,a.kind)?a.kind:null,q=socialSeat(s,a.target);
+ if(type==='socialFactionPermission'){
+  if(!q||record(raw.faction,String(q.role))!==p.role||!Object.hasOwn(factionPermissionBits,a.permission)||typeof a.enabled!=='boolean')
+   return msg(false,'Only the faction owner can set a member’s permissions.');
+  const bit=factionPermissionBits[a.permission],mask=factionPermissions(raw,q.role);
+  const next=a.enabled?mask|bit:mask&~bit;
+  if(next)raw.factionAccess[q.role]=next;else delete raw.factionAccess[q.role];
+  return msg(true,'Faction permissions updated.');
+ }
  if(type==='socialOffer'){
   if(!kind||!socialNear(s,p,q))return msg(false,'Stand next to the other player on the same floor.');
   const reason=socialInviteReason(s,p,q,kind);if(reason)return msg(false,reason);
@@ -342,12 +379,12 @@ function socialAction(s,p,a,type){
   if(t==='friend'){
    raw.friends[Math.min(p.role,leader.role)+':'+Math.max(p.role,leader.role)]=true;
   }else if(t==='marriage')familyMarry(s,leader,p);
-  else raw[t][p.role]=leader.role;
+  else{raw[t][p.role]=leader.role;if(t==='faction')delete raw.factionAccess[p.role];}
   return msg(true,t==='marriage'?'You are married. Share a private bed at night if you both want to try for a child.':'Accepted the '+socialKinds[t]+' offer.');
  }
  if(type==='socialKick'){
   if(!['party','faction'].includes(kind)||!q||record(raw[kind],String(q.role))!==p.role)return msg(false,'Only the group leader can remove that member.');
-  delete raw[kind][q.role];
+  delete raw[kind][q.role];if(kind==='faction')delete raw.factionAccess[q.role];
   raw.offers=offers.filter(o=>o.kind!==kind||o.from!==p.role||o.to!==q.role);
   return msg(true,'Player removed from your '+kind+'.');
  }
@@ -358,11 +395,11 @@ function socialAction(s,p,a,type){
   if(!['party','faction'].includes(kind))return msg(false,'Choose a party or faction to leave.');
   const group=socialGroup(s,p.role,kind);if(!group)return msg(false,'You are not in that '+kind+'.');
   if(group.owner===p.role){
-   for(const member of group.members)delete raw[kind][member];
+   for(const member of group.members){delete raw[kind][member];if(kind==='faction')delete raw.factionAccess[member];}
    raw.offers=offers.filter(o=>o.kind!==kind||o.from!==p.role);
    return msg(true,'Your '+kind+' group disbanded. Its territory was not transferred.');
   }
-  delete raw[kind][p.role];return msg(true,'Left the '+kind+'.');
+  delete raw[kind][p.role];if(kind==='faction')delete raw.factionAccess[p.role];return msg(true,'Left the '+kind+'.');
  }
  return msg(false,'Unknown social action.');
 }
@@ -1687,6 +1724,45 @@ function upgradeStructure(s,p,b,project=null){
  if(!clearing)return 'Clear a safe space beside the foundation before finishing the upgrade.';
  commitConstructionPayment(payment);
  b.type=t;b.radius=def[2];applyConstructionClearance(s,clearing);resetBuildingQueries(s);if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(s,p,10);return null;
+}
+function demolishStructure(s,p,b){
+ if(!canBuildProperty(s,p,b)||b.type==='flag')return msg(false,'Building permission is required. Claim flags cannot be demolished.');
+ if(p.inside||houseLevel(p)||distance(p,b)>b.radius+1.35||!sameRealmLand(s,p,b))
+  return msg(false,'Stand outside beside the building to demolish it.');
+ if([...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)].some(q=>alive(q)&&
+    (q.inside===b.id||inRoom(b,q.x,q.y)||b.type==='well'&&distance(q,b)<b.radius*.72)))
+  return msg(false,'Wait for everyone to leave the building.');
+ if(Object.values(s.construction??{}).some(j=>j.target===b.id)||
+    (b.queue?.length??0)>0||Object.keys(b.gearOrders??{}).length||Object.keys(b.legacyOrders??{}).length||
+    Object.keys(b.civicGear??{}).length||
+    Object.values(s.markets??{}).some(o=>o.market===b.id&&!['done','cancelled'].includes(o.phase))||
+    Object.values(s.people).some(n=>n.job===b.id&&(n.civicStall||n.civicErrand||n.bodyCarry||n.industryCargo))||
+    Object.values(s.yardWorks??{}).some(j=>j.id==='yard:'+b.id))
+  return msg(false,'Finish or claim the building’s active work and orders before demolishing it.');
+ if(things(b.stock??{}).some(([k,n])=>freeAt(s,b,k)<n))
+  return msg(false,'This stock is reserved by another job or trade. Finish the reservation first.');
+ const stock=b.stock??{},owner=propertyOwner(s,b);
+ if(count(stock)){
+  const {w}=roomBounds(b),spots=[{x:p.x,y:p.y},doorPoint(b,.80),...clearanceDirections.map(([dx,dy])=>
+   ({x:b.x+dx*(b.radius+.55),y:b.y+dy*(b.radius+.55)}))];
+  const land=spots.find(q=>distance(q,b)>w+.20&&clearSurface(s,q)&&sameRealmLand(s,b,q)&&
+   clearanceLane(s,p,q,{except:b.id}));
+  if(!land)return msg(false,'Leave a clear, dry spot beside the building to recover its stock.');
+  const pile=depositDrop(s,{...land,role:owner},stock,b.flag);
+  if(!pile)return msg(false,'No dry ground is available for the building’s stock.');
+  pile.qualities={...b.qualities};b.stock={};b.qualities={};
+ }
+ // A parked handcart and its cargo are separate possessions, not rubble.
+ const cart=bodyCartViews(s).find(q=>q.id===b.id);
+ if(cart&&!(s.bodyCarts??={})[b.id])s.bodyCarts[b.id]={...cart};
+ b.hp=0;resetBuildingQueries(s);bumpMap(s);
+ for(const n of Object.values(s.people)){
+  if(n.job===b.id){releaseDuty(s,n);n.job=null;}
+  if(n.home===b.id){delete n.home;delete n.bed;}
+ }
+ for(const hero of Object.values(s.players))if(hero.home===b.id)delete hero.home;
+ noteWorld(s,'structure.demolished',{id:b.id,town:b.flag,role:p.role});
+ return msg(true,'Building demolished. Any stored goods were left outside for the owner.');
 }
 function pendingHaul(s,j,point){
  if(!j.haul)return true;
@@ -4393,7 +4469,7 @@ function settlementSecurityCompanies(s,d){
  }
 }
 
-const advisorApi={walk,chooseHousing,chooseWork,feed,recruit,releaseDuty,dropBag,buildingsOf,atBuilding,noteWorld,pushReport,isNight,matchingHouseFloor,civicWork,civicEat,talk:citizenExchange};
+const advisorApi={canManageFactionJobs,walk,chooseHousing,chooseWork,feed,recruit,releaseDuty,dropBag,buildingsOf,atBuilding,noteWorld,pushReport,isNight,matchingHouseFloor,civicWork,civicEat,talk:citizenExchange};
 const civicApi={walk,atBuilding,workPoint,walkToWork,freeAt,price:realmTradePrice,note:noteWorld,talk:citizenExchange};
 function peopleTick(s,dt){
  sweepCivicResidents(s,depositDrop);
@@ -5516,7 +5592,7 @@ function continueAfterDeath(s,p,a){
 export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
- if(['socialOffer','socialReply','socialKick','socialLeave'].includes(type)){stopRealmRest(s,p);return socialAction(s,p,a,type);}
+ if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type)){stopRealmRest(s,p);return socialAction(s,p,a,type);}
  if(type==='endRun'&&s.dynasty===1){
   if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
   dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
@@ -5535,6 +5611,7 @@ export function applyRealm(s,role,a){
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
  case 'drawWell':{
+  if(!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
   if(!canReachWell(s,p,b))return msg(false,'Stand beside an intact well, outdoors.');
   if(!drawWell(s,p,b))return msg(false,'This well has run dry. It needs nearby freshwater to recharge.');
   grant(s,p,2);eventPoint(s,'gather',p.x,p.y,b.x,b.y,null,'gather',true,'water');
@@ -5568,7 +5645,7 @@ export function applyRealm(s,role,a){
   }
   if(door.locked){
    const partner=familyMember(s,p.spouse);
-   if(sharedHeroHome(s,p,b)||s.dynasty===1&&p.home===b.id&&familyBond(p,partner)&&partner.home===b.id){door.locked=false;door.open=true;clearDoorKnock(s,b);return msg(true,'You unlocked your own door.');}
+   if(canOpenFactionDoor(s,p,b)||sharedHeroHome(s,p,b)||s.dynasty===1&&p.home===b.id&&familyBond(p,partner)&&partner.home===b.id){door.locked=false;door.open=true;clearDoorKnock(s,b);return msg(true,'You unlocked your own door.');}
    err='Locked. Knock, use a lockpick, or strike the door.';break;
   }
   if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
@@ -5621,6 +5698,7 @@ export function applyRealm(s,role,a){
  }
  case 'earth':err=alterGround(s,p,a);break;
  case 'industry':{
+  if(a.mode!=='recover'&&!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
   const result=workshopAction(s,p,b,a);
   if(!result.ok)err=result.message;
   else {if(a.mode==='claim')grant(s,p,4);dialogue=result;}
@@ -5649,15 +5727,17 @@ export function applyRealm(s,role,a){
  case 'stop':p.goal=null;p.task=null;break;
  case 'build':err=plot(s,p,a.type,Number(a.x),Number(a.y),null,a.type==='flag'?{name:a.factionName,color:a.factionColor}:null);if(!err&&usesConstruction(s))dialogue=msg(true,s.retribution?'Site staked for free. Deliver supplies or assign a Builder at a Construction Hut.':'Site staked. Stand nearby to work, or let a resident builder finish it.');break;
  case 'deliverConstruction':err=depositBuildingMaterials(s,p,a.id);if(!err)dialogue=msg(true,'Materials unloaded at the site.');break;
+ case 'demolish':return demolishStructure(s,p,b);
  case 'upgrade':{
-  if(!near()||b.generated||!HOUSING.includes(b.type)||b.type==='home'){err='Choose nearby upgradeable housing.';break;}
+  const beside=b&&!p.inside&&!houseLevel(p)&&sameRealmLand(s,p,b)&&distance(p,doorPoint(b))<=1.35;
+  if(!b||(!near()&&!beside)||b.generated||!HOUSING.includes(b.type)||b.type==='home'){err='Choose nearby upgradeable housing.';break;}
   err=upgradeStructure(s,p,b);
   if(!err&&usesConstruction(s))dialogue=msg(true,'Upgrade staked. Work within reach or let a resident builder finish it.');
   break;
  }
  case 'cancelConstruction':{
   const job=record(s.construction??{},a.id);
-  if(!job||job.role!==role||p.ghost){err='Only the builder who placed this site can cancel it.';break;}
+  if(!job||!canBuildSite(s,p,a.id)){err='Building permission is required to cancel this site.';break;}
   if(distance(p,job)>3||p.inside&&p.inside!==job.target){err='Stand next to the construction site to cancel it.';break;}
   if(!pendingHaul(s,job,job)){err='Clear dry ground where the builder is carrying the materials first.';break;}
   if(!depositDrop(s,job,job.materials,job.flag)&&count(job.materials)){err='The site is flooded. Drain it or clear nearby dry ground before recovering its materials.';break;}clearConstruction(s,job);
@@ -5677,7 +5757,7 @@ export function applyRealm(s,role,a){
  case 'plant':if(houseLevel(p)||!plant(s,p,Math.floor(a.x),Math.floor(a.y)))err='Plant a seed on nearby clear grass or forest soil.';break;
  case 'deposit':case 'withdraw':{
   if(!item||!near()||!['store','bank','smith'].includes(b.type)||b.type==='bank'&&item!=='gold'||b.type==='smith'&&(type!=='withdraw'||!own(GEAR,item))){err='Choose a nearby matching storehouse, bank, or forge output.';break;}
-  const owned=ownsProperty(s,p,b),yourOrder=b.type==='smith'?(b.legacyOrders?.[p.role]?.[item]??0):0;
+  const owned=canInteractProperty(s,p,b),yourOrder=b.type==='smith'?(b.legacyOrders?.[p.role]?.[item]??0):0;
   if(!owned&&!(type==='withdraw'&&yourOrder)){err='That settlement’s stock is private. Buy goods from one of its vendors.';break;}
   const from=type==='withdraw'?b.stock:p.pack,to=type==='withdraw'?p.pack:b.stock;
   const earmarked=b.type==='smith'&&owned?Object.entries(b.legacyOrders??{}).reduce((sum,[r,bag])=>sum+(Number(r)!==p.role?(bag[item]??0):0),0):0;
@@ -5760,6 +5840,7 @@ export function applyRealm(s,role,a){
  case 'ability':err=ability(s,p,a);break;
  case 'gearPart':case 'gearAssemble':case 'gearRune':case 'gearSocket':case 'gearRepair':case 'gearSalvage':case 'gearScrapPart':case 'gearCommission':case 'gearClaim':{
   if(!near()||b.type!=='smith'){err='Walk into the blacksmith’s shop.';break;}
+  if(!canUseFactionService(s,p,b)&&type!=='gearClaim'){err='This faction has not given you Interaction permission.';break;}
   if(type==='gearCommission'&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled)){
    err='No smith is assigned here. You can still make components yourself.';break;
   }
@@ -5777,7 +5858,7 @@ export function applyRealm(s,role,a){
  case 'forge':
   if(!near()||b.type!=='smith')err='Walk into the blacksmith’s shop.';
   else if(s.settlementGen>=3&&a.self)err='Craft components first, then assemble them at the forge.';
-  else if(!ownsProperty(s,p,b)&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
+  else if(!canUseFactionService(s,p,b)||!canInteractProperty(s,p,b)&&!a.self&&a.source!=='pack')err='A foreign smith won’t draw from their town stock for you.';
   else if(s.localDialogue&&!a.self&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='No smith is assigned here. You can still forge it yourself.';
   else {err=smithOrder(s,p,b,a);if(!err)dialogue=msg(true,a.self?'The item is in your pack.':'Order accepted. Check the forge again once the smith has finished.');}
   break;
@@ -5823,23 +5904,23 @@ export function applyRealm(s,role,a){
  case 'road':err=planRoad(s,p,a);if(!err&&s.retribution)dialogue=msg(true,'Road staked for free. Start at the first marker.');break;
  case 'cancelRoad':{
   const job=record(s.roadJobs,a.id),point=job&&draftRoad(s,job),flag=s.buildings[job?.flag];
-  if(!s.retribution||!point||!flag||flag.generated||(flag.owner??2)!==role||!nearSiteWork(s,p,{...point,waterWork:job.kind!=='dirt'&&wetPlacementTile(s,point.x,point.y)})){err='Stand beside the active segment of your own project.';break;}
+  if(!s.retribution||!point||!flag||!canBuildSite(s,p,a.id)||!nearSiteWork(s,p,{...point,waterWork:job.kind!=='dirt'&&wetPlacementTile(s,point.x,point.y)})){err='Stand beside the active segment of your own project.';break;}
   if(!pendingHaul(s,job,point)||count(job.material)&&!depositDrop(s,point,job.material,job.flag)){err='Clear dry ground for recovering the materials.';break;}
   delete s.roadJobs[job.id];dialogue=msg(true,'Order cancelled. Completed segments remain.');break;
  }
  case 'market-zone':
- case 'marketZone':return defineMarketZone(s,p,a.flag,a.points);
+ case 'marketZone':return defineMarketZone(s,p,a.flag,a.points,canBuildProperty);
  case 'civicStallBuy':return buyCivicStall(s,p,a.id,a.item,civicApi);
  case 'tavernBuy':return buyTavernServing(s,p,b,a.item,civicApi);
  case 'civicSmithBuy':return buyCivicSmithGear(s,p,b,a.gear,civicApi);
  case 'wall':err=planWall(s,p,a);break;
  case 'market':
-  if(!near()||b.type!=='market'||!ownsProperty(s,p,b))err='Visit your settlement market to dispatch a caravan.';
+  if(!near()||b.type!=='market'||!canInteractProperty(s,p,b))err='Visit your settlement market to dispatch a caravan.';
   else if(s.localDialogue&&!Object.values(s.people).some(n=>n.job===b.id&&n.hp>0&&n.settled))err='Assign a merchant to this market before placing an order.';
   else err=openOrder(s,p,b,a);
   break;
  case 'cancel':{
-  const o=record(s.markets,a.id);if(!near()||!ownsProperty(s,p,b)||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
+  const o=record(s.markets,a.id);if(!near()||!canInteractProperty(s,p,b)||!o||o.abort||['done','cancelled'].includes(o.phase)){err='No active order to cancel.';break;}
   o.abort=true;if(o.phase==='loading')o.phase='cancelling';break;
  }
  case 'visit':case 'quest':{
@@ -7560,7 +7641,7 @@ function chooseDialogue(s,p,a){
   return result.ok?say(result.message):result;
  }
  if(a.choice==='civicMerchant'){
-  const result=assignCivicMerchant(s,p,n);return result.ok?say(result.message):result;
+  const result=assignCivicMerchant(s,p,n,canManageFactionJobs);return result.ok?say(result.message):result;
  }
  if(a.choice==='work')return say(n.advisor?'I serve as your advisor.':n.civicVocation==='merchant'?'I sell stock at our market zone.':n.leader?reply('leaderWork','I speak for the settlement.'):n.customJob?'My work is '+n.customJob+'.':work?'I work at the '+display(work.type).toLowerCase()+'.':n.party?'I’m travelling with your company.':reply('unassigned','I haven’t taken up a post yet.'));
  if(a.choice==='town')return say(town?(town.name+' is '+(town.stage?'at the '+display(town.stage).toLowerCase()+' stage':'a '+display(town.kind).toLowerCase())+'. Relations stand at '+(town.relation??0)+'.'):'We’re still making a home here.');
@@ -7599,7 +7680,7 @@ function chooseDialogue(s,p,a){
   return say(market?reply('tradeDirections','The market is open for business. Walk inside and use its counter.'):reply('noMarket','There isn’t a market here yet.'));
  }
  if(a.choice==='job'){
-  if(t||!home||home.generated||home.owner&&home.owner!==p.role||!own(JOBS,a.job)&&!['planter','advisor'].includes(a.job))return msg(false,'You can assign work to settled residents in your own town.');
+  if(t||!canManageFactionJobs(s,p,home)||!own(JOBS,a.job)&&!['planter','advisor'].includes(a.job))return msg(false,'You can assign work to settled residents in your own town.');
   if(a.job==='advisor'){
    const result=designateAdvisor(s,p,n,advisorApi);return result.ok?say(result.message,true):result;
   }
@@ -7642,7 +7723,7 @@ function assignJob(s,n,id){
  if(n.civicStall)return 'Wait for the merchant to close their stall.';
  if(n.event||n.party||n.unit||n.messenger||Object.values(s.markets).some(o=>o.runner===n.id&&!['done','cancelled'].includes(o.phase)||own(o.errands,n.id)))return 'They are already committed to another duty.';
  if((n.home==null&&!n.partySettler)||!n.settled||n.leader)return 'Choose a settled, available worker.';
- if(count(n.pack))depositDrop(s,n,n.pack,n.flag);
+ if(count(n.pack)&&!dropBag(s,n))return 'Their supplies must be unloaded on dry ground before they change jobs.';
  n.pack={};releaseDuty(s,n);n.job=b.id;n.customJob=definition?.id??null;n.askedJob=false;
  noteWorld(s,'job.assigned',{person:n.id,town:n.town??n.flag,job:id,workplace:b.id});return null;
 }
