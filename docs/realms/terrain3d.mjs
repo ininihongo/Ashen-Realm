@@ -6,7 +6,7 @@ const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
 function sampleCache(bank,s){
- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
+ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
  let value=bank.get(s);
  if(!value||signature.some((v,i)=>v!==value.signature[i])){
   value={signature,map:new Map()};bank.set(s,value);
@@ -16,7 +16,7 @@ function sampleCache(bank,s){
 }
 // Map drawing only needs the land and fog in its buffered view. A tree
 // falling in another district must not re-upload the visible terrain or water.
-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','voxelStrata','sedimentBed'];
+const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','riverBeds','voxelStrata','sedimentBed'];
 const stampChunkFields=['earth','claims'];
 export function regionMapStamp(cache,s,p,l,t,r,b){
  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
@@ -328,6 +328,18 @@ export function waterColor(depth){
  return waterShades[Math.min(63,index)];
 }
 export function waterOpacity(depth){return Math.max(0,Math.min(1,depth));}
+// Optical attenuation is based on the entire filled water column in
+// terrain units, not each rendered triangle or the voxel packet count.
+export const SMOOTH_WATER_SHALLOW=Object.freeze([83,166,186]);
+export const SMOOTH_WATER_DEEP=Object.freeze([9,30,62]);
+export const SMOOTH_WATER_ABSORB=.46,SMOOTH_WATER_OPACITY=.86,SMOOTH_WATER_EXTINCTION=1.92;
+export function smoothWaterRGB(depth){
+ const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
+ return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
+}
+export function smoothWaterOpacity(depth){return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)));}
+export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
+
 export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
  const base=waterSurfaceLevel(s,x,y,bed,kind);
  // Motion is not a water source: only authoritative wet cells can render it.
@@ -441,9 +453,9 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
  return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
 }
-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0){
+export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
  // Color follows the fluid column, not the height of its crest.
- const tint=waterColor(storedDepth),opacity=waterOpacity(storedDepth);
+ const tint=smooth?smoothWaterColor(storedDepth):waterColor(storedDepth),opacity=smooth?smoothWaterOpacity(storedDepth):waterOpacity(storedDepth);
  let count=0;
  // Both surfaces are linear on the very same triangles. Clip their
  // difference to zero so banks show through and no flat blue quad is drawn.
@@ -455,7 +467,9 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
    if(da>0)wet.push(drape(water[a],water[a],0,da/vertical));
    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
-  if(detail>0&&wet.length>=3)count+=emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feather,detail);
+  if(smooth&&mesh.waterTri){
+   for(let j=1;j+1<wet.length;j++){mesh.waterTri(wet[0],wet[j],wet[j+1]);count++;}
+  }else if(detail>0&&wet.length>=3)count+=emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feather,detail);
   else for(let j=1;j+1<wet.length;j++){
    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
   }

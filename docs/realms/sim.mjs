@@ -8747,4 +8747,8 @@ export function realmCustomEvent(s,p,kind,townId,rival){
  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
 }
 
-export function enableSteadyWater(s,fast=false){return initializeSteadyWater(s,fast);}
+export function enableSteadyWater(s,fast=false,deepRivers=false){
+ const changed=initializeSteadyWater(s,fast),deepChanged=deepRivers&&s.deepRiverVersion!==1;
+ if(deepChanged)s.deepRiverVersion=1;
+ return changed||deepChanged;
+}

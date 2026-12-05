@@ -1331,6 +1331,47 @@ function proceduralElevation(seed,x,y,gen){
  const channel=terrainFade(1-stream/.045)*terrainFade((d-9)/12)*terrainFade((h-.414)/.035)*terrainFade((.72-h)/.05)*damp;
  return shelf-.15*channel;
 }
+// The stream's reference top follows the longitudinal centreline, not
+// the cross-section of the trench. Project nearby cells onto that line
+// before picking the surface, so depth does not raise the water level.
+export function riverCrossSection(s,x,y,kind=terrain(s,x,y)){
+ if(kind!=='river'&&kind!=='sand')return null;
+ const a=atlasHere(s,x+.5,y+.5),seed=a?.seed??s.seed,gen=(a?a.gen:s.settlementGen)??1;
+ const u=x+.5-(a?.dx??0),v=y+.5-(a?.dy??0);
+ const centre=worldStream(seed,u-.5,v-.5,gen)-.49;
+ const gx=(worldStream(seed,u+.5,v-.5,gen)-worldStream(seed,u-1.5,v-.5,gen))*.5;
+ const gy=(worldStream(seed,u-.5,v+.5,gen)-worldStream(seed,u-.5,v-1.5,gen))*.5;
+ const norm=gx*gx+gy*gy;
+ const shift=norm>1e-9?Math.max(-11,Math.min(11,centre/Math.sqrt(norm)))/Math.sqrt(norm):0;
+ const cx=u-shift*gx,cy=v-shift*gy;
+ const g=geologyAt(s,x+.5,y+.5);
+ const profile=(u,v)=>g?geologyBed(g,seed,u,v,u+(a?.dx??0),v+(a?.dy??0),gen):proceduralElevation(seed,u,v,gen);
+ // Blend along the bank-to-centre section but never let the reference
+ // rise above the nearby untouched bank. The last short tidal shoulder
+ // approaches sea datum without inheriting a deep inland trench.
+ const natural=profile(u,v);
+ const target=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
+ const width=Math.abs(centre)/.016;
+ let channelCentre=kind==='river'&&width<=.22;
+ if(kind==='river'&&!channelCentre){
+  // A grid sample can straddle the line without landing exactly on it,
+  // especially in a narrow diagonal reach. Deepen the closest sampled
+  // river cell across the width, except isolated headwater specks.
+  const [nx,ny]=Math.abs(gx)>=Math.abs(gy)?[1,0]:[0,1];
+  const closer=([-1,1]).some(sign=>{
+   const dx=nx*sign,dy=ny*sign;
+   if(terrain(s,x+dx,y+dy)!=='river')return false;
+   const gap=Math.abs(worldStream(seed,u-.5+dx,v-.5+dy,gen)-.49);
+   return gap<Math.abs(centre)-1e-8||sign<0&&Math.abs(gap-Math.abs(centre))<=1e-8;
+  });
+  const along=([-1,1]).some(sign=>[-1,0,1].some(side=>
+   terrain(s,x+ny*sign+nx*side,y+nx*sign+ny*side)==='river'));
+  channelCentre=!closer&&along;
+ }
+ const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):0;
+ const units=3+Math.round(29*deep);
+ return {surface:target,units,centre:channelCentre};
+}
 export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
  const tile=cellKey(Math.floor(x),Math.floor(y));
@@ -1339,7 +1380,7 @@ export function groundHeight(s,x,y){
  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
  // and sediment keep their exact independent units on the shaped bed.
- return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
 }
 // Corners are shared by the four adjacent diamond tiles. Water uses
 // the same sill as the visible mesh rather than flowing through a ridge.
@@ -1442,7 +1483,7 @@ export function waterCapacity(s,x,y){
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
  // Surveyed estuary water is finite river water on a coastal sand bed.
- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return 2;
+ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?3:2;
  return t==='river'?35:0;
 }
 // A mapped channel is protected even before its river water is surveyed.
@@ -1511,7 +1552,7 @@ export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terra
  const mobile=mobileWaterDepth(s,x,y);
  const stored=s.waterFeeds?.[cellKey(x,y)]??0;
  const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);
- const depth=mobile+Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT);
+ const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?native*VOXEL_HEIGHT:Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT));
  return depth>0?bed+depth:null;
 }
 export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
@@ -1713,7 +1754,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth','riverChart'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -1824,7 +1865,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
-   if(field==='riverChart'&&value!==1&&value!==2)throw Error('A saved river survey is invalid.');
+   if(field==='riverChart'&&value!==1&&value!==2&&value!==3)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
@@ -1835,6 +1876,7 @@ export function annexWorld(host,source){
     // partial growth and active falls at the same age in the host realm.
     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
    }
+   if(field==='riverBeds'&&(!Number.isInteger(value)||value<1||value>100))throw Error('A saved riverbed is invalid.');
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
     throw Error('A saved water or snow amount is invalid.');
    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
@@ -1940,7 +1982,7 @@ export function annexWorld(host,source){
  }catch(e){return atlasFailure(e.message);}
  // Commit once all collision and reference validation is complete.
  for(const [field,contents] of Object.entries(staged)){
-  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
   host[field]={...host[field],...contents};
  }
  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']

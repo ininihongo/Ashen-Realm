@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {readFileSync} from 'node:fs';
+const folder=resolve(process.argv[2]);
+const {waterFacets,smoothWaterRGB,smoothWaterOpacity,regionMapStamp}=await import(pathToFileURL(resolve(folder,'terrain3d.mjs')));
+for(const z of [.1,.3,1,3,6,10]){
+ const a=smoothWaterOpacity(z);
+ assert(a>0&&a<1,'even a deep river must not be painted as opaque');
+}
+assert.equal(smoothWaterOpacity(0),0);
+assert(smoothWaterOpacity(.3)<smoothWaterOpacity(3));
+const near=smoothWaterRGB(.3),deep=smoothWaterRGB(3),abyss=smoothWaterRGB(6);
+assert(near.every((v,i)=>v>deep[i]&&deep[i]>abyss[i]),'real depth attenuates every channel monotonically');
+const land=[[0,0,.3],[1,0,0],[1,1,-.6],[0,1,-.6],[.5,.5,-.5]];
+const surface=land.map(([x,y])=>[x,y,.4]);
+const water=[],render={waterTri(...args){water.push(args);},tri(){throw Error('painted a discrete color facet');}};
+assert.equal(waterFacets(render,0,0,surface,land,.5,[],2,true,0,true),4);
+assert(water.flat().some(p=>Math.abs(p[3]-.5)<1e-8));
+const dry=land.map(([x,y])=>[x,y,-1]);assert.equal(waterFacets(render,0,0,dry,land,0,[],2,true,0,true),0);
+const old=water.length,clip=land.map(([x,y])=>[x,y,.1]);
+waterFacets(render,0,0,clip,land,.2,[],2,true,0,true);
+assert(water.slice(old).flat().some(p=>p[3]===0),'water edge actually clips against terrain');
+assert(water.slice(old).flat().every(p=>p[3]>=0));
+const renderSource=readFileSync(resolve(folder,'render3d.mjs'),'utf8');
+assert(!renderSource.includes('WATER_VOXELS_PER_TILE'));
+assert(renderSource.includes('float column=max(0.,depth/waterVertical)')&&renderSource.includes('s.riverBeds,s.sedimentBed'));
+const p={vision:{'0,0':Array(16).fill(65535)}},s={seed:123,riverBeds:{}};
+const rootCache={},before=regionMapStamp(rootCache,s,p,0,0,6,6);
+s.riverBeds={'1,1':28};s.mapRevision=1;
+assert.notEqual(regionMapStamp(rootCache,s,p,0,0,6,6),before,'channel changes invalidate local relief caches without rebuilding unrelated world');
+console.log('PASS: smooth connected water, depth darkening and transparency, clipped contacts, compact shader topology and migrated bed cache invalidation');

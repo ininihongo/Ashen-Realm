@@ -9,7 +9,7 @@ import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -609,6 +609,13 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
   waters2d.set(canvas,previous);
  }
  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
+ let shadeBudget=220;
+ const plottedDepth=(x,y,otherwise)=>{
+  const row=previous.cells.get(cellKey(x,y));if(!row)return otherwise;
+  const t=waterBlend(time,row.start,row.duration);
+  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from.depth,row.to.depth,t):otherwise;
+ };
+ const tinted=d=>waterColor(d).replace('rgb(','rgba(').replace(')',','+waterOpacity(d)+')');
  for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
   const phase=waterBlend(time,start,duration);
   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
@@ -623,7 +630,23 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
   // The minimap gradually reveals wet volume over its existing soil color
   // instead of switching the full tile on/off when a voxel crosses a border.
   ctx.globalAlpha=waterOpacity(sample.depth);
-  if(!sample.baked){ctx.fillStyle=waterColor(sample.depth);ctx.fillRect(tx,ty,z,z);}
+  if(!sample.baked){
+   const d=sample.depth;
+   let shaded=false;
+   if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
+    const gx=(plottedDepth(x+1,y,d)-plottedDepth(x-1,y,d))*.5;
+    const gy=(plottedDepth(x,y+1,d)-plottedDepth(x,y-1,d))*.5;
+    const extent=(Math.abs(gx)+Math.abs(gy))*.5,norm=gx*gx+gy*gy;
+    if(extent>.045){
+     const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
+     const ink=ctx.createLinearGradient(cx-ux,cy-uy,cx+ux,cy+uy);
+     ink.addColorStop(0,tinted(d-extent));ink.addColorStop(.5,tinted(d));ink.addColorStop(1,tinted(d+extent));
+     ctx.globalAlpha=1;ctx.fillStyle=ink;ctx.fillRect(tx,ty,z,z);
+     ctx.globalAlpha=waterOpacity(d);shadeBudget--;shaded=true;
+    }
+   }
+   if(!shaded){ctx.fillStyle=waterColor(d);ctx.fillRect(tx,ty,z,z);}
+  }
   else if(Math.abs(sample.crest)>.003){
    ctx.globalAlpha=Math.min(.22,Math.abs(sample.crest)*.56)*waterOpacity(sample.depth);
    ctx.fillStyle=sample.crest>0?'#b5e9ff':'#234159';ctx.fillRect(tx,ty,z,z);

@@ -1,4 +1,4 @@
-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,groundCornerHeight} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings} from './world.mjs';
 import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
 
 const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
@@ -12,16 +12,18 @@ const riverSurveyAt=new WeakMap(),dryMainland=new Set(), RIVER_CHART_LIMIT=4096;
 export const riverStreaming=s=>!!s.waterCycle&&s.localDialogue&&s.settlementGen>=3;
 // A thin channel can cross the narrow sand band between the generated
 // river and the tide. Only retain water on short, open natural reaches.
+const riverNaturalHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5)+(s.riverBeds?.[cellKey(x,y)]??0)/10;
+const riverNaturalCorner=(s,x,y)=>(riverNaturalHeight(s,x-1,y-1)+riverNaturalHeight(s,x,y-1)+riverNaturalHeight(s,x-1,y)+riverNaturalHeight(s,x,y))*.25;
 const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
 function hydroNaturalRiverTile(s,x,y){
  return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
 }
 function hydroRiverMouth(s,x,y){
- if(groundHeight(s,x+.5,y+.5)>.24||!hydroNaturalRiverTile(s,x,y))return false;
+ if(riverNaturalHeight(s,x,y)>.24||!hydroNaturalRiverTile(s,x,y))return false;
  function connect(ocean){
   const seen=new Set([cellKey(x,y)]),queue=[[x,y,0]];
   for(let i=0;i<queue.length;i++){
-   const [u,v,step]=queue[i],bed=groundHeight(s,u+.5,v+.5);
+   const [u,v,step]=queue[i],bed=riverNaturalHeight(s,u,v);
    for(const [dx,dy] of riverSteps){
     const a=u+dx,b=v+dy,k=cellKey(a,b);
     if(seen.has(k)||!hydroNaturalRiverTile(s,a,b))continue;
@@ -30,8 +32,8 @@ function hydroRiverMouth(s,x,y){
     if(!sameRealmLand(s,{x:u+.5,y:v+.5},{x:a+.5,y:b+.5})||
        wallBlocks(s,(u+a)/2+.5,(v+b)/2+.5))continue;
     const edgeX=u+(dx>0?1:0),edgeY=v+(dy>0?1:0);
-    const lip=Math.min(groundCornerHeight(s,edgeX,edgeY),groundCornerHeight(s,edgeX+Math.abs(dy),edgeY+Math.abs(dx)));
-    const next=groundHeight(s,a+.5,b+.5);
+    const lip=Math.min(riverNaturalCorner(s,edgeX,edgeY),riverNaturalCorner(s,edgeX+Math.abs(dy),edgeY+Math.abs(dx)));
+    const next=riverNaturalHeight(s,a,b);
     if(lip>Math.max(bed,next)+.085||ocean&&next>bed+.035||!ocean&&next<bed-.035)continue;
     if(kind==='river'||kind==='ocean'&&next<0)return true;
     if(kind==='sand'&&step<4){seen.add(k);queue.push([a,b,step+1]);}
@@ -74,16 +76,50 @@ function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  if(pending.length)markWaterChanged(s);
  return true;
 }
+function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+ const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
+ if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+ let need=0,channel=false,extraFeeds=0,extraBeds=0;
+ for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen),k=cellKey(x,y);
+  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
+  channel=true;
+  // Do not carve through player earthwork, roads, bridge supports, walls,
+  // a building footprint, or a place deliberately drained in an old save.
+  if(beds[k]||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.roads?.[k]||s.roadBridges?.[k]||
+     wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
+  if(kind==='sand'&&marineWaterAt(s,x,y,kind))continue;
+  const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
+  const prior=riverNaturalHeight(s,x,y),cut=Math.max(1,Math.min(100,Math.round((prior-profile.surface)*10+profile.units)));
+  const stored=Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
+  const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+  if(!feeds[k])extraFeeds++;
+  extraBeds++;
+  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
+ }
+ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=3;return true;}
+ if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+    extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+ chart[id]=3;
+ for(const [x,y,k,stored,mobile,cut] of pending){
+  beds[k]=cut;feeds[k]=stored;
+  if(mobile)pools[k]=mobile;else delete pools[k];
+ }
+ pending.forEach(([x,y],i)=>{if(i%5===0)wakeVoxel(s,x,y);});
+ if(pending.length){s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+ return true;
+}
 export function prepareRiverChunk(s,cx,cy){
  if(!riverStreaming(s))return;
  const id=cellKey(cx,cy),chart=s.riverChart??={};
- const connected=s.waterFlowPace===2;
- if(chart[id]&&(!connected||chart[id]===2))return false;
+ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion===1;
+ if(chart[id]&&(!connected||chart[id]>=(deep?3:2)))return false;
  const atlas=s.atlas?.length?s.atlas:null;
  let known=atlas?riverSurveyAt.get(s):null;
  if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
- const dry=known?.dry??dryMainland,keyForDry=(connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
+ const dry=known?.dry??dryMainland,keyForDry=(deep?'deep/':connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
  if(dry.has(keyForDry))return false;
+ if(deep)return prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
  if(connected)return prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
  const pools=s.voxelWater??={},pending=[];
  let need=0,channel=false;
@@ -112,6 +148,7 @@ function hydroStockRivers(s,state,active){
  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
  state.riverAt=s.time+.62;
  if(s.waterFlowPace===2){
+  const goal=s.deepRiverVersion===1?3:2;
   // Repair existing saves near the player first, then visit older charted
   // chunks with the same bounded budget whether or not they are rendered.
   const chart=s.riverChart??={};
@@ -123,7 +160,7 @@ function hydroStockRivers(s,state,active){
    state.riverNearCursor=step+1;
    const offset=[0,-1,1];
    const x=cx+offset[step%3],y=cy+offset[Math.floor(step/3)];
-   if(chart[cellKey(x,y)]===1){prepareRiverChunk(s,x,y);break;}
+   if(chart[cellKey(x,y)]&&chart[cellKey(x,y)]<goal){prepareRiverChunk(s,x,y);break;}
   }
   const keys=Object.keys(chart);
   if(keys.length){
@@ -131,7 +168,7 @@ function hydroStockRivers(s,state,active){
    for(let i=0;i<Math.min(12,keys.length);i++){
     const index=(cursor+i)%keys.length,id=keys[index];
     state.riverRepairCursor=index+1;
-    if(chart[id]!==1)continue;
+    if(chart[id]>=goal)continue;
     prepareRiverChunk(s,...id.split(',').map(Number));break;
    }
   }

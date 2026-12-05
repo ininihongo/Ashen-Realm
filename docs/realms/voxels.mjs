@@ -47,6 +47,11 @@ export function riverPacketRate(depth,slope,diagonal=false){
  return Math.min(3,vsStep*2.2*Math.pow(Math.min(1.25,depth),2/3)*Math.sqrt(Math.min(.9,slope))/rough);
 }
 const riverGrade=(a,b)=>a.kind==='river'&&(b.kind==='river'||b.sea)&&a.bed-b.bed>=VS_RIVER_SLOPE;
+// Sub-tenth differences across a newly excavated cross-section come
+// from integer depth quantization. Move actual tenths down a sufficient
+// free-surface gradient, not toward a deep bed under a level surface.
+const riverDepthThreshold=(s,a,b,downhill)=>downhill&&!s.riverBeds?.[cellKey(a.x,a.y)]&&!s.riverBeds?.[cellKey(b.x,b.y)]?VS_RIVER_HEAD:VOXEL_HEIGHT;
+
 // One packet clears an ordinary raised sill. The wet channel adds a
 // second tenth of slack on its rising banks, so a single packet does not
 // slosh onto dry land and immediately fall back into the same reach.
@@ -367,7 +372,9 @@ function instantOverflowAt(s,x,y){
 // moving packet. A real new loose packet wakes the channel normally.
 function heldRiverBed(s,x,y,id=cellKey(x,y),kind=terrain(s,x,y)){
  const held=s.waterFeeds?.[id]??0;
- return s.waterFlowPace===2&&held>0&&held<=2&&(kind==='river'||kind==='sand')&&s.riverChart?.[cellKey(...chunkAt(x,y))]===2;
+ if(s.waterFlowPace!==2||held<=0||(kind!=='river'&&kind!=='sand'))return 0;
+ if(s.riverBeds?.[id])return Math.min(3,held);
+ return held<=2&&s.riverChart?.[cellKey(...chunkAt(x,y))]===2?held:0;
 }
 // Seed a bounded drip of finite springs and streams around active heroes.
 // Already-running fronts continue in fog. No atlas-wide scan per frame.
@@ -388,7 +395,7 @@ export function noticeVoxelSources(s,active){
    f.remoteCursor=(i+1)%total;scanned++;
    if((f.front[id]??-1)>=f.tick)continue;
    const [u,v]=id.split(',').map(Number);
-   if(!s.voxelWater?.[id]&&heldRiverBed(s,u,v,id))continue;
+   if(!s.voxelWater?.[id]&&heldRiverBed(s,u,v,id)===(s.waterFeeds?.[id]??-1))continue;
    const head=waterSurfaceLevel(s,u,v);
    if(head===null||voxelObstruction(s,u,v,null,false))continue;
    const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
@@ -396,7 +403,7 @@ export function noticeVoxelSources(s,active){
    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
-    if(head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
+    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
     const sill=waterEdgeRim(s,a,b,column);
     return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed))+vsEps);
    })){wakeVoxel(s,u,v);woke++;}
@@ -409,7 +416,7 @@ export function noticeVoxelSources(s,active){
   for(let j=tick;j<121;j+=7){
    const u=x+j%11,v=y+Math.floor(j/11);
    // Skip sea without loading any water state and do not wake dry sinks.
-   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick&&!heldRiverBed(s,u,v))wakeVoxel(s,u,v);
+   if(!tidalCell(s,u,v)&&nativeWaterAt(s,u,v)>0&&(f.front[cellKey(u,v)]??-1)<f.tick&&heldRiverBed(s,u,v)!==s.waterFeeds?.[cellKey(u,v)])wakeVoxel(s,u,v);
   }
  }
 }
@@ -440,8 +447,8 @@ function vsWaterPass(s,cells,budget){
   // not a detached packet. Only runoff above it travels as bulk flow.
   // The player can still withdraw that stock; the solver never refills
   // it magically after the one-time survey.
-  const held=!loose&&heldRiverBed(s,x,y,id,a.kind);
-  const stock=loose||(held?0:native);
+  const held=loose?0:heldRiverBed(s,x,y,id,a.kind);
+  const stock=loose||Math.max(0,native-held);
   if(!stock)continue;
   const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
   let backwash=null;
@@ -468,7 +475,7 @@ function vsWaterPass(s,cells,budget){
    if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed))+vsEps)continue;
    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
    const downhill=riverGrade(a,b);
-   const beachReturn=backwash===b,minDrop=beachReturn?.035:downhill?VS_RIVER_HEAD:VOXEL_HEIGHT;
+   const beachReturn=backwash===b,minDrop=beachReturn?.035:riverDepthThreshold(s,a,b,downhill);
    if(head-target<=minDrop+vsEps)continue;
    const lift=waterKineticHead(s,x,y,dx,dy);
    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
@@ -496,7 +503,7 @@ function vsWaterPass(s,cells,budget){
    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
   }
   let sent=0,channelSent=0;
-  const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
+  const sourceHead=()=>loose||s.riverBeds?.[id]?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock+held-sent)*VOXEL_HEIGHT);
   const send=(z)=>{
    const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
    const drop=from-target,rim=Math.max(sill,b.bed);
