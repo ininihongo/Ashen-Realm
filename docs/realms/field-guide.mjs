@@ -3,7 +3,7 @@ import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
 import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
 import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
 import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,waterHarvestInfo,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
-import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
+import {realmGender,residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
 import {describeRealmBuilding} from './field-buildings.mjs';
 import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
 
@@ -133,8 +133,8 @@ export function realmControlCard(s,p,el,context={}){
 function personCard(s,p,n){
  const party=n.party===p.role?'Your companion':n.event?'On an expedition':n.adventurer?'Tavern adventurer':n.watch||n.unit?'Town guard':n.advisor?'Settlement advisor':null;
  const work=s.buildings?.[n.job];
- return caption(n.name??'Resident',party??(n.settled?'A resident you can speak with.':'A visitor in the area.'),
-  [['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
+ return caption(n.name??'Resident',party??(n.child?'A child who stays close to their family.':n.settled?'A resident you can speak with.':'A visitor in the area.'),
+  [['Gender',realmGender(s,n)??'Genderless'],['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
 }
 function groundCard(s,x,y){
  const t=terrain(s,x,y),b=REALM_BIOMES[realmBiomeAt(s,x,y)],road=roadAt(s,x,y),tier=roadTier(s,x,y);
@@ -195,7 +195,7 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
   const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
   const hints=[[/Chieftain/i,'A spellcaster who leads foragers and can rally rival warband survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
    [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
-  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),number(n.maxHp))],['Level',hostileLevel(n)+' / 10'],
+  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Gender',realmGender(s,n)??'Genderless'],['Health',range(number(n.hp),number(n.maxHp))],['Level',hostileLevel(n)+' / 10'],
    ['Rank',hostileVeteran(n)?n.chieftain?'Veteran chieftain':n.eliteUnder||/Goblin/i.test(name)?'Elite':'Alpha':null],
    ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
  }

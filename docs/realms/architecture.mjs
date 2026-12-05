@@ -94,7 +94,12 @@ export function residenceLayout(b,story,plan){
  if(b.type==='tent')return campFurnishings;
  if(!plan)return null;
  const variant=plan.variant??0,layout=(residenceFurniture[variant]??residenceFurniture[0])[Math.min(2,story)];
- return plan.stories>1&&story===0?layout.filter(a=>a[0]!=='cot'):layout;
+ if(plan.stories>1&&story===0){
+  const furnishing=layout.filter(a=>a[0]!=='cot');
+  if(b.familyCot)furnishing.push(['cot',-.43,plan.ramps[0]?.v<0?.73:-.73]);
+  return furnishing;
+ }
+ return layout;
 }
 export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
 export function architectureBed(b,story,plan){

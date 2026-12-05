@@ -104,6 +104,7 @@ function label(ctx,msg,x,y,font=12,col='#eee3c9',alignment='center'){
  ctx.strokeText(msg,x,y);ctx.fillStyle=col;ctx.fillText(msg,x,y);
 }
 function person(ctx,o,x,y,z,color,combatTime){
+ if(o.child)z*=.66;
  const beast=wildType(o);
  if(beast){
   const a=Math.atan2(o.aimY??0,o.aimX??1),r=z*.29*(beast.shape==='ooze'?oozeMass(o):1);
@@ -944,7 +945,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    }
    continue;
   }
-  if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+  if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'||f.k==='townBell'){
    const age=(combatTime-f.t)/.68;
    if(!hudless&&z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
    continue;

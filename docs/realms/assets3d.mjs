@@ -247,8 +247,8 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
  const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';
  const ogre=monster&&(orc||!o.warKind&&(o.tier>=3||/ogre/i.test(o.creature??''))),wight=monster&&!ogre&&!o.warKind&&(o.tier===2||/wight/i.test(o.creature??''));
- const goblin=monster&&!ogre&&!wight,scale=orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
- const build=ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
+ const goblin=monster&&!ogre&&!wight,scale=o.child?.66:orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
+ const build=o.child?.75:ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
  const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=hair[(num>>>5)%hair.length];
  const sx=(a,b)=>x+sideX*a*build+faceX*b,sy=(a,b)=>y+sideY*a*build+faceY*b;
  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];

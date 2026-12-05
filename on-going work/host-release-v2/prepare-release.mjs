@@ -249,6 +249,12 @@ if(mode==='test'){
     execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[join(tests,'test-water-host.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=69){
+  const tests=join(root,'on-going work','069-heirs-and-households');
+  const test=join(tests,'test-households.mjs');
+  execFileSync(process.execPath,[join(tests,'test-household-host.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

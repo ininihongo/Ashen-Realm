@@ -2,7 +2,7 @@ import {DAY,realmCalendarTime,realmDayLength,distance,hash} from './world.mjs';
 import {BUILD,HOUSING,JOBS,MILITARY,display} from './rules.mjs';
 
 const adLive=n=>n&&n.hp>0&&!n.dead;
-const adWorkers=n=>adLive(n)&&!n.leader&&!n.event&&!n.party&&!n.messenger&&!n.campDuty&&!n.construction;
+const adWorkers=n=>adLive(n)&&!n.child&&!n.sheltering&&!n.familyDefense&&!n.leader&&!n.event&&!n.party&&!n.messenger&&!n.campDuty&&!n.construction;
 const adCountPack=n=>Object.values(n?.pack??{}).some(v=>v>0);
 const adCarryingCargo=n=>Object.entries(n.pack??{}).some(([k,v])=>v>0&&!['hatchet','pick','shovel'].includes(k));
 const adRoom=n=>n.inside??null;

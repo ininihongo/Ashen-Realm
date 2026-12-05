@@ -244,6 +244,8 @@ export function canUseBed(s,p,bed=heroBed(s,p)){
  const b=bed&&s.buildings[bed.id];
  if(!b||b.hp<=0)return false;
  if(b.publicBeds===true)return true;
+ const spouse=familyMember(s,p.spouse);
+ if(alive(spouse)&&familyBond(p,spouse)&&!spouse.role&&b.id===spouse.home&&familyBed(s,p,spouse)===b)return true;
  if(!ownsProperty(s,p,b)||b.reservedHome!=null&&b.reservedHome!==p.role)return false;
  return !Object.values(s.people).some(n=>alive(n)&&n.home===b.id);
 }
@@ -264,12 +266,23 @@ function canReachDrop(s,p,d){
  return Boolean(room&&passableDoor(room)&&distance(p,doorPoint(room))<=1.2&&distance(d,doorPoint(room))<=1.2);
 }
 function canRestAt(s,p,bed){
- return bed&&canUseBed(s,p,bed)&&distance(p,bed)<=.83&&!Object.values(s.people).some(n=>alive(n)&&n.bed&&n.inside===bed.id&&houseLevel(n)===bed.floor)
+ return bed&&canUseBed(s,p,bed)&&distance(p,bed)<=.83&&!Object.values(s.people).some(n=>alive(n)&&n.bed&&n.inside===bed.id&&houseLevel(n)===bed.floor&&!familyBond(p,n))
   &&!Object.values(s.players).some(n=>n!==p&&n.rest?.house===bed.id&&n.rest.floor===bed.floor&&!n.offline&&n.hp>0);
+}
+export function familyEligibleBed(s,p,bed=heroBed(s,p)){
+ const spouse=familyMember(s,p?.spouse);
+ return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id;
 }
 function startHeroRest(s,p,mode){
  const bed=heroBed(s,p);
- if(!s.retribution||!['dawn','hour'].includes(mode))return 'Choose how long to sleep.';
+ if(!s.retribution||!['dawn','hour','family'].includes(mode))return 'Choose how long to sleep.';
+ if(mode==='family'){
+  const spouse=familyMember(s,p.spouse);
+  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return 'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
+  if(!familyAvailable(s,spouse))return 'Your spouse cannot leave their duties right now.';
+  p.home=spouse.home=bed.id;
+  if(ownsProperty(s,p,s.buildings[bed.id]))s.buildings[bed.id].reservedHome=p.role;
+ }
  if(bed&&!canUseBed(s,p,bed))return 'That bed is private. Rest in your own unassigned housing.';
  if(!canRestAt(s,p,bed))return 'Stand next to an unoccupied bed.';
  if(restUnsafe(s,p))return 'It is not safe to sleep here.';
@@ -279,11 +292,16 @@ function startHeroRest(s,p,mode){
  p.rest={house:bed.id,floor:bed.floor,until,mode,settled:false};
  return null;
 }
+function endFamilyRest(s,p){
+ if(p.rest?.mode!=='family')return;
+ const spouse=familyMember(s,p.spouse),mother=realmGender(s,p)==='female'?p:spouse;
+ if(mother)delete mother.sharedNight;
+}
 function checkHeroRest(s,p,dt=0){
  if(!p.rest)return false;
  const bed=heroBed(s,p);
  if(!bed||bed.id!==p.rest.house||bed.floor!==p.rest.floor||!canRestAt(s,p,bed)||restUnsafe(s,p)||realmCalendarTime(s)+1e-7>=p.rest.until){
-  delete p.rest;return false;
+  endFamilyRest(s,p);delete p.rest;return false;
  }
  if(!p.rest.settled&&dt){
   if(distance(p,bed)<.17||walk(s,p,bed,dt,1.45))p.rest.settled=true;
@@ -388,7 +406,9 @@ function updateDoors(s){
   const d=b.door;if(!d)continue;
   if(d.knock&&(!activeDoorKnock(s,b,d.knock)||!alive(s.people[d.knock.resident])))clearDoorKnock(s,b);
   if(d.hp<=0||b.hp<=0)continue;
-  const canLock=isNight(s)&&!(d.unlockedUntil>s.time);
+  const shelter=b.familyShelterUntil>s.time;
+  const canLock=(isNight(s)||shelter)&&!(d.unlockedUntil>s.time);
+  if(shelter&&!d.open)continue;
   if(!canLock)d.locked=false;
   if(d.open&&d.closeAt<=s.time&&!users.some(n=>inJamb(b,n))){
    d.open=false;delete d.closeAt;
@@ -586,7 +606,7 @@ function recoverRealmStamina(s,p,start,dt){
 }
 export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  const length=Math.hypot(dx,dy);if(!length)return;
- if(p.rest)delete p.rest;
+ if(p.rest){endFamilyRest(s,p);delete p.rest;}
  const oldX=p.x,oldY=p.y;
  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
@@ -926,7 +946,7 @@ function releaseDuty(s,n){
  n.task=null;n.dest=null;n.workAt=0;n.customJob=null;delete n.nav;waypointCache.delete(n);
 }
 function chooseHousing(s,n){
- return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&b.reservedHome==null&&Object.values(s.people).filter(p=>p.home===b.id&&alive(p)).length<BUILD[b.type][3]),n);
+ return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&b.reservedHome==null&&Object.values(s.people).filter(p=>p.home===b.id&&alive(p)&&!p.child).length<BUILD[b.type][3]),n);
 }
 // An owned claim takes priority. Just outside town, use the closest
 // finished building or banner, not the position of the player who clicked.
@@ -1534,12 +1554,12 @@ function constructionTick(s,dt,active){
   }
   const hero=active.includes(job.role)&&p.hp>0&&!p.offline&&!p.ghost&&(!p.inside||p.inside===job.target)&&!houseLevel(p)&&distance(p,job)<2.75;
   let n=s.people[job.worker];
-  if(!alive(n)||isNight(s)||n.event||n.job||n.unit||n.party||n.watch||n.messenger){
+  if(!alive(n)||n.child||n.sheltering||n.familyDefense||isNight(s)||n.event||n.job||n.unit||n.party||n.watch||n.messenger){
    if(n?.construction===job.id)delete n.construction;
    job.worker=null;n=null;
   }
   if(!n&&job.flag&&!isNight(s)&&(job.seekAt??0)<=s.time){
-   n=nearest(Object.values(s.people).filter(a=>alive(a)&&a.flag===job.flag&&a.settled&&!a.job&&!a.task&&!a.event&&!a.construction&&!a.unit&&!a.party&&!a.watch&&!a.leader&&!a.messenger&&!a.advisor&&!a.civicVocation&&!a.civicStall),job);
+   n=nearest(Object.values(s.people).filter(a=>alive(a)&&!a.child&&!a.sheltering&&!a.familyDefense&&a.flag===job.flag&&a.settled&&!a.job&&!a.task&&!a.event&&!a.construction&&!a.unit&&!a.party&&!a.watch&&!a.leader&&!a.messenger&&!a.advisor&&!a.civicVocation&&!a.civicStall),job);
    if(n){n.construction=job.id;job.worker=n.id;}job.seekAt=s.time+3;
   }
   if(n&&citizenTalking(s,n))continue;
@@ -2372,7 +2392,7 @@ function isEnemyOf(s,a,b){
    s.director.wars?.[warKey(x.flag,y.flag)]?.state==='active');
  }
  if(a.flag&&b.role&&heroAtWar(s,b,a.flag)||b.flag&&a.role&&heroAtWar(s,a,b.flag))return true;
- if(a.flag&&b.flag&&a.flag!==b.flag&&(a.unit||a.watch||a.event)&&(b.unit||b.watch||b.event)&&
+ if(a.flag&&b.flag&&a.flag!==b.flag&&(a.unit||a.watch||a.event||a.familyDefense||a.sheltering)&&(b.unit||b.watch||b.event||b.familyDefense||b.sheltering)&&
     s.director?.wars?.[warKey(a.flag,b.flag)]?.state==='active')return true;
  // Resident hostility only becomes armed war at the lowest standing, not ordinary diplomacy penalties.
  const foe=a.role||a.party?b:b.role||b.party?a:null;
@@ -3261,7 +3281,7 @@ function musterKit(s,f,kind,pop){
 function trainTownWatch(s,n,f,dt){
  const q=n.watchRecruit;if(!q)return false;
  const depot=s.buildings[q.depot];
- if(!f.generated||q.flag!==f.id||n.party||n.event||n.unit||n.watch||n.advisor||!alive(depot)||s.time>q.until){
+ if(!f.generated||q.flag!==f.id||n.child||n.party||n.event||n.unit||n.watch||n.advisor||!alive(depot)||s.time>q.until){
   delete n.watchRecruit;return false;
  }
  if(isNight(s)){n.bed=false;return true;}
@@ -3285,7 +3305,7 @@ function watchAssignments(s){
  if((s.nextWatchAt??0)>s.time)return;
  s.nextWatchAt=s.time+6;
  const people=Object.values(s.people),districts=new Map(),flags=Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0);
- for(const n of people)if(alive(n)&&n.settled&&!n.party&&!n.messenger){
+ for(const n of people)if(alive(n)&&n.settled&&!n.child&&!n.party&&!n.messenger){
   const list=districts.get(n.flag)??[];list.push(n);districts.set(n.flag,list);
  }
  const refs=Object.values(s.foes).filter(e=>!e.dead);
@@ -3479,6 +3499,13 @@ function securitySight(s,n,f,t,dt,urgent=false){
  q.alarm={x:lead.x,y:lead.y,target:lead.id,targets:[...new Set([...members,...retained])].slice(0,SECURITY_MAX_CONTACTS),
    strength:threat,maxSeen:strongest,source:n.id,until:s.time+24};
  const escalate=threat>=SECURITY_LARGE&&(!recent||p.maxSeen<SECURITY_LARGE);
+ if(threat>=SECURITY_LARGE){
+  const sounding=f.familyBellUntil>s.time;
+  f.familyBellUntil=s.time+19;f.familyBellTargets=q.alarm.targets;
+  if(!sounding){eventPoint(s,'townBell',f.x,f.y,f.x,f.y,null,'siege');
+   log(s,(t.name??'The settlement')+' rings the town bell: a large force approaches.');
+   noteWorld(s,'family.town_bell',{town:t.id,flag:f.id,threat});}
+ }
  if((q.cryAfter??0)>s.time&&!escalate)return;
  q.cryAfter=s.time+9;
  eventPoint(s,'townAlarm',n.x,n.y,n.x,n.y,n,armed?'watch':'resident');
@@ -3562,7 +3589,9 @@ function settlementSecurityCompanies(s,d){
   // Major calls may use two extra emergency party slots. Existing wars,
   // trade and patrols keep their actors; no remote army is teleported home.
   if(active.length>=(large?6:4)||active.some(e=>e.plan.origin===t.id&&e.securityTargets?.length&&(!large||e.securityKind==='muster')))continue;
-  const available=military.filter(securityFree),reserve=Math.max(2,Math.floor(available.length/4));
+  const volunteers=large?Object.values(s.people).filter(n=>n.flag===f.id&&n.familyDefense&&alive(n)&&!n.event&&
+    !n.watch&&!n.unit&&!n.party&&!n.messenger&&!n.campDuty&&!n.construction&&distance(n,f)<=SECURITY_THREAT_RADIUS):[];
+  const available=[...military.filter(securityFree),...volunteers],reserve=Math.max(2,Math.floor(available.length/4));
   if(available.length-reserve<2||large&&(!captain||!available.includes(captain)))continue;
   const keep=available.filter(n=>n!==captain&&n.watch).sort((a,b)=>(a.watch.post??1e4)-(b.watch.post??1e4)||a.id.localeCompare(b.id)).slice(0,reserve);
   for(const n of available)if(keep.length<reserve&&n!==captain&&!keep.includes(n))keep.push(n);
@@ -3596,6 +3625,7 @@ function peopleTick(s,dt){
  const npcs=Object.values(s.people),security=usesDuels(s)?townSecurityData(s):null;
  const yardHands=new Map(Object.values(s.yardWorks??{}).filter(j=>yardHand(s,s.people[j.worker],j)).map(j=>[j.worker,j]));
  if(security&&!Number.isFinite(security.firstSight))security.firstSight=s.time;
+ familyChronicle(s,npcs,dt);
  const watch=usesDuels(s)?townPatrolPairs(s,npcs):null;
  let townsByFlag=null,roadsByFlag=null,residentsByFlag=null;
  const townFor=flag=>{
@@ -3618,7 +3648,7 @@ function peopleTick(s,dt){
  const countResidents=flag=>{
   if(!residentsByFlag){
    residentsByFlag=new Map();
-   for(const n of npcs)if(n.home||n.mode==='visiting')residentsByFlag.set(n.flag,(residentsByFlag.get(n.flag)??0)+1);
+   for(const n of npcs)if(alive(n)&&!n.child&&(n.home||n.mode==='visiting'))residentsByFlag.set(n.flag,(residentsByFlag.get(n.flag)??0)+1);
   }
   return residentsByFlag.get(flag)??0;
  };
@@ -3632,7 +3662,9 @@ function peopleTick(s,dt){
   b.nextVisitor=s.time+rate(s,t?55:8,'visitorRate');
  }
  for(const n of npcs){
-  if(n.hp<=0||n.event||n.messenger||n.campDuty||s.construction?.[n.construction])continue;
+  if(n.hp<=0||n.event||n.messenger||n.campDuty)continue;
+  if(familyPersonTick(s,n,dt))continue;
+  if(s.construction?.[n.construction])continue;
   if(citizenTalking(s,n))continue;
   if(n.answerDoor&&tickDoorAnswer(s,n,dt))continue;
   if(n.mana!=null)n.mana=Math.min(100,n.mana+dt*3.5*option(s,'manaRegen'));
@@ -4058,6 +4090,7 @@ export function residentPartyReadiness(s,p,n){
  const employed=job?.hp>0||!!n?.customJob||!!n?.civicVocation;
  const required=employed?65:30;
  const result=reason=>({ok:!reason,favor,required,reason,employed});
+ if(n?.child)return result('Children stay with their family.');
  if(!p||p.hp<=0||p.ghost||p.offline||!n||n.hp<=0||(!n.settled&&!ownParty)||n.mode==='leaving'||
     (p.inside??null)!==(n.inside??null)||!matchingHouseFloor(p,n)||distance(p,n)>2.2)
   return result('Ask a nearby resident on the same floor.');
@@ -4073,6 +4106,264 @@ export function residentPartyReadiness(s,p,n){
 
 // A life belongs to the character, not the co-op seat. The existing seat
 // retains its invitations, permissions, banner claims and campaign identity.
+// A seat ID survives succession; a family identity does not. Preserve the
+// person's identity when an advisor or adult child moves to the player seat.
+const FAMILY_TRUST=65,FAMILY_ADULT_DAYS=7,FAMILY_MAX_CHILDREN=3;
+function familyHash(id){let h=2166136261;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;}
+function familyIdentity(n){return n.familyIdentity??(n.role?n.id+'@'+(n.life??0):n.id);}
+export function realmGender(s,n){
+ if(!n||n.wild==='slime'||oozeType(n))return null;
+ return n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male';
+}
+function familyAdults(s,a,b){
+ return a!==b&&alive(a)&&alive(b)&&!a.child&&!b.child&&!a.creature&&!b.creature&&
+  !a.ghost&&!b.ghost&&!a.offline&&!b.offline&&!a.parents?.includes(familyIdentity(b))&&!b.parents?.includes(familyIdentity(a))&&
+  !a.parents?.some(parent=>b.parents?.includes(parent))&&realmGender(s,a)!==realmGender(s,b);
+}
+function familyBond(a,b){return !!a&&!!b&&a.spouse===familyIdentity(b)&&b.spouse===familyIdentity(a);}
+function familyMember(s,id){
+ return id&&(Object.values(s.players).find(p=>familyIdentity(p)===id)??s.people[id]);
+}
+function familyDay(s){return Math.floor(realmCalendarTime(s)/DAY);}
+function familyBed(s,a,b){
+ const hero=a.role?a:b.role?b:null,person=a.role?b:a;
+ const choices=[hero?.home,person.home,b.home];
+ for(const id of choices){
+  const h=s.buildings[id];if(!alive(h)||!HOUSING.includes(h.type)||!houseSpec(s,h)||!architectureBed({...h,familyCot:true},0,houseSpec(s,h)))continue;
+  if(hero&&!ownsProperty(s,hero,h)&&person.home!==h.id)continue;
+  if(!hero&&a.flag!==h.flag&&b.flag!==h.flag)continue;
+  if(Object.values(s.people).some(n=>!n.child&&alive(n)&&n!==a&&n!==b&&n.home===h.id))continue;
+  if(Object.values(s.players).some(n=>alive(n)&&n!==a&&n!==b&&(n.home===h.id||n.rest?.house===h.id)))continue;
+  return h;
+ }
+ return null;
+}
+function familyBedPoint(s,h){
+ const cot=architectureBed(h,0,houseSpec(s,h));return roomWorld(h,cot.x,cot.y);
+}
+function familyMarry(s,a,b){
+ const h=familyBed(s,a,b);
+ a.spouse=familyIdentity(b);b.spouse=familyIdentity(a);
+ for(const n of [a,b]){
+  if(n.court)delete n.court;
+  if(h){h.familyCot=true;n.home=h.id;if(n.role&&ownsProperty(s,n,h))h.reservedHome=n.role;}
+ }
+ log(s,(a.name??'The wayfarer')+' and '+(b.name??'the wayfarer')+' were married.');
+ noteWorld(s,'family.marriage',{first:a.spouse,second:b.spouse,home:h?.id??null});
+}
+function familyAvailable(s,n){
+ return alive(n)&&!n.child&&!n.creature&&!n.offline&&!n.ghost&&!n.event&&!n.messenger&&!n.campDuty&&!n.unit&&!n.watch&&!n.watchRecruit&&!n.party&&!n.combat&&!n.leader&&!n.advisor&&
+  !n.construction&&!n.civicStall&&!count(n.civic?.bankCargo??{})&&!n.civic?.tavernCargo&&!n.industryCargo&&!n.answerDoor&&!n.sheltering&&!n.familyDefense&&
+  (n.role||n.settled&&n.mode!=='leaving');
+}
+function familyLocal(s,n){return s.localDialogue&&s.directed&&s.settlementGen>=3&&n;}
+export function familyOptions(s,p,n){
+ if(!familyLocal(s,n)||n.child||n.creature)return null;
+ const partner=familyMember(s,n.spouse),heroPartner=familyMember(s,p.spouse),married=familyBond(p,n);
+ const free=familyAdults(s,p,n)&&!alive(partner)&&!alive(heroPartner),favor=residentFavor(p,n),attracted=free&&favor>=FAMILY_TRUST;
+ return {gender:realmGender(s,n),courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
+  free,favor,required:FAMILY_TRUST};
+}
+function familyPlayerChoice(s,p,n,a){
+ const info=familyOptions(s,p,n);
+ if(!info||!info.attracted||!familyAvailable(s,n)||!familyAvailable(s,p))
+  return msg(false,'You both need to be available, unattached adults, and at least 65 favor is needed.');
+ if(a.choice==='court'){
+  if(n.court?.to===familyIdentity(p))return msg(false,'You are already courting.');
+  if(n.court)return msg(false,'I’m already courting someone else.');
+  n.court={to:familyIdentity(p),since:familyDay(s)};
+  return msg(true,'I feel the same. Let’s spend some time courting before we decide to marry.');
+ }
+ if(n.court?.to!==familyIdentity(p)||familyDay(s)<=n.court.since)
+  return msg(false,'Court for at least one realm day before proposing.');
+ familyMarry(s,p,n);
+ return msg(true,'Yes. Find us a private bed if we don’t have one, and we can share it at night.');
+}
+function familyHeirName(s,child){
+ const names=realmGender(s,child)==='female'?['Alda','Mira','Nessa','Talia','Elin','Sera']:['Aren','Rowan','Iven','Toren','Bram','Finn'];
+ return names[familyHash(child.id+s.seed)%names.length];
+}
+function familyBirth(s,mother,father,h,day){
+ const id=next(s,'child:'),bed=familyBedPoint(s,h),{u,v}=roomLocal(h,bed.x,bed.y),pt=roomWorld(h,u+.19,v+.33);
+ const n={...actor(id,pt.x,pt.y),flag:h.flag,town:mother.town??father.town,home:h.id,inside:h.id,houseHeight:0,
+  child:true,bornDay:day,parents:[familyIdentity(mother),familyIdentity(father)],mother:familyIdentity(mother),
+  settled:true,mode:'resident',mealUntil:s.time+40,gender:(familyHash(id+s.seed)&1)?'female':'male'};
+ n.name=familyHeirName(s,n);s.people[id]=n;
+ for(const p of [mother,father]){p.children=[...(p.children??[]),id];if(p.role)p.heirs=[...(p.heirs??[]),id];}
+ const town=s.director?.towns[n.town];if(town?.roster&&!town.roster.includes(id))town.roster.push(id);
+ log(s,n.name+' was born to '+(mother.name??'the wayfarer')+' and '+(father.name??'the wayfarer')+'.');
+ noteWorld(s,'family.birth',{child:id,mother:n.mother,father:familyIdentity(father),home:h.id});
+}
+// Count completed nights, not clicks, ticks, short naps or reloads.
+function familySharedNight(s,a,b,h,ready){
+ const now=realmCalendarTime(s),day=familyDay(s),time=now-day*DAY;
+ const mother=realmGender(s,a)==='female'?a:b,father=mother===a?b:a;
+ const key=familyIdentity(father);
+ const valid=familyAdults(s,a,b)&&familyBond(a,b)&&alive(h)&&!a.sheltering&&!b.sheltering&&
+  a.inside===h.id&&b.inside===h.id&&houseLevel(a)===0&&houseLevel(b)===0;
+ let q=mother.sharedNight;
+ if(q&&q.partner===key&&q.home===h.id&&!valid){delete mother.sharedNight;return;}
+ if(!valid)return;
+ if(q&&q.partner===key&&q.home===h.id&&day===q.end&&time>=10){
+  delete mother.sharedNight;mother.lastFamilyNight=day;
+  if(ready&&(!a.role||a.rest?.mode==='family')&&(!b.role||b.rest?.mode==='family')&&q.rested>=8&&
+   (mother.children?.length??0)<FAMILY_MAX_CHILDREN&&(father.children?.length??0)<FAMILY_MAX_CHILDREN&&
+   (mother.lastBirthDay??-99)+2<=day&&hash(s.seed,familyHash(familyIdentity(mother)),familyHash(key),day+6800)<.31){
+   mother.lastBirthDay=day;familyBirth(s,mother,father,h,day);
+  }
+  return;
+ }
+ if(!ready||!isNight(s)){if(q)delete mother.sharedNight;return;}
+ if(mother.lastFamilyNight===day)return;
+ if(time>=140){
+  if(!q||q.end!==day+1||q.home!==h.id||q.partner!==key)mother.sharedNight=q={partner:key,home:h.id,end:day+1,rested:0,last:now};
+ }else if(!q||q.end!==day)return;
+ q.rested+=Math.min(.9,Math.max(0,now-q.last));q.last=now;
+}
+function familyChronicle(s,npcs,dt){
+ if(!familyLocal(s,true))return;
+ const day=familyDay(s),now=realmCalendarTime(s),auditing=(s.familyAudit??-1)<=s.time;
+ if(auditing)s.familyAudit=s.time+2.5;
+ const registry=auditing?new Map():null;
+ for(const n of [...npcs,...Object.values(s.players)]){
+  if(!alive(n))continue;
+  if(auditing&&n.court&&!alive(familyMember(s,n.court.to)))delete n.court;
+  if(n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
+   noteWorld(s,'family.adulthood',{child:n.id,home:n.home});}
+  if(n.spouse&&(!n.role||n.rest?.mode==='family')){
+   const b=familyMember(s,n.spouse);
+   if(b&&familyBond(n,b)&&(!b.role||b.rest?.mode==='family')&&(n.role||!b.role&&n.id<b.id)){
+    const h=s.buildings[n.role?n.rest?.house:n.home],cot=h?.hp&&houseSpec(s,h)&&architectureBed(h,0,houseSpec(s,h))&&familyBedPoint(s,h);
+    if(cot)familySharedNight(s,n,b,h,distance(n,cot)<.45&&distance(b,cot)<.45&&
+      (n.role?n.rest?.settled:n.bed)&&(b.role?b.rest?.settled:b.bed));
+   }
+  }
+  if(registry&&familyAvailable(s,n)&&!n.role&&!alive(familyMember(s,n.spouse))&&n.flag){
+   let list=registry.get(n.flag);if(!list)registry.set(n.flag,list=[]);list.push(n);
+  }
+ }
+ if(!registry||isNight(s)||now%DAY>109)return;
+ // Pair only within a town, once per audit; reserve one partner per pair.
+ // The meeting itself is physical and nothing changes hands at a distance.
+ for(const list of registry.values()){
+  const possible=list.filter(n=>(n.familyVisitDay??-1)<day&&!n.familyVisit&&!(s.buildings[n.flag]?.familyBellUntil>s.time));
+  const taken=new Set();
+  for(const n of possible){
+   if(taken.has(n.id))continue;
+   const b=possible.filter(b=>!taken.has(b.id)&&familyAdults(s,n,b)&&(!n.court||n.court.to===b.id)&&(!b.court||b.court.to===n.id))
+    .sort((a,b)=>Number(b.id===n.court?.to)-Number(a.id===n.court?.to)||
+     (Number(n.familyFavor?.[b.id]??0)-Number(n.familyFavor?.[a.id]??0))||distance(n,a)-distance(n,b))[0];
+   if(!b||distance(n,b)>20||hash(s.seed,familyHash(n.id),day,6712)<.24)continue;
+   const point=atBuilding(s.buildings[n.flag]),until=s.time+Math.min(36,realmDayLength(s)/6);
+   n.familyVisit={to:b.id,point,until};b.familyVisit={to:n.id,point,until};taken.add(n.id);taken.add(b.id);
+   n.familyVisitDay=b.familyVisitDay=day;
+  }
+ }
+}
+function familyContribution(s,from,to){
+ const purse=from.civic?.purse,preferred=persona(s,to).trade;
+ const key=[preferred,'food','water','fiber','wood','gold'].find(k=>RESIDENT_GIFT_ITEMS.includes(k)&&((k==='gold'?purse:from.householdGoods)?.[k]??0)>=1);
+ const source=key==='gold'?purse:from.householdGoods;
+ if(key)shift(source,key==='gold'?((to.civic??={}).purse??={}):(to.householdGoods??={}),key,1);
+ else {
+  const good=['food','water','fiber','wood'].find(k=>(from.pack?.[k]??0)>=2&&!(to.householdGoods?.[k]>0));
+  // Deliver a personal request from spare carried goods; never use haul cargo.
+  if(good&&!from.job&&!from.task)shift(from.pack,to.householdGoods??={},good,1);
+ }
+ const ledger=to.familyFavor??={};
+ // Sharing time builds trust slowly; a real gift does more.
+ ledger[from.id]=Math.min(100,(ledger[from.id]??0)+(key?18:9));
+}
+function familyVisitTick(s,n,dt){
+ const v=n.familyVisit;if(!v)return false;
+ const b=s.people[v.to];
+ if(!familyAvailable(s,n)||!familyAvailable(s,b)||s.time>=v.until||isNight(s)||!familyAdults(s,n,b)||b.familyVisit?.to!==n.id){
+  delete n.familyVisit;return false;
+ }
+ if(distance(n,v.point)>.65){walk(s,n,v.point,dt,2.7);return true;}
+ if(distance(b,v.point)>.65||!inSameSpace(s,n,b))return true;
+ aimToward(n,b.x-n.x,b.y-n.y);aimToward(b,n.x-b.x,n.y-b.y);delete n.familyVisit;delete b.familyVisit;
+ familyContribution(s,n,b);familyContribution(s,b,n);
+ if((n.familyFavor[b.id]??0)>=FAMILY_TRUST&&(b.familyFavor[n.id]??0)>=FAMILY_TRUST){
+  const day=familyDay(s);
+  if(n.court?.to===b.id&&b.court?.to===n.id&&day>n.court.since&&familyBed(s,n,b)&&
+   hash(s.seed,familyHash(n.id),day,6780)>.24)familyMarry(s,n,b);
+  else if(!n.court&&!b.court){n.court={to:b.id,since:day};b.court={to:n.id,since:day};}
+ }
+ return true;
+}
+function familyPersonTick(s,n,dt){
+ if(!familyLocal(s,true))return false;
+ const f=s.buildings[n.flag],home=s.buildings[n.home],bell=alive(f)&&f.familyBellUntil>s.time&&(f.familyBellTargets??[]).some(id=>{const e=securityFoeAt(s,id);return alive(e)&&distance(e,f)<SECURITY_THREAT_RADIUS;});
+ if(n.child){
+  const mother=familyMember(s,n.mother),father=familyMember(s,n.parents?.find(p=>p!==n.mother));
+  const parent=[mother,father].find(p=>alive(p)&&!p.offline&&!p.ghost);
+  n.bed=false;
+  if(parent&&parent.inside===n.inside&&distance(n,parent)<=.58)return true;
+  const shelter=alive(home)&&(bell||!parent)?bedPoint(s,n,home):null;
+  const to=parent?{x:parent.x,y:parent.y}:shelter;
+  if(to)walk(s,n,to,dt,parent?.sheltering?4:3.3);
+  return true;
+ }
+ const young=n.children?.some(id=>alive(s.people[id])&&s.people[id].child);
+ const near=young&&(bell||n.sheltering||n.familyDefense)?nearCombat(s,n.x,n.y,9).filter(e=>alive(e)&&isEnemyOf(s,{...n,familyDefense:true},e)&&inSameSpace(s,n,e)):null;
+ const danger=young&&realmGender(s,n)==='female'&&(bell||near?.length||(!n.event&&!n.messenger&&nearCombat(s,n.x,n.y,5).some(e=>alive(e)&&isEnemyOf(s,n,e)&&inSameSpace(s,n,e))));
+ if(danger&&alive(home)&&n.settled){
+  n.sheltering=true;n.bed=false;delete n.sharedNight;
+  const children=n.children.map(id=>s.people[id]).filter(c=>alive(c)&&c.child);
+  const shelter=familyBedPointSafe(s,n,home);
+  if(walk(s,n,shelter,dt,5.25)&&n.inside===home.id){
+   const door=home.door??={hp:45,open:false,locked:false};
+   if(door.hp>0&&children.every(c=>c.inside===home.id)&&![n,...children].some(c=>inJamb(home,c))){
+    home.familyShelterUntil=s.time+2;door.open=false;door.locked=true;delete door.closeAt;
+   }
+  }
+  return true;
+ }
+ if(danger&&n.settled){
+  n.sheltering=true;n.bed=false;delete n.sharedNight;
+  if(!n.familyEscape||distance(n,n.familyEscape)<.75||n.familyEscape.until<=s.time){
+   const threat=nearest(near?.length?near:nearCombat(s,n.x,n.y,12).filter(e=>alive(e)&&isEnemyOf(s,n,e)),n);
+   const away=threat?Math.atan2(n.y-threat.y,n.x-threat.x):Math.atan2(n.y-f.y,n.x-f.x);
+   const candidates=[0,.45,-.45,.9,-.9].map(a=>({x:n.x+5*Math.cos(away+a),y:n.y+5*Math.sin(away+a)}));
+   const free=candidates.find(o=>!blocked(s,o.x,o.y)&&!wetPlacementTile(s,o.x,o.y)&&sameRealmLand(s,n,o));
+   n.familyEscape=free?{...free,until:s.time+5}:null;
+  }
+  if(n.familyEscape)walk(s,n,n.familyEscape,dt,4.8);
+  return true;
+ }
+ delete n.familyEscape;
+ delete n.sheltering;
+ if(young&&realmGender(s,n)==='male'&&n.settled&&!n.watch&&!n.unit&&(bell||n.familyDefense&&near?.length)){
+  n.familyDefense=true;n.bed=false;
+  if(attackInProgress(n,s.time))return true;
+  const targets=(f?.familyBellTargets??[]).map(id=>securityFoeAt(s,id)).filter(e=>alive(e)&&isEnemyOf(s,n,e)&&distance(e,f)<SECURITY_THREAT_RADIUS);
+  const foe=nearest(near?.length?near:targets,n);
+  if(foe){
+   const k=n.weapon??Object.keys(n.pack??{}).find(id=>n.pack[id]>0&&WEAPONS[id])??'fist',w=WEAPONS[k]??bareHand;
+   if(inSameSpace(s,n,foe)&&distance(n,foe)<=w.range*.92)aimNPC(s,n,foe,w,k);
+   else walk(s,n,foe,dt,3.4);
+  }else if(f)walk(s,n,atBuilding(f),dt,3.2);
+  return true;
+ }
+ delete n.familyDefense;
+ if(familyVisitTick(s,n,dt))return true;
+ if(!n.spouse||!isNight(s)||!alive(home)||!familyAvailable(s,n))return false;
+ const spouse=familyMember(s,n.spouse);
+ if(!spouse||!familyBond(n,spouse)||!familyAvailable(s,spouse))return false;
+ if(spouse.role&&spouse.rest?.mode!=='family')return false;
+ const h=familyBed(s,n,spouse);if(!h||h!==home)return false;
+ n.bed=walk(s,n,familyBedPoint(s,h),dt,2.8)&&n.inside===h.id;
+ return true;
+}
+function familyBedPointSafe(s,n,h){
+ const spec=houseSpec(s,h);
+ return spec&&architectureBed(h,0,spec)?familyBedPoint(s,h):bedPoint(s,n,h);
+}
+export function realmHeirs(s,p){
+ return (p?.heirs??[]).map(id=>s.people[id]).filter(n=>alive(n)&&n.parents?.includes(familyIdentity(p)));
+}
+
 export function successionAdvisors(s,p){
  return Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0&&!f.generated&&(f.owner??2)===p.role)
   .flatMap(f=>{
@@ -4097,41 +4388,50 @@ function freshArrival(s,role){
 function continueAfterDeath(s,p,a){
  if(p.hp>0)return msg(false,'Your current character is still alive.');
  const role=p.role;
+ const heir=a.choice==='heir'?realmHeirs(s,p).find(n=>n.id===a.id):null;
  const advisor=a.choice==='advisor'?successionAdvisors(s,p).find(n=>n.id===a.id):null;
+ if(a.choice==='heir'&&!heir)return msg(false,'That heir is no longer alive.');
  if(a.choice==='advisor'&&!advisor)return msg(false,'That advisor is no longer available.');
- if(a.choice!=='advisor'&&a.choice!=='new')return msg(false,'Choose a new character or an available advisor.');
- const spawn=advisor??freshArrival(s,role);
+ if(!['advisor','heir','new'].includes(a.choice))return msg(false,'Choose a new character, an adult heir, or an available advisor.');
+ const successor=heir??advisor,spawn=successor??freshArrival(s,role);
  if(!spawn)return msg(false,'No dry arrival point is available for a new character.');
  const replacement=starterCharacter(role,spawn.x,spawn.y);
  replacement.life=(p.life??0)+1;
- if(advisor){
-  const home=advisor.flag;
+ if(successor){
+  const home=successor.flag;
   for(const k of ['hp','mana','stamina','food','water','name','face','aimX','aimY','inside','houseHeight','houseRamp','home'])
-   if(advisor[k]!==undefined)replacement[k]=advisor[k];
+   if(successor[k]!==undefined)replacement[k]=successor[k];
   if(!s.buildings[replacement.inside]?.hp){delete replacement.inside;delete replacement.houseHeight;delete replacement.houseRamp;}
-  replacement.hp=Math.min(maxHealth(s,replacement),advisor.hp);
+  replacement.hp=Math.min(maxHealth(s,replacement),successor.hp);
   replacement.food=Math.min(option(s,'heroNeeds'),replacement.food);
   replacement.water=Math.min(option(s,'heroNeeds'),replacement.water);
-  replacement.stats={...replacement.stats,...advisor.stats};
-  replacement.pack=bags(advisor.pack);replacement.quality=bags(advisor.quality);
-  replacement.weapon=advisor.weapon??null;replacement.armor=advisor.armor??null;
-  restoreModularGear(replacement,advisor);
-  replacement.learnedSpells=learnedRealmSpells(advisor.learnedSpells);
+  replacement.stats={...replacement.stats,...successor.stats};
+  replacement.pack=bags(successor.pack);replacement.quality=bags(successor.quality);
+  replacement.weapon=successor.weapon??null;replacement.armor=successor.armor??null;
+  restoreModularGear(replacement,successor);
+  replacement.learnedSpells=learnedRealmSpells(successor.learnedSpells);
   replacement.points=0;replacement.vision=p.vision;replacement.fogRevision=(p.fogRevision??0)+1;
-  replacement.succeededAdvisor=advisor.id;
-  releaseDuty(s,advisor);
+  replacement.succeededAdvisor=successor.id;
+  replacement.familyIdentity=familyIdentity(successor);
+  replacement.gender=realmGender(s,successor);
+  if(successor.parents)replacement.parents=[...successor.parents];
+  if(successor.child){replacement.child=true;replacement.bornDay=successor.bornDay;replacement.mother=successor.mother;}
+  if(successor.spouse)replacement.spouse=successor.spouse;
+  if(successor.children)replacement.children=[...successor.children];
+  replacement.heirs=(successor.children??[]).filter(id=>alive(s.people[id]));
+  releaseDuty(s,successor);
   for(const town of Object.values(s.director?.towns??{}))if(town.flag===home&&Array.isArray(town.roster))
-   town.roster=town.roster.filter(id=>id!==advisor.id);
-  delete s.people[advisor.id];
+   town.roster=town.roster.filter(id=>id!==successor.id);
+  delete s.people[successor.id];
  }else{
   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
  }
  s.players[role]=replacement;
  reveal(s,replacement,8);
- const line=advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
+ const line=heir?(heir.name??'Your heir')+' carries on your legacy.':advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
  log(s,line);
- if(s.directed)noteWorld(s,'hero.succession',{hero:replacement.id,life:replacement.life,advisor:advisor?.id??null});
+ if(s.directed)noteWorld(s,'hero.succession',{hero:replacement.id,life:replacement.life,advisor:advisor?.id??null,heir:heir?.id??null});
  return msg(true,line);
 }
 
@@ -4139,7 +4439,12 @@ export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
  if(type==='succession')return continueAfterDeath(s,p,a);
- if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type))delete p.rest;
+ if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
+ if(type==='familyGender'){
+  if(p.hp<=0||p.ghost||p.offline||p.child||p.spouse||p.children?.length||Object.values(s.people).some(n=>n.court?.to===familyIdentity(p))||!['male','female'].includes(a.value))
+   return msg(false,'Gender can be chosen before beginning courtship.');
+  p.gender=a.value;return msg(true,'Gender set to '+a.value+'.');
+ }
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
  if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
@@ -4240,14 +4545,14 @@ export function applyRealm(s,role,a){
   if(!s.retribution||!b||b.hp<=0||!HOUSING.includes(b.type)||!ownsProperty(s,p,b)||p.ghost||houseLevel(p)||(!near()&&distance(p,doorPoint(b))>1.2))return msg(false,'Stand just inside or beside the door of housing you own.');
   if(a.reserve===false){
    if(b.reservedHome!==p.role)return msg(false,'You have not reserved this home.');
-   delete b.reservedHome;return msg(true,'This home is available to residents again.');
+   delete b.reservedHome;if(p.home===b.id)delete p.home;return msg(true,'This home is available to residents again.');
   }
   if(b.publicBeds||Object.values(s.people).some(n=>alive(n)&&n.home===b.id))return msg(false,'This home already belongs to its residents.');
   if(Object.values(s.buildings).some(q=>q!==b&&q.hp>0&&q.reservedHome===p.role&&ownsProperty(s,p,q)))return msg(false,'Release your current home before reserving another.');
-  b.reservedHome=p.role;return msg(true,'This is now your private home.');
+  b.reservedHome=p.role;p.home=b.id;if(p.spouse)b.familyCot=true;return msg(true,'This is now your private home.');
  }
  case 'sleep':err=startHeroRest(s,p,a.mode);if(!err)dialogue=msg(true,'Resting. In multiplayer, time speeds up when everyone is asleep.');break;
- case 'wake':delete p.rest;return msg(true,'You are awake.');
+ case 'wake':endFamilyRest(s,p);delete p.rest;return msg(true,'You are awake.');
  case 'move':{
   const x=Number(a.x),y=Number(a.y);
   if(!Number.isFinite(x+y)||Math.abs(x)>1e8||Math.abs(y)>1e8||distance(p,{x,y})>(s.settlementGen>=3?3900:1000))return msg(false,'Choose a nearer destination.');
@@ -6003,6 +6308,8 @@ function chooseDialogue(s,p,a){
  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
   !canSpeakToCitizen(s,p,n))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or wait for someone to answer the door.');
  if(!a.banner)holdCitizenTalk(s,n,p,35);
+ if(!a.banner&&(a.choice==='court'||a.choice==='propose'))return familyPlayerChoice(s,p,n,a);
+ if(!a.banner&&n.child)return ['greet','work'].includes(a.choice)?msg(true,'I’m staying with my family.'):msg(false,'Children do not take jobs or offer services.');
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
  const mission=d.messengers?.[n.messenger],scope={person:n.id,town:town?.id??n.flag,...(t?{banner:t.id}:{}),...(mission?{mission:mission.id}:{})};
  const reply=(key,line)=>d.catalog?.conversations?.replies?.[key]??line;
@@ -7037,7 +7344,7 @@ function livingFactionWork(s,d,dt){
  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
  for(const t of towns){
   if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
-  const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
+  const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(n=>alive(n)&&!n.child),flag=s.buildings[t.flag];
   const timber=timberCamp(t);
   if(timber&&!t.flag&&!t.foundingRetired&&(t.stage==='cleared'||!live.length||
      sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||

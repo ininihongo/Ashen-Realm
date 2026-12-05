@@ -1111,7 +1111,7 @@ export function createRealm3d(canvas){
     }
     continue;
    }
-   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'||f.k==='townBell'){
     const age=(combatTime-f.t)/.68;
     if(!hudless&&age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
      const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));
