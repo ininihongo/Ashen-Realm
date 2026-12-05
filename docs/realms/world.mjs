@@ -354,14 +354,35 @@ export function terrain(seed,x,y,gen=1){
    if(w<ATLAS_COAST/2)return 'ocean';
    const q=atlasCell(a,x,y),kind=terrain(q.seed,q.x,q.y,a.gen??1);
    if(w<ATLAS_COAST)return kind==='ocean'?'ocean':'sand';
-   return mountainBiome(seed,x,y,kind);
+   return surveyedRiverTerrain(seed,x,y,mountainBiome(seed,x,y,kind));
   }
   const s=seed;
-  return mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1));
+  return surveyedRiverTerrain(s,x,y,mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1)));
  }
  if(Number.isInteger(x)&&Number.isInteger(y))
   return proceduralSample(seed,x,y,gen,'terrain',()=>proceduralTerrain(seed,x,y,gen));
  return proceduralTerrain(seed,x,y,gen);
+}
+// The outer river shelf exists only after a successful terrain survey.
+function surveyedRiverTerrain(s,x,y,kind){
+ if(s.waterPacking===40&&s.riverBeds&&(kind==='grass'||kind==='forest'||kind==='hill')&&
+    s.riverBeds[cellKey(Math.floor(x),Math.floor(y))])return 'river';
+ return kind;
+}
+export function riverShoulderWidth(s,x,y,kind){
+ if(kind!=='grass'&&kind!=='forest'&&kind!=='hill')return null;
+ const a=atlasHere(s,x,y),u=x-(a?.dx??0),v=y-(a?.dy??0);
+ if(a&&atlasDepth(a,x,y)<ATLAS_COAST+1)return null;
+ const seed=a?.seed??s.seed,gen=(a?a.gen:s.settlementGen)??1;
+ const gap=Math.abs(worldStream(seed,u,v,gen)-.49);
+ if(gap>=.027||worldWetness(seed,u,v,gen)<.42)return null;
+ // Only widen a natural river, one bank tile out, never grow an isolated
+ // puddle or let newly surveyed tiles trigger more widening over time.
+ let river=false;
+ for(const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]){
+  if(terrain(seed,u+dx,v+dy,gen)==='river'){river=true;break;}
+ }
+ return river?Math.min(1,Math.max(0,(gap-.016)/.011)):null;
 }
 function proceduralTerrain(seed,x,y,gen){
  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
@@ -1547,9 +1568,9 @@ export function returnOceanWater(s,n){
 }
 export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
 export const MOBILE_WATER_LIMIT=100;
-// A stored water packet always has the same harvest/ledger value. Compact
-// water needs twenty such packets to occupy one full height unit.
-export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+// Stock and harvest quantities do not change when a packet gets shorter.
+// New realms and migrated saves fit 40 packets in a height unit.
+export const waterUnitHeight=s=>s.waterPacking===40?.025:s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
 export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
 export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
 // Render and route from the same finite fresh-water surface. Sea level
@@ -1873,7 +1894,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
+   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
@@ -1884,7 +1905,7 @@ export function annexWorld(host,source){
     // partial growth and active falls at the same age in the host realm.
     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
    }
-   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
+   if(field==='riverBeds'&&(!Number.isInteger(value*4)||value<.25||value>100))throw Error('A saved riverbed is invalid.');
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
     throw Error('A saved water or snow amount is invalid.');
    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))

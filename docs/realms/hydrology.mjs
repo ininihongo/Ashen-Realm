@@ -1,4 +1,4 @@
-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,waterUnitHeight} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,riverShoulderWidth,roadAt} from './world.mjs';
 import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
 
 const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
@@ -78,27 +78,42 @@ function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
 }
 function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
- const compact=s.deepRiverVersion===2,goal=compact?4:3,unit=waterUnitHeight(s);
+ const compact=s.deepRiverVersion===2,wide=s.waterPacking===40,goal=wide?5:compact?4:3;
+ const surveyUnit=wide?.025:compact?.05:.1,sites=wide?Object.values(s.construction??{}):[];
  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+ const rawKind=(x,y)=>atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
+ const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
+   wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
-  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen),k=cellKey(x,y);
-  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
+  const kind=rawKind(x,y),k=cellKey(x,y);
+  const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
+  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
   channel=true;
   // Do not carve through player earthwork, roads, bridge supports, walls,
-  // a building footprint, or a place deliberately drained in an old save.
+  // building footprints, or a place deliberately drained in an old save.
   const oldBed=beds[k]??0;
-  if(oldBed&&!compact||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
-     s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
-     wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
+  if(oldBed&&!compact||protectedTile(x,y,k)||opening&&(s.nodes?.[k]||pools[k]))continue;
+  if(opening&&!riverSteps.some(([dx,dy])=>{
+   const u=x+dx,v=y+dy,key=cellKey(u,v);
+   return sameRealmLand(s,{x:x+.5,y:y+.5},{x:u+.5,y:v+.5})&&rawKind(u,v)==='river'&&feeds[key]!==0&&
+    !wallBlocks(s,x+.5+dx/2,y+.5+dy/2)&&(feeds[key]>0||!protectedTile(u,v,key));
+  }))continue;
   const prior=riverNaturalHeight(s,x,y);
   if(kind==='sand'&&marineWaterAt(s,x,y,kind,compact?prior:undefined))continue;
-  const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
-  const precision=compact?2:1,fullDepth=(oldBed?profile.legacyUnits:profile.units)*unit;
-  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-profile.surface+fullDepth)*10*precision)/precision));
+  const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
+  // A broad shallow shoulder shares the graded waterline, instead of
+  // becoming a second trough. The coastal taper meets the same estuary.
+  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
+  const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
+  const target=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+  const precision=wide?4:compact?2:1,fullDepth=nominal*surveyUnit;
+  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-target+fullDepth)*10*precision)/precision));
   // A previously charted bed keeps precisely the water it really holds:
   // no refills of partially harvested channels and no ocean debit twice.
-  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
+  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,units),loose=pools[k]??0;
   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
   if(!Object.hasOwn(feeds,k))extraFeeds++;
   if(!oldBed)extraBeds++;
@@ -119,7 +134,7 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
 export function prepareRiverChunk(s,cx,cy){
  if(!riverStreaming(s))return;
  const id=cellKey(cx,cy),chart=s.riverChart??={};
- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.deepRiverVersion===2?4:deep?3:2;
+ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:deep?3:2;
  if(chart[id]&&(!connected||chart[id]>=goal))return false;
  const atlas=s.atlas?.length?s.atlas:null;
  let known=atlas?riverSurveyAt.get(s):null;
@@ -155,7 +170,7 @@ function hydroStockRivers(s,state,active){
  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
  state.riverAt=s.time+.62;
  if(s.waterFlowPace===2){
-  const goal=s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+  const goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
   // Repair existing saves near the player first, then visit older charted
   // chunks with the same bounded budget whether or not they are rendered.
   const chart=s.riverChart??={};
@@ -236,7 +251,7 @@ function hydroRegion(s,state,x,y){
 function hydroProtected(s,x,y){
  if(wallBlocks(s,x+.5,y+.5,.64))return true;
  for(const b of Object.values(s.buildings??{}))
-  if(b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
+  if(b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
  return false;
 }
 function hydroSurvey(s,r,limit){

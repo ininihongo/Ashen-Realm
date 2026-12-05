@@ -1,0 +1,450 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 080">080</span><span>Wider Rivers, Lower Water</span></summary>
++<ul><li>Each vertical tile now holds 40 units of water instead of 20. The same amount of water sits half as high.</li><li>Wider rivers gain shallow banks. Existing earthworks, structures and roads stay intact. Sea level and how much water you gather per draw are unchanged.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
+ <ul><li>Riverbeds are about half as deep and ease into the shoreline.</li><li>Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.</li><li>Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
+ <ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,waterUnitHeight} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,riverShoulderWidth,roadAt} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -78,27 +78,42 @@
+ }
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
+- const compact=s.deepRiverVersion===2,goal=compact?4:3,unit=waterUnitHeight(s);
++ const compact=s.deepRiverVersion===2,wide=s.waterPacking===40,goal=wide?5:compact?4:3;
++ const surveyUnit=wide?.025:compact?.05:.1,sites=wide?Object.values(s.construction??{}):[];
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
++ const rawKind=(x,y)=>atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
++ const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
++   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
++   wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+-  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen),k=cellKey(x,y);
+-  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
++  const kind=rawKind(x,y),k=cellKey(x,y);
++  const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
++  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
+   channel=true;
+   // Do not carve through player earthwork, roads, bridge supports, walls,
+-  // a building footprint, or a place deliberately drained in an old save.
++  // building footprints, or a place deliberately drained in an old save.
+   const oldBed=beds[k]??0;
+-  if(oldBed&&!compact||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+-     s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+-     wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
++  if(oldBed&&!compact||protectedTile(x,y,k)||opening&&(s.nodes?.[k]||pools[k]))continue;
++  if(opening&&!riverSteps.some(([dx,dy])=>{
++   const u=x+dx,v=y+dy,key=cellKey(u,v);
++   return sameRealmLand(s,{x:x+.5,y:y+.5},{x:u+.5,y:v+.5})&&rawKind(u,v)==='river'&&feeds[key]!==0&&
++    !wallBlocks(s,x+.5+dx/2,y+.5+dy/2)&&(feeds[key]>0||!protectedTile(u,v,key));
++  }))continue;
+   const prior=riverNaturalHeight(s,x,y);
+   if(kind==='sand'&&marineWaterAt(s,x,y,kind,compact?prior:undefined))continue;
+-  const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
+-  const precision=compact?2:1,fullDepth=(oldBed?profile.legacyUnits:profile.units)*unit;
+-  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-profile.surface+fullDepth)*10*precision)/precision));
++  const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
++  // A broad shallow shoulder shares the graded waterline, instead of
++  // becoming a second trough. The coastal taper meets the same estuary.
++  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
++  const target=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
++  const precision=wide?4:compact?2:1,fullDepth=nominal*surveyUnit;
++  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-target+fullDepth)*10*precision)/precision));
+   // A previously charted bed keeps precisely the water it really holds:
+   // no refills of partially harvested channels and no ocean debit twice.
+-  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
++  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,units),loose=pools[k]??0;
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+   if(!Object.hasOwn(feeds,k))extraFeeds++;
+   if(!oldBed)extraBeds++;
+@@ -119,7 +134,7 @@
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.deepRiverVersion===2?4:deep?3:2;
++ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:deep?3:2;
+  if(chart[id]&&(!connected||chart[id]>=goal))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+@@ -155,7 +170,7 @@
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
+  if(s.waterFlowPace===2){
+-  const goal=s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++  const goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+   // Repair existing saves near the player first, then visit older charted
+   // chunks with the same bounded budget whether or not they are rendered.
+   const chart=s.riverChart??={};
+@@ -236,7 +251,7 @@
+ function hydroProtected(s,x,y){
+  if(wallBlocks(s,x+.5,y+.5,.64))return true;
+  for(const b of Object.values(s.buildings??{}))
+-  if(b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
++  if(b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
+  return false;
+ }
+ function hydroSurvey(s,r,limit){
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -8765,9 +8765,12 @@
+  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
+ }
+ 
+-export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false){
++export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false,fineWater=false){
+  const changed=initializeSteadyWater(s,fast);
+- const version=compactWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
+- if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+- return changed||deepChanged;
+-}
++ const version=compactWater||fineWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
++ const packingChanged=fineWater&&s.waterPacking!==40;
++ if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;}
++ if(packingChanged)s.waterPacking=40;
++ if(deepChanged||packingChanged)markWaterChanged(s);
++ return changed||deepChanged||packingChanged;
++}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -487,7 +487,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -406,7 +406,7 @@
+    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
+     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+-    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
++    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b),unit)+vsEps)return false;
+     const sill=waterEdgeRim(s,a,b,column);
+     return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps);
+    })){wakeVoxel(s,u,v);woke++;}
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -354,14 +354,35 @@
+    if(w<ATLAS_COAST/2)return 'ocean';
+    const q=atlasCell(a,x,y),kind=terrain(q.seed,q.x,q.y,a.gen??1);
+    if(w<ATLAS_COAST)return kind==='ocean'?'ocean':'sand';
+-   return mountainBiome(seed,x,y,kind);
++   return surveyedRiverTerrain(seed,x,y,mountainBiome(seed,x,y,kind));
+   }
+   const s=seed;
+-  return mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1));
++  return surveyedRiverTerrain(s,x,y,mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1)));
+  }
+  if(Number.isInteger(x)&&Number.isInteger(y))
+   return proceduralSample(seed,x,y,gen,'terrain',()=>proceduralTerrain(seed,x,y,gen));
+  return proceduralTerrain(seed,x,y,gen);
++}
++// The outer river shelf exists only after a successful terrain survey.
++function surveyedRiverTerrain(s,x,y,kind){
++ if(s.waterPacking===40&&s.riverBeds&&(kind==='grass'||kind==='forest'||kind==='hill')&&
++    s.riverBeds[cellKey(Math.floor(x),Math.floor(y))])return 'river';
++ return kind;
++}
++export function riverShoulderWidth(s,x,y,kind){
++ if(kind!=='grass'&&kind!=='forest'&&kind!=='hill')return null;
++ const a=atlasHere(s,x,y),u=x-(a?.dx??0),v=y-(a?.dy??0);
++ if(a&&atlasDepth(a,x,y)<ATLAS_COAST+1)return null;
++ const seed=a?.seed??s.seed,gen=(a?a.gen:s.settlementGen)??1;
++ const gap=Math.abs(worldStream(seed,u,v,gen)-.49);
++ if(gap>=.027||worldWetness(seed,u,v,gen)<.42)return null;
++ // Only widen a natural river, one bank tile out, never grow an isolated
++ // puddle or let newly surveyed tiles trigger more widening over time.
++ let river=false;
++ for(const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]){
++  if(terrain(seed,u+dx,v+dy,gen)==='river'){river=true;break;}
++ }
++ return river?Math.min(1,Math.max(0,(gap-.016)/.011)):null;
+ }
+ function proceduralTerrain(seed,x,y,gen){
+  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
+@@ -1547,9 +1568,9 @@
+ }
+ export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
+-// A stored water packet always has the same harvest/ledger value. Compact
+-// water needs twenty such packets to occupy one full height unit.
+-export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
++// Stock and harvest quantities do not change when a packet gets shorter.
++// New realms and migrated saves fit 40 packets in a height unit.
++export const waterUnitHeight=s=>s.waterPacking===40?.025:s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+ export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
+ export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+ // Render and route from the same finite fresh-water surface. Sea level
+@@ -1873,7 +1894,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5)throw Error('A saved river survey is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
+@@ -1884,7 +1905,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+-   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
++   if(field==='riverBeds'&&(!Number.isInteger(value*4)||value<.25||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,waterUnitHeight} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,riverShoulderWidth,roadAt} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -78,27 +78,42 @@
+ }
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
+- const compact=s.deepRiverVersion===2,goal=compact?4:3,unit=waterUnitHeight(s);
++ const compact=s.deepRiverVersion===2,wide=s.waterPacking===40,goal=wide?5:compact?4:3;
++ const surveyUnit=wide?.025:compact?.05:.1,sites=wide?Object.values(s.construction??{}):[];
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
++ const rawKind=(x,y)=>atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
++ const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
++   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
++   wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+-  const kind=atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen),k=cellKey(x,y);
+-  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y)))continue;
++  const kind=rawKind(x,y),k=cellKey(x,y);
++  const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
++  if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
+   channel=true;
+   // Do not carve through player earthwork, roads, bridge supports, walls,
+-  // a building footprint, or a place deliberately drained in an old save.
++  // building footprints, or a place deliberately drained in an old save.
+   const oldBed=beds[k]??0;
+-  if(oldBed&&!compact||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+-     s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+-     wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
++  if(oldBed&&!compact||protectedTile(x,y,k)||opening&&(s.nodes?.[k]||pools[k]))continue;
++  if(opening&&!riverSteps.some(([dx,dy])=>{
++   const u=x+dx,v=y+dy,key=cellKey(u,v);
++   return sameRealmLand(s,{x:x+.5,y:y+.5},{x:u+.5,y:v+.5})&&rawKind(u,v)==='river'&&feeds[key]!==0&&
++    !wallBlocks(s,x+.5+dx/2,y+.5+dy/2)&&(feeds[key]>0||!protectedTile(u,v,key));
++  }))continue;
+   const prior=riverNaturalHeight(s,x,y);
+   if(kind==='sand'&&marineWaterAt(s,x,y,kind,compact?prior:undefined))continue;
+-  const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
+-  const precision=compact?2:1,fullDepth=(oldBed?profile.legacyUnits:profile.units)*unit;
+-  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-profile.surface+fullDepth)*10*precision)/precision));
++  const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
++  // A broad shallow shoulder shares the graded waterline, instead of
++  // becoming a second trough. The coastal taper meets the same estuary.
++  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
++  const target=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
++  const precision=wide?4:compact?2:1,fullDepth=nominal*surveyUnit;
++  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-target+fullDepth)*10*precision)/precision));
+   // A previously charted bed keeps precisely the water it really holds:
+   // no refills of partially harvested channels and no ocean debit twice.
+-  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
++  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,units),loose=pools[k]??0;
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+   if(!Object.hasOwn(feeds,k))extraFeeds++;
+   if(!oldBed)extraBeds++;
+@@ -119,7 +134,7 @@
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.deepRiverVersion===2?4:deep?3:2;
++ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:deep?3:2;
+  if(chart[id]&&(!connected||chart[id]>=goal))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+@@ -155,7 +170,7 @@
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
+  if(s.waterFlowPace===2){
+-  const goal=s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++  const goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+   // Repair existing saves near the player first, then visit older charted
+   // chunks with the same bounded budget whether or not they are rendered.
+   const chart=s.riverChart??={};
+@@ -236,7 +251,7 @@
+ function hydroProtected(s,x,y){
+  if(wallBlocks(s,x+.5,y+.5,.64))return true;
+  for(const b of Object.values(s.buildings??{}))
+-  if(b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
++  if(b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
+  return false;
+ }
+ function hydroSurvey(s,r,limit){
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 080">080</span><span>Wider Rivers, Lower Water</span></summary>
++<ul><li>Each vertical tile now holds 40 units of water instead of 20. The same amount of water sits half as high.</li><li>Wider rivers gain shallow banks. Existing earthworks, structures and roads stay intact. Sea level and how much water you gather per draw are unchanged.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
+ <ul><li>Riverbeds are about half as deep and ease into the shoreline.</li><li>Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.</li><li>Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
+ <ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -8895,9 +8895,12 @@
+  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
+ }
+ 
+-export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false){
++export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false,fineWater=false){
+  const changed=initializeSteadyWater(s,fast);
+- const version=compactWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
+- if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+- return changed||deepChanged;
+-}
++ const version=compactWater||fineWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
++ const packingChanged=fineWater&&s.waterPacking!==40;
++ if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;}
++ if(packingChanged)s.waterPacking=40;
++ if(deepChanged||packingChanged)markWaterChanged(s);
++ return changed||deepChanged||packingChanged;
++}
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -558,7 +558,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -406,7 +406,7 @@
+    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
+     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+-    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
++    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b),unit)+vsEps)return false;
+     const sill=waterEdgeRim(s,a,b,column);
+     return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps);
+    })){wakeVoxel(s,u,v);woke++;}
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -354,14 +354,35 @@
+    if(w<ATLAS_COAST/2)return 'ocean';
+    const q=atlasCell(a,x,y),kind=terrain(q.seed,q.x,q.y,a.gen??1);
+    if(w<ATLAS_COAST)return kind==='ocean'?'ocean':'sand';
+-   return mountainBiome(seed,x,y,kind);
++   return surveyedRiverTerrain(seed,x,y,mountainBiome(seed,x,y,kind));
+   }
+   const s=seed;
+-  return mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1));
++  return surveyedRiverTerrain(s,x,y,mountainBiome(s,x,y,terrain(s.seed,x,y,s.settlementGen??1)));
+  }
+  if(Number.isInteger(x)&&Number.isInteger(y))
+   return proceduralSample(seed,x,y,gen,'terrain',()=>proceduralTerrain(seed,x,y,gen));
+  return proceduralTerrain(seed,x,y,gen);
++}
++// The outer river shelf exists only after a successful terrain survey.
++function surveyedRiverTerrain(s,x,y,kind){
++ if(s.waterPacking===40&&s.riverBeds&&(kind==='grass'||kind==='forest'||kind==='hill')&&
++    s.riverBeds[cellKey(Math.floor(x),Math.floor(y))])return 'river';
++ return kind;
++}
++export function riverShoulderWidth(s,x,y,kind){
++ if(kind!=='grass'&&kind!=='forest'&&kind!=='hill')return null;
++ const a=atlasHere(s,x,y),u=x-(a?.dx??0),v=y-(a?.dy??0);
++ if(a&&atlasDepth(a,x,y)<ATLAS_COAST+1)return null;
++ const seed=a?.seed??s.seed,gen=(a?a.gen:s.settlementGen)??1;
++ const gap=Math.abs(worldStream(seed,u,v,gen)-.49);
++ if(gap>=.027||worldWetness(seed,u,v,gen)<.42)return null;
++ // Only widen a natural river, one bank tile out, never grow an isolated
++ // puddle or let newly surveyed tiles trigger more widening over time.
++ let river=false;
++ for(const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]){
++  if(terrain(seed,u+dx,v+dy,gen)==='river'){river=true;break;}
++ }
++ return river?Math.min(1,Math.max(0,(gap-.016)/.011)):null;
+ }
+ function proceduralTerrain(seed,x,y,gen){
+  const d=Math.hypot(x,y), anchor=Math.max(0,Math.min(1,(70-d)/38));
+@@ -1794,9 +1815,9 @@
+ }
+ export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
+-// A stored water packet always has the same harvest/ledger value. Compact
+-// water needs twenty such packets to occupy one full height unit.
+-export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
++// Stock and harvest quantities do not change when a packet gets shorter.
++// New realms and migrated saves fit 40 packets in a height unit.
++export const waterUnitHeight=s=>s.waterPacking===40?.025:s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+ export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
+ export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+ // Render and route from the same finite fresh-water surface. Sea level
+@@ -2126,7 +2147,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.wildernessGrowth===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5)throw Error('A saved river survey is invalid.');
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+@@ -2140,7 +2161,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+-   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
++   if(field==='riverBeds'&&(!Number.isInteger(value*4)||value<.25||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -204,7 +204,7 @@
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN,chosen),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+@@ -241,7 +241,7 @@
+   const resourcePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableBountifulResources(g.world);
+   const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
+   const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
+-  const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true,true);
++  const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true,true,true);
+   const appearancePatched=Realms.sealRealmAppearances(g.world);
+   const basePatched=appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){

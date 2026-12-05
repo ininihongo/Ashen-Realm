@@ -406,7 +406,7 @@ export function noticeVoxelSources(s,active){
    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
-    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
+    if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b),unit)+vsEps)return false;
     const sill=waterEdgeRim(s,a,b,column);
     return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps);
    })){wakeVoxel(s,u,v);woke++;}

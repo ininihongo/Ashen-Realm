@@ -8765,9 +8765,12 @@ export function realmCustomEvent(s,p,kind,townId,rival){
  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
 }
 
-export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false){
+export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false,fineWater=false){
  const changed=initializeSteadyWater(s,fast);
- const version=compactWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
- if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
- return changed||deepChanged;
+ const version=compactWater||fineWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
+ const packingChanged=fineWater&&s.waterPacking!==40;
+ if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;}
+ if(packingChanged)s.waterPacking=40;
+ if(deepChanged||packingChanged)markWaterChanged(s);
+ return changed||deepChanged||packingChanged;
 }
