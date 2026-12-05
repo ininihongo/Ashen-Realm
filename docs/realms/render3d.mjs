@@ -8,7 +8,7 @@ import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
 import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
@@ -59,6 +59,45 @@ export class RealmMesh {
   this.quad(...top,color);
   for(let i=0;i<4;i++)this.quad(points[i],points[(i+1)%4],top[(i+1)%4],top[i],color);
  }
+}
+// At map zoom the face is only a few CSS pixels across. Keep close actors
+// detailed regardless of zoom, while distant faces follow projected scale.
+// The local actor and creation studio always use the full game model.
+export function actorMeshDetail(cam,actor,localId,ground=0,basis=null){
+ if(actor.id===localId||actor.creature||actor.dead)return true;
+ const dx=actor.x-cam.x,dy=actor.y-cam.y;
+ if(dx*dx+dy*dy<=16)return true;
+ if(!cam.fp)return cam.scale>=24;
+ const lens=basis??perspectiveBasis(cam);
+ const depth=perspectiveSpace(cam,actor.x,actor.y,ground+.80,lens).z;
+ return depth>=VIEW_NEAR&&cam.h*.5*lens.lens>=depth*24;
+}
+// Character creation uses exactly the live world's humanoid mesh. Draw a
+// small study from the front with a CPU painter, not a second avatar art set.
+export function drawHeroPreview(canvas,appearance,angle=.32){
+ const ctx=canvas?.getContext?.('2d');
+ if(!ctx||canvas.width<8||canvas.height<8)return false;
+ const w=canvas.width,h=canvas.height,scale=Math.min(w*.77,h*.72),x=w*.50,y=h*.88;
+ const spin=Number.isFinite(angle)?angle:.32,mesh=new RealmMesh();
+ addActorModel(mesh,{x:0,y:0,hp:100,id:'character-preview',role:2,appearance,aimX:Math.cos(spin),aimY:Math.sin(spin)},0,0,0,0);
+ const bg=ctx.createLinearGradient(0,0,0,h);
+ bg.addColorStop(0,'#26352f');bg.addColorStop(1,'#101815');
+ ctx.clearRect(0,0,w,h);ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
+ ctx.beginPath();ctx.ellipse(x,y,scale*.22,scale*.043,0,0,Math.PI*2);ctx.fillStyle='#060c0a82';ctx.fill();
+ const project=(a,b,z)=>[x+b*scale,y-(z*.98-a*.19)*scale];
+ const faces=[];
+ for(let i=0;i<mesh.values.length;i+=18){
+  const v=mesh.values,k=[i,i+6,i+12],pts=k.map(j=>project(v[j],v[j+1],v[j+2]));
+  const [r,g,b]=[v[i+3],v[i+4],v[i+5]].map(q=>Math.max(0,Math.min(255,Math.round(q*275))));
+  const z=k.reduce((sum,j)=>sum+v[j]*.98+v[j+2]*.19,0);
+  faces.push({pts,z,color:'rgb('+r+','+g+','+b+')'});
+ }
+ faces.sort((a,b)=>a.z-b.z);
+ for(const {pts,color} of faces){
+  ctx.beginPath();ctx.moveTo(...pts[0]);ctx.lineTo(...pts[1]);ctx.lineTo(...pts[2]);ctx.closePath();
+  ctx.fillStyle=color;ctx.fill();
+ }
+ return true;
 }
 function makeGPU(canvas){
  const gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
@@ -1048,6 +1087,7 @@ export function createRealm3d(canvas){
    if(!b||Math.max(Math.abs(b.x-region.x),Math.abs(b.y-region.y))>region.r+2*SIDE)buildingModels.delete(id);
   }
   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
+  const actorLens=cam.fp?perspectiveBasis(cam):null;
   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
@@ -1062,7 +1102,8 @@ export function createRealm3d(canvas){
    if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&same(o)&&visible(o))
     addWorldProp(scene,'corpse',{...o,corpse:{shape:'ooze',color:'#687556',angle:0}},realmVisualHeight(s,o));
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
-    const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
+    const h=realmVisualHeight(s,o),field=heraldry.actor(o),detail=actorMeshDetail(cam,o,eye.id,h,actorLens);
+    addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime,s.seed,detail);
     if(o.hp>0&&z>=9&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
      const spin=t*2+i*Math.PI/2;
      scene.box(o.x+Math.cos(spin)*.47,o.y+Math.sin(spin)*.47,h+.67+(1+Math.sin(spin*1.5))*.19,.071,.071,.071,i%2?'#edc47e':'#fff0ad');
@@ -1095,13 +1136,13 @@ export function createRealm3d(canvas){
    drawEntrancePlaque(ctx,sign,a.x,a.y,z);
   }
   for(const {o,h} of labels){
-   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
+   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13*actorVisualHeight(o,s.seed)));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
    if(v.behind||cam.fp&&v.forward>17)continue;
    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
   }
   for(const {o,h} of advisors){
-   const a=reliefProject(cam,o.x,o.y,h+1.53);if(a.behind)continue;
+   const a=reliefProject(cam,o.x,o.y,h+1.53*actorVisualHeight(o,s.seed));if(a.behind)continue;
    ctx.save();ctx.font='700 '+Math.max(11,Math.min(z*.56,19))+'px system-ui';ctx.strokeStyle='#163334';
    ctx.lineWidth=3;ctx.strokeText('◆',a.x,a.y);ctx.fillStyle='#83e8e6';ctx.fillText('◆',a.x,a.y);ctx.restore();
   }

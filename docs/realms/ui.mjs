@@ -25,15 +25,16 @@ import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
 import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+import {sealRealmAppearances,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
-import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+import {createRealm3d,realmVisualHeight,drawHeroPreview} from './render3d.mjs';
+import {createCharacterCreator} from './character-create.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
 import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
-const landscape3d=createRealm3d(canvas);
+const landscape3d=createRealm3d(canvas),characterCreator=createCharacterCreator({drawPreview:drawHeroPreview});
 const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
 const scripted=()=>true;
 const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
@@ -88,10 +89,19 @@ if(incoming){
  $('partyJoinTitle').textContent=incoming.kind==='world'?'Join with your hero and propose a world annex':'Join with your hero';
  const home=$('partyJoin').elements.home,last=get(LIVE);home.required=incoming.kind==='world';
  if(last?.key)home.value=last.key;
+ const help=document.createElement('p');help.className='party-create-note';help.id='partyTransferHelp';
+ help.textContent=home.required?'A world invite needs a transfer code. Your imported hero keeps their appearance.':
+  'Leave the transfer code blank to create a new hero. Imported heroes keep their appearance.';
+ home.closest('label')?.after(help);home.setAttribute('aria-describedby',help.id);
 }
-$('partyJoin').onsubmit=e=>{
- e.preventDefault();if(!incoming)return;
- const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
+$('partyJoin').onsubmit=async e=>{
+ e.preventDefault();if(!incoming||mode||busy||characterCreator.open)return;
+ const f=new FormData(e.target),home=String(f.get('home')??'').trim();
+ const join={action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})};
+ // World annexes and hero transfers bring the existing hero verbatim.
+ if(home||incoming.kind==='world')return live(null,false,join);
+ const appearance=await characterCreator.choose({kind:'guest',trigger:e.submitter});
+ if(appearance)return live(null,false,{...join,appearance});
 };
 let guardKey=false,pointer=null,localAim=null,gatherPending=false;
 let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
@@ -477,17 +487,17 @@ if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  impacts.reset(s.impactSerial??0);contactUntil=0;
  enableDirector(s,{combat:true});
- if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
-async function live(code,create=false,join=null){
+async function live(code,create=false,join=null,appearance=null){
  if(OFFLINE||busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
  try{
-  const v=await request(join??(create?{action:'create',...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
+  const v=await request(join??(create?{action:'create',appearance,...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
   receive(v);mode='live';guestRoom=role>=3?join?.room:null;key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
   if(guestRoom){
@@ -509,10 +519,17 @@ async function live(code,create=false,join=null){
  finally{busy=false;}
 }
 function removePartyFragment(){if(readPartyInvite(location.hash))window.history.replaceState(null,'',location.pathname+location.search);$('partyJoin').hidden=true;}
-$('live').onclick=()=>live(null,true);
-$('solo').onclick=()=>{
+$('live').onclick=async e=>{
+ if(mode||busy||OFFLINE||characterCreator.open)return;
+ const appearance=await characterCreator.choose({kind:'host',trigger:e.currentTarget});
+ if(appearance)return live(null,true,null,appearance);
+};
+$('solo').onclick=async e=>{
+ if(mode||busy||characterCreator.open)return;
  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
+ const appearance=await characterCreator.choose({kind:'solo',trigger:e.currentTarget});
+ if(!appearance)return;
+ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN,appearance);s.biomeEcology=1;enableDirector(s).radioMode='local';
  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
 };
@@ -1404,11 +1421,11 @@ function localResident(n,qs,p){
  }
  if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.'+
   (ageText(realmAge(s,n))?' Age: '+esc(ageText(realmAge(s,n)))+'.':'')+'</p>'+careerHint+careerButton+back;
- const family=familyOptions(s,p,n),gender=realmGender(s,p),joinSpouse=family?.married&&familyEligibleBed(s,p);
+ const family=familyOptions(s,p,n),joinSpouse=family?.married&&familyEligibleBed(s,p);
  const household=family?'<div class="replyChoices"><small>'+esc((family.gender??'')+(family.married?' · Your spouse':family.partner?' · Married to '+family.partner:''))+'</small> '+
   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
   (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
-  (!p.spouse&&!p.children?.length?button('Play as '+(gender==='male'?'female':'male'),{act:'familyGender',value:gender==='male'?'female':'male'}):'')+'</div>':'';
+  '</div>':'';
  const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
  const readiness=residentPartyReadiness(s,p,n);
  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
@@ -1835,7 +1852,6 @@ $('body').addEventListener('click',async e=>{
   return;
  }
  if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}
- if(act==='familyGender'){await action({action:'familyGender',value:a.value});return;}
  if(act==='residentGift'){await action({action:'dialogue',id:a.id,choice:'gift',item:a.item});return;}
  if(act==='doorChoice'){
   const prior=dialogContext;
@@ -2197,7 +2213,8 @@ function padClick(){
 }
 function pollRealmGamepad(now){
  const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
- const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
+ const creator=$('characterCreator');
+ const root=creator?.open?creator:$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
  if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
  const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
  const ready=!!state?.ready;
@@ -2214,6 +2231,7 @@ function pollRealmGamepad(now){
   reticle.hidden=true;
   if(padMenus.update(state,null))return;
   if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
+   if(root===creator){$('characterCreatorBack').click();return;}
    if(root===$('dialog')){
     if(dialogContext?.which==='fallen')return;
     if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();

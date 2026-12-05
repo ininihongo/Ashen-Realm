@@ -23,12 +23,13 @@ async function seat(){
 try{
  for(let i=0;i<70;i++){try{if((await fetch(url)).ok)break;}catch{}await sleep(90);}
  const ownerCookie=await seat(),guestCookie=await seat();
- const start=await call({action:'create'},ownerCookie);assert(start.ok,start.error);
+ const appearance={hair:'sidepart',head:'oval',body:'balanced',height:175,gender:'male',skin:'fair'};
+ const start=await call({action:'create',appearance},ownerCookie);assert(start.ok,start.error);
  const owner=a=>call({...a,key:start.key},ownerCookie);
  const inv=await owner({action:'partyInvite',kind:'player'});assert(inv.result.ok,inv.result.message);
  const {room,token}=inv.result;
  const guest=a=>call({...a,room},guestCookie);
- const joined=await guest({action:'partyJoin',token,name:'Hunter'});assert(joined.ok,joined.error);
+ const joined=await guest({action:'partyJoin',token,name:'Hunter',appearance});assert(joined.ok,joined.error);
  db=new DatabaseSync(temp+'/worlds.sqlite');
  const selected=db.prepare('SELECT state FROM rooms WHERE id=?').get(room);
  const game=unwrapLocalState(selected.state),s=game.world,guestRole=Number(Object.keys(s.players).find(k=>+k>2));

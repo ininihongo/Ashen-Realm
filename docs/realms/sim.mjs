@@ -1,3 +1,4 @@
+import {humanAppearance,validateHumanAppearance} from './appearance.mjs';
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
 import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
@@ -57,8 +58,24 @@ function starterCharacter(role,x,y){
  p.points=8;p.xp=0;p.vision={};p.quests={};p.lastAbility=0;
  return p;
 }
-export function createRealm(seed,settlementGen=1){
+function finishHeroAppearance(p,value,seed){
+ const clean=validateHumanAppearance(value)??humanAppearance(p,seed);
+ p.appearance={...clean};p.gender=clean.gender;return p;
+}
+// Old saves did not store cosmetic choices. Lock a stable base without
+// asking an existing hero to repeat creation or changing legacy gender.
+export function sealRealmAppearances(s){
+ let changed=false;
+ for(const p of Object.values(s.players??{})){
+  if(p.role<2)continue;
+  const v=validateHumanAppearance(p.appearance);
+  if(!v||p.gender!==v.gender){finishHeroAppearance(p,v,s.seed);changed=true;}
+ }
+ return changed;
+}
+export function createRealm(seed,settlementGen=1,appearance=null){
  const p=starterCharacter(2,-.2,0),a=starterCharacter(1,1.4,0);
+ if(appearance)finishHeroAppearance(p,appearance,seed);
  const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
  // Both adventurers arrive with a locally surveyed starting clearing.
@@ -4239,7 +4256,8 @@ function familyHash(id){let h=2166136261;for(const c of String(id))h=Math.imul(h
 function familyIdentity(n){return n.familyIdentity??(n.role?n.id+'@'+(n.life??0):n.id);}
 export function realmGender(s,n){
  if(!n||n.wild==='slime'||oozeType(n))return null;
- return n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male';
+ const base=validateHumanAppearance(n.appearance);
+ return base?.gender??(n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male');
 }
 function familyAdults(s,a,b){
  return a!==b&&alive(a)&&alive(b)&&!a.child&&!b.child&&!a.creature&&!b.creature&&
@@ -4775,7 +4793,7 @@ function continueAfterDeath(s,p,a){
   replacement.points=0;replacement.vision=p.vision;replacement.fogRevision=(p.fogRevision??0)+1;
   replacement.succeededAdvisor=successor.id;
   replacement.familyIdentity=familyIdentity(successor);
-  replacement.gender=realmGender(s,successor);
+  finishHeroAppearance(replacement,humanAppearance(successor,s.seed),s.seed);
   if(s.dynasty===1){
    dynastyRemember(s,p);
    replacement.ageOrigin=successor.ageOrigin;
@@ -4793,6 +4811,7 @@ function continueAfterDeath(s,p,a){
    town.roster=town.roster.filter(id=>id!==successor.id);
   delete s.people[successor.id];
  }else{
+  finishHeroAppearance(replacement,null,s.seed);
   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
  }
@@ -4814,11 +4833,8 @@ export function applyRealm(s,role,a){
  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
  if(type==='succession')return continueAfterDeath(s,p,a);
  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
- if(type==='familyGender'){
-  if(p.hp<=0||p.ghost||p.offline||p.child||p.spouse||p.children?.length||Object.values(s.people).some(n=>n.court?.to===familyIdentity(p))||!['male','female'].includes(a.value))
-   return msg(false,'Gender can be chosen before beginning courtship.');
-  p.gender=a.value;return msg(true,'Gender set to '+a.value+'.');
- }
+ if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
+  return msg(false,'A character’s base appearance and gender are permanent.');
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
  if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
@@ -8686,7 +8702,7 @@ function stockNewHero(s,p){
 export function applyRealmCreationOptions(s){
  for(const p of Object.values(s.players))stockNewHero(s,p);
 }
-export function realmGuest(s,role,profile){
+export function realmGuest(s,role,profile,appearance=null,profileSeed=s.seed){
  const p=createRealm(s.seed,s.settlementGen).players[2];
  if(!profile)stockNewHero(s,p);
  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
@@ -8698,7 +8714,9 @@ export function realmGuest(s,role,profile){
   if(spells.length)p.learnedSpells=spells;
   if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
  }
- p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ p.id='p'+role;p.role=role;
+ finishHeroAppearance(p,profile?humanAppearance(profile,profileSeed):appearance,s.seed);
+ p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
 }
 
 export function realmEditStock(s,role,a){

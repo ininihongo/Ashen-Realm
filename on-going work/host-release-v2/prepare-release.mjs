@@ -305,6 +305,13 @@ if(mode==='test'){
     execFileSync(process.execPath,[join(root,'on-going work','076-smooth-fast-water',name),rooms],{cwd:app,stdio:'inherit',timeout:20000});
   }
  }
+ if(c.sequence>=78){
+  const tests=join(root,'on-going work','078-character-creation');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-appearance.mjs','test-appearance-render.mjs'])
+    execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:30000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-appearance.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

@@ -5,7 +5,7 @@ import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {hostileRankLabel,isWildPackAlpha,wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
@@ -103,7 +103,38 @@ function label(ctx,msg,x,y,font=12,col='#eee3c9',alignment='center'){
  ctx.textAlign=alignment;ctx.font='600 '+font+'px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#111d20e1';
  ctx.strokeText(msg,x,y);ctx.fillStyle=col;ctx.fillText(msg,x,y);
 }
-function person(ctx,o,x,y,z,color,combatTime){
+function classicHumanFace(ctx,look,ink,armor,x,y,r,facing){
+ const [jaw,brow,length,cheek]=humanHeadShape(look),fx=r*ink.face;
+ const h=y-r*.61,w=fx*.40*brow,height=r*.38*length;
+ const sign=Math.cos(facing)<0?-1:1;
+ const hair=ink.hair,long=['shoulder','locks'].includes(look.hair);
+ const hat=armor==='armor',hood=armor==='robes';
+ if(long&&!hat)ellipse(ctx,x,h+r*.27,w*1.26,height*1.34,hair);
+ if(look.head==='square'||look.head==='heart'||look.head==='angular'){
+  shape(ctx,[[x-w*.74,h-height],[x+w*.74,h-height],[x+w,h-height*.09],[x+w*jaw*.76,h+height*.80],[x-w*jaw*.76,h+height*.80],[x-w,h-height*.09]],ink.skin);
+ }else ellipse(ctx,x,h,w,height,ink.skin);
+ if(hat){
+  ellipse(ctx,x,h-height*.58,w*1.16,height*.64,'#9cafb4');
+  stroke(ctx,x-w,h-height*.10,x+w,h-height*.10,'#526674',Math.max(.65,r*.14));
+ }else if(hood){
+  ellipse(ctx,x,h-height*.65,w*1.20,height*.63,'#78639c');
+  for(const d of [-1,1])stroke(ctx,x+d*w*.94,h-height*.9,x+d*w*.80,h+height*.76,'#655386',Math.max(.50,r*.12));
+ }else if(look.hair!=='bald'){
+  const k=look.hair==='cropped'?.38:look.hair==='curly'?.77:.55;
+  ellipse(ctx,x,h-height*.63,w*1.03,height*k,hair);
+  if(look.hair==='sidepart'||look.hair==='swept')ellipse(ctx,x+sign*w*.34,h-height*.80,w*.70,height*.29,hair);
+  if(look.hair==='braid'||look.hair==='ponytail')stroke(ctx,x-sign*w*.67,h-height*.34,x-sign*w*.97,h+height*1.39,hair,Math.max(.65,r*(look.hair==='braid'?.16:.23)));
+  if(look.hair==='bun')dot(ctx,x-sign*w*.82,h-height*.97,r*.18,hair);
+  if(look.hair==='crest'||look.hair==='undercut')ellipse(ctx,x+sign*w*.14,h-height*1.09,w*(look.hair==='crest'?.37:.65),height*.55,hair);
+  if(look.hair==='curly')for(let i=-1;i<=1;i++)dot(ctx,x+w*.63*i,h-height*(i===0?.96:.77),r*.13,hair);
+  if(look.hair==='locks')for(const d of [-1,1])stroke(ctx,x+d*w*.86,h-height*.29,x+d*w*1.04,h+height*1.35,hair,Math.max(.65,r*.17));
+ }
+ if(r>=4){
+  const px=x+Math.cos(facing)*w*.25,py=h+Math.sin(facing)*height*.17;
+  dot(ctx,px-w*.25,py,Math.max(.44,r*.069),'#302923');dot(ctx,px+w*.25,py,Math.max(.44,r*.069),'#302923');
+ }
+}
+export function drawClassicActor(ctx,o,x,y,z,color,combatTime,seed=0){
  if(o.child)z*=.66;
  const beast=wildType(o);
  if(beast){
@@ -128,6 +159,8 @@ function person(ctx,o,x,y,z,color,combatTime){
   if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
   ctx.restore();return;
  }
+ const {look,visual:ink}=!o.creature&&!o.dead?humanVisual(o,seed):{};
+ if(ink)z*=ink.height;
  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
  const forward=Math.atan2(o.aimY??0,o.aimX??d);
@@ -139,15 +172,21 @@ function person(ctx,o,x,y,z,color,combatTime){
  }
  ellipse(ctx,x,y+r*.48,r*1.15,r*.55,'#13212288');
  if(o.hp<=0){ellipse(ctx,x,y,r*1.2,r*.55,'#723b39');return;}
- if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,'#cda37b');return;}
- const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33;
- stroke(ctx,x-r*.38,y+r*.28,x-r*.56+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
- stroke(ctx,x+r*.35,y+r*.27,x+r*.52-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
- shape(ctx,[[x-r*.65,y-r*.21],[x+r*.65,y-r*.21],[x+r*.49,y+r*.47],[x-r*.49,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':color);
+ if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,ink?.skin??'#cda37b');return;}
+ const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33,shoulder=ink?.shoulder??1,waist=ink?.waist??1;
+ stroke(ctx,x-r*.38*waist,y+r*.28,x-r*.56*waist+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
+ stroke(ctx,x+r*.35*waist,y+r*.27,x+r*.52*waist-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
+ shape(ctx,[[x-r*.65*shoulder,y-r*.21],[x+r*.65*shoulder,y-r*.21],[x+r*.49*waist,y+r*.47],[x-r*.49*waist,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':ink&&o.armor==='leathers'?'#84573c':color);
  if((o.armor==='armor'||o.armor==='robes')&&o.factionColor)stroke(ctx,x-r*.27,y-r*.09,x+r*.28,y+r*.33,o.factionColor,Math.max(1,r*.24));
- dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
- ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
- if(o.role&&Number.isFinite(o.aimX)&&z>=11)dot(ctx,x+Math.cos(forward)*r*.31,y-r*.62+Math.sin(forward)*r*.31,r*.095,'#302923');
+ if(ink){
+  if(o.armor==='leathers')stroke(ctx,x-r*.32*shoulder,y-r*.14,x+r*.31*waist,y+r*.27,'#c49361',Math.max(.65,r*.14));
+  if(o.armor==='armor')for(const side of [-1,1])ellipse(ctx,x+side*r*.59*shoulder,y-r*.09,r*.22,r*.19,'#bbc5c6');
+  if(o.armor==='robes')shape(ctx,[[x-r*.44*waist,y+r*.16],[x+r*.44*waist,y+r*.16],[x+r*.53*waist,y+r*.65],[x-r*.53*waist,y+r*.65]],'#655187');
+  classicHumanFace(ctx,look,ink,o.armor,x,y,r,forward);
+ }else{
+  dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
+  ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
+ }
  if(guarded){
   const ux=Math.cos(forward),uy=Math.sin(forward);
   const px=x+r*.8*ux,py=y+r*.8*uy;
@@ -935,7 +974,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
   if(o.ghost)ctx.globalAlpha=.42;
-  const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+  const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
   if(o.hp>0&&z>=8&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){

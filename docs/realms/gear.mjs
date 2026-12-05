@@ -212,8 +212,10 @@ export function gearRepairCost(s,item){
 export function gearEquipAction(p,a){
  const slots=['weapon','armor','hatchet','pick','shovel'];
  if(a.action==='gearUnequip'){
-  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot])return gearBad('Choose an equipped item.');
-  delete p.gearEquipped[a.slot];if(a.slot==='weapon'||a.slot==='armor')p[a.slot]=null;
+  const base=a.slot==='weapon'||a.slot==='armor';
+  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot]&&!(base&&p[a.slot]))return gearBad('Choose an equipped item.');
+  if(p.gearEquipped)delete p.gearEquipped[a.slot];
+  if(base)p[a.slot]=null;
   return gearGood('Gear unequipped.');
  }
  const item=gearOwn(p.gearItems,a.gear);

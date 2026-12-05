@@ -40,7 +40,8 @@ export function packEntries(p,tab,filter='all'){
   if(!g&&filter!=='all'&&filter!==group)continue;
   const actions=[];
   if(foods(k))actions.push(rpgButton(k==='water'?'Drink':'Eat','eat',{item:k},true));
-  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?rpgButton('Equip','equip',{item:k},true):'');
+  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?
+   (p[g.slot]===k&&!p.gearEquipped?.[g.slot]?rpgButton('Unequip','gearUnequip',{slot:g.slot}):rpgButton('Equip','equip',{item:k},true)):'');
   if(own(REALM_FORAGE,k))actions.push(rpgButton('Pack as provisions','packForage',{item:k},true));
   if(own(scrolls,k)&&!learned)actions.push(rpgButton('Learn spell','learnSpell',{spell:scrolls[k]},true));
   actions.push(rpgButton('Drop one','drop',{item:k}));

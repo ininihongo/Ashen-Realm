@@ -1,0 +1,1986 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
++<ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
+ <ul><li>Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.</li><li>Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.</li><li>The signed host update also includes the existing 076 river-mouth repair and player feedback forms.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 076">076</span><span>Smooth, Faster Water</span></summary>
+ <ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li><li>Fixed river mouths drying into disconnected pools during normal flow.</li><li>Added Bug report and Recommendation forms under Menu → Feedback.</li></ul></details>
+--- /dev/null
++++ b/docs/realms/appearance.mjs
+@@ -0,0 +1,68 @@
++// Cosmetic identity is kept separate from inventory, equipment, hitboxes,
++// and statistics. Only this small fixed schema is accepted from clients.
++function appearanceChoices(rows){
++ return Object.freeze(rows.map(([id,label,color])=>Object.freeze(color?{id,label,color}:{id,label})));
++}
++export const HUMAN_APPEARANCE_OPTIONS=Object.freeze({
++ hair:appearanceChoices([
++  ['bald','Shaved'],['cropped','Close crop'],['sidepart','Side part'],['swept','Swept back'],
++  ['braid','Braided'],['bun','Bun'],['ponytail','Ponytail'],['shoulder','Shoulder length'],
++  ['curly','Curls'],['locks','Locs'],['undercut','Undercut'],['crest','Raised crest']
++ ]),
++ head:appearanceChoices([['oval','Oval'],['round','Round'],['square','Square'],['long','Long'],['heart','Heart'],['angular','Angular']]),
++ body:appearanceChoices([['slight','Slight'],['slim','Slim'],['balanced','Balanced'],['athletic','Athletic'],['broad','Broad'],['stout','Stout']]),
++ height:appearanceChoices(Array.from({length:13},(_,i)=>[145+i*5,(145+i*5)+' cm'])),
++ gender:appearanceChoices([['female','Female'],['male','Male']]),
++ skin:appearanceChoices([
++  ['porcelain','Porcelain','#edc5ae'],['fair','Fair','#e1ad8f'],['peach','Peach','#d39a75'],
++  ['olive','Olive','#bc8b62'],['golden','Golden','#b37850'],['warm','Warm brown','#9a6246'],
++  ['bronze','Bronze','#85533e'],['umber','Umber','#714433'],['deep','Deep brown','#57352c'],['ebony','Ebony','#422c29']
++ ])
++});
++export const DEFAULT_HUMAN_APPEARANCE=Object.freeze({hair:'sidepart',head:'oval',body:'balanced',height:175,gender:'female',skin:'fair'});
++const appearanceFields=Object.keys(HUMAN_APPEARANCE_OPTIONS);
++const appearanceIndex=Object.fromEntries(appearanceFields.map(field=>[field,new Map(HUMAN_APPEARANCE_OPTIONS[field].map(o=>[o.id,o]))]));
++export function validateHumanAppearance(value){
++ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==appearanceFields.length)return null;
++ const out={};
++ for(const key of appearanceFields){
++  if(!Object.hasOwn(value,key)||!appearanceIndex[key].has(value[key]))return null;
++  out[key]=value[key];
++ }
++ return out;
++}
++function appearanceHash(id){
++ let h=2166136261;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;
++}
++const appearanceMemo=new WeakMap();
++export function humanAppearance(actor,seed=0){
++ if(!actor||typeof actor!=='object')return DEFAULT_HUMAN_APPEARANCE;
++ const id=actor.familyIdentity??(actor.role?actor.id+'@'+(actor.life??0):actor.id)??actor.name??'Wayfarer';
++ const stored=actor.appearance,gender=actor.gender;
++ const prior=appearanceMemo.get(actor);
++ if(prior&&prior.seed===seed&&prior.id===id&&prior.source===stored&&prior.gender===gender)return prior.value;
++ let value=validateHumanAppearance(stored);
++ if(!value){
++  const sex=appearanceIndex.gender.has(gender)?gender:((appearanceHash(id)^(seed>>>0))&1?'female':'male');
++  value={};for(const key of appearanceFields){
++   const group=HUMAN_APPEARANCE_OPTIONS[key];
++   const h=appearanceHash(id+'/'+seed+'/'+sex+'/'+key),mix=(Math.imul(h^(h>>>16),0x45d9f3b)>>>0);
++   value[key]=key==='gender'?sex:group[mix%group.length].id;
++  }
++ }
++ value=Object.freeze(value);
++ appearanceMemo.set(actor,{seed,id,source:stored,gender,value});
++ return value;
++}
++const appearanceBodies=Object.freeze({slight:[.86,.84],slim:[.92,.83],balanced:[1,1],athletic:[1.13,.94],broad:[1.23,1.08],stout:[1.10,1.28]});
++const appearanceFaces=Object.freeze({oval:1,round:1.09,square:1.05,long:.90,heart:.96,angular:1.01});
++const appearanceHairShades=['#211b19','#30201b','#463128','#56392b','#6b4a30','#7d5736','#975f39','#ae7443','#bc8b58'];
++export function appearancePalette(value){
++ const index=appearanceIndex.skin.get(value?.skin)??appearanceIndex.skin.get(DEFAULT_HUMAN_APPEARANCE.skin);
++ const skin=index.color,mode=appearanceIndex.hair.has(value?.hair)?value.hair:DEFAULT_HUMAN_APPEARANCE.hair;
++ const hair=appearanceHairShades[appearanceHash(mode+'/'+index.id)%appearanceHairShades.length];
++ const [shoulder,waist]=Object.hasOwn(appearanceBodies,value?.body)?appearanceBodies[value.body]:appearanceBodies.balanced;
++ const face=Object.hasOwn(appearanceFaces,value?.head)?appearanceFaces[value.head]:1;
++ const height=appearanceIndex.height.has(value?.height)?value.height/175:1;
++ return {skin,hair,height,shoulder,waist,face};
++}
+--- a/docs/realms/assets3d.mjs
++++ b/docs/realms/assets3d.mjs
+@@ -1,3 +1,4 @@
++import {humanAppearance,appearancePalette} from './appearance.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {REALM_FLORA} from './world.mjs';
+ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+@@ -240,16 +241,112 @@
+   gem(-.48,0,.84,.106,.052,.105,light,5);
+  }else if(!raptor)gem(-.48,0,tall*.68,.18,.05,.16,shadow,5);
+ }
+-export function addActorModel(mesh,o,h,time=0,combatTime=time){
++// Jaw width, temple width, face length, and cheek height. The same
++// proportions drive the 3D actor and the classic-map avatar.
++const heads={
++ oval:[.88,1,1.03,.99],round:[1.01,1.08,.91,.94],square:[1.14,1.04,.95,.96],
++ long:[.93,.91,1.12,1.07],heart:[.72,1.08,1.01,.99],angular:[1.02,.94,1.05,1.04]
++};
++export function humanHeadShape(look){return Object.hasOwn(heads,look.head)?heads[look.head]:heads.oval;}
++// Motion interpolation builds fresh actor objects every frame. Keep stable
++// cosmetic identity by actor rather than recalculating seeded options on
++// every graphics pass. A changed save record replaces the cache entry.
++const humanVisualCache=new Map();
++export function humanVisual(o,seed=0){
++ const id=o.familyIdentity??o.id??o.name;
++ if(id==null){const look=humanAppearance(o,seed);return {look,visual:appearancePalette(look)};}
++ const key=seed+'/'+id+'/'+(o.role?o.life??0:'resident');
++ const prev=humanVisualCache.get(key);
++ if(prev&&prev.source===o.appearance&&prev.gender===o.gender)return prev;
++ const look=humanAppearance(o,seed);
++ const next={source:o.appearance,gender:o.gender,look,visual:appearancePalette(look)};
++ if(humanVisualCache.size>=2048)humanVisualCache.delete(humanVisualCache.keys().next().value);
++ humanVisualCache.set(key,next);
++ return next;
++}
++export function actorVisualHeight(o,seed=0){
++ if(o.creature||o.dead)return 1;
++ return (o.child?.66:1)*humanVisual(o,seed).visual.height;
++}
++function humanHair(joint,box,style,tone,lean,width,cap,n,detail){
++ if(style==='bald')return;
++ const shadow=shade(tone,-.14),highlight=shade(tone,.15);
++ const band=(a,b,z,x,y,w,d,h,c=tone,k=7)=>joint(a*width,b+lean,z+n,x,y*width,w,d*width,h,c,k);
++ const tuft=(a,b,z,w,d,h,c=tone,turn=0)=>box(a*width,b+lean,z+n,w*width,d,h,c,turn);
++ if(style==='cropped'){
++  band(0,0,.914,.106*cap,.103,.075*cap,.072,.046,tone,detail?7:5);tuft(0,-.067,.866,.139,.050,.069,shadow);return;
++ }
++ if(!detail){
++  // Keep the bulk/outline from each style; merge the small braids, coils and
++  // locks into a few solid forms that are still legible at distant scale.
++  const top=style==='crest'?.118:style==='undercut'?.086:style==='curly'?.078:.069;
++  band(0,-.012,.914,.109*cap,style==='undercut'?.095:.109,.075*cap,.074,top,tone,5);
++  if(style==='braid'||style==='ponytail'){
++   const braid=style==='braid';
++   tuft(braid?-.063:.006,-.129,braid?.68:.73,.069,.088,braid?.24:.19,shadow,braid?.16:0);
++  }else if(style==='shoulder'||style==='locks'){
++   for(const d of [-1,1])tuft(d*.088,-.054,.72,style==='locks'?.075:.061,.144,.21,shadow,d*.13);
++  }else if(style==='bun')band(0,-.091,.930,.058,.059,.041,.041,.085,highlight,5);
++  else if(style==='sidepart'||style==='swept')
++   tuft(style==='sidepart'?.042:-.045,.055,.928,.13,.104,.056,highlight,style==='sidepart'?.26:-.26);
++  else tuft(0,-.069,.843,.153,.064,.080,shadow);
++  return;
++ }
++ const crown=.069+(style==='crest'?.025:style==='curly'?.012:0);
++ band(0,-.012,.911,.109*cap,style==='undercut'?.095:.109,.075*cap,.074,crown,tone,8);
++ if(style==='sidepart'||style==='swept'){
++  const sign=style==='sidepart'?1:-1;
++  tuft(sign*.047,.071,.927,style==='sidepart'?.119:.133,.093,.054,highlight,sign*.26);
++  tuft(-sign*.047,-.004,.877,.052,.145,.082,shadow,-sign*.14);
++  tuft(0,-.069,.870,.157,.064,.057,tone);
++ }else if(style==='curly'){
++  for(let i=0;i<7;i++){
++   const phi=i*tau/7,a=Math.sin(phi)*.082,b=Math.cos(phi)*.075;
++   band(a,b,i%2?.904:.922,.034,.035,.023,.022,.056,i%3?highlight:shadow,5);
++  }
++  tuft(0,-.073,.843,.152,.064,.078,tone);
++ }else if(style==='undercut'||style==='crest'){
++  const lofty=style==='crest';
++  for(let i=0;i<(lofty?4:3);i++)band(lofty?.008:.027,.064-i*.052,.945,.035,.043,.022,.019,lofty?.087:(.055-i*.007),i%2?tone:highlight,5);
++  for(const d of [-1,1])tuft(d*.080,-.030,.882,.025,.094,.047,shadow);
++ }else if(style==='bun'){
++  tuft(0,-.074,.861,.145,.061,.066,shadow);
++  band(0,-.091,.930,.061,.062,.039,.039,.087,highlight,7);
++  tuft(0,-.113,.942,.060,.044,.027,shadow);
++ }else if(style==='ponytail'||style==='braid'){
++  const braided=style==='braid',a=braided?-.062:.005;
++  tuft(0,-.073,.843,.155,.062,.087,shadow);
++  for(let i=0;i<(braided?5:4);i++){
++   const side=a+(braided?(i%2?.017:-.017):0),behind=-.105-i*.015;
++   band(side,behind,.873-i*.048,.046-i*.004,.050-i*.005,.030-i*.003,.037-i*.004,.058,i%2?highlight:tone,6);
++  }
++  tuft(a,-.103,.893,.053,.033,.029,'#bd8754');
++ }else if(style==='shoulder'||style==='locks'){
++  const locks=style==='locks';
++  for(const d of [-1,1]){
++   tuft(d*.079,-.039,.759,.062,.134,.172,shadow,d*.16);
++   for(let i=0;i<(locks?3:2);i++){
++    const a=d*(.072+i*.017);
++    band(a,-.058+i*.025,.718+i*.027,.031,.034,.022,.027,.133,i%2?highlight:tone,locks?5:6);
++   }
++  }
++  tuft(0,-.081,.766,.133,.063,.148,shadow);
++ }else tuft(0,-.077,.852,.153,.055,.075,shadow);
++}
++export function addActorModel(mesh,o,h,time=0,combatTime=time,seed=0,detail=true){
+  const beast=wildType(o);if(beast){addBeastModel(mesh,o,h,beast,time,combatTime);return;}
+- const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o),skinColor=skin[num%skin.length];
++ const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o);
+  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
+  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
+  const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';
+  const ogre=monster&&(orc||!o.warKind&&(o.tier>=3||/ogre/i.test(o.creature??''))),wight=monster&&!ogre&&!o.warKind&&(o.tier===2||/wight/i.test(o.creature??''));
+- const goblin=monster&&!ogre&&!wight,scale=o.child?.66:orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
+- const build=o.child?.75:ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
+- const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=hair[(num>>>5)%hair.length];
++ const {look,visual}=!monster?humanVisual(o,seed):{};
++ const skinColor=visual?.skin??skin[num%skin.length];
++ const goblin=monster&&!ogre&&!wight,scale=(o.child?.66:orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1)*(visual?.height??1);
++ const build=visual?(o.child?.75:1)*visual.shoulder:(o.child?.75:ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035);
++ const waist=visual?visual.waist/visual.shoulder:1,hips=waist*(look?.gender==='female'?1.06:1);
++ const leather=o.armor==='leathers',robe=o.armor==='robes',plate=o.armor==='armor';
++ const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=visual?.hair??hair[(num>>>5)%hair.length];
+  const sx=(a,b)=>x+sideX*a*build+faceX*b,sy=(a,b)=>y+sideY*a*build+faceY*b;
+  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];
+  const box=(a,b,z,w,d,t,color,turn=0)=>mesh.box(sx(a,b),sy(a,b),h+z*scale,d,w*build,t*scale,color,yaw+turn);
+@@ -264,7 +361,7 @@
+   jewel(mesh,sx(0,.34),sy(0,.34),h+.01,.10,.095,.18,monster?'#8b8c62':skinColor,6,yaw);
+   return;
+  }
+- const gait=(o.stride??0)*.048*Math.sin(o.gait??time*12),steps=[-.105,.105];
++ const gait=(o.stride??0)*.048*Math.sin(o.gait??time*12),steps=[-.105*hips,.105*hips];
+  const boot=monster?'#4c442f':'#494242',pants=o.armor==='armor'?'#78838e':shade(hue,-.36);
+  const face=orc?'#78904e':hob?'#ae7758':ogre?'#9a9463':wight?'#c0c5bc':goblin?'#849d4f':skinColor;
+  for(let i=0;i<2;i++){
+@@ -290,29 +387,31 @@
+  const bowDraw=active&&cue.kind==='ranged',casting=active&&['magic','heal','shield'].includes(cue.kind);
+  const charge=(bowDraw||casting)?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
+  const lean=swing?clock<cue.impact?-.045*prepare:.12*Math.sin(contact*Math.PI*.75)*(1-settle):guard?.045:-.035*charge;
+- const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
+- joint(0,lean*.42,.33,.12,.158,.14,.217,.30,chestLow,7);
++ const chestLow=plate?'#707b88':look&&leather?'#754b36':look&&robe?'#574480':hue;
++ const chestTop=plate?'#9ea9ad':look&&leather?'#89634b':look&&robe?'#7865a0':shade(hue,.14);
++ joint(0,lean*.42,.33,.12,.158*hips,.14,.217,.30,chestLow,7);
+  joint(0,lean,.63,.14,.217,.084,.118,.10,chestTop,7);
+- box(0,0,.404,.314,.253,.045,'#544436');
++ box(0,0,.404,.314*waist,.253,.045,'#544436');
+  box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
+- if(o.armor==='armor'){
++ if(plate){
+   const breast=lean*.67;
+   for(let row=0;row<3;row++){
+    const high=.455+row*.052,span=.136+row*.023,depth=.123+breast+row*.006;
+    box(0,depth,high,span*2,.032,.040,row%2?'#9aa7ae':'#7b8d98');
+    for(const sign of [-1,1])box(sign*span*.70,depth+.024,high+.012,.023,.014,.019,'#c5b18b');
+   }
+- }else if(o.armor==='leathers'){
++ }else if(leather){
+   for(const a of [-1,1])box(a*.111,.132+lean*.55,.445,.063,.024,.16,a<0?'#70523d':'#866144',a*.12);
+   box(0,.149+lean*.60,.529,.097,.021,.063,'#b08453');
+- }else if(o.armor==='robes'){
++ }else if(robe){
++  if(look)joint(0,0,.13,.154,.157*hips,.125,.137*waist,.285,'#574480',8);
+   for(const a of [-1,1])box(a*.052,.136+lean*.68,.46,.022,.019,.171,'#c5a565');
+   jewel(mesh,sx(0,.154+lean*.72),sy(0,.154+lean*.72),h+scale*.566,.041,.030,.06,'#81c6c3',5,yaw);
+  }
+- const armored=o.armor==='armor'||watch;
++ const armored=plate||monster&&watch;
+  for(const a of [-1,1]){
+   const elbow=.226*a,relay=a*.022,travel=a*gait;
+-  joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':shade(hue,a<0?-.05:.07),5);
++  joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':look&&leather?'#704b38':look&&robe?'#655187':shade(hue,a<0?-.05:.07),5);
+   if(a===1&&(guard||active)){
+    const aa=(swing||guard)?handA:.22-charge*.11,bb=(swing||guard)?handB:bowDraw?.25-charge*.15:.19,hh=(swing||guard)?handH:.53+charge*.1;
+    const a0=p(elbow,.02,.52),a1=p(aa,bb,hh);
+@@ -322,7 +421,42 @@
+    joint(aa,bb,hh-.035,.055,.053,.054,.05,.075,face,5);
+   }else joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
+   if(armored)jewel(mesh,sx(elbow,.011),sy(elbow,.011),h+scale*.594,.085,.091*build,scale*.123,'#a7b1b8',5,yaw);
+- }
++  else if(look&&leather)box(elbow,.008,.469,.127,.132,.081,'#614737',a*.11);
++ }
++ if(look){
++  const [jaw,brow,length,cheek]=humanHeadShape(look),width=visual.face/(o.child?visual.shoulder:build);
++  const rise=(length-1)*.10,cap=length*.20+.80;
++  if(detail){
++   joint(0,lean,.688,.060,.057*width,.066,.067*width,.088,shade(face,-.06),6);
++   joint(0,.023+lean,.751,.079,.072*jaw*width,.098,.105*brow*width,.116*cheek,face,8);
++   joint(0,.015+lean,.751+.116*cheek,.098,.105*brow*width,.097,.101*brow*width,.052+rise,face,8);
++   joint(0,.015+lean,.803+.116*cheek+rise,.097,.101*brow*width,.065,.071*width,.044,face,8);
++   box(0,.115+lean,.797+rise,.035*width,.035,.042,shade(face,.04));
++   box(0,.114+lean,.788+rise,.055*width,.011,.009,shade(face,-.34));
++   for(const a of [-1,1]){
++    box(a*.043*width,.115+lean,.841+rise,.024*width,.023,.016,'#352a29');
++    joint(a*.094*brow*width,.007+lean,.813,.029,.018*width,.021,.014*width,.042,shade(face,-.08),5);
++   }
++  }else{
++   joint(0,lean,.688,.057,.057*width,.066,.067*width,.088,shade(face,-.06),5);
++   joint(0,.019+lean,.751,.079,.072*jaw*width,.098,.105*brow*width,.116*cheek,face,5);
++   joint(0,.015+lean,.751+.116*cheek,.098,.105*brow*width,.065,.071*width,.096+rise,face,5);
++  }
++  if(plate){
++   joint(0,lean,.869+rise,.121,.120*brow*width,.118,.122*brow*width,.063,'#83949f',8);
++   joint(0,lean,.932+rise,.118,.122*brow*width,.081,.084*width,.062,'#a3afb5',8);
++   box(0,.126+lean,.829+rise,.166*brow*width,.038,.036,'#526674');
++   box(0,.141+lean,.859+rise,.181*brow*width,.023,.020,'#b8c1c2');
++  }else{
++   humanHair(joint,box,look.hair,hairColor,lean,width*brow,cap,rise,detail);
++   if(robe){
++    for(const a of [-1,1])box(a*.113*width,-.013+lean,.812+rise,.051*width,.152,.137,'#655386',a*.15);
++    joint(0,-.057+lean,.892+rise,.120,.119*brow*width,.066,.075*width,.106,'#78639c',8);
++    box(0,-.072+lean,.799+rise,.170*width,.058,.130,'#5e4b83');
++   }
++  }
++  if(plate&&o.factionColor)box(0,.156+lean*.85,.511,.104,.025,.153,o.factionColor);
++ }else{
+  joint(0,lean,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
+  joint(0,.017+lean,.752,.091,.092,.103,.105,.153,face,8);
+  joint(0,.014+lean,.905,.103,.105,.065,.072,.056,face,8);
+@@ -344,6 +478,7 @@
+  if(goblin||ogre){
+   for(const a of [-1,1])mesh.tri(p(a*.089,.01+lean,.872),p(a*.149,.005+lean,.912),p(a*.088,.058+lean,.798),face);
+   if(ogre)for(const a of [-1,1])joint(a*.063,.115+lean,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
++ }
+  }
+  if(role||o.party){
+   const cape=o.factionColor??(role===2?'#a94139':role?'#377e75':'#6e8277');
+--- /dev/null
++++ b/docs/realms/character-create.mjs
+@@ -0,0 +1,132 @@
++import {HUMAN_APPEARANCE_OPTIONS,DEFAULT_HUMAN_APPEARANCE,validateHumanAppearance} from './appearance.mjs';
++
++const fields=[['hair','Hairstyle'],['head','Head shape'],['body','Build'],['height','Height'],['gender','Gender'],['skin','Skin tone']];
++const defaults=()=>({...DEFAULT_HUMAN_APPEARANCE});
++const contexts={
++ solo:'Choose the wayfarer who will begin your solo realm.',
++ host:'Choose the wayfarer who will host this campaign.',
++ guest:'Choose the wayfarer who will enter this campaign.',
++};
++const node=(doc,tag,props={},text)=>{
++ const element=doc.createElement(tag);
++ Object.assign(element,props);
++ if(text!==undefined)element.textContent=text;
++ return element;
++};
++
++export function createCharacterCreator({drawPreview,document:doc=document}={}){
++ let modal,form,title,context,canvas,swatch,summary,note;
++ let fieldsByName;
++ let pending=null,returnTo=null,angle=.32,lastFrame='';
++ function draft(){
++  const data=Object.fromEntries(fields.map(([field])=>[field,field==='height'?Number(fieldsByName[field].value):fieldsByName[field].value]));
++  return validateHumanAppearance(data);
++ }
++ function refresh(){
++  const appearance=draft();
++  if(!appearance)return;
++  const key=JSON.stringify([appearance,angle]);
++  if(key!==lastFrame){
++   lastFrame=key;
++   try{canvas.hidden=!(typeof drawPreview==='function'&&drawPreview(canvas,appearance,angle)!==false);}
++   catch{canvas.hidden=true;}
++   note.hidden=!canvas.hidden;
++  }
++  const selected=field=>HUMAN_APPEARANCE_OPTIONS[field].find(o=>o.id===appearance[field]);
++  swatch.style.backgroundColor=selected('skin')?.color??'transparent';
++  summary.textContent=[selected('height')?.label,selected('body')?.label,selected('hair')?.label].filter(Boolean).join(' · ');
++ }
++ function write(value){
++  for(const [field] of fields)fieldsByName[field].value=String(value[field]);
++  refresh();
++ }
++ function finish(value){
++  if(!pending)return;
++  const resolve=pending,trigger=returnTo;
++  pending=returnTo=null;
++  if(modal.open)modal.close();
++  if(!value&&trigger?.isConnected)trigger.focus({preventScroll:true});
++  resolve(value);
++ }
++ function create(){
++  const el=(tag,props,text)=>node(doc,tag,props,text);
++  modal=el('dialog',{id:'characterCreator',className:'character-create'});
++  modal.setAttribute('aria-labelledby','characterCreatorTitle');
++  modal.setAttribute('aria-describedby','characterCreatorContext characterCreatorPermanent');
++  form=el('form',{className:'character-create-form'});
++  const heading=el('div',{className:'character-create-header'});
++  title=el('h2',{id:'characterCreatorTitle'},'Create your hero');
++  context=el('p',{id:'characterCreatorContext'});
++  heading.append(el('span',{className:'rpg-kicker'},'New Age Nights · Character creation'),title,context);
++  const studio=el('figure',{className:'character-create-studio','ariaLabel':'Appearance preview'});
++  const backdrop=el('div',{className:'character-create-preview'});
++  canvas=el('canvas',{width:360,height:400,className:'character-create-model'});
++  canvas.setAttribute('aria-hidden','true');
++  note=el('span',{className:'character-create-unavailable',hidden:true},'Model preview unavailable');
++  backdrop.append(canvas,note);
++  summary=el('figcaption',{className:'character-create-summary'});
++  const turn=el('div',{className:'character-create-turn'});
++  for(const [sign,label,glyph] of [[-1,'Rotate preview left','↶'],[1,'Rotate preview right','↷']]){
++   const button=el('button',{type:'button',className:'character-create-turn-button'},glyph);
++   button.setAttribute('aria-label',label);
++   button.onclick=()=>{angle=(angle+sign*Math.PI/4+Math.PI*2)%(Math.PI*2);refresh();};
++   turn.append(button);
++  }
++  studio.append(backdrop,summary,turn);
++  const options=el('fieldset',{className:'character-create-fields'});
++  options.append(el('legend',{},'Appearance'));
++  fieldsByName={};
++  for(const [id,label] of fields){
++   const row=el('label',{className:'character-create-choice'}),select=el('select',{name:id,id:'heroLook-'+id});
++   const line=el('span',{className:'character-create-label'},label);
++   if(id==='skin'){
++    swatch=el('span',{className:'character-create-swatch'});swatch.setAttribute('aria-hidden','true');line.append(swatch);
++   }
++   for(const option of HUMAN_APPEARANCE_OPTIONS[id])select.append(el('option',{value:String(option.id)},option.label));
++   fieldsByName[id]=select;row.append(line,select);options.append(row);
++   select.addEventListener('input',refresh);select.addEventListener('change',refresh);
++  }
++  const main=el('div',{className:'character-create-main'}),extras=el('div',{className:'character-create-extras'});
++  const shuffle=el('button',{type:'button',id:'characterCreatorShuffle'},'Randomize');
++  const reset=el('button',{type:'button',id:'characterCreatorReset'},'Reset');
++  shuffle.onclick=()=>{
++   const current=draft(),pick=options=>options[Math.floor(Math.random()*options.length)].id;
++   const randomized=Object.fromEntries(fields.map(([id])=>[id,pick(HUMAN_APPEARANCE_OPTIONS[id])]));
++   // Never make a randomize press look unresponsive.
++   if(fields.every(([id])=>current?.[id]===randomized[id])){
++    const hair=HUMAN_APPEARANCE_OPTIONS.hair.filter(o=>o.id!==current.hair);
++    randomized.hair=pick(hair);
++   }
++   write(randomized);
++  };
++  reset.onclick=()=>{angle=.32;write(defaults());};extras.append(shuffle,reset);options.append(extras);
++  main.append(studio,options);
++  const footer=el('div',{className:'character-create-footer'});
++  const permanent=el('p',{id:'characterCreatorPermanent'},'Your choices are permanent for this hero once you enter the realm.');
++  const actions=el('div',{className:'character-create-actions'});
++  const back=el('button',{type:'button',id:'characterCreatorBack'},'Back');
++  const enter=el('button',{type:'submit',className:'prim',id:'characterCreatorEnter'},'Enter realm');
++  back.onclick=()=>finish(null);actions.append(back,enter);footer.append(permanent,actions);
++  form.append(heading,main,footer);modal.append(form);doc.body.append(modal);
++  form.addEventListener('submit',event=>{
++   event.preventDefault();
++   const appearance=draft();if(appearance)finish(appearance);
++  });
++  modal.addEventListener('cancel',event=>{event.preventDefault();finish(null);});
++  modal.addEventListener('close',()=>{if(!modal.open)finish(null);});
++ }
++ return {
++  get open(){return !!pending;},
++  choose({kind='solo',trigger=doc.activeElement}={}){
++   if(pending)return Promise.resolve(null);
++   if(!modal)create();
++   context.textContent=contexts[kind]??contexts.solo;
++   angle=.32;lastFrame='';write(defaults());
++   returnTo=trigger;
++   return new Promise(resolve=>{
++    pending=resolve;modal.showModal();
++    fieldsByName.hair.focus({preventScroll:true});
++   });
++  }
++ };
++}
+--- a/docs/realms/gear.mjs
++++ b/docs/realms/gear.mjs
+@@ -212,8 +212,10 @@
+ export function gearEquipAction(p,a){
+  const slots=['weapon','armor','hatchet','pick','shovel'];
+  if(a.action==='gearUnequip'){
+-  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot])return gearBad('Choose an equipped item.');
+-  delete p.gearEquipped[a.slot];if(a.slot==='weapon'||a.slot==='armor')p[a.slot]=null;
++  const base=a.slot==='weapon'||a.slot==='armor';
++  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot]&&!(base&&p[a.slot]))return gearBad('Choose an equipped item.');
++  if(p.gearEquipped)delete p.gearEquipped[a.slot];
++  if(base)p[a.slot]=null;
+   return gearGood('Gear unequipped.');
+  }
+  const item=gearOwn(p.gearItems,a.gear);
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -5,7 +5,7 @@
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {hostileRankLabel,isWildPackAlpha,wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
++import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+@@ -103,7 +103,38 @@
+  ctx.textAlign=alignment;ctx.font='600 '+font+'px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#111d20e1';
+  ctx.strokeText(msg,x,y);ctx.fillStyle=col;ctx.fillText(msg,x,y);
+ }
+-function person(ctx,o,x,y,z,color,combatTime){
++function classicHumanFace(ctx,look,ink,armor,x,y,r,facing){
++ const [jaw,brow,length,cheek]=humanHeadShape(look),fx=r*ink.face;
++ const h=y-r*.61,w=fx*.40*brow,height=r*.38*length;
++ const sign=Math.cos(facing)<0?-1:1;
++ const hair=ink.hair,long=['shoulder','locks'].includes(look.hair);
++ const hat=armor==='armor',hood=armor==='robes';
++ if(long&&!hat)ellipse(ctx,x,h+r*.27,w*1.26,height*1.34,hair);
++ if(look.head==='square'||look.head==='heart'||look.head==='angular'){
++  shape(ctx,[[x-w*.74,h-height],[x+w*.74,h-height],[x+w,h-height*.09],[x+w*jaw*.76,h+height*.80],[x-w*jaw*.76,h+height*.80],[x-w,h-height*.09]],ink.skin);
++ }else ellipse(ctx,x,h,w,height,ink.skin);
++ if(hat){
++  ellipse(ctx,x,h-height*.58,w*1.16,height*.64,'#9cafb4');
++  stroke(ctx,x-w,h-height*.10,x+w,h-height*.10,'#526674',Math.max(.65,r*.14));
++ }else if(hood){
++  ellipse(ctx,x,h-height*.65,w*1.20,height*.63,'#78639c');
++  for(const d of [-1,1])stroke(ctx,x+d*w*.94,h-height*.9,x+d*w*.80,h+height*.76,'#655386',Math.max(.50,r*.12));
++ }else if(look.hair!=='bald'){
++  const k=look.hair==='cropped'?.38:look.hair==='curly'?.77:.55;
++  ellipse(ctx,x,h-height*.63,w*1.03,height*k,hair);
++  if(look.hair==='sidepart'||look.hair==='swept')ellipse(ctx,x+sign*w*.34,h-height*.80,w*.70,height*.29,hair);
++  if(look.hair==='braid'||look.hair==='ponytail')stroke(ctx,x-sign*w*.67,h-height*.34,x-sign*w*.97,h+height*1.39,hair,Math.max(.65,r*(look.hair==='braid'?.16:.23)));
++  if(look.hair==='bun')dot(ctx,x-sign*w*.82,h-height*.97,r*.18,hair);
++  if(look.hair==='crest'||look.hair==='undercut')ellipse(ctx,x+sign*w*.14,h-height*1.09,w*(look.hair==='crest'?.37:.65),height*.55,hair);
++  if(look.hair==='curly')for(let i=-1;i<=1;i++)dot(ctx,x+w*.63*i,h-height*(i===0?.96:.77),r*.13,hair);
++  if(look.hair==='locks')for(const d of [-1,1])stroke(ctx,x+d*w*.86,h-height*.29,x+d*w*1.04,h+height*1.35,hair,Math.max(.65,r*.17));
++ }
++ if(r>=4){
++  const px=x+Math.cos(facing)*w*.25,py=h+Math.sin(facing)*height*.17;
++  dot(ctx,px-w*.25,py,Math.max(.44,r*.069),'#302923');dot(ctx,px+w*.25,py,Math.max(.44,r*.069),'#302923');
++ }
++}
++export function drawClassicActor(ctx,o,x,y,z,color,combatTime,seed=0){
+  if(o.child)z*=.66;
+  const beast=wildType(o);
+  if(beast){
+@@ -128,6 +159,8 @@
+   if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
+   ctx.restore();return;
+  }
++ const {look,visual:ink}=!o.creature&&!o.dead?humanVisual(o,seed):{};
++ if(ink)z*=ink.height;
+  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
+  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
+  const forward=Math.atan2(o.aimY??0,o.aimX??d);
+@@ -139,15 +172,21 @@
+  }
+  ellipse(ctx,x,y+r*.48,r*1.15,r*.55,'#13212288');
+  if(o.hp<=0){ellipse(ctx,x,y,r*1.2,r*.55,'#723b39');return;}
+- if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,'#cda37b');return;}
+- const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33;
+- stroke(ctx,x-r*.38,y+r*.28,x-r*.56+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
+- stroke(ctx,x+r*.35,y+r*.27,x+r*.52-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
+- shape(ctx,[[x-r*.65,y-r*.21],[x+r*.65,y-r*.21],[x+r*.49,y+r*.47],[x-r*.49,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':color);
++ if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,ink?.skin??'#cda37b');return;}
++ const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33,shoulder=ink?.shoulder??1,waist=ink?.waist??1;
++ stroke(ctx,x-r*.38*waist,y+r*.28,x-r*.56*waist+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
++ stroke(ctx,x+r*.35*waist,y+r*.27,x+r*.52*waist-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
++ shape(ctx,[[x-r*.65*shoulder,y-r*.21],[x+r*.65*shoulder,y-r*.21],[x+r*.49*waist,y+r*.47],[x-r*.49*waist,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':ink&&o.armor==='leathers'?'#84573c':color);
+  if((o.armor==='armor'||o.armor==='robes')&&o.factionColor)stroke(ctx,x-r*.27,y-r*.09,x+r*.28,y+r*.33,o.factionColor,Math.max(1,r*.24));
+- dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
+- ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
+- if(o.role&&Number.isFinite(o.aimX)&&z>=11)dot(ctx,x+Math.cos(forward)*r*.31,y-r*.62+Math.sin(forward)*r*.31,r*.095,'#302923');
++ if(ink){
++  if(o.armor==='leathers')stroke(ctx,x-r*.32*shoulder,y-r*.14,x+r*.31*waist,y+r*.27,'#c49361',Math.max(.65,r*.14));
++  if(o.armor==='armor')for(const side of [-1,1])ellipse(ctx,x+side*r*.59*shoulder,y-r*.09,r*.22,r*.19,'#bbc5c6');
++  if(o.armor==='robes')shape(ctx,[[x-r*.44*waist,y+r*.16],[x+r*.44*waist,y+r*.16],[x+r*.53*waist,y+r*.65],[x-r*.53*waist,y+r*.65]],'#655187');
++  classicHumanFace(ctx,look,ink,o.armor,x,y,r,forward);
++ }else{
++  dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
++  ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
++ }
+  if(guarded){
+   const ux=Math.cos(forward),uy=Math.sin(forward);
+   const px=x+r*.8*ux,py=y+r*.8*uy;
+@@ -935,7 +974,7 @@
+  for(const o of ents){
+   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
+   if(o.ghost)ctx.globalAlpha=.42;
+-  const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
++  const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
+   if(o.ghost)ctx.globalAlpha=1;
+   if(o.hp>0&&z>=8&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -8,7 +8,7 @@
+ import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
++import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+@@ -59,6 +59,45 @@
+   this.quad(...top,color);
+   for(let i=0;i<4;i++)this.quad(points[i],points[(i+1)%4],top[(i+1)%4],top[i],color);
+  }
++}
++// At map zoom the face is only a few CSS pixels across. Keep close actors
++// detailed regardless of zoom, while distant faces follow projected scale.
++// The local actor and creation studio always use the full game model.
++export function actorMeshDetail(cam,actor,localId,ground=0,basis=null){
++ if(actor.id===localId||actor.creature||actor.dead)return true;
++ const dx=actor.x-cam.x,dy=actor.y-cam.y;
++ if(dx*dx+dy*dy<=16)return true;
++ if(!cam.fp)return cam.scale>=24;
++ const lens=basis??perspectiveBasis(cam);
++ const depth=perspectiveSpace(cam,actor.x,actor.y,ground+.80,lens).z;
++ return depth>=VIEW_NEAR&&cam.h*.5*lens.lens>=depth*24;
++}
++// Character creation uses exactly the live world's humanoid mesh. Draw a
++// small study from the front with a CPU painter, not a second avatar art set.
++export function drawHeroPreview(canvas,appearance,angle=.32){
++ const ctx=canvas?.getContext?.('2d');
++ if(!ctx||canvas.width<8||canvas.height<8)return false;
++ const w=canvas.width,h=canvas.height,scale=Math.min(w*.77,h*.72),x=w*.50,y=h*.88;
++ const spin=Number.isFinite(angle)?angle:.32,mesh=new RealmMesh();
++ addActorModel(mesh,{x:0,y:0,hp:100,id:'character-preview',role:2,appearance,aimX:Math.cos(spin),aimY:Math.sin(spin)},0,0,0,0);
++ const bg=ctx.createLinearGradient(0,0,0,h);
++ bg.addColorStop(0,'#26352f');bg.addColorStop(1,'#101815');
++ ctx.clearRect(0,0,w,h);ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
++ ctx.beginPath();ctx.ellipse(x,y,scale*.22,scale*.043,0,0,Math.PI*2);ctx.fillStyle='#060c0a82';ctx.fill();
++ const project=(a,b,z)=>[x+b*scale,y-(z*.98-a*.19)*scale];
++ const faces=[];
++ for(let i=0;i<mesh.values.length;i+=18){
++  const v=mesh.values,k=[i,i+6,i+12],pts=k.map(j=>project(v[j],v[j+1],v[j+2]));
++  const [r,g,b]=[v[i+3],v[i+4],v[i+5]].map(q=>Math.max(0,Math.min(255,Math.round(q*275))));
++  const z=k.reduce((sum,j)=>sum+v[j]*.98+v[j+2]*.19,0);
++  faces.push({pts,z,color:'rgb('+r+','+g+','+b+')'});
++ }
++ faces.sort((a,b)=>a.z-b.z);
++ for(const {pts,color} of faces){
++  ctx.beginPath();ctx.moveTo(...pts[0]);ctx.lineTo(...pts[1]);ctx.lineTo(...pts[2]);ctx.closePath();
++  ctx.fillStyle=color;ctx.fill();
++ }
++ return true;
+ }
+ function makeGPU(canvas){
+  const gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
+@@ -1048,6 +1087,7 @@
+    if(!b||Math.max(Math.abs(b.x-region.x),Math.abs(b.y-region.y))>region.r+2*SIDE)buildingModels.delete(id);
+   }
+   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
++  const actorLens=cam.fp?perspectiveBasis(cam):null;
+   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
+    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
+    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
+@@ -1062,7 +1102,8 @@
+    if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&same(o)&&visible(o))
+     addWorldProp(scene,'corpse',{...o,corpse:{shape:'ooze',color:'#687556',angle:0}},realmVisualHeight(s,o));
+    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
+-    const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
++    const h=realmVisualHeight(s,o),field=heraldry.actor(o),detail=actorMeshDetail(cam,o,eye.id,h,actorLens);
++    addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime,s.seed,detail);
+     if(o.hp>0&&z>=9&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+      const spin=t*2+i*Math.PI/2;
+      scene.box(o.x+Math.cos(spin)*.47,o.y+Math.sin(spin)*.47,h+.67+(1+Math.sin(spin*1.5))*.19,.071,.071,.071,i%2?'#edc47e':'#fff0ad');
+@@ -1095,13 +1136,13 @@
+    drawEntrancePlaque(ctx,sign,a.x,a.y,z);
+   }
+   for(const {o,h} of labels){
+-   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
++   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13*actorVisualHeight(o,s.seed)));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
+    if(v.behind||cam.fp&&v.forward>17)continue;
+    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
+    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
+   }
+   for(const {o,h} of advisors){
+-   const a=reliefProject(cam,o.x,o.y,h+1.53);if(a.behind)continue;
++   const a=reliefProject(cam,o.x,o.y,h+1.53*actorVisualHeight(o,s.seed));if(a.behind)continue;
+    ctx.save();ctx.font='700 '+Math.max(11,Math.min(z*.56,19))+'px system-ui';ctx.strokeStyle='#163334';
+    ctx.lineWidth=3;ctx.strokeText('◆',a.x,a.y);ctx.fillStyle='#83e8e6';ctx.fillText('◆',a.x,a.y);ctx.restore();
+   }
+--- a/docs/realms/rpg-menu.css
++++ b/docs/realms/rpg-menu.css
+@@ -170,3 +170,59 @@
+ .realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
+ .realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
+ .realm-feedback [role=status]:empty{display:none;}
++
++/* Character creation is a title-screen modal, not a live-game editor. */
++.minimal-shell .character-create {
++ width:min(calc(100vw - 28px),710px);max-height:calc(100dvh - 26px);padding:0;
++ border-color:#896c46;border-top-color:#d6b47b;
++ background:linear-gradient(155deg,#332b21,#24201a 58%,#1b1916);
++}
++.character-create-form {display:grid;gap:18px;padding:clamp(15px,3vw,27px);margin:0;}
++.character-create-header h2 {margin:.3rem 0 .23rem;font:400 clamp(1.45rem,4vw,2.15rem)/1.12 var(--rpg-serifs,Georgia,serif);color:#f2e5cb;}
++.character-create-header p,.character-create-footer p {margin:0;color:var(--soft,#c1b8a9);font-size:.85rem;line-height:1.42;}
++.character-create-main {display:grid;grid-template-columns:minmax(170px,.76fr) minmax(0,1.15fr);gap:clamp(13px,3vw,23px);align-items:start;}
++.character-create-studio {
++ margin:0;position:relative;overflow:hidden;display:grid;gap:4px;justify-items:center;padding:8px 8px 9px;
++ border:1px solid #b7905654;border-radius:3px;background:#191813a6;
++}
++.character-create-preview {
++ position:relative;width:100%;height:180px;display:grid;place-items:center;isolation:isolate;overflow:hidden;
++ background:radial-gradient(ellipse at 50% 45%,#75614565,#29232117 70%);
++}
++.character-create-preview::after {
++ content:'';position:absolute;z-index:-1;width:82%;height:20%;left:9%;bottom:7%;
++ border:1px solid #d8b26b5e;border-radius:50%;box-shadow:0 0 0 5px #9872401e;
++ background:radial-gradient(ellipse,#0c0b0999,#17141055 70%,transparent 73%);pointer-events:none;
++}
++.character-create-model {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;}
++.character-create-model[hidden],.character-create-unavailable[hidden] {display:none;}
++.character-create-unavailable {font-size:.75rem;color:var(--soft,#c1b8a9);text-align:center;}
++.character-create-summary {min-height:1.4rem;text-align:center;font-size:.74rem;line-height:1.3;color:#d7c3a1;padding:.1rem;}
++.character-create-turn {display:flex;gap:7px;}
++.character-create-turn .character-create-turn-button {min-width:42px;min-height:38px;padding:.2rem .65rem;line-height:1;font-size:1.12rem;}
++.character-create-fields {border:0;padding:0;margin:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;}
++.character-create-fields legend {padding:0;margin:0 0 .5rem;color:#e8d6b7;font:500 1.05rem/1.2 var(--rpg-serifs,Georgia,serif);}
++.character-create-choice {display:grid;gap:4px;min-width:0;color:#ddd0bc;font-size:.79rem;}
++.character-create-label {display:flex;align-items:center;gap:7px;}
++.character-create-swatch {display:inline-block;border:1px solid #f2d5a576;border-radius:50%;width:.76em;height:.76em;flex:none;}
++.character-create-choice select {width:100%;min-width:0;min-height:43px;font-size:.9rem;padding:.5rem .55rem;}
++.character-create-extras,.character-create-actions {display:flex;flex-wrap:wrap;gap:8px;}
++.character-create-extras {grid-column:1/-1;padding:.2rem 0 0;}
++.character-create-extras button,.character-create-actions button {min-height:42px;padding:.5rem .8rem;}
++.character-create button {touch-action:manipulation;}
++.character-create-footer {border-top:1px solid var(--line,#c5a77a36);padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;}
++.character-create-footer p {font-size:.76rem;max-width:27ch;}
++.character-create-actions {flex:none;}
++.minimal-shell .lobby .party-create-note {margin:.35rem 0;color:var(--soft,#c1b8a9);font-size:.78rem;line-height:1.4;}
++@media (max-width:550px) {
++ .character-create-form {gap:10px;padding:14px;max-height:calc(100dvh - 28px);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;}
++ .character-create-main {grid-template-columns:minmax(0,1fr);gap:9px;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:4px;padding:2px;margin:-2px;}
++ .character-create-studio {padding:4px 7px 7px;grid-template-columns:minmax(0,1fr) auto;align-items:center;}
++ .character-create-preview {grid-column:1/-1;height:clamp(100px,19dvh,132px);}
++ .character-create-summary {text-align:left;justify-self:start;align-self:center;}
++ .character-create-turn {justify-self:end;}
++ .character-create-footer {align-items:flex-start;flex-wrap:wrap;padding-top:9px;}
++ .character-create-footer p {flex:1 1 100%;max-width:none;}
++ .character-create-actions {margin-inline-start:auto;}
++ .character-create-fields {gap:8px 12px;}
++}
+--- a/docs/realms/rpg-menu.mjs
++++ b/docs/realms/rpg-menu.mjs
+@@ -40,7 +40,8 @@
+   if(!g&&filter!=='all'&&filter!==group)continue;
+   const actions=[];
+   if(foods(k))actions.push(rpgButton(k==='water'?'Drink':'Eat','eat',{item:k},true));
+-  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?rpgButton('Equip','equip',{item:k},true):'');
++  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?
++   (p[g.slot]===k&&!p.gearEquipped?.[g.slot]?rpgButton('Unequip','gearUnequip',{slot:g.slot}):rpgButton('Equip','equip',{item:k},true)):'');
+   if(own(REALM_FORAGE,k))actions.push(rpgButton('Pack as provisions','packForage',{item:k},true));
+   if(own(scrolls,k)&&!learned)actions.push(rpgButton('Learn spell','learnSpell',{spell:scrolls[k]},true));
+   actions.push(rpgButton('Drop one','drop',{item:k}));
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,3 +1,4 @@
++import {humanAppearance,validateHumanAppearance} from './appearance.mjs';
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+ import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+@@ -57,8 +58,24 @@
+  p.points=8;p.xp=0;p.vision={};p.quests={};p.lastAbility=0;
+  return p;
+ }
+-export function createRealm(seed,settlementGen=1){
++function finishHeroAppearance(p,value,seed){
++ const clean=validateHumanAppearance(value)??humanAppearance(p,seed);
++ p.appearance={...clean};p.gender=clean.gender;return p;
++}
++// Old saves did not store cosmetic choices. Lock a stable base without
++// asking an existing hero to repeat creation or changing legacy gender.
++export function sealRealmAppearances(s){
++ let changed=false;
++ for(const p of Object.values(s.players??{})){
++  if(p.role<2)continue;
++  const v=validateHumanAppearance(p.appearance);
++  if(!v||p.gender!==v.gender){finishHeroAppearance(p,v,s.seed);changed=true;}
++ }
++ return changed;
++}
++export function createRealm(seed,settlementGen=1,appearance=null){
+  const p=starterCharacter(2,-.2,0),a=starterCharacter(1,1.4,0);
++ if(appearance)finishHeroAppearance(p,appearance,seed);
+  const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
+  // Both adventurers arrive with a locally surveyed starting clearing.
+@@ -4239,7 +4256,8 @@
+ function familyIdentity(n){return n.familyIdentity??(n.role?n.id+'@'+(n.life??0):n.id);}
+ export function realmGender(s,n){
+  if(!n||n.wild==='slime'||oozeType(n))return null;
+- return n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male';
++ const base=validateHumanAppearance(n.appearance);
++ return base?.gender??(n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male');
+ }
+ function familyAdults(s,a,b){
+  return a!==b&&alive(a)&&alive(b)&&!a.child&&!b.child&&!a.creature&&!b.creature&&
+@@ -4775,7 +4793,7 @@
+   replacement.points=0;replacement.vision=p.vision;replacement.fogRevision=(p.fogRevision??0)+1;
+   replacement.succeededAdvisor=successor.id;
+   replacement.familyIdentity=familyIdentity(successor);
+-  replacement.gender=realmGender(s,successor);
++  finishHeroAppearance(replacement,humanAppearance(successor,s.seed),s.seed);
+   if(s.dynasty===1){
+    dynastyRemember(s,p);
+    replacement.ageOrigin=successor.ageOrigin;
+@@ -4793,6 +4811,7 @@
+    town.roster=town.roster.filter(id=>id!==successor.id);
+   delete s.people[successor.id];
+  }else{
++  finishHeroAppearance(replacement,null,s.seed);
+   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
+   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
+  }
+@@ -4814,11 +4833,8 @@
+  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
+- if(type==='familyGender'){
+-  if(p.hp<=0||p.ghost||p.offline||p.child||p.spouse||p.children?.length||Object.values(s.people).some(n=>n.court?.to===familyIdentity(p))||!['male','female'].includes(a.value))
+-   return msg(false,'Gender can be chosen before beginning courtship.');
+-  p.gender=a.value;return msg(true,'Gender set to '+a.value+'.');
+- }
++ if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
++  return msg(false,'A character’s base appearance and gender are permanent.');
+  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
+  if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
+@@ -8686,7 +8702,7 @@
+ export function applyRealmCreationOptions(s){
+  for(const p of Object.values(s.players))stockNewHero(s,p);
+ }
+-export function realmGuest(s,role,profile){
++export function realmGuest(s,role,profile,appearance=null,profileSeed=s.seed){
+  const p=createRealm(s.seed,s.settlementGen).players[2];
+  if(!profile)stockNewHero(s,p);
+  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
+@@ -8698,7 +8714,9 @@
+   if(spells.length)p.learnedSpells=spells;
+   if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
+  }
+- p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
++ p.id='p'+role;p.role=role;
++ finishHeroAppearance(p,profile?humanAppearance(profile,profileSeed):appearance,s.seed);
++ p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ }
+ 
+ export function realmEditStock(s,role,a){
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -25,15 +25,16 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
++import {sealRealmAppearances,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+-import {createRealm3d,realmVisualHeight} from './render3d.mjs';
++import {createRealm3d,realmVisualHeight,drawHeroPreview} from './render3d.mjs';
++import {createCharacterCreator} from './character-create.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+ import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+-const landscape3d=createRealm3d(canvas);
++const landscape3d=createRealm3d(canvas),characterCreator=createCharacterCreator({drawPreview:drawHeroPreview});
+ const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
+ const scripted=()=>true;
+ const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
+@@ -88,10 +89,19 @@
+  $('partyJoinTitle').textContent=incoming.kind==='world'?'Join with your hero and propose a world annex':'Join with your hero';
+  const home=$('partyJoin').elements.home,last=get(LIVE);home.required=incoming.kind==='world';
+  if(last?.key)home.value=last.key;
+-}
+-$('partyJoin').onsubmit=e=>{
+- e.preventDefault();if(!incoming)return;
+- const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})});
++ const help=document.createElement('p');help.className='party-create-note';help.id='partyTransferHelp';
++ help.textContent=home.required?'A world invite needs a transfer code. Your imported hero keeps their appearance.':
++  'Leave the transfer code blank to create a new hero. Imported heroes keep their appearance.';
++ home.closest('label')?.after(help);home.setAttribute('aria-describedby',help.id);
++}
++$('partyJoin').onsubmit=async e=>{
++ e.preventDefault();if(!incoming||mode||busy||characterCreator.open)return;
++ const f=new FormData(e.target),home=String(f.get('home')??'').trim();
++ const join={action:'partyJoin',room:incoming.room,token:incoming.token,name:f.get('name'),...(home?{home}:{})};
++ // World annexes and hero transfers bring the existing hero verbatim.
++ if(home||incoming.kind==='world')return live(null,false,join);
++ const appearance=await characterCreator.choose({kind:'guest',trigger:e.submitter});
++ if(appearance)return live(null,false,{...join,appearance});
+ };
+ let guardKey=false,pointer=null,localAim=null,gatherPending=false;
+ let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
+@@ -477,17 +487,17 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+-async function live(code,create=false,join=null){
++async function live(code,create=false,join=null,appearance=null){
+  if(OFFLINE||busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
+  try{
+-  const v=await request(join??(create?{action:'create',...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
++  const v=await request(join??(create?{action:'create',appearance,...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
+   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
+   receive(v);mode='live';guestRoom=role>=3?join?.room:null;key=v.key??code;invite=v.invite??(get(LIVE)?.key===key?get(LIVE).invite:null);
+   if(guestRoom){
+@@ -509,10 +519,17 @@
+  finally{busy=false;}
+ }
+ function removePartyFragment(){if(readPartyInvite(location.hash))window.history.replaceState(null,'',location.pathname+location.search);$('partyJoin').hidden=true;}
+-$('live').onclick=()=>live(null,true);
+-$('solo').onclick=()=>{
++$('live').onclick=async e=>{
++ if(mode||busy||OFFLINE||characterCreator.open)return;
++ const appearance=await characterCreator.choose({kind:'host',trigger:e.currentTarget});
++ if(appearance)return live(null,true,null,appearance);
++};
++$('solo').onclick=async e=>{
++ if(mode||busy||characterCreator.open)return;
+  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
+- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
++ const appearance=await characterCreator.choose({kind:'solo',trigger:e.currentTarget});
++ if(!appearance)return;
++ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN,appearance);s.biomeEcology=1;enableDirector(s).radioMode='local';
+  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
+  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
+ };
+@@ -1404,11 +1421,11 @@
+  }
+  if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.'+
+   (ageText(realmAge(s,n))?' Age: '+esc(ageText(realmAge(s,n)))+'.':'')+'</p>'+careerHint+careerButton+back;
+- const family=familyOptions(s,p,n),gender=realmGender(s,p),joinSpouse=family?.married&&familyEligibleBed(s,p);
++ const family=familyOptions(s,p,n),joinSpouse=family?.married&&familyEligibleBed(s,p);
+  const household=family?'<div class="replyChoices"><small>'+esc((family.gender??'')+(family.married?' · Your spouse':family.partner?' · Married to '+family.partner:''))+'</small> '+
+   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
+   (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
+-  (!p.spouse&&!p.children?.length?button('Play as '+(gender==='male'?'female':'male'),{act:'familyGender',value:gender==='male'?'female':'male'}):'')+'</div>':'';
++  '</div>':'';
+  const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+  const readiness=residentPartyReadiness(s,p,n);
+  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
+@@ -1835,7 +1852,6 @@
+   return;
+  }
+  if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}
+- if(act==='familyGender'){await action({action:'familyGender',value:a.value});return;}
+  if(act==='residentGift'){await action({action:'dialogue',id:a.id,choice:'gift',item:a.item});return;}
+  if(act==='doorChoice'){
+   const prior=dialogContext;
+@@ -2197,7 +2213,8 @@
+ }
+ function pollRealmGamepad(now){
+  const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
+- const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
++ const creator=$('characterCreator');
++ const root=creator?.open?creator:$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
+  if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
+  const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
+  const ready=!!state?.ready;
+@@ -2214,6 +2231,7 @@
+   reticle.hidden=true;
+   if(padMenus.update(state,null))return;
+   if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
++   if(root===creator){$('characterCreatorBack').click();return;}
+    if(root===$('dialog')){
+     if(dialogContext?.which==='fallen')return;
+     if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();
+--- /dev/null
++++ b/host/public/realms/appearance.mjs
+@@ -0,0 +1,68 @@
++// Cosmetic identity is kept separate from inventory, equipment, hitboxes,
++// and statistics. Only this small fixed schema is accepted from clients.
++function appearanceChoices(rows){
++ return Object.freeze(rows.map(([id,label,color])=>Object.freeze(color?{id,label,color}:{id,label})));
++}
++export const HUMAN_APPEARANCE_OPTIONS=Object.freeze({
++ hair:appearanceChoices([
++  ['bald','Shaved'],['cropped','Close crop'],['sidepart','Side part'],['swept','Swept back'],
++  ['braid','Braided'],['bun','Bun'],['ponytail','Ponytail'],['shoulder','Shoulder length'],
++  ['curly','Curls'],['locks','Locs'],['undercut','Undercut'],['crest','Raised crest']
++ ]),
++ head:appearanceChoices([['oval','Oval'],['round','Round'],['square','Square'],['long','Long'],['heart','Heart'],['angular','Angular']]),
++ body:appearanceChoices([['slight','Slight'],['slim','Slim'],['balanced','Balanced'],['athletic','Athletic'],['broad','Broad'],['stout','Stout']]),
++ height:appearanceChoices(Array.from({length:13},(_,i)=>[145+i*5,(145+i*5)+' cm'])),
++ gender:appearanceChoices([['female','Female'],['male','Male']]),
++ skin:appearanceChoices([
++  ['porcelain','Porcelain','#edc5ae'],['fair','Fair','#e1ad8f'],['peach','Peach','#d39a75'],
++  ['olive','Olive','#bc8b62'],['golden','Golden','#b37850'],['warm','Warm brown','#9a6246'],
++  ['bronze','Bronze','#85533e'],['umber','Umber','#714433'],['deep','Deep brown','#57352c'],['ebony','Ebony','#422c29']
++ ])
++});
++export const DEFAULT_HUMAN_APPEARANCE=Object.freeze({hair:'sidepart',head:'oval',body:'balanced',height:175,gender:'female',skin:'fair'});
++const appearanceFields=Object.keys(HUMAN_APPEARANCE_OPTIONS);
++const appearanceIndex=Object.fromEntries(appearanceFields.map(field=>[field,new Map(HUMAN_APPEARANCE_OPTIONS[field].map(o=>[o.id,o]))]));
++export function validateHumanAppearance(value){
++ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==appearanceFields.length)return null;
++ const out={};
++ for(const key of appearanceFields){
++  if(!Object.hasOwn(value,key)||!appearanceIndex[key].has(value[key]))return null;
++  out[key]=value[key];
++ }
++ return out;
++}
++function appearanceHash(id){
++ let h=2166136261;for(const c of String(id))h=Math.imul(h^c.charCodeAt(0),16777619);return h>>>0;
++}
++const appearanceMemo=new WeakMap();
++export function humanAppearance(actor,seed=0){
++ if(!actor||typeof actor!=='object')return DEFAULT_HUMAN_APPEARANCE;
++ const id=actor.familyIdentity??(actor.role?actor.id+'@'+(actor.life??0):actor.id)??actor.name??'Wayfarer';
++ const stored=actor.appearance,gender=actor.gender;
++ const prior=appearanceMemo.get(actor);
++ if(prior&&prior.seed===seed&&prior.id===id&&prior.source===stored&&prior.gender===gender)return prior.value;
++ let value=validateHumanAppearance(stored);
++ if(!value){
++  const sex=appearanceIndex.gender.has(gender)?gender:((appearanceHash(id)^(seed>>>0))&1?'female':'male');
++  value={};for(const key of appearanceFields){
++   const group=HUMAN_APPEARANCE_OPTIONS[key];
++   const h=appearanceHash(id+'/'+seed+'/'+sex+'/'+key),mix=(Math.imul(h^(h>>>16),0x45d9f3b)>>>0);
++   value[key]=key==='gender'?sex:group[mix%group.length].id;
++  }
++ }
++ value=Object.freeze(value);
++ appearanceMemo.set(actor,{seed,id,source:stored,gender,value});
++ return value;
++}
++const appearanceBodies=Object.freeze({slight:[.86,.84],slim:[.92,.83],balanced:[1,1],athletic:[1.13,.94],broad:[1.23,1.08],stout:[1.10,1.28]});
++const appearanceFaces=Object.freeze({oval:1,round:1.09,square:1.05,long:.90,heart:.96,angular:1.01});
++const appearanceHairShades=['#211b19','#30201b','#463128','#56392b','#6b4a30','#7d5736','#975f39','#ae7443','#bc8b58'];
++export function appearancePalette(value){
++ const index=appearanceIndex.skin.get(value?.skin)??appearanceIndex.skin.get(DEFAULT_HUMAN_APPEARANCE.skin);
++ const skin=index.color,mode=appearanceIndex.hair.has(value?.hair)?value.hair:DEFAULT_HUMAN_APPEARANCE.hair;
++ const hair=appearanceHairShades[appearanceHash(mode+'/'+index.id)%appearanceHairShades.length];
++ const [shoulder,waist]=Object.hasOwn(appearanceBodies,value?.body)?appearanceBodies[value.body]:appearanceBodies.balanced;
++ const face=Object.hasOwn(appearanceFaces,value?.head)?appearanceFaces[value.head]:1;
++ const height=appearanceIndex.height.has(value?.height)?value.height/175:1;
++ return {skin,hair,height,shoulder,waist,face};
++}
+--- a/host/public/realms/assets3d.mjs
++++ b/host/public/realms/assets3d.mjs
+@@ -1,4 +1,5 @@
+ import {resourceBundle,sculptBundle,sculptResource} from './resource-art.mjs';
++import {humanAppearance,appearancePalette} from './appearance.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {REALM_FLORA} from './world.mjs';
+ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+@@ -249,16 +250,112 @@
+   gem(-.48,0,.84,.106,.052,.105,light,5);
+  }else if(!raptor)gem(-.48,0,tall*.68,.18,.05,.16,shadow,5);
+ }
+-export function addActorModel(mesh,o,h,time=0,combatTime=time){
++// Jaw width, temple width, face length, and cheek height. The same
++// proportions drive the 3D actor and the classic-map avatar.
++const heads={
++ oval:[.88,1,1.03,.99],round:[1.01,1.08,.91,.94],square:[1.14,1.04,.95,.96],
++ long:[.93,.91,1.12,1.07],heart:[.72,1.08,1.01,.99],angular:[1.02,.94,1.05,1.04]
++};
++export function humanHeadShape(look){return Object.hasOwn(heads,look.head)?heads[look.head]:heads.oval;}
++// Motion interpolation builds fresh actor objects every frame. Keep stable
++// cosmetic identity by actor rather than recalculating seeded options on
++// every graphics pass. A changed save record replaces the cache entry.
++const humanVisualCache=new Map();
++export function humanVisual(o,seed=0){
++ const id=o.familyIdentity??o.id??o.name;
++ if(id==null){const look=humanAppearance(o,seed);return {look,visual:appearancePalette(look)};}
++ const key=seed+'/'+id+'/'+(o.role?o.life??0:'resident');
++ const prev=humanVisualCache.get(key);
++ if(prev&&prev.source===o.appearance&&prev.gender===o.gender)return prev;
++ const look=humanAppearance(o,seed);
++ const next={source:o.appearance,gender:o.gender,look,visual:appearancePalette(look)};
++ if(humanVisualCache.size>=2048)humanVisualCache.delete(humanVisualCache.keys().next().value);
++ humanVisualCache.set(key,next);
++ return next;
++}
++export function actorVisualHeight(o,seed=0){
++ if(o.creature||o.dead)return 1;
++ return (o.child?.66:1)*humanVisual(o,seed).visual.height;
++}
++function humanHair(joint,box,style,tone,lean,width,cap,n,detail){
++ if(style==='bald')return;
++ const shadow=shade(tone,-.14),highlight=shade(tone,.15);
++ const band=(a,b,z,x,y,w,d,h,c=tone,k=7)=>joint(a*width,b+lean,z+n,x,y*width,w,d*width,h,c,k);
++ const tuft=(a,b,z,w,d,h,c=tone,turn=0)=>box(a*width,b+lean,z+n,w*width,d,h,c,turn);
++ if(style==='cropped'){
++  band(0,0,.914,.106*cap,.103,.075*cap,.072,.046,tone,detail?7:5);tuft(0,-.067,.866,.139,.050,.069,shadow);return;
++ }
++ if(!detail){
++  // Keep the bulk/outline from each style; merge the small braids, coils and
++  // locks into a few solid forms that are still legible at distant scale.
++  const top=style==='crest'?.118:style==='undercut'?.086:style==='curly'?.078:.069;
++  band(0,-.012,.914,.109*cap,style==='undercut'?.095:.109,.075*cap,.074,top,tone,5);
++  if(style==='braid'||style==='ponytail'){
++   const braid=style==='braid';
++   tuft(braid?-.063:.006,-.129,braid?.68:.73,.069,.088,braid?.24:.19,shadow,braid?.16:0);
++  }else if(style==='shoulder'||style==='locks'){
++   for(const d of [-1,1])tuft(d*.088,-.054,.72,style==='locks'?.075:.061,.144,.21,shadow,d*.13);
++  }else if(style==='bun')band(0,-.091,.930,.058,.059,.041,.041,.085,highlight,5);
++  else if(style==='sidepart'||style==='swept')
++   tuft(style==='sidepart'?.042:-.045,.055,.928,.13,.104,.056,highlight,style==='sidepart'?.26:-.26);
++  else tuft(0,-.069,.843,.153,.064,.080,shadow);
++  return;
++ }
++ const crown=.069+(style==='crest'?.025:style==='curly'?.012:0);
++ band(0,-.012,.911,.109*cap,style==='undercut'?.095:.109,.075*cap,.074,crown,tone,8);
++ if(style==='sidepart'||style==='swept'){
++  const sign=style==='sidepart'?1:-1;
++  tuft(sign*.047,.071,.927,style==='sidepart'?.119:.133,.093,.054,highlight,sign*.26);
++  tuft(-sign*.047,-.004,.877,.052,.145,.082,shadow,-sign*.14);
++  tuft(0,-.069,.870,.157,.064,.057,tone);
++ }else if(style==='curly'){
++  for(let i=0;i<7;i++){
++   const phi=i*tau/7,a=Math.sin(phi)*.082,b=Math.cos(phi)*.075;
++   band(a,b,i%2?.904:.922,.034,.035,.023,.022,.056,i%3?highlight:shadow,5);
++  }
++  tuft(0,-.073,.843,.152,.064,.078,tone);
++ }else if(style==='undercut'||style==='crest'){
++  const lofty=style==='crest';
++  for(let i=0;i<(lofty?4:3);i++)band(lofty?.008:.027,.064-i*.052,.945,.035,.043,.022,.019,lofty?.087:(.055-i*.007),i%2?tone:highlight,5);
++  for(const d of [-1,1])tuft(d*.080,-.030,.882,.025,.094,.047,shadow);
++ }else if(style==='bun'){
++  tuft(0,-.074,.861,.145,.061,.066,shadow);
++  band(0,-.091,.930,.061,.062,.039,.039,.087,highlight,7);
++  tuft(0,-.113,.942,.060,.044,.027,shadow);
++ }else if(style==='ponytail'||style==='braid'){
++  const braided=style==='braid',a=braided?-.062:.005;
++  tuft(0,-.073,.843,.155,.062,.087,shadow);
++  for(let i=0;i<(braided?5:4);i++){
++   const side=a+(braided?(i%2?.017:-.017):0),behind=-.105-i*.015;
++   band(side,behind,.873-i*.048,.046-i*.004,.050-i*.005,.030-i*.003,.037-i*.004,.058,i%2?highlight:tone,6);
++  }
++  tuft(a,-.103,.893,.053,.033,.029,'#bd8754');
++ }else if(style==='shoulder'||style==='locks'){
++  const locks=style==='locks';
++  for(const d of [-1,1]){
++   tuft(d*.079,-.039,.759,.062,.134,.172,shadow,d*.16);
++   for(let i=0;i<(locks?3:2);i++){
++    const a=d*(.072+i*.017);
++    band(a,-.058+i*.025,.718+i*.027,.031,.034,.022,.027,.133,i%2?highlight:tone,locks?5:6);
++   }
++  }
++  tuft(0,-.081,.766,.133,.063,.148,shadow);
++ }else tuft(0,-.077,.852,.153,.055,.075,shadow);
++}
++export function addActorModel(mesh,o,h,time=0,combatTime=time,seed=0,detail=true){
+  const beast=wildType(o);if(beast){addBeastModel(mesh,o,h,beast,time,combatTime);return;}
+- const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o),skinColor=skin[num%skin.length];
++ const x=o.x,y=o.y,num=idNumber(o.succeededAdvisor??(o.life?(o.id+':life:'+o.life):o.id??o.name)),yaw=actorForward(o);
+  const sideX=-Math.sin(yaw),sideY=Math.cos(yaw),faceX=Math.cos(yaw),faceY=Math.sin(yaw);
+  const role=o.role,monster=!!o.creature||!!o.dead,watch=!!(o.watch||o.unit);
+  const orc=o.warKind==='Orc',hob=o.warKind==='Hobgoblin';
+  const ogre=monster&&(orc||!o.warKind&&(o.tier>=3||/ogre/i.test(o.creature??''))),wight=monster&&!ogre&&!o.warKind&&(o.tier===2||/wight/i.test(o.creature??''));
+- const goblin=monster&&!ogre&&!wight,scale=o.child?.66:orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
+- const build=o.child?.75:ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
+- const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=hair[(num>>>5)%hair.length];
++ const {look,visual}=!monster?humanVisual(o,seed):{};
++ const skinColor=visual?.skin??skin[num%skin.length];
++ const goblin=monster&&!ogre&&!wight,scale=(o.child?.66:orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1)*(visual?.height??1);
++ const build=visual?(o.child?.75:1)*visual.shoulder:(o.child?.75:ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035);
++ const waist=visual?visual.waist/visual.shoulder:1,hips=waist*(look?.gender==='female'?1.06:1);
++ const leather=o.armor==='leathers',robe=o.armor==='robes',plate=o.armor==='armor';
++ const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=visual?.hair??hair[(num>>>5)%hair.length];
+  const sx=(a,b)=>x+sideX*a*build+faceX*b,sy=(a,b)=>y+sideY*a*build+faceY*b;
+  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];
+  const box=(a,b,z,w,d,t,color,turn=0)=>mesh.box(sx(a,b),sy(a,b),h+z*scale,d,w*build,t*scale,color,yaw+turn);
+@@ -273,7 +370,7 @@
+   jewel(mesh,sx(0,.34),sy(0,.34),h+.01,.10,.095,.18,monster?'#8b8c62':skinColor,6,yaw);
+   return;
+  }
+- const gait=(o.stride??0)*.048*Math.sin(o.gait??time*12),steps=[-.105,.105];
++ const gait=(o.stride??0)*.048*Math.sin(o.gait??time*12),steps=[-.105*hips,.105*hips];
+  const boot=monster?'#4c442f':'#494242',pants=o.armor==='armor'?'#78838e':shade(hue,-.36);
+  const face=orc?'#78904e':hob?'#ae7758':ogre?'#9a9463':wight?'#c0c5bc':goblin?'#849d4f':skinColor;
+  for(let i=0;i<2;i++){
+@@ -299,29 +396,31 @@
+  const bowDraw=active&&cue.kind==='ranged',casting=active&&['magic','heal','shield'].includes(cue.kind);
+  const charge=(bowDraw||casting)?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
+  const lean=swing?clock<cue.impact?-.045*prepare:.12*Math.sin(contact*Math.PI*.75)*(1-settle):guard?.045:-.035*charge;
+- const chestLow=o.armor==='armor'?'#707b88':hue,chestTop=o.armor==='armor'?'#9ea9ad':shade(hue,.14);
+- joint(0,lean*.42,.33,.12,.158,.14,.217,.30,chestLow,7);
++ const chestLow=plate?'#707b88':look&&leather?'#754b36':look&&robe?'#574480':hue;
++ const chestTop=plate?'#9ea9ad':look&&leather?'#89634b':look&&robe?'#7865a0':shade(hue,.14);
++ joint(0,lean*.42,.33,.12,.158*hips,.14,.217,.30,chestLow,7);
+  joint(0,lean,.63,.14,.217,.084,.118,.10,chestTop,7);
+- box(0,0,.404,.314,.253,.045,'#544436');
++ box(0,0,.404,.314*waist,.253,.045,'#544436');
+  box(.004,.133,.403,.055,.030,.049,role?'#d5aa5c':'#8c835d');
+- if(o.armor==='armor'){
++ if(plate){
+   const breast=lean*.67;
+   for(let row=0;row<3;row++){
+    const high=.455+row*.052,span=.136+row*.023,depth=.123+breast+row*.006;
+    box(0,depth,high,span*2,.032,.040,row%2?'#9aa7ae':'#7b8d98');
+    for(const sign of [-1,1])box(sign*span*.70,depth+.024,high+.012,.023,.014,.019,'#c5b18b');
+   }
+- }else if(o.armor==='leathers'){
++ }else if(leather){
+   for(const a of [-1,1])box(a*.111,.132+lean*.55,.445,.063,.024,.16,a<0?'#70523d':'#866144',a*.12);
+   box(0,.149+lean*.60,.529,.097,.021,.063,'#b08453');
+- }else if(o.armor==='robes'){
++ }else if(robe){
++  if(look)joint(0,0,.13,.154,.157*hips,.125,.137*waist,.285,'#574480',8);
+   for(const a of [-1,1])box(a*.052,.136+lean*.68,.46,.022,.019,.171,'#c5a565');
+   jewel(mesh,sx(0,.154+lean*.72),sy(0,.154+lean*.72),h+scale*.566,.041,.030,.06,'#81c6c3',5,yaw);
+  }
+- const armored=o.armor==='armor'||watch;
++ const armored=plate||monster&&watch;
+  for(const a of [-1,1]){
+   const elbow=.226*a,relay=a*.022,travel=a*gait;
+-  joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':shade(hue,a<0?-.05:.07),5);
++  joint(elbow,travel*.32,.46,.062,.067,.071,.082,.213,armored?'#7b8a96':look&&leather?'#704b38':look&&robe?'#655187':shade(hue,a<0?-.05:.07),5);
+   if(a===1&&(guard||active)){
+    const aa=(swing||guard)?handA:.22-charge*.11,bb=(swing||guard)?handB:bowDraw?.25-charge*.15:.19,hh=(swing||guard)?handH:.53+charge*.1;
+    const a0=p(elbow,.02,.52),a1=p(aa,bb,hh);
+@@ -331,7 +430,42 @@
+    joint(aa,bb,hh-.035,.055,.053,.054,.05,.075,face,5);
+   }else joint(elbow+relay,travel*.80,.393,.046,.047,.046,.047,.093,face,5);
+   if(armored)jewel(mesh,sx(elbow,.011),sy(elbow,.011),h+scale*.594,.085,.091*build,scale*.123,'#a7b1b8',5,yaw);
+- }
++  else if(look&&leather)box(elbow,.008,.469,.127,.132,.081,'#614737',a*.11);
++ }
++ if(look){
++  const [jaw,brow,length,cheek]=humanHeadShape(look),width=visual.face/(o.child?visual.shoulder:build);
++  const rise=(length-1)*.10,cap=length*.20+.80;
++  if(detail){
++   joint(0,lean,.688,.060,.057*width,.066,.067*width,.088,shade(face,-.06),6);
++   joint(0,.023+lean,.751,.079,.072*jaw*width,.098,.105*brow*width,.116*cheek,face,8);
++   joint(0,.015+lean,.751+.116*cheek,.098,.105*brow*width,.097,.101*brow*width,.052+rise,face,8);
++   joint(0,.015+lean,.803+.116*cheek+rise,.097,.101*brow*width,.065,.071*width,.044,face,8);
++   box(0,.115+lean,.797+rise,.035*width,.035,.042,shade(face,.04));
++   box(0,.114+lean,.788+rise,.055*width,.011,.009,shade(face,-.34));
++   for(const a of [-1,1]){
++    box(a*.043*width,.115+lean,.841+rise,.024*width,.023,.016,'#352a29');
++    joint(a*.094*brow*width,.007+lean,.813,.029,.018*width,.021,.014*width,.042,shade(face,-.08),5);
++   }
++  }else{
++   joint(0,lean,.688,.057,.057*width,.066,.067*width,.088,shade(face,-.06),5);
++   joint(0,.019+lean,.751,.079,.072*jaw*width,.098,.105*brow*width,.116*cheek,face,5);
++   joint(0,.015+lean,.751+.116*cheek,.098,.105*brow*width,.065,.071*width,.096+rise,face,5);
++  }
++  if(plate){
++   joint(0,lean,.869+rise,.121,.120*brow*width,.118,.122*brow*width,.063,'#83949f',8);
++   joint(0,lean,.932+rise,.118,.122*brow*width,.081,.084*width,.062,'#a3afb5',8);
++   box(0,.126+lean,.829+rise,.166*brow*width,.038,.036,'#526674');
++   box(0,.141+lean,.859+rise,.181*brow*width,.023,.020,'#b8c1c2');
++  }else{
++   humanHair(joint,box,look.hair,hairColor,lean,width*brow,cap,rise,detail);
++   if(robe){
++    for(const a of [-1,1])box(a*.113*width,-.013+lean,.812+rise,.051*width,.152,.137,'#655386',a*.15);
++    joint(0,-.057+lean,.892+rise,.120,.119*brow*width,.066,.075*width,.106,'#78639c',8);
++    box(0,-.072+lean,.799+rise,.170*width,.058,.130,'#5e4b83');
++   }
++  }
++  if(plate&&o.factionColor)box(0,.156+lean*.85,.511,.104,.025,.153,o.factionColor);
++ }else{
+  joint(0,lean,.688,.060,.058,.066,.069,.085,shade(face,-.06),6);
+  joint(0,.017+lean,.752,.091,.092,.103,.105,.153,face,8);
+  joint(0,.014+lean,.905,.103,.105,.065,.072,.056,face,8);
+@@ -353,6 +487,7 @@
+  if(goblin||ogre){
+   for(const a of [-1,1])mesh.tri(p(a*.089,.01+lean,.872),p(a*.149,.005+lean,.912),p(a*.088,.058+lean,.798),face);
+   if(ogre)for(const a of [-1,1])joint(a*.063,.115+lean,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
++ }
+  }
+  if(role||o.party){
+   const cape=o.factionColor??(role===2?'#a94139':role?'#377e75':'#6e8277');
+--- /dev/null
++++ b/host/public/realms/character-create.mjs
+@@ -0,0 +1,132 @@
++import {HUMAN_APPEARANCE_OPTIONS,DEFAULT_HUMAN_APPEARANCE,validateHumanAppearance} from './appearance.mjs';
++
++const fields=[['hair','Hairstyle'],['head','Head shape'],['body','Build'],['height','Height'],['gender','Gender'],['skin','Skin tone']];
++const defaults=()=>({...DEFAULT_HUMAN_APPEARANCE});
++const contexts={
++ solo:'Choose the wayfarer who will begin your solo realm.',
++ host:'Choose the wayfarer who will host this campaign.',
++ guest:'Choose the wayfarer who will enter this campaign.',
++};
++const node=(doc,tag,props={},text)=>{
++ const element=doc.createElement(tag);
++ Object.assign(element,props);
++ if(text!==undefined)element.textContent=text;
++ return element;
++};
++
++export function createCharacterCreator({drawPreview,document:doc=document}={}){
++ let modal,form,title,context,canvas,swatch,summary,note;
++ let fieldsByName;
++ let pending=null,returnTo=null,angle=.32,lastFrame='';
++ function draft(){
++  const data=Object.fromEntries(fields.map(([field])=>[field,field==='height'?Number(fieldsByName[field].value):fieldsByName[field].value]));
++  return validateHumanAppearance(data);
++ }
++ function refresh(){
++  const appearance=draft();
++  if(!appearance)return;
++  const key=JSON.stringify([appearance,angle]);
++  if(key!==lastFrame){
++   lastFrame=key;
++   try{canvas.hidden=!(typeof drawPreview==='function'&&drawPreview(canvas,appearance,angle)!==false);}
++   catch{canvas.hidden=true;}
++   note.hidden=!canvas.hidden;
++  }
++  const selected=field=>HUMAN_APPEARANCE_OPTIONS[field].find(o=>o.id===appearance[field]);
++  swatch.style.backgroundColor=selected('skin')?.color??'transparent';
++  summary.textContent=[selected('height')?.label,selected('body')?.label,selected('hair')?.label].filter(Boolean).join(' · ');
++ }
++ function write(value){
++  for(const [field] of fields)fieldsByName[field].value=String(value[field]);
++  refresh();
++ }
++ function finish(value){
++  if(!pending)return;
++  const resolve=pending,trigger=returnTo;
++  pending=returnTo=null;
++  if(modal.open)modal.close();
++  if(!value&&trigger?.isConnected)trigger.focus({preventScroll:true});
++  resolve(value);
++ }
++ function create(){
++  const el=(tag,props,text)=>node(doc,tag,props,text);
++  modal=el('dialog',{id:'characterCreator',className:'character-create'});
++  modal.setAttribute('aria-labelledby','characterCreatorTitle');
++  modal.setAttribute('aria-describedby','characterCreatorContext characterCreatorPermanent');
++  form=el('form',{className:'character-create-form'});
++  const heading=el('div',{className:'character-create-header'});
++  title=el('h2',{id:'characterCreatorTitle'},'Create your hero');
++  context=el('p',{id:'characterCreatorContext'});
++  heading.append(el('span',{className:'rpg-kicker'},'New Age Nights · Character creation'),title,context);
++  const studio=el('figure',{className:'character-create-studio','ariaLabel':'Appearance preview'});
++  const backdrop=el('div',{className:'character-create-preview'});
++  canvas=el('canvas',{width:360,height:400,className:'character-create-model'});
++  canvas.setAttribute('aria-hidden','true');
++  note=el('span',{className:'character-create-unavailable',hidden:true},'Model preview unavailable');
++  backdrop.append(canvas,note);
++  summary=el('figcaption',{className:'character-create-summary'});
++  const turn=el('div',{className:'character-create-turn'});
++  for(const [sign,label,glyph] of [[-1,'Rotate preview left','↶'],[1,'Rotate preview right','↷']]){
++   const button=el('button',{type:'button',className:'character-create-turn-button'},glyph);
++   button.setAttribute('aria-label',label);
++   button.onclick=()=>{angle=(angle+sign*Math.PI/4+Math.PI*2)%(Math.PI*2);refresh();};
++   turn.append(button);
++  }
++  studio.append(backdrop,summary,turn);
++  const options=el('fieldset',{className:'character-create-fields'});
++  options.append(el('legend',{},'Appearance'));
++  fieldsByName={};
++  for(const [id,label] of fields){
++   const row=el('label',{className:'character-create-choice'}),select=el('select',{name:id,id:'heroLook-'+id});
++   const line=el('span',{className:'character-create-label'},label);
++   if(id==='skin'){
++    swatch=el('span',{className:'character-create-swatch'});swatch.setAttribute('aria-hidden','true');line.append(swatch);
++   }
++   for(const option of HUMAN_APPEARANCE_OPTIONS[id])select.append(el('option',{value:String(option.id)},option.label));
++   fieldsByName[id]=select;row.append(line,select);options.append(row);
++   select.addEventListener('input',refresh);select.addEventListener('change',refresh);
++  }
++  const main=el('div',{className:'character-create-main'}),extras=el('div',{className:'character-create-extras'});
++  const shuffle=el('button',{type:'button',id:'characterCreatorShuffle'},'Randomize');
++  const reset=el('button',{type:'button',id:'characterCreatorReset'},'Reset');
++  shuffle.onclick=()=>{
++   const current=draft(),pick=options=>options[Math.floor(Math.random()*options.length)].id;
++   const randomized=Object.fromEntries(fields.map(([id])=>[id,pick(HUMAN_APPEARANCE_OPTIONS[id])]));
++   // Never make a randomize press look unresponsive.
++   if(fields.every(([id])=>current?.[id]===randomized[id])){
++    const hair=HUMAN_APPEARANCE_OPTIONS.hair.filter(o=>o.id!==current.hair);
++    randomized.hair=pick(hair);
++   }
++   write(randomized);
++  };
++  reset.onclick=()=>{angle=.32;write(defaults());};extras.append(shuffle,reset);options.append(extras);
++  main.append(studio,options);
++  const footer=el('div',{className:'character-create-footer'});
++  const permanent=el('p',{id:'characterCreatorPermanent'},'Your choices are permanent for this hero once you enter the realm.');
++  const actions=el('div',{className:'character-create-actions'});
++  const back=el('button',{type:'button',id:'characterCreatorBack'},'Back');
++  const enter=el('button',{type:'submit',className:'prim',id:'characterCreatorEnter'},'Enter realm');
++  back.onclick=()=>finish(null);actions.append(back,enter);footer.append(permanent,actions);
++  form.append(heading,main,footer);modal.append(form);doc.body.append(modal);
++  form.addEventListener('submit',event=>{
++   event.preventDefault();
++   const appearance=draft();if(appearance)finish(appearance);
++  });
++  modal.addEventListener('cancel',event=>{event.preventDefault();finish(null);});
++  modal.addEventListener('close',()=>{if(!modal.open)finish(null);});
++ }
++ return {
++  get open(){return !!pending;},
++  choose({kind='solo',trigger=doc.activeElement}={}){
++   if(pending)return Promise.resolve(null);
++   if(!modal)create();
++   context.textContent=contexts[kind]??contexts.solo;
++   angle=.32;lastFrame='';write(defaults());
++   returnTo=trigger;
++   return new Promise(resolve=>{
++    pending=resolve;modal.showModal();
++    fieldsByName.hair.focus({preventScroll:true});
++   });
++  }
++ };
++}
+--- a/host/public/realms/gear.mjs
++++ b/host/public/realms/gear.mjs
+@@ -212,8 +212,10 @@
+ export function gearEquipAction(p,a){
+  const slots=['weapon','armor','hatchet','pick','shovel'];
+  if(a.action==='gearUnequip'){
+-  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot])return gearBad('Choose an equipped item.');
+-  delete p.gearEquipped[a.slot];if(a.slot==='weapon'||a.slot==='armor')p[a.slot]=null;
++  const base=a.slot==='weapon'||a.slot==='armor';
++  if(!slots.includes(a.slot)||!p.gearEquipped?.[a.slot]&&!(base&&p[a.slot]))return gearBad('Choose an equipped item.');
++  if(p.gearEquipped)delete p.gearEquipped[a.slot];
++  if(base)p[a.slot]=null;
+   return gearGood('Gear unequipped.');
+  }
+  const item=gearOwn(p.gearItems,a.gear);
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
++<ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
+ <ul><li>Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.</li><li>Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.</li><li>The signed host update also includes the existing 076 river-mouth repair and player feedback forms.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 076">076</span><span>Smooth, Faster Water</span></summary>
+ <ul><li>Wave peaks glide between positions instead of stopping at each update.</li><li>Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.</li><li>Fixed river mouths drying into disconnected pools during normal flow.</li><li>Added Bug report and Recommendation forms under Menu → Feedback.</li></ul></details>
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -6,7 +6,7 @@
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {hostileRankLabel,isWildPackAlpha,wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
++import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+ import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
+@@ -105,7 +105,38 @@
+  ctx.textAlign=alignment;ctx.font='600 '+font+'px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#111d20e1';
+  ctx.strokeText(msg,x,y);ctx.fillStyle=col;ctx.fillText(msg,x,y);
+ }
+-function person(ctx,o,x,y,z,color,combatTime){
++function classicHumanFace(ctx,look,ink,armor,x,y,r,facing){
++ const [jaw,brow,length,cheek]=humanHeadShape(look),fx=r*ink.face;
++ const h=y-r*.61,w=fx*.40*brow,height=r*.38*length;
++ const sign=Math.cos(facing)<0?-1:1;
++ const hair=ink.hair,long=['shoulder','locks'].includes(look.hair);
++ const hat=armor==='armor',hood=armor==='robes';
++ if(long&&!hat)ellipse(ctx,x,h+r*.27,w*1.26,height*1.34,hair);
++ if(look.head==='square'||look.head==='heart'||look.head==='angular'){
++  shape(ctx,[[x-w*.74,h-height],[x+w*.74,h-height],[x+w,h-height*.09],[x+w*jaw*.76,h+height*.80],[x-w*jaw*.76,h+height*.80],[x-w,h-height*.09]],ink.skin);
++ }else ellipse(ctx,x,h,w,height,ink.skin);
++ if(hat){
++  ellipse(ctx,x,h-height*.58,w*1.16,height*.64,'#9cafb4');
++  stroke(ctx,x-w,h-height*.10,x+w,h-height*.10,'#526674',Math.max(.65,r*.14));
++ }else if(hood){
++  ellipse(ctx,x,h-height*.65,w*1.20,height*.63,'#78639c');
++  for(const d of [-1,1])stroke(ctx,x+d*w*.94,h-height*.9,x+d*w*.80,h+height*.76,'#655386',Math.max(.50,r*.12));
++ }else if(look.hair!=='bald'){
++  const k=look.hair==='cropped'?.38:look.hair==='curly'?.77:.55;
++  ellipse(ctx,x,h-height*.63,w*1.03,height*k,hair);
++  if(look.hair==='sidepart'||look.hair==='swept')ellipse(ctx,x+sign*w*.34,h-height*.80,w*.70,height*.29,hair);
++  if(look.hair==='braid'||look.hair==='ponytail')stroke(ctx,x-sign*w*.67,h-height*.34,x-sign*w*.97,h+height*1.39,hair,Math.max(.65,r*(look.hair==='braid'?.16:.23)));
++  if(look.hair==='bun')dot(ctx,x-sign*w*.82,h-height*.97,r*.18,hair);
++  if(look.hair==='crest'||look.hair==='undercut')ellipse(ctx,x+sign*w*.14,h-height*1.09,w*(look.hair==='crest'?.37:.65),height*.55,hair);
++  if(look.hair==='curly')for(let i=-1;i<=1;i++)dot(ctx,x+w*.63*i,h-height*(i===0?.96:.77),r*.13,hair);
++  if(look.hair==='locks')for(const d of [-1,1])stroke(ctx,x+d*w*.86,h-height*.29,x+d*w*1.04,h+height*1.35,hair,Math.max(.65,r*.17));
++ }
++ if(r>=4){
++  const px=x+Math.cos(facing)*w*.25,py=h+Math.sin(facing)*height*.17;
++  dot(ctx,px-w*.25,py,Math.max(.44,r*.069),'#302923');dot(ctx,px+w*.25,py,Math.max(.44,r*.069),'#302923');
++ }
++}
++export function drawClassicActor(ctx,o,x,y,z,color,combatTime,seed=0){
+  if(o.child)z*=.66;
+  const beast=wildType(o);
+  if(beast){
+@@ -130,6 +161,8 @@
+   if(beast.shape==='stinger'||beast.shape==='raptor')stroke(ctx,-r*.65,0,-r*1.35,-r*.33,beast.accent,r*.18);
+   ctx.restore();return;
+  }
++ const {look,visual:ink}=!o.creature&&!o.dead?humanVisual(o,seed):{};
++ if(ink)z*=ink.height;
+  const r=z*.29,d=o.face??1,weapon=o.weapon??o.watch?.issued??(o.creature&&Number.isFinite(combatTime)?(o.tier===1?'axe':o.tier===2?'bow':'wand'):null);
+  const guarded=o.guardHeld||(o.guardUntil??0)>combatTime;
+  const forward=Math.atan2(o.aimY??0,o.aimX??d);
+@@ -141,15 +174,21 @@
+  }
+  ellipse(ctx,x,y+r*.48,r*1.15,r*.55,'#13212288');
+  if(o.hp<=0){ellipse(ctx,x,y,r*1.2,r*.55,'#723b39');return;}
+- if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,'#cda37b');return;}
+- const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33;
+- stroke(ctx,x-r*.38,y+r*.28,x-r*.56+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
+- stroke(ctx,x+r*.35,y+r*.27,x+r*.52-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
+- shape(ctx,[[x-r*.65,y-r*.21],[x+r*.65,y-r*.21],[x+r*.49,y+r*.47],[x-r*.49,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':color);
++ if(o.rest?.settled){ellipse(ctx,x,y,r*1.15,r*.53,'#866f65');dot(ctx,x-d*r*.86,y,r*.30,ink?.skin??'#cda37b');return;}
++ const stride=Math.sin(o.gait??0)*(o.stride??0)*r*.33,shoulder=ink?.shoulder??1,waist=ink?.waist??1;
++ stroke(ctx,x-r*.38*waist,y+r*.28,x-r*.56*waist+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
++ stroke(ctx,x+r*.35*waist,y+r*.27,x+r*.52*waist-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
++ shape(ctx,[[x-r*.65*shoulder,y-r*.21],[x+r*.65*shoulder,y-r*.21],[x+r*.49*waist,y+r*.47],[x-r*.49*waist,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':ink&&o.armor==='leathers'?'#84573c':color);
+  if((o.armor==='armor'||o.armor==='robes')&&o.factionColor)stroke(ctx,x-r*.27,y-r*.09,x+r*.28,y+r*.33,o.factionColor,Math.max(1,r*.24));
+- dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
+- ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
+- if(o.role&&Number.isFinite(o.aimX)&&z>=11)dot(ctx,x+Math.cos(forward)*r*.31,y-r*.62+Math.sin(forward)*r*.31,r*.095,'#302923');
++ if(ink){
++  if(o.armor==='leathers')stroke(ctx,x-r*.32*shoulder,y-r*.14,x+r*.31*waist,y+r*.27,'#c49361',Math.max(.65,r*.14));
++  if(o.armor==='armor')for(const side of [-1,1])ellipse(ctx,x+side*r*.59*shoulder,y-r*.09,r*.22,r*.19,'#bbc5c6');
++  if(o.armor==='robes')shape(ctx,[[x-r*.44*waist,y+r*.16],[x+r*.44*waist,y+r*.16],[x+r*.53*waist,y+r*.65],[x-r*.53*waist,y+r*.65]],'#655187');
++  classicHumanFace(ctx,look,ink,o.armor,x,y,r,forward);
++ }else{
++  dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
++  ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
++ }
+  if(guarded){
+   const ux=Math.cos(forward),uy=Math.sin(forward);
+   const px=x+r*.8*ux,py=y+r*.8*uy;
+@@ -967,7 +1006,7 @@
+  for(const o of ents){
+   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
+   if(o.ghost)ctx.globalAlpha=.42;
+-  const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
++  const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
+   if(o.ghost)ctx.globalAlpha=1;
+   if(o.hp>0&&z>=8&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -10,7 +10,7 @@
+ import {exactRoadAt,REALM_FLORA,DAY,SIDE,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
++import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+@@ -61,6 +61,45 @@
+   this.quad(...top,color);
+   for(let i=0;i<4;i++)this.quad(points[i],points[(i+1)%4],top[(i+1)%4],top[i],color);
+  }
++}
++// At map zoom the face is only a few CSS pixels across. Keep close actors
++// detailed regardless of zoom, while distant faces follow projected scale.
++// The local actor and creation studio always use the full game model.
++export function actorMeshDetail(cam,actor,localId,ground=0,basis=null){
++ if(actor.id===localId||actor.creature||actor.dead)return true;
++ const dx=actor.x-cam.x,dy=actor.y-cam.y;
++ if(dx*dx+dy*dy<=16)return true;
++ if(!cam.fp)return cam.scale>=24;
++ const lens=basis??perspectiveBasis(cam);
++ const depth=perspectiveSpace(cam,actor.x,actor.y,ground+.80,lens).z;
++ return depth>=VIEW_NEAR&&cam.h*.5*lens.lens>=depth*24;
++}
++// Character creation uses exactly the live world's humanoid mesh. Draw a
++// small study from the front with a CPU painter, not a second avatar art set.
++export function drawHeroPreview(canvas,appearance,angle=.32){
++ const ctx=canvas?.getContext?.('2d');
++ if(!ctx||canvas.width<8||canvas.height<8)return false;
++ const w=canvas.width,h=canvas.height,scale=Math.min(w*.77,h*.72),x=w*.50,y=h*.88;
++ const spin=Number.isFinite(angle)?angle:.32,mesh=new RealmMesh();
++ addActorModel(mesh,{x:0,y:0,hp:100,id:'character-preview',role:2,appearance,aimX:Math.cos(spin),aimY:Math.sin(spin)},0,0,0,0);
++ const bg=ctx.createLinearGradient(0,0,0,h);
++ bg.addColorStop(0,'#26352f');bg.addColorStop(1,'#101815');
++ ctx.clearRect(0,0,w,h);ctx.fillStyle=bg;ctx.fillRect(0,0,w,h);
++ ctx.beginPath();ctx.ellipse(x,y,scale*.22,scale*.043,0,0,Math.PI*2);ctx.fillStyle='#060c0a82';ctx.fill();
++ const project=(a,b,z)=>[x+b*scale,y-(z*.98-a*.19)*scale];
++ const faces=[];
++ for(let i=0;i<mesh.values.length;i+=18){
++  const v=mesh.values,k=[i,i+6,i+12],pts=k.map(j=>project(v[j],v[j+1],v[j+2]));
++  const [r,g,b]=[v[i+3],v[i+4],v[i+5]].map(q=>Math.max(0,Math.min(255,Math.round(q*275))));
++  const z=k.reduce((sum,j)=>sum+v[j]*.98+v[j+2]*.19,0);
++  faces.push({pts,z,color:'rgb('+r+','+g+','+b+')'});
++ }
++ faces.sort((a,b)=>a.z-b.z);
++ for(const {pts,color} of faces){
++  ctx.beginPath();ctx.moveTo(...pts[0]);ctx.lineTo(...pts[1]);ctx.lineTo(...pts[2]);ctx.closePath();
++  ctx.fillStyle=color;ctx.fill();
++ }
++ return true;
+ }
+ function makeGPU(canvas){
+  const gl=canvas.getContext('webgl',{alpha:false,antialias:true,depth:true,preserveDrawingBuffer:true});
+@@ -1132,6 +1171,7 @@
+    if(!b||Math.max(Math.abs(b.x-region.x),Math.abs(b.y-region.y))>region.r+2*SIDE)buildingModels.delete(id);
+   }
+   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
++  const actorLens=cam.fp?perspectiveBasis(cam):null;
+   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
+    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
+    addBuildingModel(scene,{type:'tent',x:a.x,y:a.y,radius:.65,hp:1,angle:a.angle??0,noSign:true},h);
+@@ -1153,7 +1193,8 @@
+    if(o.dead&&Number.isFinite(o.absorbedAt)&&s.time-o.absorbedAt<3&&same(o)&&visible(o))
+     addWorldProp(scene,'corpse',{...o,corpse:{shape:'ooze',color:'#687556',angle:0}},realmVisualHeight(s,o));
+    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
+-    const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
++    const h=realmVisualHeight(s,o),field=heraldry.actor(o),detail=actorMeshDetail(cam,o,eye.id,h,actorLens);
++    addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime,s.seed,detail);
+     if(o.hp>0&&z>=9&&isWildPackAlpha(s,o))for(let i=0;i<4;i++){
+      const spin=t*2+i*Math.PI/2;
+      scene.box(o.x+Math.cos(spin)*.47,o.y+Math.sin(spin)*.47,h+.67+(1+Math.sin(spin*1.5))*.19,.071,.071,.071,i%2?'#edc47e':'#fff0ad');
+@@ -1186,13 +1227,13 @@
+    drawEntrancePlaque(ctx,sign,a.x,a.y,z);
+   }
+   for(const {o,h} of labels){
+-   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
++   const v=reliefProject(cam,o.x,o.y,h+(o.creature&&o.tier===3?1.85:1.13*actorVisualHeight(o,s.seed)));const text=o.id===eye.id?'YOU':o.role?(o.name??'Wayfarer'):hostileRankLabel(o);
+    if(v.behind||cam.fp&&v.forward>17)continue;
+    ctx.strokeStyle='#1a262bcc';ctx.lineWidth=3;ctx.strokeText(text,v.x,v.y);
+    ctx.fillStyle=o.creature?'#f0ad97':o.id===eye.id?'#ffe0a9':'#a2dfc3';ctx.fillText(text,v.x,v.y);
+   }
+   for(const {o,h} of advisors){
+-   const a=reliefProject(cam,o.x,o.y,h+1.53);if(a.behind)continue;
++   const a=reliefProject(cam,o.x,o.y,h+1.53*actorVisualHeight(o,s.seed));if(a.behind)continue;
+    ctx.save();ctx.font='700 '+Math.max(11,Math.min(z*.56,19))+'px system-ui';ctx.strokeStyle='#163334';
+    ctx.lineWidth=3;ctx.strokeText('◆',a.x,a.y);ctx.fillStyle='#83e8e6';ctx.fillText('◆',a.x,a.y);ctx.restore();
+   }
+--- a/host/public/realms/rpg-menu.css
++++ b/host/public/realms/rpg-menu.css
+@@ -175,3 +175,59 @@
+ .realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
+ .realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
+ .realm-feedback [role=status]:empty{display:none;}
++
++/* Character creation is a title-screen modal, not a live-game editor. */
++.minimal-shell .character-create {
++ width:min(calc(100vw - 28px),710px);max-height:calc(100dvh - 26px);padding:0;
++ border-color:#896c46;border-top-color:#d6b47b;
++ background:linear-gradient(155deg,#332b21,#24201a 58%,#1b1916);
++}
++.character-create-form {display:grid;gap:18px;padding:clamp(15px,3vw,27px);margin:0;}
++.character-create-header h2 {margin:.3rem 0 .23rem;font:400 clamp(1.45rem,4vw,2.15rem)/1.12 var(--rpg-serifs,Georgia,serif);color:#f2e5cb;}
++.character-create-header p,.character-create-footer p {margin:0;color:var(--soft,#c1b8a9);font-size:.85rem;line-height:1.42;}
++.character-create-main {display:grid;grid-template-columns:minmax(170px,.76fr) minmax(0,1.15fr);gap:clamp(13px,3vw,23px);align-items:start;}
++.character-create-studio {
++ margin:0;position:relative;overflow:hidden;display:grid;gap:4px;justify-items:center;padding:8px 8px 9px;
++ border:1px solid #b7905654;border-radius:3px;background:#191813a6;
++}
++.character-create-preview {
++ position:relative;width:100%;height:180px;display:grid;place-items:center;isolation:isolate;overflow:hidden;
++ background:radial-gradient(ellipse at 50% 45%,#75614565,#29232117 70%);
++}
++.character-create-preview::after {
++ content:'';position:absolute;z-index:-1;width:82%;height:20%;left:9%;bottom:7%;
++ border:1px solid #d8b26b5e;border-radius:50%;box-shadow:0 0 0 5px #9872401e;
++ background:radial-gradient(ellipse,#0c0b0999,#17141055 70%,transparent 73%);pointer-events:none;
++}
++.character-create-model {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;pointer-events:none;}
++.character-create-model[hidden],.character-create-unavailable[hidden] {display:none;}
++.character-create-unavailable {font-size:.75rem;color:var(--soft,#c1b8a9);text-align:center;}
++.character-create-summary {min-height:1.4rem;text-align:center;font-size:.74rem;line-height:1.3;color:#d7c3a1;padding:.1rem;}
++.character-create-turn {display:flex;gap:7px;}
++.character-create-turn .character-create-turn-button {min-width:42px;min-height:38px;padding:.2rem .65rem;line-height:1;font-size:1.12rem;}
++.character-create-fields {border:0;padding:0;margin:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;}
++.character-create-fields legend {padding:0;margin:0 0 .5rem;color:#e8d6b7;font:500 1.05rem/1.2 var(--rpg-serifs,Georgia,serif);}
++.character-create-choice {display:grid;gap:4px;min-width:0;color:#ddd0bc;font-size:.79rem;}
++.character-create-label {display:flex;align-items:center;gap:7px;}
++.character-create-swatch {display:inline-block;border:1px solid #f2d5a576;border-radius:50%;width:.76em;height:.76em;flex:none;}
++.character-create-choice select {width:100%;min-width:0;min-height:43px;font-size:.9rem;padding:.5rem .55rem;}
++.character-create-extras,.character-create-actions {display:flex;flex-wrap:wrap;gap:8px;}
++.character-create-extras {grid-column:1/-1;padding:.2rem 0 0;}
++.character-create-extras button,.character-create-actions button {min-height:42px;padding:.5rem .8rem;}
++.character-create button {touch-action:manipulation;}
++.character-create-footer {border-top:1px solid var(--line,#c5a77a36);padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;}
++.character-create-footer p {font-size:.76rem;max-width:27ch;}
++.character-create-actions {flex:none;}
++.minimal-shell .lobby .party-create-note {margin:.35rem 0;color:var(--soft,#c1b8a9);font-size:.78rem;line-height:1.4;}
++@media (max-width:550px) {
++ .character-create-form {gap:10px;padding:14px;max-height:calc(100dvh - 28px);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;}
++ .character-create-main {grid-template-columns:minmax(0,1fr);gap:9px;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:4px;padding:2px;margin:-2px;}
++ .character-create-studio {padding:4px 7px 7px;grid-template-columns:minmax(0,1fr) auto;align-items:center;}
++ .character-create-preview {grid-column:1/-1;height:clamp(100px,19dvh,132px);}
++ .character-create-summary {text-align:left;justify-self:start;align-self:center;}
++ .character-create-turn {justify-self:end;}
++ .character-create-footer {align-items:flex-start;flex-wrap:wrap;padding-top:9px;}
++ .character-create-footer p {flex:1 1 100%;max-width:none;}
++ .character-create-actions {margin-inline-start:auto;}
++ .character-create-fields {gap:8px 12px;}
++}
+--- a/host/public/realms/rpg-menu.mjs
++++ b/host/public/realms/rpg-menu.mjs
+@@ -40,7 +40,8 @@
+   if(!g&&filter!=='all'&&filter!==group)continue;
+   const actions=[];
+   if(foods(k))actions.push(rpgButton(k==='water'?'Drink':'Eat','eat',{item:k},true));
+-  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?rpgButton('Equip','equip',{item:k},true):'');
++  if(g)actions.push(k==='ballista'?rpgButton('Deploy','deploy',{},true):g.slot!=='tool'?
++   (p[g.slot]===k&&!p.gearEquipped?.[g.slot]?rpgButton('Unequip','gearUnequip',{slot:g.slot}):rpgButton('Equip','equip',{item:k},true)):'');
+   if(own(REALM_FORAGE,k))actions.push(rpgButton('Pack as provisions','packForage',{item:k},true));
+   if(own(scrolls,k)&&!learned)actions.push(rpgButton('Learn spell','learnSpell',{spell:scrolls[k]},true));
+   actions.push(rpgButton('Drop one','drop',{item:k}));
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,3 +1,4 @@
++import {humanAppearance,validateHumanAppearance} from './appearance.mjs';
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+ import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+@@ -58,8 +59,24 @@
+  p.points=8;p.xp=0;p.vision={};p.quests={};p.lastAbility=0;
+  return p;
+ }
+-export function createRealm(seed,settlementGen=1){
++function finishHeroAppearance(p,value,seed){
++ const clean=validateHumanAppearance(value)??humanAppearance(p,seed);
++ p.appearance={...clean};p.gender=clean.gender;return p;
++}
++// Old saves did not store cosmetic choices. Lock a stable base without
++// asking an existing hero to repeat creation or changing legacy gender.
++export function sealRealmAppearances(s){
++ let changed=false;
++ for(const p of Object.values(s.players??{})){
++  if(p.role<2)continue;
++  const v=validateHumanAppearance(p.appearance);
++  if(!v||p.gender!==v.gender){finishHeroAppearance(p,v,s.seed);changed=true;}
++ }
++ return changed;
++}
++export function createRealm(seed,settlementGen=1,appearance=null){
+  const p=starterCharacter(2,-.2,0),a=starterCharacter(1,1.4,0);
++ if(appearance)finishHeroAppearance(p,appearance,seed);
+  const s={v:1,seed:seed>>>0,settlementGen,...(settlementGen>=5?{basinRelief:1}:{}),...(settlementGen>=3?{combatRules:2}:{}),time:30,serial:0,players:{1:a,2:p},buildings:{},claims:{},nodes:{},roads:{},roadTypes:{},roadLinks:{},footpaths:{},walls:{},roadJobs:{},drops:{},people:{},foes:{},markets:{},known:{},formations:{},ballistae:{},shots:[],fx:[],log:[],lastVisit:0,mapRevision:0,earth:{},waters:{},founding:'Ashen Company'};
+  log(s,'The Ashen Company reaches the frontier. Raise a flag on neutral land to found your settlement.');
+  // Both adventurers arrive with a locally surveyed starting clearing.
+@@ -4360,7 +4377,8 @@
+ function familyIdentity(n){return n.familyIdentity??(n.role?n.id+'@'+(n.life??0):n.id);}
+ export function realmGender(s,n){
+  if(!n||n.wild==='slime'||oozeType(n))return null;
+- return n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male';
++ const base=validateHumanAppearance(n.appearance);
++ return base?.gender??(n.gender==='male'||n.gender==='female'?n.gender:(familyHash(familyIdentity(n))^(s.seed>>>0))&1?'female':'male');
+ }
+ function familyAdults(s,a,b){
+  return a!==b&&alive(a)&&alive(b)&&!a.child&&!b.child&&!a.creature&&!b.creature&&
+@@ -4896,7 +4914,7 @@
+   replacement.points=0;replacement.vision=p.vision;replacement.fogRevision=(p.fogRevision??0)+1;
+   replacement.succeededAdvisor=successor.id;
+   replacement.familyIdentity=familyIdentity(successor);
+-  replacement.gender=realmGender(s,successor);
++  finishHeroAppearance(replacement,humanAppearance(successor,s.seed),s.seed);
+   if(s.dynasty===1){
+    dynastyRemember(s,p);
+    replacement.ageOrigin=successor.ageOrigin;
+@@ -4914,6 +4932,7 @@
+    town.roster=town.roster.filter(id=>id!==successor.id);
+   delete s.people[successor.id];
+  }else{
++  finishHeroAppearance(replacement,null,s.seed);
+   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
+   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
+  }
+@@ -4935,11 +4954,8 @@
+  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
+- if(type==='familyGender'){
+-  if(p.hp<=0||p.ghost||p.offline||p.child||p.spouse||p.children?.length||Object.values(s.people).some(n=>n.court?.to===familyIdentity(p))||!['male','female'].includes(a.value))
+-   return msg(false,'Gender can be chosen before beginning courtship.');
+-  p.gender=a.value;return msg(true,'Gender set to '+a.value+'.');
+- }
++ if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
++  return msg(false,'A character’s base appearance and gender are permanent.');
+  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+  if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
+  if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
+@@ -8816,7 +8832,7 @@
+ export function applyRealmCreationOptions(s){
+  for(const p of Object.values(s.players))stockNewHero(s,p);
+ }
+-export function realmGuest(s,role,profile){
++export function realmGuest(s,role,profile,appearance=null,profileSeed=s.seed){
+  const p=createRealm(s.seed,s.settlementGen).players[2];
+  if(!profile)stockNewHero(s,p);
+  if(profile)for(const k of ['hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title']){
+@@ -8828,7 +8844,9 @@
+   if(spells.length)p.learnedSpells=spells;
+   if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;
+  }
+- p.id='p'+role;p.role=role;p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
++ p.id='p'+role;p.role=role;
++ finishHeroAppearance(p,profile?humanAppearance(profile,profileSeed):appearance,s.seed);
++ p.hp=Math.min(p.hp,maxHealth(s,p));p.food=Math.min(p.food,option(s,'heroNeeds'));p.water=Math.min(p.water,option(s,'heroNeeds'));delete p.fogAt;delete p.riverSight;delete p.rest;p.vision={};p.fogRevision=0;reveal(s,p);return p;
+ }
+ 
+ export function realmEditStock(s,role,a){
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -25,15 +25,16 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {sealRealmAppearances,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+-import {createRealm3d,realmVisualHeight} from './render3d.mjs';
++import {createRealm3d,realmVisualHeight,drawHeroPreview} from './render3d.mjs';
++import {createCharacterCreator} from './character-create.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+ import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+-const landscape3d=createRealm3d(canvas);
++const landscape3d=createRealm3d(canvas),characterCreator=createCharacterCreator({drawPreview:drawHeroPreview});
+ const OFFLINE=document.documentElement.dataset.edition==='local', SELF=document.documentElement.dataset.edition==='self-hosted';
+ const scripted=()=>true;
+ const KEY='ember-realms-v1',LIVE='ember-realms-live-v1',ARCHIVE=LIVE+'-archive',OPTIONS_KEY=KEY+'-next-options';
+@@ -157,10 +158,19 @@
+  $('partyJoinTitle').textContent=incoming.kind==='world'?'Join with your hero and propose a world annex':'Join with your hero';
+  const home=$('partyJoin').elements.home,last=get(LIVE);home.required=incoming.kind==='world';
+  if(last?.key)home.value=last.key;
+-}
+-$('partyJoin').onsubmit=e=>{
+- e.preventDefault();if(!incoming)return;
+- const f=new FormData(e.target),home=f.get('home').trim();return live(null,false,{action:'partyJoin',...(incoming.short?{short:incoming.short}:{room:incoming.room,token:incoming.token}),name:f.get('name'),...(home?{home}:{})});
++ const help=document.createElement('p');help.className='party-create-note';help.id='partyTransferHelp';
++ help.textContent=home.required?'A world invite needs a transfer code. Your imported hero keeps their appearance.':
++  'Leave the transfer code blank to create a new hero. Imported heroes keep their appearance.';
++ home.closest('label')?.after(help);home.setAttribute('aria-describedby',help.id);
++}
++$('partyJoin').onsubmit=async e=>{
++ e.preventDefault();if(!incoming||mode||busy||characterCreator.open)return;
++ const f=new FormData(e.target),home=String(f.get('home')??'').trim();
++ const join={action:'partyJoin',...(incoming.short?{short:incoming.short}:{room:incoming.room,token:incoming.token}),name:f.get('name'),...(home?{home}:{})};
++ // World annexes and hero transfers bring the existing hero verbatim.
++ if(home||incoming.kind==='world')return live(null,false,join);
++ const appearance=await characterCreator.choose({kind:'guest',trigger:e.submitter});
++ if(appearance)return live(null,false,{...join,appearance});
+ };
+ let guardKey=false,pointer=null,localAim=null,gatherPending=false;
+ let touchOwnsFacing=false,touchHeading=null,touchStrike=null;
+@@ -548,17 +558,17 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+-async function live(code,create=false,join=null){
++async function live(code,create=false,join=null,appearance=null){
+  if(OFFLINE||busy)return;busy=true;guestRoom=null;party={};createdPartyLink='';revision=null;$('lobbyStatus').textContent='Connecting…';
+  try{
+-  const v=await request(join??(create?{action:'create',...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
++  const v=await request(join??(create?{action:'create',appearance,...(SELF&&get(OPTIONS_KEY)?{options:get(OPTIONS_KEY)}:{})}:{key:code,action:'status'}));
+   if(!v.ok){$('lobbyStatus').textContent=v.error??'Could not connect.';return;}
+   const joinedRoom=v.role>=3?(join?.room??v.party?.room):null;
+   const ownerKey=v.role<3?(v.key??code):null;
+@@ -586,11 +596,18 @@
+  finally{busy=false;}
+ }
+ function removePartyFragment(){if(readPartyInvite(location.hash))window.history.replaceState(null,'',location.pathname+location.search);$('partyJoin').hidden=true;}
+-$('live').onclick=()=>live(null,true);
+-$('solo').onclick=()=>{
++$('live').onclick=async e=>{
++ if(mode||busy||OFFLINE||INTERNET_GUEST||characterCreator.open)return;
++ const appearance=await characterCreator.choose({kind:'host',trigger:e.currentTarget});
++ if(appearance)return live(null,true,null,appearance);
++};
++$('solo').onclick=async e=>{
++ if(mode||busy||characterCreator.open)return;
+  if(INTERNET_GUEST){location.assign('https://ininihongo.github.io/New-Age-Nights--Death-of-Retribution/');return;}
+  if(get(KEY)&&!confirm('Start fresh and replace the solo save in this browser?'))return;
+- mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN);s.biomeEcology=1;enableDirector(s).radioMode='local';
++ const appearance=await characterCreator.choose({kind:'solo',trigger:e.currentTarget});
++ if(!appearance)return;
++ mode='solo';role=2;s=createRealm(seed(),CURRENT_REALM_GEN,appearance);s.biomeEcology=1;enableDirector(s).radioMode='local';
+  const next=get(OPTIONS_KEY);if(next&&setRealmOptions(s,next).ok)applyRealmCreationOptions(s);
+  put(KEY,s);put(KEY+'-last',mode);$('resume').hidden=false;begin();
+ };
+@@ -1499,11 +1516,11 @@
+  }
+  if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.'+
+   (ageText(realmAge(s,n))?' Age: '+esc(ageText(realmAge(s,n)))+'.':'')+'</p>'+careerHint+careerButton+back;
+- const family=familyOptions(s,p,n),gender=realmGender(s,p),joinSpouse=family?.married&&familyEligibleBed(s,p);
++ const family=familyOptions(s,p,n),joinSpouse=family?.married&&familyEligibleBed(s,p);
+  const household=family?'<div class="replyChoices"><small>'+esc((family.gender??'')+(family.married?' · Your spouse':family.partner?' · Married to '+family.partner:''))+'</small> '+
+   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
+   (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
+-  (!p.spouse&&!p.children?.length?button('Play as '+(gender==='male'?'female':'male'),{act:'familyGender',value:gender==='male'?'female':'male'}):'')+'</div>':'';
++  '</div>':'';
+  const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+  const readiness=residentPartyReadiness(s,p,n);
+  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
+@@ -1935,7 +1952,6 @@
+   return;
+  }
+  if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}
+- if(act==='familyGender'){await action({action:'familyGender',value:a.value});return;}
+  if(act==='residentGift'){await action({action:'dialogue',id:a.id,choice:'gift',item:a.item});return;}
+  if(act==='doorChoice'){
+   const prior=dialogContext;
+@@ -2344,7 +2360,8 @@
+ }
+ function pollRealmGamepad(now){
+  const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
+- const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
++ const creator=$('characterCreator');
++ const root=creator?.open?creator:$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
+  if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
+  const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
+  const ready=!!state?.ready;
+@@ -2361,6 +2378,7 @@
+   reticle.hidden=true;
+   if(padMenus.update(state,null))return;
+   if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
++   if(root===creator){$('characterCreatorBack').click();return;}
+    if(root===$('dialog')){
+     if(dialogContext?.which==='fallen')return;
+     if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,11 +2,11 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','feedback.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['appearance.mjs','character-create.mjs','world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','feedback.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+-const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
++const realm=['appearance','factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/local-transfer.mjs
++++ b/host/worker/local-transfer.mjs
+@@ -16,7 +16,7 @@
+ export function makeTransfer(world,kind,key){
+  if(!['player','world'].includes(kind)||!world?.players?.[2])throw Error('Choose a valid owned profile and transfer type.');
+  const {director={},...main}=world, {reports,...campaign}=director, hero=world.players[2];
+- const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped','learnedSpells','readySpell'].includes(k))),vision:{}}}};
++ const data=kind==='world'?{...main,players:{2:hero},director:campaign}:{players:{2:{...Object.fromEntries(Object.entries(hero).filter(([k])=>['id','role','x','y','hp','mana','stamina','food','water','pack','quality','weapon','armor','appearance','gender','stats','points','xp','title','gearItems','gearParts','gearRunes','gearSkills','gearEquipped','learnedSpells','readySpell'].includes(k))),vision:{}}}};
+  const encoded=gzipSync(JSON.stringify({schema:1,kind,data})).toString('base64');
+  if(encoded.length>2_000_000)throw Error('The charted world exceeds the transfer limit.');
+  const pub=createPublicKey(key).export({type:'spki',format:'der'});
+--- a/host/worker/realm-party.mjs
++++ b/host/worker/realm-party.mjs
+@@ -27,8 +27,8 @@
+  for(const [key,p] of Object.entries(g.world.players)){
+   if(Number(key)===role){rows[key]=p;continue;}
+   const m=g.party?.members?.[key];if(m?.banned||m?.kicked||p.ghost&&role!==2||p.offline)continue;
+-  const {id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor,child,gender}=p;
+-  rows[key]={id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor,child,gender,name:(p.succeededAdvisor?p.name:null)??m?.name??'Host',ghost:!!p.ghost};
++  const {id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor,child,gender,appearance}=p;
++  rows[key]={id,x,y,role:r,face,aimX,aimY,hp,weapon,armor,gait,stride,combatCue,guardHeld,guardUntil,wardHP,inside,life,succeededAdvisor,child,gender,appearance,name:(p.succeededAdvisor?p.name:null)??m?.name??'Host',ghost:!!p.ghost};
+  }
+  return rows;
+ }
+@@ -60,6 +60,8 @@
+  if(existing&&!p.members[existing].kicked&&i.used&&(!a.home||i.mode!=='world'))return partyReply(true,'Connected to the camp.',{role:existing});
+  const supplied=!!a.home,profile=await partyProfile(db,identity,a,now,row.id,env);
+  if((supplied||i.mode==='world')&&!profile)return partyReply(false,'Choose the resume code of your own cloud realm.');
++ const chosen=a.appearance===undefined?null:Realms.validateHumanAppearance(a.appearance);
++ if(!existing&&!profile&&a.appearance!==undefined&&!chosen)return partyReply(false,'Choose a valid appearance before entering the realm.');
+  if(profile?.staged&&profile.staged!==i.mode)return partyReply(false,'This transfer code was prepared for a different invite type.');
+  if(Object.keys(p.members).length>=PARTY_LIMIT&&!existing)return partyReply(false,'This realm has no open seats.');
+  if(profile?.staged&&!profile.owner){
+@@ -72,7 +74,7 @@
+  const m=p.members[next]??={account:identity,name:name||'Wayfarer '+(next-2),permissions:[],aiAllowed:false};
+  if(i.mode==='world'&&m.annex?.source!==profile.id)m.annex={source:profile.id,state:'pending'};
+  if(!existing){
+-  const clone=Realms.realmGuest(g.world,next,profile?.world.players[2]);clone.name=m.name;
++  const clone=Realms.realmGuest(g.world,next,profile?.world.players[2],chosen,profile?.world.seed);clone.name=m.name;
+   g.world.players[next]=clone;
+   Realms.noteWorld(g.world,'player.joined',{hero:clone.id,name:m.name,mode:i.mode});
+  }
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -198,9 +198,11 @@
+  const timing=(key,start)=>{if(env?.ASHEN_REALM_TIMING)env.ASHEN_REALM_TIMING[key]=(env.ASHEN_REALM_TIMING[key]??0)+clock()-start;};
+  const view=(...args)=>{const start=clock(),value=realmView(...args);timing('frame',start);return value;};
+  if(a.action==='create'&&!requiredRole){
++  const chosen=a.appearance===undefined?null:Realms.validateHumanAppearance(a.appearance);
++  if(a.appearance!==undefined&&!chosen)return {ok:false,error:'Choose a valid appearance before entering the realm.'};
+   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+-  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
++  const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN,chosen),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+   if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+@@ -210,6 +212,7 @@
+    Realms.applyRealmCreationOptions(g.world);
+   }
+   if(env?.ASHEN_SELF_HOSTED){Realms.enableDynasty(g.world);Realms.reveal(g.world,g.world.players[2]);}
++  Realms.sealRealmAppearances(g.world);
+   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
+   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
+   return view(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity,id);
+@@ -239,7 +242,8 @@
+   const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
+   const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
+   const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true);
+-  const basePatched=waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const appearancePatched=Realms.sealRealmAppearances(g.world);
++  const basePatched=appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
