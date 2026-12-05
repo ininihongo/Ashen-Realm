@@ -25,7 +25,9 @@
 <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
 <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
 <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
+<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 089">089</span><span>Movable Interface</span></summary>
+<ul><li>Unlock the HUD and game menus with F8 or the Move interface button. Arrange panels with a mouse, touch, or a controller.</li><li>Each menu remembers its position in this browser. Lock the layout to play normally.</li></ul></details>
+<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
 <ul><li>Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water.</li></ul></details>
 <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
 <ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
@@ -116,17 +118,18 @@
 <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
 <button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
 <a id="downloadScreenshot" class="screenshot-download" data-in-play download hidden>Download PNG</a>
+<button id="layoutToggle" class="icon-control" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg></button>
 <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
 </div>
 <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
+ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button><button id="layoutMenu" type="button" data-in-play aria-pressed="false">Move interface <kbd>F8</kbd></button><button id="layoutReset" type="button" hidden>Reset all positions</button></div></div>
  <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
 </nav>
 </div></section></main>
-<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><button id="close" type="button" aria-label="Close">×</button></header><div id="body"></div></dialog>
+<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><div class="layout-sheet-tools"><button id="layoutSheet" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels">✥</button><button id="close" type="button" aria-label="Close">×</button></div></header><div id="body"></div></dialog>
 <script type="module" src="./realms/ui.mjs"></script><script type="module" src="./browser.mjs"></script></body></html>

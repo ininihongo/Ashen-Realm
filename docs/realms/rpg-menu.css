@@ -254,3 +254,41 @@
 @media(max-width:520px){
  .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+/* Saved positions use the independent translate property, keeping the
+   original responsive anchors, sizing, stacking and native modal semantics. */
+.minimal-shell .layout-safe-probe {
+ position:absolute;visibility:hidden;pointer-events:none;inset:0;
+ padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+.minimal-shell .layout-sheet-tools {grid-column:3;display:flex;gap:4px;align-items:center;}
+.minimal-shell :is(#layoutToggle,#layoutSheet,#layoutMenu)[aria-pressed=true] {color:#ffe09d;border-color:#bf9b5f;background:#44351f;}
+.minimal-shell button.layout-grip {
+ display:none;position:absolute;z-index:12;top:0;left:0;
+ min-width:32px;min-height:32px;width:32px;padding:0;place-items:center;
+ border:1px solid #e1b970;border-radius:5px;background:#231b10;color:#ffe3ac;
+ line-height:1;font-size:20px;touch-action:none;cursor:grab;user-select:none;pointer-events:auto;
+}
+.minimal-shell.layout-editing :is([data-layout-panel]):not([data-layout-panel=dialog]) {pointer-events:auto;outline:1px dashed #e8c67e;outline-offset:1px;}
+.minimal-shell.layout-editing [data-layout-panel=abilities] {min-width:58px;min-height:36px;}
+.minimal-shell.layout-editing [data-layout-panel] .layout-grip {display:grid;}
+.minimal-shell.layout-editing #dialog .layout-grip {top:auto;bottom:0;left:50%;margin-left:-16px;}
+.minimal-shell.layout-editing #gameMenu .layout-grip {left:50%;margin-left:-16px;}
+.minimal-shell.layout-editing :is([data-layout-panel][data-layout-selected=true],#dialog[data-layout-selected=true]) {
+ outline:2px solid #ffd88d;outline-offset:2px;
+}
+.minimal-shell button.layout-grip:active {cursor:grabbing;}
+@media(pointer:coarse) {
+ .minimal-shell button.layout-grip {min-height:40px;min-width:40px;}
+ .minimal-shell.layout-editing #dialog .layout-grip {margin-left:-20px;}
+}
+@media(max-width:440px) {
+ .minimal-shell .shell-actions .icon-control {width:34px;}
+ .minimal-shell .shell-actions .open-menu {gap:4px;padding-inline:7px;}
+}
+@media(max-width:620px) {
+ .minimal-shell.layout-editing #dialog,.minimal-shell #dialog[data-layout-custom] {
+  width:min(88vw,610px);
+  max-height:calc(100dvh - clamp(65px,14dvh,115px));
+ }
+}

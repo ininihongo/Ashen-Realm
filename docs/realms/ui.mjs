@@ -15,6 +15,7 @@ import {attachTouchControls,touchFacingBearing,touchTravelBearing} from './touch
 import {createScreenshotControl} from './screenshot.mjs';
 import {realmGameplayGuide} from './gameplay-guide.mjs';
 import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
+import {installLayoutEditor} from './layout-editor.mjs';
 import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
 import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
@@ -547,15 +548,41 @@ function endTalk(){
  if(id&&mode)void action({action:'endSpeak',id},true);
 }
 const pageTrail=[];
+const layoutEditor=installLayoutEditor({
+ viewport:canvas.parentElement,dialog:$('dialog'),
+ targets:[
+  [$('heroHud'),'hero','hero status'],[document.querySelector('.world-readout'),'world','world status'],
+  [document.querySelector('.action-wrap'),'abilities','action bar'],[document.querySelector('.zoom-tools'),'zoom','zoom controls'],
+  [document.querySelector('.combat-tools'),'actions','combat controls'],[document.querySelector('.shell-actions'),'toolbar','toolbar'],
+  [$('gameMenu'),'field','Field Menu'],[$('dialog'),'dialog','menu']
+ ],
+ toggles:[$('layoutToggle'),$('layoutMenu'),$('layoutSheet')],reset:$('layoutReset'),
+ canEdit:()=>!!mode&&dialogContext?.which!=='fallen',
+ onToggle(on){
+  if(on){
+   if(document.pointerLockElement===canvas)document.exitPointerLock?.();
+   stopMotion();reticle.hidden=true;
+   hint('Layout unlocked. Drag ✥ handles. Controller: LB/RB or L1/R1 to select, left stick to move, A/✕ to lock.');
+  }else{
+   padMovementNeedsCenter=true;padGuardNeedsRelease=true;
+   if(mode)hint('Interface layout locked.');
+  }
+ }
+});
+for(const type of ['pointerdown','click'])document.addEventListener(type,e=>{
+ if(layoutEditor.active()&&e.target.closest?.('.zoom-tools button,.combat-tools button,.ability-bar button:not(.layout-grip)')&&!e.target.closest('.layout-grip')){
+  e.preventDefault();e.stopImmediatePropagation();
+ }
+},true);
 function interactiveMenu(open=false,focus=false){
  $('gameMenu').hidden=!open;$('openMenu').setAttribute('aria-expanded',String(open));
  if(open){stopMotion();const first=[...$('gameMenu').querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent);first?.focus({preventScroll:true});}
  else if(focus)$('openMenu').focus({preventScroll:true});
 }
 function playLayout(){
- document.body.dataset.playing=String(!!mode);
+ document.body.dataset.playing=String(!!mode);layoutEditor.sync();
  overheadSpeech.clear();if(mode==='solo')soloSpeechRoom++;
- if(!mode)interactiveMenu();
+ if(!mode){layoutEditor.lock();interactiveMenu();}
 }
 $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
 $('menuClose').onclick=()=>interactiveMenu(false,true);
@@ -572,7 +599,7 @@ function openTalk(){
 }
 $('talk').onclick=openTalk;
 document.addEventListener('pointerdown',e=>{
- if(!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu')){
+ if(!layoutEditor.active()&&!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu,#layoutToggle')){
   if(e.target===canvas){e.preventDefault();e.stopImmediatePropagation();}
   interactiveMenu();
  }
@@ -600,6 +627,7 @@ $('menuBack').onclick=()=>{
 };
 function open(which,context=null,back=false,restore=null){
  if(cam.fp&&document.pointerLockElement===canvas)document.exitPointerLock?.();
+ if(which==='fallen')layoutEditor.lock();
  if(which!=='resident'||context!==talkSession)endTalk();
  const modal=$('dialog').open,fromMenu=!$('gameMenu').hidden;
  if(!back){
@@ -611,11 +639,11 @@ function open(which,context=null,back=false,restore=null){
  $('close').hidden=which==='fallen';
  $('dialog').scrollTop=0;
  if(!$('dialog').open)$('dialog').showModal();
- body();
+ body();layoutEditor.syncDialog();
  if(which==='connections')void refreshBackupStatus();
 }
 $('close').onclick=()=>$('dialog').close();
-$('dialog').addEventListener('cancel',e=>{if(dialogContext?.which==='fallen')e.preventDefault();});
+$('dialog').addEventListener('cancel',e=>{if(layoutEditor.active()){e.preventDefault();layoutEditor.lock();}else if(dialogContext?.which==='fallen')e.preventDefault();});
 $('dialog').addEventListener('close',()=>{if($('dialog').open)return;endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
 function commands(){
  for(const el of document.querySelectorAll('[data-kind]'))el.setAttribute('aria-pressed',el.dataset.kind===army?'true':'false');
@@ -679,7 +707,7 @@ function zoom(dir){if(movingInput())sample(performance.now());
  if(cam.fp){cam.fp.fov=Math.max(.66,Math.min(1.39,cam.fp.fov-dir*.045));return;}
  cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
 $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
-canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
+canvas.addEventListener('wheel',e=>{e.preventDefault();if(layoutEditor.active())return;zoom(Math.sign(-e.deltaY));},{passive:false});
 function screen(e){
  if(cam.fp){
   const px=cam.w*.5,py=cam.h*.5,eye={...me(),...interpolated.get(me().id)};
@@ -801,6 +829,7 @@ function mapPress(e,isPointer=false){
  }
 }
 canvas.addEventListener('mousedown',e=>{
+ if(layoutEditor.active()){e.preventDefault();return;}
  if(e.button===2){
   e.preventDefault();if(cam.fp&&document.pointerLockElement!==canvas)return;pointer={x:e.clientX,y:e.clientY};
   if(placing?.type==='marketZone'){
@@ -812,8 +841,9 @@ canvas.addEventListener('mousedown',e=>{
  mapPress(e);
 });
 canvas.addEventListener('contextmenu',e=>{if(mode)e.preventDefault();});
-canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'){e.preventDefault();mapPress(e,true);}});
+canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'&&!layoutEditor.active()){e.preventDefault();mapPress(e,true);}});
 canvas.addEventListener('pointermove',e=>{
+ if(layoutEditor.active())return;
  updateMouseAim(e);if(placing)cursor=screen(e);
 });
 function panByScreen(dx,dy,cx=cam.x,cy=cam.y){
@@ -915,7 +945,7 @@ function primaryAction(picked,meleeOnly=false){
  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
 }
 function mapRelease(e){
- if(!drag||!mode||e.button!==drag.button)return;
+ if(layoutEditor.active()||!drag||!mode||e.button!==drag.button)return;
  const press=drag;drag=null;
  if(press.didAttack)return;
  const rect=canvas.getBoundingClientRect();
@@ -1025,6 +1055,7 @@ function nearbyDoor(){
  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
 }
 async function attack(){
+ if(layoutEditor.active())return;
  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
  if(door)return action({action:'door',id:door.id,mode:'strike'});
@@ -1052,6 +1083,7 @@ function interactionTarget(eye,aim){
  return best;
 }
 async function interact(){
+ if(layoutEditor.active())return;
  if(placing?.type==='marketZone'){
   const plan=placing;
   if(plan.pending)return;
@@ -2118,6 +2150,7 @@ $('body').addEventListener('submit',async e=>{
  finally{button.disabled=false;}
 });
 function useSpecial(stat){
+ if(layoutEditor.active())return;
  const move=unlockedMoves(me(),s.time).find(o=>o.id===stat);
  if(!mode||!move||move.seconds||me().hp<=0)return;
  const target=selected?.sel==='enemy'?selected.id:null;
@@ -2126,6 +2159,7 @@ function useSpecial(stat){
 $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
 function keydown(e){
  if(e.isComposing||e.keyCode===229)return;
+ if(layoutEditor.key(e))return;
  if(e.key==='Enter'&&!e.repeat&&mode&&$('gameMenu').hidden&&!$('dialog').open&&
     !['INPUT','SELECT','TEXTAREA','BUTTON','A','SUMMARY'].includes(e.target.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
   e.preventDefault();openTalk();return;
@@ -2161,7 +2195,7 @@ function keydown(e){
  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
 }
 const touchControls=attachTouchControls({
- canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+ canvas,canPlay:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
  canDouble:()=>!placing&&!touchInspect,
  pinchZoom(logRatio){
   // cam.f is logarithmic: match the scale change to the distance between fingers.
@@ -2170,7 +2204,7 @@ const touchControls=attachTouchControls({
  },
  panCamera:panByScreen,
  sprintButton:$('touchSprint'),
- canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
+ canSprint:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
  move(x,y){
   const held=touchX!==0||touchY!==0;
@@ -2247,6 +2281,7 @@ function pollRealmGamepad(now){
  if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
  padReady=true;
+ if(layoutEditor.pad(state,dt,PAD)){clearPadInput(now);reticle.hidden=true;return;}
  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
  if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;

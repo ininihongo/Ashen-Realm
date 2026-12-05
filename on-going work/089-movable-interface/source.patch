@@ -1,0 +1,876 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 089">089</span><span>Movable Interface</span></summary>
++<ul><li>Unlock the HUD and game menus with F8 or the Move interface button. Arrange panels with a mouse, touch, or a controller.</li><li>Each menu remembers its position in this browser. Lock the layout to play normally.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
+ <ul><li>Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
+ <ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
+@@ -116,17 +118,18 @@
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ <button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
+ <a id="downloadScreenshot" class="screenshot-download" data-in-play download hidden>Download PNG</a>
++<button id="layoutToggle" class="icon-control" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg></button>
+ <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button><button id="layoutMenu" type="button" data-in-play aria-pressed="false">Move interface <kbd>F8</kbd></button><button id="layoutReset" type="button" hidden>Reset all positions</button></div></div>
+  <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+ </div></section></main>
+-<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><button id="close" type="button" aria-label="Close">×</button></header><div id="body"></div></dialog>
++<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><div class="layout-sheet-tools"><button id="layoutSheet" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels">✥</button><button id="close" type="button" aria-label="Close">×</button></div></header><div id="body"></div></dialog>
+ <script type="module" src="./realms/ui.mjs"></script><script type="module" src="./browser.mjs"></script></body></html>
+--- a/docs/realms/gameplay-guide.mjs
++++ b/docs/realms/gameplay-guide.mjs
+@@ -30,7 +30,7 @@
+ <tr><th scope="row">Zoom</th><td><span class="control-device" aria-hidden="true">PC</span>Wheel, Up/Down arrows, or zoom buttons</td><td><span class="control-device" aria-hidden="true">Touch</span>Pinch or spread two fingers. Hold both briefly, then drag together to pan the camera. Walk to recenter.</td></tr>
+ <tr><th scope="row">Key menus</th><td><span class="control-device" aria-hidden="true">PC</span><strong>I</strong> Inventory, <strong>X</strong> Spellbook, <strong>B</strong> Build, <strong>Enter</strong> Talk</td><td><span class="control-device" aria-hidden="true">Touch</span><strong>Menu</strong></td></tr>
+ </tbody></table>
+-<ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
++<ul><li><strong>Move interface panels:</strong> Press <kbd>F8</kbd> on a keyboard or choose <strong>Move interface</strong> in the Field Menu. Drag the ✥ handles with a mouse or one finger, including the handle on an open menu. With a controller, use <strong>LB/RB</strong> or <strong>L1/R1</strong> to choose a visible panel and the left stick or D-pad to move it. Press <strong>A</strong> on Xbox or <strong>Cross</strong> on PlayStation to lock it. Positions are saved in this browser.</li><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
+ </details>`;
+ const controllerGuide=`<section><h3>Xbox and PlayStation controllers</h3>
+  <p>Use a browser that exposes a standard gamepad. Open the game or a hosted <strong>HTTPS</strong> invite, focus the page, press a controller button once and release it. On Xbox Edge, choose <strong>Use game controls</strong> if the browser is showing its own pointer.</p>
+--- /dev/null
++++ b/docs/realms/layout-editor.mjs
+@@ -0,0 +1,154 @@
++// UI preferences only. Never add layout state to a realm or network frame.
++export const LAYOUT_KEY='nan-interface-layout-v1';
++const clamp=n=>Math.min(1,Math.max(0,n));
++const finitePair=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
++const limit=128, gap=3;
++export function readLayoutPositions(value){
++ const clean=Object.create(null);
++ if(value&&typeof value==='object'&&!Array.isArray(value))
++  for(const [key,pos] of Object.entries(value).slice(0,limit))if(/^[a-z][a-zA-Z0-9-]{0,47}$/.test(key)&&finitePair(pos))
++   clean[key]=pos.map(clamp);
++ return clean;
++}
++export function layoutArea(view,rect,[t,r,b,l]){
++ const x=view.left+l+gap,y=view.top+t+gap;
++ return {x,y,w:Math.max(0,view.right-r-gap-x-rect.width),h:Math.max(0,view.bottom-b-gap-y-rect.height)};
++}
++export function installLayoutEditor({viewport,dialog,targets,toggles,reset,canEdit,onToggle=()=>{}}){
++ const load=()=>{try{return readLayoutPositions(JSON.parse(localStorage.getItem(LAYOUT_KEY)));}catch{return readLayoutPositions(null);}};
++ let positions=load(),changed=new Set(),clearAll=false;
++ function save(){
++  if(!clearAll&&!changed.size)return;
++  const merged=clearAll?readLayoutPositions(null):load();
++  for(const k of changed){if(positions[k])merged[k]=positions[k];else delete merged[k];}
++  for(const k of Object.keys(merged).slice(0,Math.max(0,Object.keys(merged).length-limit)))delete merged[k];
++  try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(merged));}catch{}
++  changed.clear();clearAll=false;
++ }
++ window.addEventListener('storage',e=>{
++  if(e.key!==LAYOUT_KEY&&e.key!==null)return;
++  const newer=load();
++  for(const k of changed){if(positions[k])newer[k]=positions[k];else delete newer[k];}
++  positions=newer;invalidate();
++ });
++ const list=[];
++ const probe=document.createElement('div');probe.className='layout-safe-probe';probe.setAttribute('aria-hidden','true');viewport.append(probe);
++ const keys=()=>list;
++ let active=false,selected=null,drag=null,frame=0,padArmed=false;
++ const keyFor=p=>p.el===dialog?'sheet-'+(/^[a-z][a-zA-Z0-9-]{0,39}$/.test(dialog.dataset.sheet??'')?dialog.dataset.sheet:'default'):p.id;
++ const visible=p=>p.el.getClientRects().length>0&&(!dialog.open||p.el===dialog);
++ const panels=()=>keys().filter(visible);
++ function area(p,rect){
++  const border=p.el===dialog?{left:0,top:0,right:document.documentElement.clientWidth,bottom:document.documentElement.clientHeight}:viewport.getBoundingClientRect();
++  const st=getComputedStyle(probe);
++  return layoutArea(border,rect,[st.paddingTop,st.paddingRight,st.paddingBottom,st.paddingLeft].map(v=>parseFloat(v)||0));
++ }
++ function apply(p){
++  if(!p.el.getClientRects().length)return;
++  const pos=positions[keyFor(p)];
++  p.el.toggleAttribute('data-layout-custom',!!pos);
++  if(!pos){p.el.style.removeProperty('translate');p.dx=p.dy=0;return;}
++  const rect=p.el.getBoundingClientRect(),v=area(p,rect);
++  p.dx=v.x+pos[0]*v.w-rect.left+p.dx;
++  p.dy=v.y+pos[1]*v.h-rect.top+p.dy;
++  p.el.style.translate=p.dx+'px '+p.dy+'px';
++ }
++ function refresh(){
++  frame=0;
++  for(const p of keys())apply(p);
++  if(active&&!panels().includes(selected))choose(panels()[0]??null);
++ }
++ function invalidate(){if(!frame)frame=requestAnimationFrame(refresh);}
++ function choose(p){
++  if(selected)delete selected.el.dataset.layoutSelected;
++  selected=p;
++  if(p&&active)p.el.dataset.layoutSelected='true';
++ }
++ function move(p,x,y){
++  const rect=p.el.getBoundingClientRect(),v=area(p,rect),k=keyFor(p);
++  const a=v.w?clamp((x-v.x)/v.w):positions[k]?.[0]??.5;
++  const b=v.h?clamp((y-v.y)/v.h):positions[k]?.[1]??.5;
++  changed.add(k);positions[k]=[a,b];apply(p);
++ }
++ function nudge(p,x,y){
++  if(!p||(!x&&!y))return;
++  const r=p.el.getBoundingClientRect();move(p,r.left+x,r.top+y);
++ }
++ function release(){
++  if(!drag)return;
++  const {button,ident}=drag;drag=null;
++  if(button.hasPointerCapture?.(ident))button.releasePointerCapture(ident);
++  save();
++ }
++ const obs=new ResizeObserver(invalidate);obs.observe(viewport);
++ for(const [el,id,name] of targets){
++  if(!el)continue;
++  const p={el,id,dx:0,dy:0};list.push(p);obs.observe(el);el.dataset.layoutPanel=id;
++  const g=document.createElement('button');g.className='layout-grip';g.type='button';
++  g.textContent='✥';g.title=el===dialog?'Move this menu':'Move '+name;g.setAttribute('aria-label',g.title);
++  (el===dialog?el.querySelector('header'):el).prepend(g);
++  g.addEventListener('focus',()=>{if(active)choose(p);});
++  g.addEventListener('pointerdown',e=>{
++   if(!active||e.button!==0||drag)return;
++   e.preventDefault();e.stopPropagation();choose(p);g.focus({preventScroll:true});
++   const r=el.getBoundingClientRect();drag={button:g,ident:e.pointerId,p,ox:e.clientX-r.left,oy:e.clientY-r.top};
++   g.setPointerCapture(e.pointerId);
++  });
++  g.addEventListener('pointermove',e=>{
++   if(drag?.ident!==e.pointerId||drag.button!==g)return;
++   move(p,e.clientX-drag.ox,e.clientY-drag.oy);
++  });
++  for(const type of ['pointerup','pointercancel','lostpointercapture'])g.addEventListener(type,e=>{if(drag?.ident===e.pointerId&&drag.button===g)release();});
++  g.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();choose(p);});
++ }
++ const watch=new MutationObserver(invalidate);
++ watch.observe(dialog,{attributes:true,attributeFilter:['open','data-sheet']});
++ window.addEventListener('resize',invalidate);
++ window.visualViewport?.addEventListener('resize',invalidate);
++ document.addEventListener('fullscreenchange',invalidate);
++ function set(on,source=null){
++  if((on&&!canEdit())||active===on)return;
++  release();active=on;padArmed=false;
++  document.body.classList.toggle('layout-editing',active);
++  for(const b of toggles){b.setAttribute('aria-pressed',String(active));b.title=active?'Lock interface layout':'Move interface panels';}
++  if(reset)reset.hidden=!active;
++  const preferred=panels().find(p=>source&&p.el.contains(source));
++  choose(active?(preferred??panels()[0]??null):null);
++  if(!active)save();
++  onToggle(active);
++  invalidate();
++ }
++ for(const b of toggles)b.addEventListener('click',()=>set(!active,b));
++ reset?.addEventListener('click',()=>{positions=readLayoutPositions(null);changed.clear();clearAll=true;save();refresh();});
++ window.addEventListener('pagehide',save);
++ const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
++ return {active:()=>active,lock:()=>set(false),sync(){for(const p of list)apply(p);},syncDialog(){const p=list.find(p=>p.el===dialog);if(p)apply(p);invalidate();},
++  key(e){
++   const writing=e.target?.matches?.('input,textarea,select,[contenteditable=true]');
++   if(!e.synthetic&&e.key==='F8'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&canEdit()){
++    e.preventDefault();if(!e.repeat)set(!active,e.target);return true;
++   }
++   if(!active)return false;
++   if(e.key==='Escape'){e.preventDefault();set(false);return true;}
++   if(!writing&&arrows[e.key]){
++    e.preventDefault();nudge(selected,...arrows[e.key].map(x=>x*(e.shiftKey?28:9)));save();
++   }
++   return true; // Native Tab, typing and button activation still work.
++  },
++  pad(state,dt,pad){
++   if(!active)return false;
++   if(state.pushed(pad.back)||state.pushed(pad.menu)||state.pushed(pad.accept)){set(false);return true;}
++   const available=panels();let i=available.indexOf(selected);
++   if(i<0||state.pushed(pad.zoomOut)||state.pushed(pad.zoomIn)){
++    if(i<0)i=0;else i=(i+(state.pushed(pad.zoomOut)?-1:1)+available.length)%available.length;
++    choose(available[i]??null);
++   }
++   if(state.pushed(pad.inventory)&&selected){const k=keyFor(selected);changed.add(k);delete positions[k];apply(selected);save();}
++   const [x,y]=state.move;
++   const dx=Number(state.down(pad.right))-Number(state.down(pad.left)),dy=Number(state.down(pad.down))-Number(state.down(pad.up));
++   if(!x&&!y&&!dx&&!dy)padArmed=true;
++   if(padArmed)nudge(selected,(dx||x)*320*dt,(dy||y)*320*dt);
++   return true;
++  }
++ };
++}
+--- a/docs/realms/rpg-menu.css
++++ b/docs/realms/rpg-menu.css
+@@ -254,3 +254,41 @@
+ @media(max-width:520px){
+  .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+ }
++
++/* Saved positions use the independent translate property, keeping the
++   original responsive anchors, sizing, stacking and native modal semantics. */
++.minimal-shell .layout-safe-probe {
++ position:absolute;visibility:hidden;pointer-events:none;inset:0;
++ padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
++}
++.minimal-shell .layout-sheet-tools {grid-column:3;display:flex;gap:4px;align-items:center;}
++.minimal-shell :is(#layoutToggle,#layoutSheet,#layoutMenu)[aria-pressed=true] {color:#ffe09d;border-color:#bf9b5f;background:#44351f;}
++.minimal-shell button.layout-grip {
++ display:none;position:absolute;z-index:12;top:0;left:0;
++ min-width:32px;min-height:32px;width:32px;padding:0;place-items:center;
++ border:1px solid #e1b970;border-radius:5px;background:#231b10;color:#ffe3ac;
++ line-height:1;font-size:20px;touch-action:none;cursor:grab;user-select:none;pointer-events:auto;
++}
++.minimal-shell.layout-editing :is([data-layout-panel]):not([data-layout-panel=dialog]) {pointer-events:auto;outline:1px dashed #e8c67e;outline-offset:1px;}
++.minimal-shell.layout-editing [data-layout-panel=abilities] {min-width:58px;min-height:36px;}
++.minimal-shell.layout-editing [data-layout-panel] .layout-grip {display:grid;}
++.minimal-shell.layout-editing #dialog .layout-grip {top:auto;bottom:0;left:50%;margin-left:-16px;}
++.minimal-shell.layout-editing #gameMenu .layout-grip {left:50%;margin-left:-16px;}
++.minimal-shell.layout-editing :is([data-layout-panel][data-layout-selected=true],#dialog[data-layout-selected=true]) {
++ outline:2px solid #ffd88d;outline-offset:2px;
++}
++.minimal-shell button.layout-grip:active {cursor:grabbing;}
++@media(pointer:coarse) {
++ .minimal-shell button.layout-grip {min-height:40px;min-width:40px;}
++ .minimal-shell.layout-editing #dialog .layout-grip {margin-left:-20px;}
++}
++@media(max-width:440px) {
++ .minimal-shell .shell-actions .icon-control {width:34px;}
++ .minimal-shell .shell-actions .open-menu {gap:4px;padding-inline:7px;}
++}
++@media(max-width:620px) {
++ .minimal-shell.layout-editing #dialog,.minimal-shell #dialog[data-layout-custom] {
++  width:min(88vw,610px);
++  max-height:calc(100dvh - clamp(65px,14dvh,115px));
++ }
++}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -15,6 +15,7 @@
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
++import {installLayoutEditor} from './layout-editor.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -547,15 +548,41 @@
+  if(id&&mode)void action({action:'endSpeak',id},true);
+ }
+ const pageTrail=[];
++const layoutEditor=installLayoutEditor({
++ viewport:canvas.parentElement,dialog:$('dialog'),
++ targets:[
++  [$('heroHud'),'hero','hero status'],[document.querySelector('.world-readout'),'world','world status'],
++  [document.querySelector('.action-wrap'),'abilities','action bar'],[document.querySelector('.zoom-tools'),'zoom','zoom controls'],
++  [document.querySelector('.combat-tools'),'actions','combat controls'],[document.querySelector('.shell-actions'),'toolbar','toolbar'],
++  [$('gameMenu'),'field','Field Menu'],[$('dialog'),'dialog','menu']
++ ],
++ toggles:[$('layoutToggle'),$('layoutMenu'),$('layoutSheet')],reset:$('layoutReset'),
++ canEdit:()=>!!mode&&dialogContext?.which!=='fallen',
++ onToggle(on){
++  if(on){
++   if(document.pointerLockElement===canvas)document.exitPointerLock?.();
++   stopMotion();reticle.hidden=true;
++   hint('Layout unlocked. Drag ✥ handles. Controller: LB/RB or L1/R1 to select, left stick to move, A/✕ to lock.');
++  }else{
++   padMovementNeedsCenter=true;padGuardNeedsRelease=true;
++   if(mode)hint('Interface layout locked.');
++  }
++ }
++});
++for(const type of ['pointerdown','click'])document.addEventListener(type,e=>{
++ if(layoutEditor.active()&&e.target.closest?.('.zoom-tools button,.combat-tools button,.ability-bar button:not(.layout-grip)')&&!e.target.closest('.layout-grip')){
++  e.preventDefault();e.stopImmediatePropagation();
++ }
++},true);
+ function interactiveMenu(open=false,focus=false){
+  $('gameMenu').hidden=!open;$('openMenu').setAttribute('aria-expanded',String(open));
+  if(open){stopMotion();const first=[...$('gameMenu').querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent);first?.focus({preventScroll:true});}
+  else if(focus)$('openMenu').focus({preventScroll:true});
+ }
+ function playLayout(){
+- document.body.dataset.playing=String(!!mode);
++ document.body.dataset.playing=String(!!mode);layoutEditor.sync();
+  overheadSpeech.clear();if(mode==='solo')soloSpeechRoom++;
+- if(!mode)interactiveMenu();
++ if(!mode){layoutEditor.lock();interactiveMenu();}
+ }
+ $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
+ $('menuClose').onclick=()=>interactiveMenu(false,true);
+@@ -572,7 +599,7 @@
+ }
+ $('talk').onclick=openTalk;
+ document.addEventListener('pointerdown',e=>{
+- if(!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu')){
++ if(!layoutEditor.active()&&!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu,#layoutToggle')){
+   if(e.target===canvas){e.preventDefault();e.stopImmediatePropagation();}
+   interactiveMenu();
+  }
+@@ -600,6 +627,7 @@
+ };
+ function open(which,context=null,back=false,restore=null){
+  if(cam.fp&&document.pointerLockElement===canvas)document.exitPointerLock?.();
++ if(which==='fallen')layoutEditor.lock();
+  if(which!=='resident'||context!==talkSession)endTalk();
+  const modal=$('dialog').open,fromMenu=!$('gameMenu').hidden;
+  if(!back){
+@@ -611,11 +639,11 @@
+  $('close').hidden=which==='fallen';
+  $('dialog').scrollTop=0;
+  if(!$('dialog').open)$('dialog').showModal();
+- body();
++ body();layoutEditor.syncDialog();
+  if(which==='connections')void refreshBackupStatus();
+ }
+ $('close').onclick=()=>$('dialog').close();
+-$('dialog').addEventListener('cancel',e=>{if(dialogContext?.which==='fallen')e.preventDefault();});
++$('dialog').addEventListener('cancel',e=>{if(layoutEditor.active()){e.preventDefault();layoutEditor.lock();}else if(dialogContext?.which==='fallen')e.preventDefault();});
+ $('dialog').addEventListener('close',()=>{if($('dialog').open)return;endTalk();dialogContext=null;canvas.focus({preventScroll:true});});
+ function commands(){
+  for(const el of document.querySelectorAll('[data-kind]'))el.setAttribute('aria-pressed',el.dataset.kind===army?'true':'false');
+@@ -679,7 +707,7 @@
+  if(cam.fp){cam.fp.fov=Math.max(.66,Math.min(1.39,cam.fp.fov-dir*.045));return;}
+  cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
+ $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
+-canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
++canvas.addEventListener('wheel',e=>{e.preventDefault();if(layoutEditor.active())return;zoom(Math.sign(-e.deltaY));},{passive:false});
+ function screen(e){
+  if(cam.fp){
+   const px=cam.w*.5,py=cam.h*.5,eye={...me(),...interpolated.get(me().id)};
+@@ -801,6 +829,7 @@
+  }
+ }
+ canvas.addEventListener('mousedown',e=>{
++ if(layoutEditor.active()){e.preventDefault();return;}
+  if(e.button===2){
+   e.preventDefault();if(cam.fp&&document.pointerLockElement!==canvas)return;pointer={x:e.clientX,y:e.clientY};
+   if(placing?.type==='marketZone'){
+@@ -812,8 +841,9 @@
+  mapPress(e);
+ });
+ canvas.addEventListener('contextmenu',e=>{if(mode)e.preventDefault();});
+-canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'){e.preventDefault();mapPress(e,true);}});
++canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'&&!layoutEditor.active()){e.preventDefault();mapPress(e,true);}});
+ canvas.addEventListener('pointermove',e=>{
++ if(layoutEditor.active())return;
+  updateMouseAim(e);if(placing)cursor=screen(e);
+ });
+ function panByScreen(dx,dy,cx=cam.x,cy=cam.y){
+@@ -915,7 +945,7 @@
+  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
+ }
+ function mapRelease(e){
+- if(!drag||!mode||e.button!==drag.button)return;
++ if(layoutEditor.active()||!drag||!mode||e.button!==drag.button)return;
+  const press=drag;drag=null;
+  if(press.didAttack)return;
+  const rect=canvas.getBoundingClientRect();
+@@ -1025,6 +1055,7 @@
+  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
+ }
+ async function attack(){
++ if(layoutEditor.active())return;
+  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
+  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
+  if(door)return action({action:'door',id:door.id,mode:'strike'});
+@@ -1052,6 +1083,7 @@
+  return best;
+ }
+ async function interact(){
++ if(layoutEditor.active())return;
+  if(placing?.type==='marketZone'){
+   const plan=placing;
+   if(plan.pending)return;
+@@ -2118,6 +2150,7 @@
+  finally{button.disabled=false;}
+ });
+ function useSpecial(stat){
++ if(layoutEditor.active())return;
+  const move=unlockedMoves(me(),s.time).find(o=>o.id===stat);
+  if(!mode||!move||move.seconds||me().hp<=0)return;
+  const target=selected?.sel==='enemy'?selected.id:null;
+@@ -2126,6 +2159,7 @@
+ $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
+ function keydown(e){
+  if(e.isComposing||e.keyCode===229)return;
++ if(layoutEditor.key(e))return;
+  if(e.key==='Enter'&&!e.repeat&&mode&&$('gameMenu').hidden&&!$('dialog').open&&
+     !['INPUT','SELECT','TEXTAREA','BUTTON','A','SUMMARY'].includes(e.target.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+   e.preventDefault();openTalk();return;
+@@ -2161,7 +2195,7 @@
+  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ const touchControls=attachTouchControls({
+- canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
++ canvas,canPlay:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+  canDouble:()=>!placing&&!touchInspect,
+  pinchZoom(logRatio){
+   // cam.f is logarithmic: match the scale change to the distance between fingers.
+@@ -2170,7 +2204,7 @@
+  },
+  panCamera:panByScreen,
+  sprintButton:$('touchSprint'),
+- canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
++ canSprint:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
+  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
+  move(x,y){
+   const held=touchX!==0||touchY!==0;
+@@ -2247,6 +2281,7 @@
+  if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
++ if(layoutEditor.pad(state,dt,PAD)){clearPadInput(now);reticle.hidden=true;return;}
+  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
+  if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+--- a/host/public/realms/gameplay-guide.mjs
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -30,7 +30,7 @@
+ <tr><th scope="row">Zoom</th><td><span class="control-device" aria-hidden="true">PC</span>Wheel, Up/Down arrows, or zoom buttons</td><td><span class="control-device" aria-hidden="true">Touch</span>Pinch or spread two fingers. Hold both briefly, then drag together to pan the camera. Walk to recenter.</td></tr>
+ <tr><th scope="row">Key menus</th><td><span class="control-device" aria-hidden="true">PC</span><strong>I</strong> Inventory, <strong>X</strong> Spellbook, <strong>B</strong> Build, <strong>Enter</strong> Talk</td><td><span class="control-device" aria-hidden="true">Touch</span><strong>Menu</strong></td></tr>
+ </tbody></table>
+-<ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
++<ul><li><strong>Move interface panels:</strong> Press <kbd>F8</kbd> on a keyboard or choose <strong>Move interface</strong> in the Field Menu. Drag the ✥ handles with a mouse or one finger, including the handle on an open menu. With a controller, use <strong>LB/RB</strong> or <strong>L1/R1</strong> to choose a visible panel and the left stick or D-pad to move it. Press <strong>A</strong> on Xbox or <strong>Cross</strong> on PlayStation to lock it. Positions are saved in this browser.</li><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
+ </details>`;
+ const controllerGuide=`<section><h3>Xbox and PlayStation controllers</h3>
+  <p>Use a browser that exposes a standard gamepad. Open the game or a hosted <strong>HTTPS</strong> invite, focus the page, press a controller button once and release it. On Xbox Edge, choose <strong>Use game controls</strong> if the browser is showing its own pointer.</p>
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 089">089</span><span>Movable Interface</span></summary>
++<ul><li>Unlock the HUD and game menus with F8 or the Move interface button. Arrange panels with a mouse, touch, or a controller.</li><li>Each menu remembers its position in this browser. Lock the layout to play normally.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 088">088</span><span>River Intake Flow</span></summary>
+ <ul><li>Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
+ <ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
+@@ -116,17 +118,18 @@
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
+ <button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
+ <a id="downloadScreenshot" class="screenshot-download" data-in-play download hidden>Download PNG</a>
++<button id="layoutToggle" class="icon-control" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg></button>
+ <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button><button id="layoutMenu" type="button" data-in-play aria-pressed="false">Move interface <kbd>F8</kbd></button><button id="layoutReset" type="button" hidden>Reset all positions</button></div></div>
+  <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+ </div></section></main>
+-<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><button id="close" type="button" aria-label="Close">×</button></header><div id="body"></div></dialog>
++<dialog id="dialog" aria-labelledby="title"><header><button id="menuBack" type="button" aria-label="Back" hidden>←</button><div class="rpg-sheet-title"><span id="sheetSection" class="rpg-kicker"></span><h2 id="title"></h2></div><div class="layout-sheet-tools"><button id="layoutSheet" type="button" data-in-play aria-label="Toggle interface layout editing" aria-pressed="false" title="Move interface panels">✥</button><button id="close" type="button" aria-label="Close">×</button></div></header><div id="body"></div></dialog>
+ <script type="module" src="/realms/ui.mjs"></script></body></html>
+--- /dev/null
++++ b/host/public/realms/layout-editor.mjs
+@@ -0,0 +1,154 @@
++// UI preferences only. Never add layout state to a realm or network frame.
++export const LAYOUT_KEY='nan-interface-layout-v1';
++const clamp=n=>Math.min(1,Math.max(0,n));
++const finitePair=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
++const limit=128, gap=3;
++export function readLayoutPositions(value){
++ const clean=Object.create(null);
++ if(value&&typeof value==='object'&&!Array.isArray(value))
++  for(const [key,pos] of Object.entries(value).slice(0,limit))if(/^[a-z][a-zA-Z0-9-]{0,47}$/.test(key)&&finitePair(pos))
++   clean[key]=pos.map(clamp);
++ return clean;
++}
++export function layoutArea(view,rect,[t,r,b,l]){
++ const x=view.left+l+gap,y=view.top+t+gap;
++ return {x,y,w:Math.max(0,view.right-r-gap-x-rect.width),h:Math.max(0,view.bottom-b-gap-y-rect.height)};
++}
++export function installLayoutEditor({viewport,dialog,targets,toggles,reset,canEdit,onToggle=()=>{}}){
++ const load=()=>{try{return readLayoutPositions(JSON.parse(localStorage.getItem(LAYOUT_KEY)));}catch{return readLayoutPositions(null);}};
++ let positions=load(),changed=new Set(),clearAll=false;
++ function save(){
++  if(!clearAll&&!changed.size)return;
++  const merged=clearAll?readLayoutPositions(null):load();
++  for(const k of changed){if(positions[k])merged[k]=positions[k];else delete merged[k];}
++  for(const k of Object.keys(merged).slice(0,Math.max(0,Object.keys(merged).length-limit)))delete merged[k];
++  try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(merged));}catch{}
++  changed.clear();clearAll=false;
++ }
++ window.addEventListener('storage',e=>{
++  if(e.key!==LAYOUT_KEY&&e.key!==null)return;
++  const newer=load();
++  for(const k of changed){if(positions[k])newer[k]=positions[k];else delete newer[k];}
++  positions=newer;invalidate();
++ });
++ const list=[];
++ const probe=document.createElement('div');probe.className='layout-safe-probe';probe.setAttribute('aria-hidden','true');viewport.append(probe);
++ const keys=()=>list;
++ let active=false,selected=null,drag=null,frame=0,padArmed=false;
++ const keyFor=p=>p.el===dialog?'sheet-'+(/^[a-z][a-zA-Z0-9-]{0,39}$/.test(dialog.dataset.sheet??'')?dialog.dataset.sheet:'default'):p.id;
++ const visible=p=>p.el.getClientRects().length>0&&(!dialog.open||p.el===dialog);
++ const panels=()=>keys().filter(visible);
++ function area(p,rect){
++  const border=p.el===dialog?{left:0,top:0,right:document.documentElement.clientWidth,bottom:document.documentElement.clientHeight}:viewport.getBoundingClientRect();
++  const st=getComputedStyle(probe);
++  return layoutArea(border,rect,[st.paddingTop,st.paddingRight,st.paddingBottom,st.paddingLeft].map(v=>parseFloat(v)||0));
++ }
++ function apply(p){
++  if(!p.el.getClientRects().length)return;
++  const pos=positions[keyFor(p)];
++  p.el.toggleAttribute('data-layout-custom',!!pos);
++  if(!pos){p.el.style.removeProperty('translate');p.dx=p.dy=0;return;}
++  const rect=p.el.getBoundingClientRect(),v=area(p,rect);
++  p.dx=v.x+pos[0]*v.w-rect.left+p.dx;
++  p.dy=v.y+pos[1]*v.h-rect.top+p.dy;
++  p.el.style.translate=p.dx+'px '+p.dy+'px';
++ }
++ function refresh(){
++  frame=0;
++  for(const p of keys())apply(p);
++  if(active&&!panels().includes(selected))choose(panels()[0]??null);
++ }
++ function invalidate(){if(!frame)frame=requestAnimationFrame(refresh);}
++ function choose(p){
++  if(selected)delete selected.el.dataset.layoutSelected;
++  selected=p;
++  if(p&&active)p.el.dataset.layoutSelected='true';
++ }
++ function move(p,x,y){
++  const rect=p.el.getBoundingClientRect(),v=area(p,rect),k=keyFor(p);
++  const a=v.w?clamp((x-v.x)/v.w):positions[k]?.[0]??.5;
++  const b=v.h?clamp((y-v.y)/v.h):positions[k]?.[1]??.5;
++  changed.add(k);positions[k]=[a,b];apply(p);
++ }
++ function nudge(p,x,y){
++  if(!p||(!x&&!y))return;
++  const r=p.el.getBoundingClientRect();move(p,r.left+x,r.top+y);
++ }
++ function release(){
++  if(!drag)return;
++  const {button,ident}=drag;drag=null;
++  if(button.hasPointerCapture?.(ident))button.releasePointerCapture(ident);
++  save();
++ }
++ const obs=new ResizeObserver(invalidate);obs.observe(viewport);
++ for(const [el,id,name] of targets){
++  if(!el)continue;
++  const p={el,id,dx:0,dy:0};list.push(p);obs.observe(el);el.dataset.layoutPanel=id;
++  const g=document.createElement('button');g.className='layout-grip';g.type='button';
++  g.textContent='✥';g.title=el===dialog?'Move this menu':'Move '+name;g.setAttribute('aria-label',g.title);
++  (el===dialog?el.querySelector('header'):el).prepend(g);
++  g.addEventListener('focus',()=>{if(active)choose(p);});
++  g.addEventListener('pointerdown',e=>{
++   if(!active||e.button!==0||drag)return;
++   e.preventDefault();e.stopPropagation();choose(p);g.focus({preventScroll:true});
++   const r=el.getBoundingClientRect();drag={button:g,ident:e.pointerId,p,ox:e.clientX-r.left,oy:e.clientY-r.top};
++   g.setPointerCapture(e.pointerId);
++  });
++  g.addEventListener('pointermove',e=>{
++   if(drag?.ident!==e.pointerId||drag.button!==g)return;
++   move(p,e.clientX-drag.ox,e.clientY-drag.oy);
++  });
++  for(const type of ['pointerup','pointercancel','lostpointercapture'])g.addEventListener(type,e=>{if(drag?.ident===e.pointerId&&drag.button===g)release();});
++  g.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();choose(p);});
++ }
++ const watch=new MutationObserver(invalidate);
++ watch.observe(dialog,{attributes:true,attributeFilter:['open','data-sheet']});
++ window.addEventListener('resize',invalidate);
++ window.visualViewport?.addEventListener('resize',invalidate);
++ document.addEventListener('fullscreenchange',invalidate);
++ function set(on,source=null){
++  if((on&&!canEdit())||active===on)return;
++  release();active=on;padArmed=false;
++  document.body.classList.toggle('layout-editing',active);
++  for(const b of toggles){b.setAttribute('aria-pressed',String(active));b.title=active?'Lock interface layout':'Move interface panels';}
++  if(reset)reset.hidden=!active;
++  const preferred=panels().find(p=>source&&p.el.contains(source));
++  choose(active?(preferred??panels()[0]??null):null);
++  if(!active)save();
++  onToggle(active);
++  invalidate();
++ }
++ for(const b of toggles)b.addEventListener('click',()=>set(!active,b));
++ reset?.addEventListener('click',()=>{positions=readLayoutPositions(null);changed.clear();clearAll=true;save();refresh();});
++ window.addEventListener('pagehide',save);
++ const arrows={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
++ return {active:()=>active,lock:()=>set(false),sync(){for(const p of list)apply(p);},syncDialog(){const p=list.find(p=>p.el===dialog);if(p)apply(p);invalidate();},
++  key(e){
++   const writing=e.target?.matches?.('input,textarea,select,[contenteditable=true]');
++   if(!e.synthetic&&e.key==='F8'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&canEdit()){
++    e.preventDefault();if(!e.repeat)set(!active,e.target);return true;
++   }
++   if(!active)return false;
++   if(e.key==='Escape'){e.preventDefault();set(false);return true;}
++   if(!writing&&arrows[e.key]){
++    e.preventDefault();nudge(selected,...arrows[e.key].map(x=>x*(e.shiftKey?28:9)));save();
++   }
++   return true; // Native Tab, typing and button activation still work.
++  },
++  pad(state,dt,pad){
++   if(!active)return false;
++   if(state.pushed(pad.back)||state.pushed(pad.menu)||state.pushed(pad.accept)){set(false);return true;}
++   const available=panels();let i=available.indexOf(selected);
++   if(i<0||state.pushed(pad.zoomOut)||state.pushed(pad.zoomIn)){
++    if(i<0)i=0;else i=(i+(state.pushed(pad.zoomOut)?-1:1)+available.length)%available.length;
++    choose(available[i]??null);
++   }
++   if(state.pushed(pad.inventory)&&selected){const k=keyFor(selected);changed.add(k);delete positions[k];apply(selected);save();}
++   const [x,y]=state.move;
++   const dx=Number(state.down(pad.right))-Number(state.down(pad.left)),dy=Number(state.down(pad.down))-Number(state.down(pad.up));
++   if(!x&&!y&&!dx&&!dy)padArmed=true;
++   if(padArmed)nudge(selected,(dx||x)*320*dt,(dy||y)*320*dt);
++   return true;
++  }
++ };
++}
+--- a/host/public/realms/rpg-menu.css
++++ b/host/public/realms/rpg-menu.css
+@@ -162,11 +162,6 @@
+  .minimal-shell dialog,.minimal-shell .game-menu {scroll-behavior:auto;}
+ }
+ 
+-.minimal-shell .rpg-invite-output {display:grid;gap:.45rem;margin:.65rem 0 1.05rem;min-width:0;}
+-.minimal-shell .rpg-invite-output label {display:grid;gap:.22rem;color:var(--soft);}
+-.minimal-shell .rpg-invite-output input {width:100%;min-width:0;}
+-.minimal-shell .rpg-invite-output button {justify-self:start;}
+-
+ /* Public feedback uses the game's normal dialog, never an embedded sign-in. */
+ 
+ /* Character creation is a title-screen modal, not a live-game editor. */
+@@ -259,3 +254,41 @@
+ @media(max-width:520px){
+  .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+ }
++
++/* Saved positions use the independent translate property, keeping the
++   original responsive anchors, sizing, stacking and native modal semantics. */
++.minimal-shell .layout-safe-probe {
++ position:absolute;visibility:hidden;pointer-events:none;inset:0;
++ padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
++}
++.minimal-shell .layout-sheet-tools {grid-column:3;display:flex;gap:4px;align-items:center;}
++.minimal-shell :is(#layoutToggle,#layoutSheet,#layoutMenu)[aria-pressed=true] {color:#ffe09d;border-color:#bf9b5f;background:#44351f;}
++.minimal-shell button.layout-grip {
++ display:none;position:absolute;z-index:12;top:0;left:0;
++ min-width:32px;min-height:32px;width:32px;padding:0;place-items:center;
++ border:1px solid #e1b970;border-radius:5px;background:#231b10;color:#ffe3ac;
++ line-height:1;font-size:20px;touch-action:none;cursor:grab;user-select:none;pointer-events:auto;
++}
++.minimal-shell.layout-editing :is([data-layout-panel]):not([data-layout-panel=dialog]) {pointer-events:auto;outline:1px dashed #e8c67e;outline-offset:1px;}
++.minimal-shell.layout-editing [data-layout-panel=abilities] {min-width:58px;min-height:36px;}
++.minimal-shell.layout-editing [data-layout-panel] .layout-grip {display:grid;}
++.minimal-shell.layout-editing #dialog .layout-grip {top:auto;bottom:0;left:50%;margin-left:-16px;}
++.minimal-shell.layout-editing #gameMenu .layout-grip {left:50%;margin-left:-16px;}
++.minimal-shell.layout-editing :is([data-layout-panel][data-layout-selected=true],#dialog[data-layout-selected=true]) {
++ outline:2px solid #ffd88d;outline-offset:2px;
++}
++.minimal-shell button.layout-grip:active {cursor:grabbing;}
++@media(pointer:coarse) {
++ .minimal-shell button.layout-grip {min-height:40px;min-width:40px;}
++ .minimal-shell.layout-editing #dialog .layout-grip {margin-left:-20px;}
++}
++@media(max-width:440px) {
++ .minimal-shell .shell-actions .icon-control {width:34px;}
++ .minimal-shell .shell-actions .open-menu {gap:4px;padding-inline:7px;}
++}
++@media(max-width:620px) {
++ .minimal-shell.layout-editing #dialog,.minimal-shell #dialog[data-layout-custom] {
++  width:min(88vw,610px);
++  max-height:calc(100dvh - clamp(65px,14dvh,115px));
++ }
++}
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -15,6 +15,7 @@
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
++import {installLayoutEditor} from './layout-editor.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -625,15 +626,41 @@
+  if(id&&mode)void action({action:'endSpeak',id},true);
+ }
+ const pageTrail=[];
++const layoutEditor=installLayoutEditor({
++ viewport:canvas.parentElement,dialog:$('dialog'),
++ targets:[
++  [$('heroHud'),'hero','hero status'],[document.querySelector('.world-readout'),'world','world status'],
++  [document.querySelector('.action-wrap'),'abilities','action bar'],[document.querySelector('.zoom-tools'),'zoom','zoom controls'],
++  [document.querySelector('.combat-tools'),'actions','combat controls'],[document.querySelector('.shell-actions'),'toolbar','toolbar'],
++  [$('gameMenu'),'field','Field Menu'],[$('dialog'),'dialog','menu']
++ ],
++ toggles:[$('layoutToggle'),$('layoutMenu'),$('layoutSheet')],reset:$('layoutReset'),
++ canEdit:()=>!!mode&&dialogContext?.which!=='fallen',
++ onToggle(on){
++  if(on){
++   if(document.pointerLockElement===canvas)document.exitPointerLock?.();
++   stopMotion();reticle.hidden=true;
++   hint('Layout unlocked. Drag ✥ handles. Controller: LB/RB or L1/R1 to select, left stick to move, A/✕ to lock.');
++  }else{
++   padMovementNeedsCenter=true;padGuardNeedsRelease=true;
++   if(mode)hint('Interface layout locked.');
++  }
++ }
++});
++for(const type of ['pointerdown','click'])document.addEventListener(type,e=>{
++ if(layoutEditor.active()&&e.target.closest?.('.zoom-tools button,.combat-tools button,.ability-bar button:not(.layout-grip)')&&!e.target.closest('.layout-grip')){
++  e.preventDefault();e.stopImmediatePropagation();
++ }
++},true);
+ function interactiveMenu(open=false,focus=false){
+  $('gameMenu').hidden=!open;$('openMenu').setAttribute('aria-expanded',String(open));
+  if(open){stopMotion();const first=[...$('gameMenu').querySelectorAll('button')].find(b=>!b.disabled&&b.offsetParent);first?.focus({preventScroll:true});}
+  else if(focus)$('openMenu').focus({preventScroll:true});
+ }
+ function playLayout(){
+- document.body.dataset.playing=String(!!mode);
++ document.body.dataset.playing=String(!!mode);layoutEditor.sync();
+  overheadSpeech.clear();if(mode==='solo')soloSpeechRoom++;
+- if(!mode)interactiveMenu();
++ if(!mode){layoutEditor.lock();interactiveMenu();}
+ }
+ $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
+ $('menuClose').onclick=()=>interactiveMenu(false,true);
+@@ -650,7 +677,7 @@
+ }
+ $('talk').onclick=openTalk;
+ document.addEventListener('pointerdown',e=>{
+- if(!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu')){
++ if(!layoutEditor.active()&&!$('gameMenu').hidden&&!e.target.closest('#gameMenu,#openMenu,#layoutToggle')){
+   if(e.target===canvas){e.preventDefault();e.stopImmediatePropagation();}
+   interactiveMenu();
+  }
+@@ -678,6 +705,7 @@
+ };
+ function open(which,context=null,back=false,restore=null){
+  if(cam.fp&&document.pointerLockElement===canvas)document.exitPointerLock?.();
++ if(which==='fallen')layoutEditor.lock();
+  if(which!=='resident'||context!==talkSession)endTalk();
+  const modal=$('dialog').open,fromMenu=!$('gameMenu').hidden;
+  if(!back){
+@@ -689,12 +717,12 @@
+  $('close').hidden=which==='fallen';
+  $('dialog').scrollTop=0;
+  if(!$('dialog').open)$('dialog').showModal();
+- body();
++ body();layoutEditor.syncDialog();
+  if(which==='connections')void refreshBackupStatus();
+  if(which==='party'&&ON_HOST&&party.host)observeHostNetwork();
+ }
+ $('close').onclick=()=>$('dialog').close();
+-$('dialog').addEventListener('cancel',e=>{if(dialogContext?.which==='fallen')e.preventDefault();});
++$('dialog').addEventListener('cancel',e=>{if(layoutEditor.active()){e.preventDefault();layoutEditor.lock();}else if(dialogContext?.which==='fallen')e.preventDefault();});
+ $('dialog').addEventListener('change',e=>{
+  if(e.target.id==='hostManualIp'){manualIPv4=e.target.checked;body();}
+  if(e.target.id==='hostInviteVia'){inviteVia=e.target.value==='internet'?'internet':'lan';createdPartyLink='';body();observeHostNetwork();}
+@@ -763,7 +791,7 @@
+  if(cam.fp){cam.fp.fov=Math.max(.66,Math.min(1.39,cam.fp.fov-dir*.045));return;}
+  cam.f=Math.min(1,Math.max(0,cam.f+dir*.046));}
+ $('zoomOut').onclick=()=>zoom(-1);$('zoomIn').onclick=()=>zoom(1);
+-canvas.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.sign(-e.deltaY));},{passive:false});
++canvas.addEventListener('wheel',e=>{e.preventDefault();if(layoutEditor.active())return;zoom(Math.sign(-e.deltaY));},{passive:false});
+ function screen(e){
+  if(cam.fp){
+   const px=cam.w*.5,py=cam.h*.5,eye={...me(),...interpolated.get(me().id)};
+@@ -887,6 +915,7 @@
+  }
+ }
+ canvas.addEventListener('mousedown',e=>{
++ if(layoutEditor.active()){e.preventDefault();return;}
+  if(e.button===2){
+   e.preventDefault();if(cam.fp&&document.pointerLockElement!==canvas)return;pointer={x:e.clientX,y:e.clientY};
+   if(placing?.type==='marketZone'){
+@@ -898,8 +927,9 @@
+  mapPress(e);
+ });
+ canvas.addEventListener('contextmenu',e=>{if(mode)e.preventDefault();});
+-canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'){e.preventDefault();mapPress(e,true);}});
++canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'&&!layoutEditor.active()){e.preventDefault();mapPress(e,true);}});
+ canvas.addEventListener('pointermove',e=>{
++ if(layoutEditor.active())return;
+  updateMouseAim(e);if(placing)cursor=screen(e);
+ });
+ function panByScreen(dx,dy,cx=cam.x,cy=cam.y){
+@@ -1001,7 +1031,7 @@
+  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
+ }
+ function mapRelease(e){
+- if(!drag||!mode||e.button!==drag.button)return;
++ if(layoutEditor.active()||!drag||!mode||e.button!==drag.button)return;
+  const press=drag;drag=null;
+  if(press.didAttack)return;
+  const rect=canvas.getBoundingClientRect();
+@@ -1120,6 +1150,7 @@
+  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
+ }
+ async function attack(){
++ if(layoutEditor.active())return;
+  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
+  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
+  if(door)return action({action:'door',id:door.id,mode:'strike'});
+@@ -1147,6 +1178,7 @@
+  return best;
+ }
+ async function interact(){
++ if(layoutEditor.active())return;
+  if(placing?.type==='marketZone'){
+   const plan=placing;
+   if(plan.pending)return;
+@@ -2265,6 +2297,7 @@
+  finally{button.disabled=false;}
+ });
+ function useSpecial(stat){
++ if(layoutEditor.active())return;
+  const move=unlockedMoves(me(),s.time).find(o=>o.id===stat);
+  if(!mode||!move||move.seconds||me().hp<=0)return;
+  const target=selected?.sel==='enemy'?selected.id:null;
+@@ -2273,6 +2306,7 @@
+ $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
+ function keydown(e){
+  if(e.isComposing||e.keyCode===229)return;
++ if(layoutEditor.key(e))return;
+  if(e.key==='Enter'&&!e.repeat&&mode&&$('gameMenu').hidden&&!$('dialog').open&&
+     !['INPUT','SELECT','TEXTAREA','BUTTON','A','SUMMARY'].includes(e.target.tagName)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+   e.preventDefault();openTalk();return;
+@@ -2308,7 +2342,7 @@
+  if(k==='g'||k==='f')order(k==='g'?'hold':'follow');
+ }
+ const touchControls=attachTouchControls({
+- canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
++ canvas,canPlay:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+  canDouble:()=>!placing&&!touchInspect,
+  pinchZoom(logRatio){
+   // cam.f is logarithmic: match the scale change to the distance between fingers.
+@@ -2317,7 +2351,7 @@
+  },
+  panCamera:panByScreen,
+  sprintButton:$('touchSprint'),
+- canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
++ canSprint:()=>!!mode&&!layoutEditor.active()&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
+  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
+  move(x,y){
+   const held=touchX!==0||touchY!==0;
+@@ -2394,6 +2428,7 @@
+  if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
++ if(layoutEditor.pad(state,dt,PAD)){clearPadInput(now);reticle.hidden=true;return;}
+  if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
+  if(!root&&!touchX&&!touchY&&(state.look.some(Boolean)||state.move.some(Boolean)||state.pushed(PAD.attack)))releaseTouchFacing();
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['special-tree.mjs','special-panel.mjs','civic-ranks.mjs','royal-regiments.mjs','royal-campaigns.mjs','royal-succession.mjs','appearance.mjs','character-create.mjs','world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['layout-editor.mjs','special-tree.mjs','special-panel.mjs','civic-ranks.mjs','royal-regiments.mjs','royal-campaigns.mjs','royal-succession.mjs','appearance.mjs','character-create.mjs','world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['appearance','factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-ranks','civic-economy','royal-regiments','royal-campaigns','royal-succession','special-tree','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
