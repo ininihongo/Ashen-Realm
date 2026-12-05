@@ -1,3 +1,5 @@
+import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
+import {enableRoyalRealms} from './sim.mjs';
 import {makeFeedbackPanel} from './feedback.mjs';
 import {canReachWell,wellWaterStatus} from './sim.mjs';
 import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
@@ -487,7 +489,7 @@ if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  impacts.reset(s.impactSerial??0);contactUntil=0;
  enableDirector(s,{combat:true});
- if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+ if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
@@ -1332,6 +1334,14 @@ function worldLedger(){
  const pacts=Object.values(s.director?.alliances??{}).filter(w=>w.until>s.time&&s.director.towns[w.a]?.faction===w.originFaction&&s.director.towns[w.b]?.faction===w.targetFaction).slice(-8);
  const missions=Object.values(s.director?.events??{}).filter(e=>!e.finished&&known(s.director.towns[e.plan.origin])).slice(-8);
  const orcCampaigns=Object.values(s.director?.orcPacts??{}).filter(q=>q.leaders?.some(id=>known(s.director.towns[id]))).slice(-6);
+ const crowns=Object.values(s.crowns??{}).filter(c=>!c.ended&&known(s.director.towns[c.town])).slice(0,12);
+ const crownLines=crowns.map(c=>{
+  const seat=s.director.towns[c.town],king=s.people[c.king],campaign=c.campaign,target=campaign&&s.director.towns[campaign.target];
+  const phase={muster:'Mustering regiments',march:'Marching in column',deploy:'Forming the battle line',charge:'Charge ordered',return:'Returning',resolved:'Campaign ended'}[campaign?.phase];
+  const muster=campaign?.phase==='muster'?(campaign.ready??(campaign.regiments??[]).filter(r=>r.arrivedAt!=null).length)+' / '+(campaign.total??campaign.regiments?.length??0)+' regiments arrived':null;
+  return '<p><b>'+esc(king?'King '+king.name:c.king?'The Crown':'Crown vacant')+'</b> · '+esc(seat.name)+(phase?' · '+esc(phase):'')+(muster?' · '+esc(muster):'')+(phase&&known(target)?' · '+esc(target.name):'')+'</p>';
+ });
+ const royalMissions=Object.values(s.director?.royalRegiments??{}).filter(r=>r.mission&&places.some(t=>t.flag===r.flag)).slice(-8);
  const coalitionLine=q=>{
   const names=q.leaders.map(id=>{const t=s.director.towns[id];return known(t)?t.name:'Unknown hold';}).join(' / ');
   const n=q.captured??q.captures?.length??0;
@@ -1344,8 +1354,12 @@ function worldLedger(){
  return '<hr><h3>World chronicle</h3>'+
   places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?(t.warKind??'Goblin')+' camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
    (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' members':
-   (t.captain&&s.people[t.captain]?' · Captain '+esc(s.people[t.captain].name??'of the Watch'):'')+(t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+   (t.captain&&s.people[t.captain]?' · '+(isCivicCaptain(s.people[t.captain])?'Captain ':'Watch commander ')+esc(s.people[t.captain].name??'of the Watch'):'')+
+   (t.regent&&s.people[t.regent]?' · Stand-in king '+esc(s.people[t.regent].name):'')+
+   (t.advisor&&s.people[t.advisor]?' · Advisor '+esc(s.people[t.advisor].name):'')+(t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
   missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+(e.roadContact?'Fighting on the road':({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage))))+'</p>').join('')+
+  crownLines.join('')+
+  royalMissions.map(r=>'<p>'+esc((s.people[r.captain]?.name??'Captain')+' · '+({escort:'Escorting a caravan',hunt:'Hunting hostiles',camp:'Manning a protective camp',campaign:'Royal muster'}[r.mission.kind]??'Regiment duty')+' · '+display(r.mission.stage))+'</p>').join('')+
   orcCampaigns.map(coalitionLine).join('')+
   pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
   wars.map(w=>{const a=s.director.towns[w.origin],b=s.director.towns[w.target];return known(a)||known(b)?'<p>'+esc((a?.name??'Unknown')+' / '+(b?.name??'Unknown'))+' · '+(w.state==='active'?'At war':'Truce')+'</p>':'';}).join('');
@@ -1385,7 +1399,9 @@ function localResident(n,qs,p){
  if(!n)return '<p>This resident has moved on.</p>';
  const town=s.buildings[n.flag],work=s.buildings[n.job],mission=s.director?.messengers?.[n.messenger];
  const scope=dialogContext;
- const b='<blockquote class="rpg-voice">'+esc(n.persona?.voice??'Good to see you.')+'</blockquote>';
+ const title=n.royalCrown||n.royalTitle?'King':n.royalDeputy?'Stand-in king':isCivicCaptain(n)?'Captain':null;
+ const b=(s.royalRealms===1&&n.settled?'<p class="dim">Level '+civicRankLevel(n)+(title?' · '+esc(title):'')+'</p>':'')+
+  '<blockquote class="rpg-voice">'+esc(n.persona?.voice??'Good to see you.')+'</blockquote>';
  const govern=town&&!town.generated&&(town.owner??2)===p.role;
  const counsel=n.advisor&&govern?n.counsel:null;
  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
@@ -1426,7 +1442,7 @@ function localResident(n,qs,p){
   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
   (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
   '</div>':'';
- const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+ const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&!n.royalRegiment&&!n.royalDuty&&govern;
  const readiness=residentPartyReadiness(s,p,n);
  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
  const invite=n.party===p.role?button('Release from party',{act:'party',id:n.id}):
@@ -1437,7 +1453,7 @@ function localResident(n,qs,p){
  const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
- return b+trust+household+careerHint+careerButton+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+ return b+(govern&&isCivicCaptain(n)&&!n.royalRegiment?button('Commission a regiment',{act:'commissionRegiment',id:n.id}):'')+trust+household+careerHint+careerButton+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
   (services[work?.type]||industryStation(work?.type)?button(services[work.type]??'Use the workshop',{act:'residentService',id:work.id,person:n.id})+' ':'')+
   button('Do you have a quest?',{act:'talkPage',kind:'quests'})+' '+
   (canAssign?button('I have a job for you',{act:'talkPage',kind:'jobs'})+' ':'')+
@@ -1852,6 +1868,7 @@ $('body').addEventListener('click',async e=>{
   return;
  }
  if(act==='reserveHome'){await action({action:'reserveHome',id:a.id,reserve:a.reserve==='yes'});return;}
+ if(act==='commissionRegiment'){await action({action:'commissionRegiment',id:a.id});return;}
  if(act==='residentGift'){await action({action:'dialogue',id:a.id,choice:'gift',item:a.item});return;}
  if(act==='doorChoice'){
   const prior=dialogContext;

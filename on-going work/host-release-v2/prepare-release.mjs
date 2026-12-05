@@ -191,7 +191,7 @@ if(mode==='test'){
  if(c.sequence>=56){
   const test=join(root,'on-going work','056-field-guide-handbook','test-gameplay-guide.mjs');
   for(const [rooms,html] of [[join(root,'docs','realms'),join(root,'docs','index.html')],[join(app,'public','realms'),join(app,'public','realms','index.html')]])
-   execFileSync(process.execPath,[test,rooms,html],{cwd:app,stdio:'inherit',timeout:45000});
+   execFileSync(process.execPath,[test,rooms,html,String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
  }
  if(c.sequence>=57){
   const test=join(root,'on-going work','057-gamepad','test-gamepad.mjs');
@@ -323,6 +323,13 @@ if(mode==='test'){
   const test=join(root,'on-going work','080-lower-water','test-lower-water.mjs');
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=81){
+  const tests=join(root,'on-going work','081-royal-campaigns');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-civic-ranks.mjs','test-royal-regiments.mjs','test-royal-campaigns.mjs','test-succession.mjs','test-native-crown.mjs'])
+    execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-crown.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){

@@ -2,7 +2,7 @@ import {DAY,realmCalendarTime,realmDayLength,distance,hash} from './world.mjs';
 import {BUILD,HOUSING,JOBS,MILITARY,display} from './rules.mjs';
 
 const adLive=n=>n&&n.hp>0&&!n.dead;
-const adWorkers=n=>adLive(n)&&!n.child&&!n.sheltering&&!n.familyDefense&&!n.leader&&!n.event&&!n.party&&!n.messenger&&!n.campDuty&&!n.construction;
+const adWorkers=n=>adLive(n)&&!n.child&&!n.sheltering&&!n.familyDefense&&!n.leader&&!n.royalDuty&&!n.royalDeployment&&!n.royalTitle&&!n.royalDeputy&&!n.event&&!n.party&&!n.messenger&&!n.campDuty&&!n.construction;
 const adCountPack=n=>Object.values(n?.pack??{}).some(v=>v>0);
 const adCarryingCargo=n=>Object.entries(n.pack??{}).some(([k,v])=>v>0&&!['hatchet','pick','shovel'].includes(k));
 const adRoom=n=>n.inside??null;
@@ -46,7 +46,7 @@ export function designateAdvisor(s,p,n,api){
 // Visitors continue their inspection circuit while a living advisor tries to
 // meet them. A missed appointment must not permanently block immigration.
 export function advisorWelcomes(s,n,f){
- if(!s.localDialogue||f.generated||n.mode==='leaving')return false;
+ if(!s.localDialogue||f.generated&&!s.people[f.advisor]?.royalAdvisor||n.mode==='leaving')return false;
  const a=adActiveAdvisor(s,f);
  if(!a||distance(a,n)>35)return false;
  n.advisorWait??=s.time+Math.max(14,DAY*.22);
@@ -205,7 +205,7 @@ const adFavors=[
 function adFavorTick(s,n,f,dt,api){
  if(!adWorkers(n)||!n.settled||!n.home||(!n.job&&n.civicVocation!=='merchant')||n.unit||n.watch||n.bed||n.task||n.leisure||
    adCarryingCargo(n)||n.civicStall||api.isNight(s))return false;
- const p=adKingInReach(s,f);
+ const p=f.generated?null:adKingInReach(s,f);
  if(!p)return false;
  if(n.royalFavor?.expiry<=s.time)delete n.royalFavor;
  const old=n.royalFavor;
@@ -247,7 +247,7 @@ export function resolveRoyalFavor(s,p,n,choice,api){
  return {ok:true,message:help?'Thank you. I’ll take it home.':'I understand. I’ll make do.'};
 }
 export function advisorTick(s,n,f,dt,api){
- if(!s.localDialogue||f.generated||f.hp<=0)return false;
+ if(!s.localDialogue||f.generated&&n.royalAdvisor!==f.id||f.hp<=0)return false;
  if(!n.advisor)return adFavorTick(s,n,f,dt,api);
  if(adActiveAdvisor(s,f)!==n||!adWorkers(n)||api.isNight(s))return false;
  if((n.mealUntil??0)<s.time&&(n.advisor.nextMeal??0)<=s.time){
@@ -255,7 +255,7 @@ export function advisorTick(s,n,f,dt,api){
   n.advisor.nextMeal=s.time+4;
  }
  n.bed=false;
- const a=n.advisor,calendar=realmCalendarTime(s),day=Math.floor(calendar/DAY),hour=calendar-day*DAY,p=adKingInReach(s,f);
+ const a=n.advisor,calendar=realmCalendarTime(s),day=Math.floor(calendar/DAY),hour=calendar-day*DAY,p=f.generated?null:adKingInReach(s,f);
  if(hour>=10&&hour<39&&p&&a.briefedDay!==day&&(a.retryBrief??0)<=s.time){
   a.endBrief??=s.time+10;
   if(s.time>a.endBrief){

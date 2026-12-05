@@ -1,3 +1,4 @@
+import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
 import {hostileLevel,hostileVeteran} from './wildlife.mjs';
 import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
 import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
@@ -131,10 +132,11 @@ export function realmControlCard(s,p,el,context={}){
  return null;
 }
 function personCard(s,p,n){
+ const rank=n.royalCrown||n.royalTitle?'King':n.royalDeputy?'Stand-in king':isCivicCaptain(n)?'Captain':null;
  const party=n.party===p.role?'Your companion':n.event?'On an expedition':n.adventurer?'Tavern adventurer':n.watch||n.unit?'Town guard':n.advisor?'Settlement advisor':null;
  const work=s.buildings?.[n.job];
  return caption(n.name??'Resident',party??(n.child?'A child who stays close to their family.':n.settled?'A resident you can speak with.':'A visitor in the area.'),
-  [['Gender',realmGender(s,n)??'Genderless'],['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
+  [['Gender',realmGender(s,n)??'Genderless'],['Level',s.royalRealms===1&&n.settled?civicRankLevel(n)+' / 10':null],['Rank',rank],['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
 }
 function groundCard(s,x,y){
  const t=terrain(s,x,y),b=REALM_BIOMES[realmBiomeAt(s,x,y)],road=roadAt(s,x,y),tier=roadTier(s,x,y);

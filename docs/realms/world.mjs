@@ -1958,6 +1958,11 @@ export function annexWorld(host,source){
     idFields(v,['home','job','town','inside','formerCivicJob','adventurer']);
     if(v.advisor){delete v.advisor.target;delete v.advisor.audience;v.advisor.next=host.time;v.advisor.briefedDay=null;}
     delete v.counsel;delete v.royalFavor;delete v.talking;
+    delete v.royalDuty;delete v.royalCrown;delete v.royalTitle;delete v.royalDeployment;delete v.royalRegiment;
+    idFields(v,['royalAdvisor','royalDeputy']);
+    if(v.civicRank){const days=Math.floor(realmCalendarTime(host)/DAY)-Math.floor(realmCalendarTime(source)/DAY);
+     for(const field of ['sinceDay','lastLifeDay','gainDay'])if(Number.isSafeInteger(v.civicRank[field]))v.civicRank[field]+=days;
+    }
     if(v.civicStall){at(v.civicStall);idFields(v.civicStall,['source']);clock(v.civicStall,['next','ready']);}
     if(v.civic){idFields(v.civic,['bankBank','tavernSource','tavernInterest']);clock(v.civic,['buyAt','payRetry','tavernCheckAt','tavernTryAt']);if(v.civic.tavernCargo)idFields(v.civic.tavernCargo,['tavern']);}
     if(v.unit?.camp)v.unit.camp=name(v.unit.camp);
@@ -1996,7 +2001,8 @@ export function annexWorld(host,source){
  for(const [k,raw] of mapRows(source.director??{},'towns')){
    const v=at(structuredClone(raw));v.id=name(k);if(Object.hasOwn(host.director?.towns??{},v.id))throw Error('This town would overlap an existing town.');
    if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
-   idFields(v,['flag','leader','captain','origin','target','parent']);delete v.security;v.structures=idList(v.structures);v.roster=idList(v.roster);
+   idFields(v,['flag','leader','captain','origin','target','parent','regent','advisor']);delete v.security;
+   if(v.occupation){delete v.occupation.delegate;clock(v.occupation,['since','next','selectAt']);}v.structures=idList(v.structures);v.roster=idList(v.roster);
    if(Array.isArray(v.scoutStops))for(const point of v.scoutStops)at(point);
    if(v.project){
     move(v,'project');idFields(v.project,['flag','source']);

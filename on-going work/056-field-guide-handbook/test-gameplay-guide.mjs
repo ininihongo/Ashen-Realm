@@ -5,10 +5,11 @@ import {pathToFileURL} from 'node:url';
 const root=resolve(process.argv[2]),document=resolve(process.argv[3]);
 const {realmGameplayGuide}=await import(pathToFileURL(resolve(root,'gameplay-guide.mjs')));
 const playing=realmGameplayGuide(true),lobby=realmGameplayGuide(false);
-assert.equal((playing.match(/<details(?: open)?>/g)??[]).length,7);
+const hasCrowns=Number(process.argv[4]??56)>=81;
+assert.equal((playing.match(/<details(?: open)?>/g)??[]).length,hasCrowns?8:7);
 assert.deepEqual([...playing.matchAll(/<summary>(.*?)<\/summary>/g)].map(m=>m[1]),[
  'Start here','Explore and survive','Fight and develop your character','Talk, quest, and recruit',
- 'Build and run a settlement','Defend, negotiate, or go to war','Controls, saves, and co-op'
+ 'Build and run a settlement','Defend, negotiate, or go to war',...(hasCrowns?['Captains and royal campaigns']:[]),'Controls, saves, and co-op'
 ]);
 assert.match(playing,/<details open><summary>Start here/);
 for(const text of ['Pack as provisions','Ember Orb','Release from party','Construction Hut','player + world invite','Download PNG','Quick controls by device'])assert(playing.includes(text),text);
@@ -21,4 +22,4 @@ assert.match(ui,/\$\('help'\).onclick=\(\)=>open\('radio'\)/);
 assert.match(ui,/if\(act==='guideControls'\)return open\('help'\)/);
 assert.match(ui,/if\(mode&&act==='guideQuests'\)return open\('quests'\)/);
 assert.match(ui,/if\(mode&&act==='guideLedger'\)return open\('ledger'\)/);
-console.log('PASS Field Guide: seven approved gameplay sections, PC/touch controls, lobby-safe shortcuts and actual menu routes.');
+console.log('PASS Field Guide: ordered gameplay sections, PC/touch controls, lobby-safe shortcuts and actual menu routes.');

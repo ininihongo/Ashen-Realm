@@ -1,3 +1,4 @@
+import {awardCivicLabor} from './civic-ranks.mjs';
 import {INDUSTRY_ITEMS,INDUSTRY_RECIPES} from './industry.mjs';
 import {DAY,realmCalendarTime,realmDayLength,cellKey,chunkAt,hash,wetPlacementTile,wetPlacementFootprint,nodeAt,roadTier,wallBlocks} from './world.mjs';
 import {GEAR,display,itemPrice} from './rules.mjs';
@@ -33,6 +34,7 @@ export function civicWork(s,n,units=1){
  if(!s.localDialogue||!n||!Number.isSafeInteger(units)||units<=0)return 0;
  const c=civEnsure(n,'civic');const cap=Number.MAX_SAFE_INTEGER;
  c.payDue=Math.min(cap,(c.payDue??0)+units);
+ if(s.royalRealms===1)awardCivicLabor(s,n,units);
  return c.payDue;
 }
 export function civicEat(s,n){
