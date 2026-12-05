@@ -1255,7 +1255,7 @@ function summary(){
  const queue=pending.length?'<h3>Construction</h3>'+pending.map(q=>'<div class="row"><span>'+esc(display(q.type))+' · '+Math.floor(q.work/q.labor*100)+'% <small>'+esc(q.state)+'</small></span>'+
   button('View site',{act:'viewConstruction',id:q.id})+' '+button('Walk there',{act:'goto',x:q.x,y:q.y})+'</div>').join(''):'';
  const names=camps.map(b=>'<h3>'+esc(s.founding)+' · Banner '+b.id+'</h3><p>'+
-   Object.values(s.people).filter(n=>n.home&&n.flag===b.id&&n.hp>0).length+' residents · '+
+   Object.values(s.people).filter(n=>n.settled&&!n.party&&n.flag===b.id&&n.hp>0).length+' residents · '+
    buildingsOf(s,null,b.id).length+' structures</p>'+
    buildingsOf(s,null,b.id).map(a=>'<div class="row"><span>'+display(a.type)+' · '+nice(a.x)+', '+nice(a.y)+'</span>'+button('Walk there',{act:'goto',x:doorPoint(a,.65).x,y:doorPoint(a,.65).y})+
    button('View',{act:'view',id:a.id})+'</div>').join('')+
@@ -1309,7 +1309,7 @@ function localResident(n,qs,p){
    (items.map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'residentGift',id:n.id,item:k})+'</div>').join('')||'<p>No suitable gifts in your pack.</p>')+
    button('Back to conversation',{act:'talkPage',kind:''});
  }
- const canAssign=n.home&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+ const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
  const readiness=residentPartyReadiness(s,p,n);
  const trust='<p class="dim">Personal favor: '+residentFavor(p,n)+' / 100. Complete their quests or offer gifts.</p>';
  const invite=n.party===p.role?button('Release from party',{act:'party',id:n.id}):

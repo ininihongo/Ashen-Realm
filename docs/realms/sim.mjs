@@ -221,7 +221,7 @@ function walkToWork(s,n,b,dt,speed=2.85){
 }
 function bedPoint(s,n,b){
  const {w,h}=roomBounds(b);
- const i=Object.values(s.people).filter(a=>a.home===b.id).findIndex(a=>a.id===n.id);
+ const i=Object.values(s.people).filter(a=>a.home===b.id&&alive(a)).findIndex(a=>a.id===n.id);
  return roomWorld(b,-w*.55+Math.floor(Math.max(0,i)/3)*.45,-h*.63+(Math.max(0,i)%3)*h*.60);
 }
 export function heroBed(s,p){
@@ -919,7 +919,38 @@ function releaseDuty(s,n){
  n.task=null;n.dest=null;n.workAt=0;n.customJob=null;delete n.nav;waypointCache.delete(n);
 }
 function chooseHousing(s,n){
- return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&b.reservedHome==null&&Object.values(s.people).filter(p=>p.home===b.id).length<BUILD[b.type][3]),n);
+ return nearest(buildingsOf(s,null,n.flag).filter(b=>HOUSING.includes(b.type)&&b.reservedHome==null&&Object.values(s.people).filter(p=>p.home===b.id&&alive(p)).length<BUILD[b.type][3]),n);
+}
+// An owned claim takes priority. Just outside town, use the closest
+// finished building or banner, not the position of the player who clicked.
+function companionTownAt(s,p,n){
+ const owner=sector(s,n.x,n.y)??s.buildings[n.inside]?.flag;
+ const owned=f=>f?.type==='flag'&&f.hp>0&&ownsProperty(s,p,f)&&sameRealmLand(s,n,f);
+ if(owner){const f=s.buildings[owner];return owned(f)?f:null;}
+ let found=null,best=12;
+ for(const b of buildingsOf(s)){
+  const f=s.buildings[b.flag??b.id];
+  if(!owned(f)||b.generated)continue;
+  const d=Math.max(0,distance(n,b)-(b.radius??0));
+  if(d<best||d===best&&(!found||f.id<found.id)){found=f;best=d;}
+ }
+ return found;
+}
+function settleCompanion(s,p,n,f){
+ // Keep the person, possessions and actual position. Transfer their town
+ // membership and release their old bed only if they change settlements.
+ const sameTown=n.flag===f.id,old=s.director?.towns?.[n.town??n.flag];
+ const town=s.directed&&participantTown(s,f);
+ if(old&&old!==town)old.roster=(old.roster??[]).filter(id=>id!==n.id);
+ if(town){n.town=town.id;town.roster??=[];if(!town.roster.includes(n.id))town.roster.push(n.id);}
+ else delete n.town;
+ n.flag=f.id;n.settled=true;n.mode='resident';n.partySettler=true;
+ n.job=null;n.askedJob=false;n.bed=false;n.leisure=null;
+ delete n.talking;delete n.answerDoor;delete n.advisorWait;
+ if(!sameTown||!homeOf(s,n)?.hp)n.home=null;
+ n.home??=chooseHousing(s,n)?.id??null;
+ n.homeSearch=s.time+8;
+ if(s.directed)noteWorld(s,'resident.settled_from_party',{person:n.id,hero:p.id,town:town?.id??f.id,home:n.home});
 }
 function chooseWork(s,n){
  const work=buildingsOf(s,null,n.flag).filter(b=>own(JOBS,b.type));
@@ -3465,8 +3496,8 @@ function peopleTick(s,dt){
    if(n.town){const t=s.director?.towns[n.town];if(t&&!t.roster.includes(n.id))t.roster.push(n.id);}
    log(s,n.name+' moved into town.');continue;
   }
-  if(n.town&&(!n.home||homeOf(s,n)?.hp<=0)&&(n.homeSearch??0)<=s.time){
-    n.home=chooseHousing(s,n)?.id??null;n.homeSearch=s.time+38;
+  if((n.town||n.partySettler)&&!(homeOf(s,n)?.hp>0)&&(n.homeSearch??0)<=s.time){
+    n.home=chooseHousing(s,n)?.id??null;n.homeSearch=s.time+(n.partySettler?8:38);
   }
   if(usesDuels(s)&&n.watchRecruit&&trainTownWatch(s,n,f,dt))continue;
   if(usesDuels(s))securitySight(s,n,f,townFor(f.id),dt);
@@ -3482,12 +3513,13 @@ function peopleTick(s,dt){
   if(advisorTick(s,n,f,dt,advisorApi))continue;
   if(n.town&&s.directed&&!s.localDialogue&&!n.party&&!isNight(s)&&townLeisure(s,n,dt))continue;
   if(isNight(s)&&!urgent){
-   const h=homeOf(s,n);if(n.leisure){n.leisure=null;n.socialAt=s.time+30;}if(h&&walk(s,n,s.directed?bedPoint(s,n,h):h,dt,2.7)){n.bed=true;n.inside=h.id;}
+   const h=homeOf(s,n);if(n.leisure){n.leisure=null;n.socialAt=s.time+30;}if(h?.hp>0&&walk(s,n,s.directed?bedPoint(s,n,h):h,dt,2.7)){n.bed=true;n.inside=h.id;}
+   else if(!(h?.hp>0)&&n.partySettler)walk(s,n,atBuilding(f),dt);
    continue;
   }
   if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
   if(mealBlocked||!s.localDialogue&&n.mealUntil<s.time&&!feed(s,n,f)){
-   const h=homeOf(s,n);if(h)walk(s,n,atBuilding(h),dt);continue;
+   const h=homeOf(s,n);if(h?.hp>0)walk(s,n,atBuilding(h),dt);else if(n.partySettler)walk(s,n,atBuilding(f),dt);continue;
   }
   if(n.customJob){plantingWork(s,n,dt);continue;}
   if(s.retribution&&!f.generated&&b?.type==='builder'){
@@ -3504,8 +3536,8 @@ function peopleTick(s,dt){
   if(n.job&&(!b||b.hp<=0))n.job=null;
   if(!n.job){
    const r=vacantRoad(n.flag);
-   if(r&&(!s.retribution||f.generated)){r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;}
-   if(!s.directed||f.generated)n.job=chooseWork(s,n)?.id??null;
+   if(r&&!n.partySettler&&(!s.retribution||f.generated)){r.worker=n.id;n.task={kind:'road',id:r.id};roadWork(s,n,r,dt);continue;}
+   if((!s.directed||f.generated)&&!n.partySettler)n.job=chooseWork(s,n)?.id??null;
    else if(!n.leader){walk(s,n,atBuilding(f),dt);if(!n.askedJob&&distance(n,f)<2){n.askedJob=true;pushReport(s,n.name,'I’m looking for work. What job should I take?', 'dialogue',{person:n.id,town:f.id});}}
   }else if(b){
    const r=vacantRoad(n.flag);
@@ -4208,9 +4240,13 @@ export function applyRealm(s,role,a){
   const n=record(s.people,a.id),check=residentPartyReadiness(s,p,n);
   if(!check.ok)return msg(false,check.reason);
   if(n.party===role){
+   const destination=companionTownAt(s,p,n);
    n.party=null;releaseDuty(s,n);
-   if(s.directed)noteWorld(s,'party.left',{person:n.id,hero:p.id,town:n.town??n.flag});
-   return msg(true,n.name+' has left your party.');
+   if(s.directed)noteWorld(s,'party.left',{person:n.id,hero:p.id,town:n.town??n.flag,destination:destination?.id??null});
+   if(!destination)return msg(true,n.name+' has left your party.');
+   settleCompanion(s,p,n,destination);
+   return msg(true,n.name+' settled at '+(s.director?.towns?.[n.town]?.name??'your town')+
+    (n.home?'. They have a bed and are available for work.':'. They’ll wait for work and look for a free bed.'));
   }
   // Complete critical deliveries before resigning. The old worker pack
   // holds settlement supplies; leave and preserve them under its banner.
@@ -5785,7 +5821,7 @@ function assignJob(s,n,id){
  if(!id||!b)return 'That job needs a suitable workplace in their own settlement.';
  if(n.civicStall)return 'Wait for the merchant to close their stall.';
  if(n.event||n.party||n.unit||n.messenger||Object.values(s.markets).some(o=>o.runner===n.id&&!['done','cancelled'].includes(o.phase)||own(o.errands,n.id)))return 'They are already committed to another duty.';
- if(n.home==null||!n.settled||n.leader)return 'Choose a settled, available worker.';
+ if((n.home==null&&!n.partySettler)||!n.settled||n.leader)return 'Choose a settled, available worker.';
  if(count(n.pack))depositDrop(s,n,n.pack,n.flag);
  n.pack={};releaseDuty(s,n);n.job=b.id;n.customJob=definition?.id??null;n.askedJob=false;
  noteWorld(s,'job.assigned',{person:n.id,town:n.town??n.flag,job:id,workplace:b.id});return null;
