@@ -64,8 +64,12 @@ for(const revision of [1,2]){
  assert.equal(conservation(upgraded),0);
  const oceanBefore=upgraded.waterCycle.taken,save=JSON.parse(JSON.stringify(upgraded));
  build(save);assert.equal(save.waterCycle.taken,oceanBefore,'reloading the upgraded chunk never debits it twice');
- assert(takeSurfaceWater(save,...core));assert(depth(save,core)<depth(upgraded,core));
- build(save);assert(depth(save,core)<depth(upgraded,core),'gathered stock does not magically refill');
+ assert(takeSurfaceWater(save,...core));
+ assert.equal(conservation(save),-1,'one packet leaves the watershed even if other tiles level the intake');
+ const afterDraw=depth(save,core);
+ build(save);
+ assert.equal(conservation(save),-1,'survey never creates replacement stock');
+ assert.equal(depth(save,core),afterDraw,'a repeat survey does not change the intake surface');
 }
 for(const blocked of [false,true]){
  const s=fixture(true);build(s);

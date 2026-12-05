@@ -27,6 +27,7 @@ if(mode==='test'){
   const fixture=join(root,'on-going work','088-river-intakes','test-river-intake.mjs');
   for(const realm of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[fixture,realm],{cwd:app,stdio:'inherit',timeout:30000});
+  execFileSync(process.execPath,[join(root,'on-going work','088-river-intakes','test-hosted-intake.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
  if(c.sequence>=88){
   const fixture=join(root,'on-going work','087-deeper-special','test-expanded-special.mjs');
