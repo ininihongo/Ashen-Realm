@@ -61,7 +61,7 @@ export function generateGearPart(kind,rarity,roll=.5,id=''){
 }
 export function gearCraftRank(p,part){
  const def=gearOwn(GEAR_PARTS,part);if(!def)return 0;
- const practice=p.gearSkills?.[part]??0,stat=p.stats?.[def.stat]??1;
+ const practice=p.gearSkills?.[part]??0,stat=Math.min(10,p.stats?.[def.stat]??1);
  return Math.min(10,Math.floor((stat-1)*.68)+Math.floor(practice/3));
 }
 function partRarity(rank,roll){

@@ -23,6 +23,13 @@ if(mode==='test'){
  if(sum!==c.sha256)throw Error('Source archive checksum does not match.');
  execFileSync('unzip',['-q',zip,'-d',temp],{stdio:'inherit'});
  execFileSync(process.execPath,[join(app,'worker','local-host.mjs'),'--validate-release'],{cwd:app,stdio:'inherit',timeout:15000});
+ if(c.sequence>=87){
+  const dir=join(root,'on-going work','086-special-mastery');
+  for(const realm of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[join(dir,'test-special.mjs'),realm],{cwd:app,stdio:'inherit',timeout:25000});
+  execFileSync(process.execPath,[join(dir,'test-hosted-special.mjs')],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+
  if(c.sequence>=27)for(const test of ['test-overhead-speech.mjs','test-hosted-talk.mjs']){
   const target=join(app,test);
   writeFileSync(target,readFileSync(join(root,'on-going work','027-overhead-player-chat',test)));

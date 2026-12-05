@@ -1,3 +1,4 @@
+import {SPECIAL_MAX,specialRank,legacySpecialRank,specialNode,specialBuff,ownsSpecial,chooseSpecial,assignSpecialSlot} from './special-tree.mjs';
 import {advanceCivicLife,awardCivicCombat,civicRankSpecial,isCivicCaptain} from './civic-ranks.mjs';
 import {advanceRoyalRegiments,royalRegimentMemberBusy,royalEscortDelaysTrade,royalRegimentCandidates,assignRoyalRegiment} from './royal-regiments.mjs';
 import {advanceRoyalCampaigns,requestRoyalCampaign,cancelRoyalCampaign,royalCampaignActive} from './royal-campaigns.mjs';
@@ -32,7 +33,7 @@ const rate=(s,seconds,key)=>seconds/Math.max(.1,option(s,key));
 const yieldCount=(s,units)=>Math.max(1,Math.round(units*option(s,'harvestYield')));
 const damageScale=(s,w)=>option(s,{melee:'meleeDamage',ranged:'rangedDamage',magic:'magicDamage'}[w.line])??1;
 const maxHealth=(s,n)=>n?.role?option(s,'heroHealth'):(n?.maxHp??100);
-const manaCost=(s,n)=>Math.round(n*option(s,'spellCost'));
+const manaCost=(s,n,who)=>Math.round(n*option(s,'spellCost'))*(1-specialBuff(who,'manaEffort'));
 export const realmCommissionSeconds=s=>DAY*1.35/option(s,'commissionSpeed');
 export function realmTradePrice(s,k,mode='buy'){
  const base=itemPrice(k);
@@ -50,7 +51,7 @@ function pay(o,cost){if(!has(o,cost))return false;for(const [k,n] of things(cost
 const stash=(s,k)=>s.buildings[k]?.stock;
 const next=(s,p)=>p+(++s.serial);
 function log(s,text){s.log.push({t:s.time,text});if(s.log.length>45)s.log.shift();}
-function grant(s,p,n){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));p.points+=Math.floor(p.xp/50)-was;}
+function grant(s,p,n){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));if(specialBuff(p,'xp')){const extra=(p.specialXpCarry??0)+n*option(s,'experience')*specialBuff(p,'xp');p.xp+=Math.floor(extra);p.specialXpCarry=extra%1;}p.points+=Math.floor(p.xp/50)-was;}
 function actor(id,x,y,role){
  return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
   weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
@@ -88,7 +89,7 @@ export function createRealm(seed,settlementGen=1,appearance=null){
 export function reveal(s,p,chart=0){
  const perceptive=(p.stats?.perception??1)>=4;
  const r=s.directed||s.options?.fogRadius!=null?option(s,'fogRadius')+(perceptive?6:0):(perceptive?7:4);
- const rad=Math.max(chart,p.buffs?.eye>s.time?r+5:r);
+ const rad=Math.max(chart,r+specialBuff(p,'sight')+(p.buffs?.eye>s.time?5:0)+(p.buffs?.treeSurvey>s.time?12:0));
  const px=Math.round(p.x*2)/2,py=Math.round(p.y*2)/2,key=px+','+py+':'+rad;
  const stream=riverStreaming(s),firstStream=stream&&p.riverSight!==1;
  if(p.fogAt===key&&!firstStream)return;p.fogAt=key;
@@ -587,6 +588,8 @@ export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   let rate=speed*(wet?2:(s.directed&&!p.bridgeUnder?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
   if(p.stats?.agility>=4)rate*=1.10;
+  if(p.role)rate*=specialFootPace(s,p,rd);
+  else if(p.buffs?.treeSlow>s.time)rate*=.75;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
   const surface=jamb||p.inside?0:!p.role&&!wagon?npcBridgeStep(s,p.x,p.y,nx,ny,p.bridgeUnder):gradeAllows(s,p.x,p.y,nx,ny)?0:-1;
   if(surface>=0&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
@@ -655,7 +658,7 @@ function recoverRealmStamina(s,p,start,dt){
  // movement cancels it immediately, and a lost packet cannot latch it.
  const moving=clamp((p.strideLease??0)-start,0,dt);
  const recover=(dt-moving)*24+(p.sprinting?0:moving*12);
- p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen'));
+ p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen')*(1+specialBuff(p,'emptyRegen')*(p.stamina<20)+specialBuff(p,'luckRegen')*(p.buffs?.fortune>s.time))+(p.sprinting?0:moving*12*option(s,'staminaRegen')*specialBuff(p,'walkRegen'))+(dt-moving)*24*option(s,'staminaRegen')*specialBuff(p,'stillRegen'));
  if(!moving)stopRealmStride(p);
  if(p.sprintExhausted&&p.stamina>=SPRINT_READY)delete p.sprintExhausted;
 }
@@ -674,9 +677,10 @@ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  const auto=sprint==='auto',canRun=!guarding&&!p.ghost;
  if(!auto||!canRun||stamina<=0)delete p.autoSprintActive;
  const ready=auto?(p.autoSprintActive||stamina>=AUTO_SPRINT_READY):sprint===true&&!p.sprintExhausted;
- const running=ready&&canRun?Math.min(dt,Math.max(0,stamina)/SPRINT_DRAIN):0;
- const stride=dt*rate*(guarding?.62:1);
- let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt:0));
+ const drain=SPRINT_DRAIN*(1-specialBuff(p,'sprintEffort'))*(p.buffs?.treeMarch>s.time?.55:1);
+ const running=ready&&canRun?Math.min(dt,Math.max(0,stamina)/drain):0;
+ const stride=dt*rate*specialFootPace(s,p,road)*(guarding?.62*(1+specialBuff(p,'guardWalk')):1);
+ let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt*(1+(stamina>=80?specialBuff(p,'runFull')*2:0)):0));
  while(remaining>1e-6){
   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
   const stepTo=(x,y)=>{
@@ -697,7 +701,7 @@ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  }
  if(Math.hypot(p.x-oldX,p.y-oldY)>1e-7){
   if(running>0){
-   p.stamina=Math.max(0,stamina-running*SPRINT_DRAIN);
+   p.stamina=Math.max(0,stamina-running*drain);
    if(p.stamina<1e-8){p.stamina=0;p.sprintExhausted=true;delete p.autoSprintActive;}
    else if(auto)p.autoSprintActive=true;
   }else if(sprint===true&&stamina<=0)p.sprintExhausted=true;
@@ -2257,10 +2261,13 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
  const wasAlive=target.hp>0&&!target.dead;
  const hostileSource=s.foes[attacker.id],power=hostileSource?hostilePower(hostileSource):1;
- const tune=damageScale(s,w)*affinity*power,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+((attacker.stats?.[w.stat]??1)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune);
+ const author=attacker.role?s.players[attacker.role]??attacker:attacker;
+ const tune=damageScale(s,w)*affinity*power,force=(tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(legacySpecialRank(attacker,w.stat)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune))*treeDamage(s,author,target,w);
  const earned=wasAlive&&!!hostileSource&&isEnemyOf(s,hostileSource,target);
  const hpBefore=target.hp;
  target.hp=Math.max(0,target.hp-force);
+ if(force>0&&target.role)target.lastHurt=s.time;
+ if(target.hp===0&&hpBefore>0&&target.buffs?.treeBorrow>s.time){target.hp=1;delete target.buffs.treeBorrow;}
  if(s.royalRealms===1&&wasAlive&&hpBefore>target.hp){
   const resident=s.people[attacker.id];
   if(resident&&isEnemyOf(s,resident,target)){
@@ -2288,7 +2295,10 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
   }
   if(oozeType(attacker))attacker.food=Math.min(100,(attacker.food??100)+15);
   leaveHostileBody(s,target,true);
-  if(attacker.role&&typeof attacker.xp==='number')grant(s,attacker,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
+  if(specialBuff(author,'lootGold')>hash(s.seed,s.serial,Math.floor(s.time*20),6491)){
+   const body=s.drops[target.corpseId];if(body)add(body.pack,'gold',1);
+  }
+  if(author.role&&typeof author.xp==='number')grant(s,author,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
   log(s,target.creature+' defeated.');
  }
  eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
@@ -2481,16 +2491,16 @@ function eventPoint(s,k,x,y,tx=x,ty=y,space=null,contact=null,sound=true,materia
  if(s.fx.length>45)s.fx.shift();
 }
 function healSpell(s,n,target){
- const cost=manaCost(s,17);if((n.mana??0)<cost)return 'Healing needs '+cost+' mana.';
+ const cost=manaCost(s,17,n);if((n.mana??0)<cost)return 'Healing needs '+cost+' mana.';
  const max=maxHealth(s,target);
  if(target.hp<=0||target.hp>=max)return 'That ally does not need healing.';
- n.mana-=cost;target.hp=Math.min(max,target.hp+(27+(n.stats?.intelligence??1)*2)*option(s,'healingPower'));
+ n.mana-=cost;target.hp=Math.min(max,target.hp+(27+legacySpecialRank(n,'intelligence')*2)*option(s,'healingPower')*(1+specialBuff(n,n===target?'healSelf':'healOther')));
  eventPoint(s,'heal',n.x,n.y,target.x,target.y,target);return null;
 }
 function shieldSpell(s,n){
- const cost=manaCost(s,21);if((n.mana??0)<cost)return 'Shield needs '+cost+' mana.';
+ const cost=manaCost(s,21,n);if((n.mana??0)<cost)return 'Shield needs '+cost+' mana.';
  if((n.wardHP??0)>0)return 'Your ward is already active.';
- n.mana-=cost;n.wardHP=(28+(n.stats?.intelligence??1)*3)*option(s,'healingPower');
+ n.mana-=cost;n.wardHP=(28+legacySpecialRank(n,'intelligence')*3)*option(s,'healingPower')*(1+specialBuff(n,'ward'));
  eventPoint(s,'ward',n.x,n.y,n.x,n.y,n);return null;
 }
 function learnedRealmSpells(raw){
@@ -2527,7 +2537,7 @@ function playerSpell(s,n,spell,target){
  return err;
 }
 function supportTurn(s,n,spell){
- n.nextHit=s.time+1.6*option(s,'attackRecovery');
+ n.nextHit=s.time+1.6*option(s,'attackRecovery')*(1-specialBuff(n,'magicTempo'));
  n.combatCue={kind:spell,start:s.time,impact:s.time+.15,end:s.time+.75,...aimVector(n)};
 }
 const MELEE_CONTACT=.125;
@@ -2543,7 +2553,7 @@ function setGuard(s,n,held){
  n.goal=null;
  n.guardHeld=true;return null;
 }
-function strikeTiming(s,w){
+function strikeTiming(s,w,n){
  // Equivalent weapons use the same cadence in player and NPC hands.
  const melee=w.line==='melee',pace=melee?.5:1;
  const cooldown=Math.max(.87,w.time??1)*1.4*option(s,'attackRecovery');
@@ -2551,11 +2561,12 @@ function strikeTiming(s,w){
  const contact=melee?MELEE_CONTACT:0;
  // Compress all melee phases together to keep the immediate wind-up,
  // visible midpoint and follow-through aligned with authoritative contact.
- return {cooldown:cooldown*pace,wind:wind*pace,contact:contact*pace,
+ const faster=specialBuff(n,w.line==='melee'?'meleeTempo':w.line==='ranged'?'rangedTempo':'magicTempo')+(w.line==='melee'?treeMeleeTempo(s,n):0);
+ return {cooldown:cooldown*pace*(1-faster),wind:wind*pace,contact:contact*pace,
   duration:Math.max(wind+contact+.10,Math.min(.95,cooldown))*pace};
 }
 function attackCue(s,n,k,w,at){
- const {wind,contact,duration}=strikeTiming(s,w),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
+ const {wind,contact,duration}=strikeTiming(s,w,n),v=aimVector(n),impact=at+wind,contactEnd=impact+contact;
  return {kind:w.line,start:at,impact,contactEnd,...(contact?{hitAt:impact+contact*.5}:{}),end:at+duration,x:v.x,y:v.y,range:w.range};
 }
 export function previewCombatCue(s,p,a,at=s.time){
@@ -2567,9 +2578,9 @@ export function previewCombatCue(s,p,a,at=s.time){
  if(spell){
   const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
   if(w?.line!=='magic')return null;
-  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
+  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana,p)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
   if(!['heal','shield'].includes(spell))return null;
-  if(spell==='shield'?(p.mana??0)<manaCost(s,21)||p.wardHP>0:(p.mana??0)<manaCost(s,17))return null;
+  if(spell==='shield'?(p.mana??0)<manaCost(s,21,p)||p.wardHP>0:(p.mana??0)<manaCost(s,17,p))return null;
   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
  }
  const door=a.door?record(s.buildings,a.door):null;
@@ -2579,8 +2590,8 @@ export function previewCombatCue(s,p,a,at=s.time){
  if(!w)return null;
  if(door&&(!door.door?.hp||distance(p,doorPoint(door))>1.65||w.line!=='melee')||
     w.ammo&&(p.pack?.[w.ammo]??0)<option(s,'ammoUse')||
-    w.line==='magic'&&(p.mana??0)<manaCost(s,Math.max(8,w.mana??10))||
-    w.line==='melee'&&(p.stamina??100)<7)return null;
+    w.line==='magic'&&(p.mana??0)<manaCost(s,Math.max(8,w.mana??10),p)||
+    w.line==='melee'&&(p.stamina??100)<treeSwingCost(s,p))return null;
  return attackCue(s,p,gun?'ballista':p.weapon,w,at);
 }
 function startDuelAttack(s,n,k,w,options={}){
@@ -2588,18 +2599,18 @@ function startDuelAttack(s,n,k,w,options={}){
  if(n.guardHeld)return 'Lower your guard before attacking.';
  const ammo=option(s,'ammoUse');
  if(w.ammo&&!options.unlimited&&(n.pack?.[w.ammo]??0)<ammo)return 'Not enough '+w.ammo+' in your pack.';
- const mana=w.line==='magic'?manaCost(s,Math.max(8,w.mana??10)):0;
+ const mana=w.line==='magic'?manaCost(s,Math.max(8,w.mana??10),n):0;
  if(mana&&(n.mana??0)<mana)return 'Not enough mana.';
- if(w.line==='melee'&&(n.stamina??100)<7)return 'Not enough stamina.';
+ if(w.line==='melee'&&(n.stamina??100)<treeSwingCost(s,n))return 'Not enough stamina.';
  if(w.ammo&&!options.unlimited&&ammo)add(n.pack,w.ammo,-ammo);
  if(mana)n.mana-=mana;
- if(w.line==='melee')n.stamina=(n.stamina??100)-7;
- const {cooldown}=strikeTiming(s,w),cue=attackCue(s,n,k,w,s.time),v={x:cue.x,y:cue.y};
- const strong=options.strong??false,crit=(n.buffs?.fortune??0)>s.time;
+ if(w.line==='melee')n.stamina=(n.stamina??100)-treeSwingCost(s,n);
+ const {cooldown}=strikeTiming(s,w,n),cue=attackCue(s,n,k,w,s.time),v={x:cue.x,y:cue.y};
+ const strong=options.strong??false,crit=(n.buffs?.fortune??0)>s.time||consumeLoadedDice(s,n);
  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
  n.nextHit=s.time+cooldown;
- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55:1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+ n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55+specialBuff(n,'critical'):1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
  n.combatCue=cue;
  return null;
 }
@@ -2614,7 +2625,7 @@ function playerDuelAttack(s,n,a,strong=false){
  const {w,modular}=heroWeapon(n,k,gun);
  if(!w)return 'Repair the broken weapon at a forge first.';
  if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65||houseLevel(n)))return 'Stand within reach of a solid door.';
- const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:(n.buffs?.eye??0)>s.time&&w.line==='ranged'?(w.range+4)/w.range:1});
+ const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:w.line==='ranged'?((n.buffs?.eye??0)>s.time?(w.range+4)/w.range:1)*(1+specialBuff(n,'range')):1});
  if(!err)gearWear(modular);
  return err;
 }
@@ -2654,7 +2665,7 @@ function duelHit(s,a,b,w,k,mult,incoming=null,sound=true){
   // Incoming direction points toward the source of the contact, which may no longer be where the shooter stands.
   const v=aimVector(b),dx=incoming?.x??a.x-b.x,dy=incoming?.y??a.y-b.y,l=Math.hypot(dx,dy);
   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
-   b.stamina=Math.max(0,(b.stamina??90)-18);
+   b.stamina=Math.max(0,(b.stamina??90)-18*(1-specialBuff(b,'impactEffort')));
    gearWear(gearEquippedItem(b,'weapon'));
    warnWarband(s,b,a);
    if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
@@ -2690,7 +2701,7 @@ function finishDuelAttacks(s,actors){
     const d=doorPoint(door),dist=distance(n,d);
     if(dist<=a.w.range+.45&&!houseLevel(n)&&(dist<.1||((d.x-n.x)*dir.x+(d.y-n.y)*dir.y)/dist>.5)){
      hitIds.push(door.id);
-     door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage)*damageScale(s,a.w));
+     door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage*(1+specialBuff(n,'doorForce')))*damageScale(s,a.w));
      if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
      eventPoint(s,'strike',n.x,n.y,d.x,d.y,null,'door');
     }
@@ -3014,7 +3025,7 @@ function localBattle(s,n,mark,dt,retreatOnly=false){
 function combatStamina(s,dt,actors){
  for(const n of actors){
   if(n.guardHeld){
-   n.stamina=Math.max(0,(n.stamina??100)-10*dt);
+   n.stamina=Math.max(0,(n.stamina??100)-10*dt*(1-specialBuff(n,'guardEffort')));
    if(n.stamina<=0)n.guardHeld=false;
   }else if(!n.role)n.stamina=Math.min(100,(n.stamina??100)+9*dt*option(s,'staminaRegen'));
  }
@@ -3032,16 +3043,17 @@ function playerAttack(s,p,targetId,strong=false){
  const reach=w.range+(p.buffs.eye>s.time&&w.line==='ranged'?4:0);
  if(distance(attacker,target)>reach)return 'Target outside weapon range.';
  if(p.nextHit>s.time)return 'Weapon is not ready.';
- const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0);
+ const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0,p);
  if(w.ammo&&(p.pack[w.ammo]??0)<ammo)return 'Not enough '+w.ammo+' in your pack.';
  if(p.mana<mp)return 'Not enough mana.';
  if(w.line==='melee'&&p.stamina<4)return 'Not enough stamina.';
  if(w.ammo&&ammo)add(p.pack,w.ammo,-ammo);if(mp)p.mana-=mp;if(w.line==='melee')p.stamina-=4;
- const crit=p.buffs.fortune>s.time||hash(s.seed,s.serial,Math.floor(s.time*20),19)<p.stats.luck*.02;
+ const crit=p.buffs.fortune>s.time||hash(s.seed,s.serial,Math.floor(s.time*20),19)<legacySpecialRank(p,'luck')*.02;
  if(crit)p.buffs.fortune=0;
  const surge=p.buffs.arcane>s.time&&w.line==='magic';if(surge)p.buffs.arcane=0;
  p.nextHit=s.time+w.time*option(s,'attackRecovery');if(gun)gun.ready=p.nextHit;
- const mult=(crit?1.75:1)*(surge?1.5:1);
+ const fortune=crit||consumeLoadedDice(s,p);
+ const mult=(fortune?1.75+specialBuff(p,'critical'):1)*(surge?1.5:1);
  gearWear(modular);launch(s,gun?{...p,x:gun.x,y:gun.y}:p,target,w,k,mult,k==='book'||strong);
  return null;
 }
@@ -3052,13 +3064,99 @@ function npcAttack(s,n,bonus=1){
   aimNPC(s,n,e,w,n.weapon??'fist',bonus);return;
  }
  const w=WEAPONS[n.weapon];if(!w||n.nextHit>s.time)return;
- const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0);
+ const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0,n);
  if(w.ammo&&(n.pack[w.ammo]??0)<ammo||(n.mana??100)<mp)return;
  const e=nearest(Object.values(s.foes).filter(f=>!f.dead&&distance(n,f)<=w.range*bonus),n);
  if(!e)return;
  if(w.ammo&&ammo)add(n.pack,w.ammo,-ammo);if(mp)n.mana=(n.mana??100)-mp;
  n.nextHit=s.time+w.time*1.6*option(s,'attackRecovery');launch(s,n,e,w,n.weapon);
 }
+function specialFootPace(s,p,road){
+ const buff=p.buffs;
+ return (1+specialBuff(p,'walk')+specialBuff(p,road?'roadMove':'wildMove')+(p.hp<30?specialBuff(p,'nearDeathMove'):0))*
+  (buff?.treeWind>s.time?1.30:1)*(buff?.treeSlow>s.time?.75:1);
+}
+function treeCompany(s,p,radius){
+ return nearCombat(s,p.x,p.y,radius).filter(n=>n!==p&&(n.role>=2||n.party===p.role)&&
+  alive(n)&&!n.offline&&!n.ghost&&distance(n,p)<=radius&&inSameSpace(s,p,n)&&!isEnemyOf(s,p,n));
+}
+function treeDamage(s,a,b,w){
+ const effect=(n,k)=>specialBuff(n,k),before=b.hp/maxHealth(s,b),melee=w.line==='melee',range=w.line==='ranged',magic=w.line==='magic';
+ let power=1+effect(a,w.line)+(before>=.8?effect(a,'opening'):0)+(before<.25?effect(a,'finish'):0)+(a.stamina<25?effect(a,'emptyPower'):0);
+ if(melee)power+=(a.hp<maxHealth(s,a)/2?effect(a,'meleeHurt'):0)+(before<.5?effect(a,'meleeLow'):0)+(a.buffs?.treeFury>s.time?.30:0);
+ if(range)power+=((a.strideLease??0)<=s.time?effect(a,'rangedStill'):0)+(a.stamina>=80?effect(a,'rangedFull'):0)+(effect(a,'rangedFar')&&distance(a,b)>=5?effect(a,'rangedFar'):0);
+ if(magic)power+=(w.element==='fire'?effect(a,'fire'):0)+(a.mana>=80?effect(a,'magicFull'):0);
+ if(a.buffs?.treeBanner>s.time)power+=.20;
+ if(b.buffs?.treeMarked>s.time)power+=.20;
+ let resist=effect(b,w.line+'Armor')+(before<.3?effect(b,'dangerArmor'):0);
+ if(effect(b,'companyArmor')&&treeCompany(s,b,6).length)resist+=effect(b,'companyArmor');
+ if(effect(b,'homeArmor')&&s.buildings[sector(s,b.x,b.y)]?.owner===b.role)resist+=effect(b,'homeArmor');
+ return power*(1-resist)*(b.buffs?.treeStone>s.time?.55:1)*(range&&b.buffs?.treeEvade>s.time?.45:1);
+}
+function treeSwingCost(s,n){return 7*(1-specialBuff(n,'meleeEffort'))*(n.buffs?.treeDance>s.time?.70:1);}
+function treeMeleeTempo(s,n){return (n?.buffs?.treeDance>s.time?.35:0)+(n?.buffs?.treeFury>s.time?.20:0);}
+function consumeLoadedDice(s,p){
+ if(!(p.buffs?.treeDice>s.time)||!(p.treeDiceLeft>0))return false;
+ p.treeDiceLeft--;return true;
+}
+function useTreeMove(s,p,id){
+ const n=specialNode(id);if(!n?.cooldown||!ownsSpecial(p,id))return 'Learn that final-tier move first.';
+ if((p.cooldowns?.[id]??0)>s.time)return 'That move is recovering.';
+ if(p.guardHeld||attackInProgress(p,s.time))return 'Finish your swing or lower your guard first.';
+ const end=s.time+n.amount,heal=(b,h)=>b.hp=Math.min(maxHealth(s,b),b.hp+h*option(s,'healingPower')),
+  stamina=(b,h)=>b.stamina=Math.min(100,(b.stamina??100)+h),buff=(b,k,time=end)=>(b.buffs??={})[k]=time;
+ const opponents=(r,front)=>nearCombat(s,p.x,p.y,r).filter(b=>b!==p&&alive(b)&&!b.ghost&&!b.offline&&
+  isEnemyOf(s,p,b)&&inSameSpace(s,p,b)&&closeInArc(s,p,b,aimVector(p),r,front?.42:-1)).
+  sort((a,b)=>distance(p,a)-distance(p,b)||a.id.localeCompare(b.id));
+ const pulse=(k='rally')=>eventPoint(s,k,p.x,p.y,p.x,p.y,p);
+ const impact=(b,k,damage,element)=>duelHit(s,p,b,{line:k,damage,stat:n.stat,element},id,1);
+ switch(n.effect){
+ case 'quake':case 'break':case 'pin':case 'burst':{
+  const targets=opponents(n.amount,n.effect==='break'||n.effect==='pin').slice(0,n.effect==='break'?1:n.effect==='pin'?3:12);
+  if(!targets.length)return 'There are no foes in reach of that move.';
+  const mana=n.effect==='burst'?manaCost(s,20,p):0;
+  if(p.mana<mana)return 'Not enough mana for Arcane Burst.';
+  p.mana-=mana;
+  pulse(n.effect==='burst'?'magic':'rally');
+  for(const b of targets){
+   if(n.effect==='break'){
+    b.stamina=Math.max(0,(b.stamina??100)-35);
+    if(!b.stamina){b.guardHeld=false;b.guardUntil=0;}
+   }
+   impact(b,n.effect==='pin'?'ranged':n.effect==='burst'?'magic':'melee',
+    n.effect==='quake'?20:n.effect==='break'?29:n.effect==='pin'?16:25,n.effect==='burst'?'fire':undefined);
+   if(n.effect==='quake')b.nextHit=Math.max(b.nextHit??0,s.time+1.2);
+   if(n.effect==='pin')buff(b,'treeSlow',s.time+5);
+  }
+  break;
+ }
+ case 'fury':buff(p,'treeFury');pulse();break;
+ case 'survey':buff(p,'treeSurvey');reveal(s,p);pulse();break;
+ case 'mark':{
+  const b=opponents(n.amount,true)[0];if(!b)return 'Face a foe within 7 tiles to mark it.';
+  buff(b,'treeMarked',s.time+9);eventPoint(s,'rally',b.x,b.y,b.x,b.y,b);break;
+ }
+ case 'renew':heal(p,30);stamina(p,55);pulse('heal');break;
+ case 'stone':buff(p,'treeStone');pulse('ward');break;
+ case 'march':buff(p,'treeMarch');pulse();break;
+ case 'banner':for(const b of [p,...treeCompany(s,p,6)])buff(b,'treeBanner');pulse();break;
+ case 'mercy':for(const b of [p,...treeCompany(s,p,n.amount)])heal(b,25);pulse('heal');break;
+ case 'rally':for(const b of [p,...treeCompany(s,p,6)]){stamina(b,35);buff(b,'rally',Math.max(b.buffs?.rally??0,end));}pulse();break;
+ case 'spring':p.mana=Math.min(100,p.mana+25);buff(p,'treeSpring');pulse('heal');break;
+ case 'aegis':for(const b of [p,...treeCompany(s,p,n.amount)])b.wardHP=Math.max(b.wardHP??0,45);pulse('ward');break;
+ case 'wind':buff(p,'treeWind');pulse();break;
+ case 'evade':buff(p,'treeEvade');pulse('ward');break;
+ case 'dance':buff(p,'treeDance');pulse();break;
+ case 'dice':buff(p,'treeDice');p.treeDiceLeft=3;pulse();break;
+ case 'borrow':buff(p,'treeBorrow');pulse('ward');break;
+ case 'reversal':
+  heal(p,n.amount);for(const stat of Object.keys(STATS))delete (p.cooldowns??={})[stat];pulse('heal');break;
+ default:return 'That move is unavailable.';
+ }
+ (p.cooldowns??={})[id]=s.time+n.cooldown;
+ return null;
+}
+
 function ability(s,p,a){
  const k=a.stat;
  if(!own(STATS,k)||p.stats[k]<4)return 'Raise that SPECIAL stat to 4 first.';
@@ -3066,14 +3164,14 @@ function ability(s,p,a){
  if(k==='strength'){
   if((!usesDuels(s)&&!a.target)||p.weapon&&WEAPONS[p.weapon]?.line!=='melee')return 'Equip a melee weapon and face your foe.';
   const result=usesDuels(s)?playerDuelAttack(s,p,a,true):playerAttack(s,p,a.target,true);if(result)return result;
- }else if(k==='perception'){p.buffs.eye=s.time+22;reveal(s,p);}
+ }else if(k==='perception'){p.buffs.eye=s.time+22+specialBuff(p,'eyeTime');reveal(s,p);}
  else if(k==='endurance'){p.hp=Math.min(maxHealth(s,p),p.hp+30*option(s,'healingPower'));p.stamina=Math.min(100,p.stamina+40);p.buffs.guard=s.time+10;}
  else if(k==='charisma'){
-  for(const n of Object.values(s.people))if(n.party===p.role&&distance(n,p)<10){n.hp=Math.min(maxHealth(s,n),n.hp+40*option(s,'healingPower'));n.buffs.rally=s.time+20;}
-  for(const n of Object.values(s.players))if(n!==p&&distance(n,p)<8&&n.hp>0){n.hp=Math.min(maxHealth(s,n),n.hp+15*option(s,'healingPower'));n.buffs.rally=s.time+12;}
+  for(const n of Object.values(s.people))if(n.party===p.role&&distance(n,p)<10){n.hp=Math.min(maxHealth(s,n),n.hp+40*option(s,'healingPower'));n.buffs.rally=s.time+20+specialBuff(p,'rallyTime');}
+  for(const n of Object.values(s.players))if(n!==p&&distance(n,p)<8&&n.hp>0){n.hp=Math.min(maxHealth(s,n),n.hp+15*option(s,'healingPower'));n.buffs.rally=s.time+12+specialBuff(p,'rallyTime');}
  }else if(k==='intelligence'){p.mana=Math.min(100,p.mana+40);p.buffs.arcane=s.time+25;}
- else if(k==='agility')p.buffs.fleet=s.time+18;
- else if(k==='luck')p.buffs.fortune=s.time+35;
+ else if(k==='agility')p.buffs.fleet=s.time+18+specialBuff(p,'fleetTime');
+ else if(k==='luck')p.buffs.fortune=s.time+35+specialBuff(p,'fortuneTime');
  (p.cooldowns??={})[k]=s.time+35;return null;
 }
 const veteranRecovery=(n,w)=>hostilePower(n)===1?w:{...w,time:w.time/hostilePower(n)};
@@ -4207,12 +4305,16 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    }
    if(p.hp>0){
     if(p.x!==strideX||p.y!==strideY)noteRealmStride(s,p,false);
-    recoverRealmStamina(s,p,start,dt);p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen'));
-    const need=p.stats.endurance>=4 ? .8 : 1;
+    recoverRealmStamina(s,p,start,dt);
+    const company=(specialBuff(p,'companyRegen')||specialBuff(p,'companyMend'))&&treeCompany(s,p,6).length>0;
+    p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen')*(1+specialBuff(p,'manaRegen')+(p.mana<30?specialBuff(p,'manaLow'):0)+(company?specialBuff(p,'companyRegen'):0))*(p.buffs?.treeSpring>s.time?3:1));
+    const mend=((p.lastHurt??-Infinity)+5<s.time&&p.food>40&&p.water>40?specialBuff(p,'mend')+(company?specialBuff(p,'companyMend'):0):0)+(p.rest?.settled?specialBuff(p,'bedHeal'):0);
+    if(mend)p.hp=Math.min(maxHealth(s,p),p.hp+mend*dt);
+    const need=(p.stats.endurance>=4?.8:1)*(p.buffs?.treeMarch>s.time?.5:1);
     const elapsed=dt/realmClockPace(s);
     const hunger=option(s,'hunger'),thirst=option(s,'thirst');
-    p.food=Math.max(0,p.food-elapsed*.053*need*hunger);p.water=Math.max(0,p.water-elapsed*.077*need*thirst);
-    if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(0,p.hp-elapsed*.35*option(s,'starvationDamage'));
+    p.food=Math.max(0,p.food-elapsed*.053*need*hunger*(1-specialBuff(p,'hunger')));p.water=Math.max(0,p.water-elapsed*.077*need*thirst*(1-specialBuff(p,'thirst')));
+    if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(0,p.hp-elapsed*.35*option(s,'starvationDamage')*(1-specialBuff(p,'starvation')));
    }
    if(p.hp<=0){p.goal=null;p.task=null;p.guardHeld=false;delete p.rest;continue;}
    reveal(s,p);
@@ -4275,7 +4377,7 @@ function residentGift(s,p,n,item){
  // would be returned to the player via a storehouse when a worker quits.
  const goods=item==='gold'?((n.civic??={}).purse??={}):(n.householdGoods??={});
  shift(p.pack,goods,item,1);
- const favor=awardResidentFavor(s,p,n,item===persona(s,n).trade?18:12,'gift',item);
+ const favor=awardResidentFavor(s,p,n,(item===persona(s,n).trade?18+specialBuff(p,'favoriteGift'):12)+specialBuff(p,'gift'),'gift',item);
  return msg(true,n.name+' appreciated the gift. Favor '+favor+'/100 (+'+(favor-before)+').');
 }
 function residentDuty(s,n,job){
@@ -4866,7 +4968,7 @@ function continueAfterDeath(s,p,a){
    replacement.ageOrigin=successor.ageOrigin;
    replacement.lineageRoot=p.lineageRoot??familyIdentity(p);
    replacement.deathCause=null;
-   for(const k of Object.keys(STATS))replacement.stats[k]=Math.min(10,(successor.stats?.[k]??1)+Math.floor(Math.max(0,(p.stats?.[k]??1)-1)*.35));
+   for(const k of Object.keys(STATS))replacement.stats[k]=Math.min(10,(successor.stats?.[k]??1)+Math.floor(Math.max(0,legacySpecialRank(p,k)-1)*.35));
   }
   if(successor.parents)replacement.parents=[...successor.parents];
   if(successor.child){replacement.child=true;replacement.bornDay=successor.bornDay;replacement.mother=successor.mother;}
@@ -4903,7 +5005,7 @@ export function applyRealm(s,role,a){
  if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
   return msg(false,'A character’s base appearance and gender are permanent.');
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
- if(p.ghost&&['attack','guard','spell','ability'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
+ if(p.ghost&&['attack','guard','spell','ability','specialMove'].includes(type))return msg(false,'Turn off ghost mode before fighting.');
  if(p.hp<=0)return msg(false,'This character has fallen. Choose who will continue.');
  let dialogue=null;
  const near=(r=2)=>b&&b.hp>0&&(s.directed&&b.type!=='flag'?p.inside===b.id:!houseLevel(p)&&distance(p,b)<b.radius+r);
@@ -4938,7 +5040,7 @@ export function applyRealm(s,role,a){
    }
    if(p.stamina<4||p.nextHit>s.time){err='Catch your breath before striking again.';break;}
    p.stamina-=4;p.nextHit=s.time+.45*option(s,'attackRecovery');
-   door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7)*option(s,'meleeDamage'));
+   door.hp=Math.max(0,door.hp-Math.max(7,WEAPONS[p.weapon]?.damage??7)*option(s,'meleeDamage')*(1+specialBuff(p,'doorForce')));
    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
   }
@@ -5108,11 +5210,14 @@ export function applyRealm(s,role,a){
   const need=item==='water'?'water':'food';
   if((!['water','food'].includes(item)&&!meal)||!p.pack[item]){err='No food or water in your pack.';break;}
   add(p.pack,item,-1);
-  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore'));break;
+  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore')*(1+specialBuff(p,need==='food'?'foodValue':'waterValue')));break;
  }
  case 'stat':
-  if(!own(STATS,a.stat)||p.points<1||p.stats[a.stat]>=7){err='No point available or stat already at 7.';break;}
-  p.points--;p.stats[a.stat]++;break;
+  if(!own(STATS,a.stat)||p.points<1||specialRank(p,a.stat)>=SPECIAL_MAX){err='No point available or stat already at '+SPECIAL_MAX+'.';break;}
+  p.points--;p.stats[a.stat]=specialRank(p,a.stat)+1;break;
+ case 'specialLearn':err=chooseSpecial(p,a.id);break;
+ case 'specialSlot':err=assignSpecialSlot(p,a.id??null,a.slot);break;
+ case 'specialMove':err=useTreeMove(s,p,a.id);break;
  case 'ability':err=ability(s,p,a);break;
  case 'gearPart':case 'gearAssemble':case 'gearRune':case 'gearSocket':case 'gearRepair':case 'gearSalvage':case 'gearScrapPart':case 'gearCommission':case 'gearClaim':{
   if(!near()||b.type!=='smith'){err='Walk into the blacksmith’s shop.';break;}
@@ -7155,7 +7260,7 @@ function advanceNpcQuest(s,p,a){
   const reward=Math.min(6,n.pack.gold??0);if(reward)shift(n.pack,p.pack,'gold',reward);
   const before=residentFavor(p,n);
   grant(s,p,42);q.state='complete';noteWorld(s,'quest.completed',{quest:q.id,person:n.id});
-  q.favorGained=awardResidentFavor(s,p,n,NPC_QUEST_FAVOR,'quest')-before;return null;
+  q.favorGained=awardResidentFavor(s,p,n,NPC_QUEST_FAVOR+specialBuff(p,'questFavor'),'quest')-before;return null;
  }
  return 'That quest is not ready for this action.';
 }
@@ -8980,6 +9085,11 @@ export function realmGuest(s,role,profile,appearance=null,profileSeed=s.seed){
  }
  if(profile){
   restoreModularGear(p,profile);
+  const learned=new Set(Array.isArray(profile.specialPicks)?profile.specialPicks.slice(0,84):[]);
+  for(const branch of Object.keys(STATS))for(let i=1;i<=12;i++){
+   const id=branch+'-'+i;if(learned.has(id))chooseSpecial(p,id);
+  }
+  for(let i=0;i<3;i++)if(typeof profile.specialSlots?.[i]==='string')assignSpecialSlot(p,profile.specialSlots[i],i);
   const spells=learnedRealmSpells(profile.learnedSpells);
   if(spells.length)p.learnedSpells=spells;
   if(spells.includes(profile.readySpell))p.readySpell=profile.readySpell;

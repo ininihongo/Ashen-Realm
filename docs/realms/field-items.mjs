@@ -1,3 +1,4 @@
+import {SPECIAL_MAX,specialNode,ownsSpecial,legacySpecialRank} from './special-tree.mjs';
 // Read-only tooltip descriptors for both realm editions. Stats are label/value pairs.
 import {display,GEAR,WEAPONS,REALM_SPELLS,STATS} from './rules.mjs';
 import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearCraftRank,gearStats,gearEquippedItem,gearRefinedPartCost} from './gear.mjs';
@@ -54,7 +55,7 @@ const arms={
 };
 
 function spell(s,key,p){
- const def=read(REALM_SPELLS,key),int=p?.stats?.intelligence??1;
+ const def=read(REALM_SPELLS,key),int=legacySpecialRank(p,'intelligence');
  if(key==='heal')return description('Heal','Restore health to yourself or an injured living ally nearby. Requires an equipped magic implement.',[
   ['Mana',spellCost(s,17)],['Healing',fmt((27+int*2)*effects(s))+' HP'],['Range','6 tiles'],['Recovery',duration(1.6*opt(s,'attackRecovery'))]]);
  if(key==='shield')return description('Shield','Give yourself a ward that absorbs missile hits until depleted. Requires an equipped magic implement.',[
@@ -148,6 +149,7 @@ const passive={
 export function describeRealmAbility(s,key,p=null){
  const k=String(key??'').replace(/^(special|ability|stat|spell):/,'');
  const sp=spell(s,k,p);if(sp)return sp;
+ const n=specialNode(k);if(n)return ownsSpecial(p,k)?description(n.name,n.description,[['Cooldown',n.cooldown+' s']]):null;
  const def=read(STATS,k);if(!def)return description(display(k),'Character ability.');
  const [title,ability]=def,scale=effects(s),duels=s?.combatRules===2;
  const details={
@@ -161,6 +163,6 @@ export function describeRealmAbility(s,key,p=null){
   luck:['Make your next attack a critical hit.',[['Critical bonus',duels?'1.55× weapon damage':'1.75× weapon damage'],['Expires after','35 s']]]
  }[k];
  return description(ability,details[0]+' '+passive[k],[
-  ['S.P.E.C.I.A.L.',title],['Unlocks at',title+' 4'],...(p?[['Current rank',(p.stats?.[k]??1)+' / 7']]:[]),
+  ['S.P.E.C.I.A.L.',title],['Unlocks at',title+' 4'],...(p?[['Current rank',(p.stats?.[k]??1)+' / '+SPECIAL_MAX]]:[]),
   ...details[1],['Ability cooldown','35 s']]);
 }

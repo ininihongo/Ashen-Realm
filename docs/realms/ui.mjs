@@ -1,3 +1,5 @@
+import {renderSpecialTree} from './special-panel.mjs';
+import {equippedSpecial} from './special-tree.mjs';
 import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
 import {enableRoyalRealms} from './sim.mjs';
 import {canReachWell,wellWaterStatus} from './sim.mjs';
@@ -238,7 +240,7 @@ const shiftKeys=new Set();
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
  const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
- localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+ localPose.specialPicks=me().specialPicks;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  const ox=localPose.x,oy=localPose.y;
  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
@@ -1163,12 +1165,7 @@ function realmSpellbook(p){
   empty:'No learned spells. Buy a scroll at a market, then choose Learn spell in your pack.'})+
   (known.length?'<p class="rpg-footnote">Equip a magical weapon. The readied spell goes on your primary attack; gathering and Space are unchanged.</p>':'');
 }
-function special(p){
- return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
- Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row" data-stat-tip="'+k+'"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
-  (p.points&&p.stats[k]<7?button('+1 point',{act:'stat',stat:k}):'')+
-  (p.stats[k]>=4?'<span class=unlocked-label>On action bar</span>':'')+'</div>').join('');
-}
+
 function storage(b){
  const p=me(),items=b.type==='bank'?['gold']:b.type==='smith'?Object.keys(b.stock):COMMODITIES.filter(k=>p.pack[k]||b.stock[k]);
  const permitted=!['store','bank'].includes(b.type)||ownsProperty(s,p,b);
@@ -1710,7 +1707,7 @@ function body(){
  if(which==='saves')out=((get(LIVE+'-guest')??[]).map((r,i)=>'<div class="row"><span>Guest of realm '+esc(r.seed)+'</span>'+button('Rejoin',{act:'rejoinGuest',index:i})+'</div>').join('')+(get(ARCHIVE)??[]).map((r,i)=>'<div class="row"><span>'+esc(r.seed?'Realm '+r.seed:'Earlier cloud realm')+(r.gen>=3?' · Continental frontier':r.gen===2?' · Wide frontier':' · Original geography')+'</span>'+button('Continue',{act:'loadEarlier',index:i})+'</div>').join(''))||'<p>No earlier cloud worlds are stored in this browser.</p>';
  if(which==='pack')out=inventory(p);
  if(which==='spellbook')out=realmSpellbook(p);
- if(which==='special')out=special(p);
+ if(which==='special')out=renderSpecialTree(p,dialogContext.specialTab);
  if(which==='quests'){
   const quests=Object.values(p.quests),view=dialogContext.questTab??'journal';
   const entries=view==='leads'?nearSites(s,p.x,p.y,s.settlementGen>=3?190:28,s.settlementGen).slice(0,4).map((q,i)=>({
@@ -1784,6 +1781,28 @@ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,check
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(dialogContext?.which==='special'&&['specialTab','specialLearn','specialSlot','stat','specialMove'].includes(act)){
+  const context=dialogContext,surface=b.closest('#body'),scroll=surface?.scrollTop??0;
+  if(act==='specialTab')context.specialTab=a.stat;
+  else{
+   if(context.specialBusy)return;
+   context.specialBusy=true;b.disabled=true;
+   try{
+    const payload={action:act,...a};
+    if(act==='specialSlot'){
+     payload.slot=Number(a.slot);
+     if(equippedSpecial(me())[payload.slot]===a.id)payload.id=null;
+    }
+    if(!await action(payload))return;
+    if(act==='specialMove'&&dialogContext===context){$('dialog').close();return;}
+   }finally{context.specialBusy=false;b.disabled=false;}
+  }
+  if(dialogContext!==context)return;
+  body();if(surface)surface.scrollTop=scroll;
+  Array.from($('body').querySelectorAll('[data-act="'+act+'"]')).find(el=>el.dataset.id===a.id&&el.dataset.stat===a.stat&&el.dataset.slot===a.slot)?.focus({preventScroll:true});
+  return;
+ }
+
  if(dialogContext?.which==='radio'){
   if(act==='guideControls')return open('help');
   if(mode&&act==='guideQuests')return open('quests');
@@ -2099,10 +2118,10 @@ $('body').addEventListener('submit',async e=>{
  finally{button.disabled=false;}
 });
 function useSpecial(stat){
- const move=unlockedMoves(me(),s.time).find(o=>o.stat===stat);
+ const move=unlockedMoves(me(),s.time).find(o=>o.id===stat);
  if(!mode||!move||move.seconds||me().hp<=0)return;
  const target=selected?.sel==='enemy'?selected.id:null;
- void action({action:'ability',stat,target}).then(ok=>{if(ok)hint(move.name);});
+ void action(move.tree?{action:'specialMove',id:move.id}:{action:'ability',stat,target}).then(ok=>{if(ok)hint(move.name);});
 }
 $('abilityBar').addEventListener('click',e=>{const b=e.target.closest('[data-special]');if(b)useSpecial(b.dataset.special);});
 function keydown(e){
@@ -2119,8 +2138,8 @@ function keydown(e){
  if(e.ctrlKey||e.metaKey||e.altKey)return;
  const k=e.key.toLowerCase();
  if(k==='shift'){sample(performance.now());shiftKeys.add(e.code||'Shift');return;}
- if(e.shiftKey&&/^Digit[1-7]$/.test(e.code??'')){
-  e.preventDefault();if(!e.repeat)useSpecial(Object.keys(STATS)[Number(e.code.at(-1))-1]);return;
+ if(e.shiftKey&&/^Digit[0-9]$/.test(e.code??'')){
+  e.preventDefault();if(!e.repeat){const key=Number(e.code.at(-1));useSpecial(key>=1&&key<=7?Object.keys(STATS)[key-1]:equippedSpecial(me())[key===0?2:key-8]);}return;
  }
  if(k==='i'&&!e.repeat){e.preventDefault();open('pack');return;}
  if(k==='v'&&firstUnlocked&&viewStyle==='relief'&&!e.repeat){e.preventDefault();changePerspective(!cam.fp);return;}

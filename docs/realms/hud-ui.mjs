@@ -1,3 +1,4 @@
+import {equippedSpecial,specialNode} from './special-tree.mjs';
 import {STATS} from './rules.mjs';
 const escapes={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 const safe=s=>String(s).replace(/[&<>"']/g,c=>escapes[c]);
@@ -14,10 +15,13 @@ const glyphs={
  luck:['#dfce7d','M12 21v-5m0-5c-5-6 2-10 2-5 5-3 7 3 1 6 7-1 7 6 2 5-3 0-4-2-5-5-1 5-8 6-8 2 0-3 4-3 8-2-6-2-6-7-2-7 3 0 3 3 2 6Z']
 };
 export function unlockedMoves(p,time){
- return Object.entries(STATS).flatMap(([stat,[,name,description]],i)=>{
+ const old=Object.entries(STATS).flatMap(([stat,[,name,description]],i)=>{
   if(!(p?.stats?.[stat]>=4))return [];
-  return [{stat,name,description,hotkey:i+1,seconds:Math.max(0,Math.ceil((p.cooldowns?.[stat]??0)-time))}];
+  return [{id:stat,stat,name,description,hotkey:i+1,seconds:Math.max(0,Math.ceil((p.cooldowns?.[stat]??0)-time))}];
  });
+ return [...old,...equippedSpecial(p).flatMap((id,i)=>{
+  const n=specialNode(id);return n?[{id,stat:n.stat,tree:true,name:n.name,description:n.description,hotkey:[8,9,0][i],seconds:Math.max(0,Math.ceil((p.cooldowns?.[id]??0)-time))}]:[];
+ })];
 }
 export function metersHTML(p,healthMax,needsMax){
  return vitals.map(([key,label,color])=>{
@@ -27,17 +31,17 @@ export function metersHTML(p,healthMax,needsMax){
  }).join('');
 }
 export function presentAbilities(bar,p,time){
- const moves=unlockedMoves(p,time),fingerprint=moves.map(o=>o.stat).join('/');
+ const moves=unlockedMoves(p,time),fingerprint=moves.map(o=>o.id).join('/');
  bar.hidden=!moves.length;
  if(bar.dataset.moves!==fingerprint){
   bar.dataset.moves=fingerprint;
   bar.innerHTML=moves.map(o=>{
    const [tone,path]=glyphs[o.stat];
-   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" data-tip-native="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
+   return '<button type="button" class="ability-slot'+(o.tree?' earned-move':'')+'" data-special="'+o.id+'" aria-label="'+safe(o.name)+'" data-tip-native="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
   }).join('');
  }
  for(const o of moves){
-  const b=bar.querySelector('[data-special="'+o.stat+'"]'),cooling=o.seconds>0,disabled=cooling||p.hp<=0;
+  const b=bar.querySelector('[data-special="'+o.id+'"]'),cooling=o.seconds>0,disabled=cooling||p.hp<=0;
   if(b.disabled!==disabled)b.disabled=disabled;
   if(b.dataset.cooling!==String(cooling)){
    b.dataset.cooling=String(cooling);

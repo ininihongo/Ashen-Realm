@@ -28,7 +28,7 @@ const buttonHelp={
  touchSprint:'Toggle automatic sprinting. It starts again at 25 stamina and stops at zero.',fullscreen:'Switch between full-screen and windowed play.',
  openMenu:'Open inventory, building, quests, and game settings.',menuClose:'Close the field menu.',menuBack:'Go back to the previous page.',close:'Close this window.',
  pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
- special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
+ special:'Spend points on attributes. Every 5 ranks earns a sub-point for that letter.',quests:'Review active quests and travel leads.',
  build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
  talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Browse what you can do, with tips for PC and touch controls.',
  zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
