@@ -1,0 +1,1124 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
++<ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
+ <ul><li>All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.</li><li>Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.</li><li>Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 085">085</span><span>Feedback Pause</span></summary>
+ <ul><li>In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now.</li></ul></details>
+--- a/docs/realms/gameplay-guide.mjs
++++ b/docs/realms/gameplay-guide.mjs
+@@ -8,7 +8,7 @@
+ <ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At evening, tell your spouse <strong>I’d like to try for a child</strong>. If they agree, follow them to your shared bed and choose <strong>Join your spouse</strong> after nightfall. A full night may bring a child at dawn. Build a School for morning lessons, and guide your younger descendants toward a profession before they begin work at 18. The Family tree is in the Field Menu. After death, continue as a living descendant or, if none remain, archive the world and end the run. The town bell calls mothers and children home during major attacks.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+-<ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use those moves from the action bar or <strong>Shift + 1–7</strong>. Every five ranks awards a sub-point for that letter. Learn one upgrade per row to reveal the next of its four tiers. The last row unlocks signature moves, which can be equipped to the three extra action slots (<strong>Shift + 8, 9, or 0</strong>).</li><li>If your character falls, the realm continues. Continue as a living descendant, or archive your run if no heir survives. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
++<ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use those moves from the action bar or <strong>Shift + 1–7</strong>. Every five ranks awards a sub-point for that letter. Learn one upgrade per row to reveal the next. The four tiers have 3, 5, 7 and 3 choices; higher passive tiers typically give stronger benefits in more specific situations. The last row unlocks signature moves, which can be equipped to the three extra action slots (<strong>Shift + 8, 9, or 0</strong>).</li><li>If your character falls, the realm continues. Continue as a living descendant, or archive your run if no heir survives. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+ </details>
+ <details><summary>Talk, quest, and recruit</summary>
+ <ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
+--- a/docs/realms/rpg-menu.css
++++ b/docs/realms/rpg-menu.css
+@@ -244,3 +244,13 @@
+ .minimal-shell .ability-slot.earned-move{border-color:#c69e57;outline:1px solid #63502f}
+ @media (hover:none){.special-description{display:block}}
+ @media (max-width:520px){.special-card{padding:4px}.special-card button{min-height:32px}.special-title{font-size:.82rem}.special-grid{gap:4px}}
++
++/* Wider mastery sheet; wrap the larger tiers on narrow touch screens. */
++.minimal-shell dialog[data-sheet=special]{width:min(calc(100vw - 24px),1040px)}
++@media(min-width:820px){
++ .special-grid[data-cols="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
++ .special-grid[data-cols="7"]{grid-template-columns:repeat(7,minmax(0,1fr))}
++}
++@media(max-width:520px){
++ .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
++}
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,4 +1,4 @@
+-import {SPECIAL_MAX,specialRank,legacySpecialRank,specialNode,specialBuff,ownsSpecial,chooseSpecial,assignSpecialSlot} from './special-tree.mjs';
++import {SPECIAL_MAX,SPECIAL_TREES,specialRank,legacySpecialRank,specialNode,specialBuff,ownsSpecial,chooseSpecial,assignSpecialSlot} from './special-tree.mjs';
+ import {advanceCivicLife,awardCivicCombat,civicRankSpecial,isCivicCaptain} from './civic-ranks.mjs';
+ import {advanceRoyalRegiments,royalRegimentMemberBusy,royalEscortDelaysTrade,royalRegimentCandidates,assignRoyalRegiment} from './royal-regiments.mjs';
+ import {advanceRoyalCampaigns,requestRoyalCampaign,cancelRoyalCampaign,royalCampaignActive} from './royal-campaigns.mjs';
+@@ -33,7 +33,7 @@
+ const yieldCount=(s,units)=>Math.max(1,Math.round(units*option(s,'harvestYield')));
+ const damageScale=(s,w)=>option(s,{melee:'meleeDamage',ranged:'rangedDamage',magic:'magicDamage'}[w.line])??1;
+ const maxHealth=(s,n)=>n?.role?option(s,'heroHealth'):(n?.maxHp??100);
+-const manaCost=(s,n,who)=>Math.round(n*option(s,'spellCost'))*(1-specialBuff(who,'manaEffort'));
++const manaCost=(s,n,who)=>Math.round(n*option(s,'spellCost'))*(1-specialBuff(who,'manaEffort')-(who?.mana<35?specialBuff(who,'lowManaCost'):0));
+ export const realmCommissionSeconds=s=>DAY*1.35/option(s,'commissionSpeed');
+ export function realmTradePrice(s,k,mode='buy'){
+  const base=itemPrice(k);
+@@ -51,7 +51,7 @@
+ const stash=(s,k)=>s.buildings[k]?.stock;
+ const next=(s,p)=>p+(++s.serial);
+ function log(s,text){s.log.push({t:s.time,text});if(s.log.length>45)s.log.shift();}
+-function grant(s,p,n){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));if(specialBuff(p,'xp')){const extra=(p.specialXpCarry??0)+n*option(s,'experience')*specialBuff(p,'xp');p.xp+=Math.floor(extra);p.specialXpCarry=extra%1;}p.points+=Math.floor(p.xp/50)-was;}
++function grant(s,p,n,bonus=0){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));if(bonus||specialBuff(p,'xp')){const extra=(p.specialXpCarry??0)+n*option(s,'experience')*(bonus+specialBuff(p,'xp'));p.xp+=Math.floor(extra);p.specialXpCarry=extra%1;}p.points+=Math.floor(p.xp/50)-was;}
+ function actor(id,x,y,role){
+  return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
+   weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
+@@ -89,7 +89,7 @@
+ export function reveal(s,p,chart=0){
+  const perceptive=(p.stats?.perception??1)>=4;
+  const r=s.directed||s.options?.fogRadius!=null?option(s,'fogRadius')+(perceptive?6:0):(perceptive?7:4);
+- const rad=Math.max(chart,r+specialBuff(p,'sight')+(p.buffs?.eye>s.time?5:0)+(p.buffs?.treeSurvey>s.time?12:0));
++ const rad=Math.max(chart,r+specialBuff(p,'sight')+(isNight(s)?specialBuff(p,'nightSight'):0)+(p.buffs?.eye>s.time?5:0)+(p.buffs?.treeSurvey>s.time?12:0));
+  const px=Math.round(p.x*2)/2,py=Math.round(p.y*2)/2,key=px+','+py+':'+rad;
+  const stream=riverStreaming(s),firstStream=stream&&p.riverSight!==1;
+  if(p.fogAt===key&&!firstStream)return;p.fogAt=key;
+@@ -658,7 +658,8 @@
+  // movement cancels it immediately, and a lost packet cannot latch it.
+  const moving=clamp((p.strideLease??0)-start,0,dt);
+  const recover=(dt-moving)*24+(p.sprinting?0:moving*12);
+- p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen')*(1+specialBuff(p,'emptyRegen')*(p.stamina<20)+specialBuff(p,'luckRegen')*(p.buffs?.fortune>s.time))+(p.sprinting?0:moving*12*option(s,'staminaRegen')*specialBuff(p,'walkRegen'))+(dt-moving)*24*option(s,'staminaRegen')*specialBuff(p,'stillRegen'));
++ p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen')*(1+specialBuff(p,'emptyRegen')*(p.stamina<20)+specialBuff(p,'luckRegen')*(p.buffs?.fortune>s.time)+
++  ((!p.food||!p.water)?specialBuff(p,'starveStamina'):0)+((p.lastSpecialBlock??-Infinity)+4>s.time?specialBuff(p,'guardRegen'):0)+(specialBuff(p,'companyStamina')&&treeCompany(s,p,6).length?specialBuff(p,'companyStamina'):0))+(p.sprinting?0:moving*12*option(s,'staminaRegen')*specialBuff(p,'walkRegen'))+(dt-moving)*24*option(s,'staminaRegen')*specialBuff(p,'stillRegen'));
+  if(!moving)stopRealmStride(p);
+  if(p.sprintExhausted&&p.stamina>=SPRINT_READY)delete p.sprintExhausted;
+ }
+@@ -680,7 +681,7 @@
+  const drain=SPRINT_DRAIN*(1-specialBuff(p,'sprintEffort'))*(p.buffs?.treeMarch>s.time?.55:1);
+  const running=ready&&canRun?Math.min(dt,Math.max(0,stamina)/drain):0;
+  const stride=dt*rate*specialFootPace(s,p,road)*(guarding?.62*(1+specialBuff(p,'guardWalk')):1);
+- let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt*(1+(stamina>=80?specialBuff(p,'runFull')*2:0)):0));
++ let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt*(1+(stamina>=80?specialBuff(p,'runFull')*2:0)+(!p.armor&&!gearEquippedItem(p,'armor')?specialBuff(p,'lightSprint')*2:0)):0));
+  while(remaining>1e-6){
+   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
+   const stepTo=(x,y)=>{
+@@ -2262,7 +2263,7 @@
+  const wasAlive=target.hp>0&&!target.dead;
+  const hostileSource=s.foes[attacker.id],power=hostileSource?hostilePower(hostileSource):1;
+  const author=attacker.role?s.players[attacker.role]??attacker:attacker;
+- const tune=damageScale(s,w)*affinity*power,force=(tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(legacySpecialRank(attacker,w.stat)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune))*treeDamage(s,author,target,w);
++ const tune=damageScale(s,w)*affinity*power,force=(tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(legacySpecialRank(attacker,w.stat)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune))*treeDamage(s,author,target,w,k);
+  const earned=wasAlive&&!!hostileSource&&isEnemyOf(s,hostileSource,target);
+  const hpBefore=target.hp;
+  target.hp=Math.max(0,target.hp-force);
+@@ -2295,10 +2296,14 @@
+   }
+   if(oozeType(attacker))attacker.food=Math.min(100,(attacker.food??100)+15);
+   leaveHostileBody(s,target,true);
+-  if(specialBuff(author,'lootGold')>hash(s.seed,s.serial,Math.floor(s.time*20),6491)){
+-   const body=s.drops[target.corpseId];if(body)add(body.pack,'gold',1);
+-  }
+-  if(author.role&&typeof author.xp==='number')grant(s,author,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
++  const luckyGold=Number(!!specialBuff(author,'lootGold')&&specialBuff(author,'lootGold')>hash(s.seed,s.serial,Math.floor(s.time*20),6491))+
++   Number(!!specialBuff(author,'goldEcho')&&specialBuff(author,'goldEcho')>hash(s.seed,s.serial,Math.floor(s.time*20),6493));
++  if(luckyGold){const body=s.drops[target.corpseId];if(body)add(body.pack,'gold',luckyGold);}
++  if(author.role&&typeof author.xp==='number'){
++   grant(s,author,24,specialBuff(author,'killXP'));
++   const recover=specialBuff(author,'staminaOnKill');
++   if(recover)author.stamina=Math.min(100,(author.stamina??0)+recover);
++  }else if(attacker.party)grant(s,s.players[attacker.party],15);
+   log(s,target.creature+' defeated.');
+  }
+  eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
+@@ -2509,7 +2514,7 @@
+ function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
+ function projectileSpell(w,spec){
+  // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
+- return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed,element:spec.element};
++ return {...w,mana:spec.mana,range:spec.range,spellId:spec===REALM_SPELLS.lance?'lance':null,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed,element:spec.element};
+ }
+ function playerSpell(s,n,spell,target){
+  const {w,modular}=heroWeapon(n,n.weapon);
+@@ -2562,7 +2567,7 @@
+  // Compress all melee phases together to keep the immediate wind-up,
+  // visible midpoint and follow-through aligned with authoritative contact.
+  const faster=specialBuff(n,w.line==='melee'?'meleeTempo':w.line==='ranged'?'rangedTempo':'magicTempo')+(w.line==='melee'?treeMeleeTempo(s,n):0);
+- return {cooldown:cooldown*pace*(1-faster),wind:wind*pace,contact:contact*pace,
++ return {cooldown:cooldown*pace*Math.max(.35,1-faster),wind:wind*pace,contact:contact*pace,
+   duration:Math.max(wind+contact+.10,Math.min(.95,cooldown))*pace};
+ }
+ function attackCue(s,n,k,w,at){
+@@ -2578,7 +2583,7 @@
+  if(spell){
+   const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
+   if(w?.line!=='magic')return null;
+-  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana,p)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
++  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana,p)?attackCue(s,p,p.weapon,{...projectileSpell(w,spec),range:spec.range*(1+specialBuff(p,'magicRange'))},at):null;
+   if(!['heal','shield'].includes(spell))return null;
+   if(spell==='shield'?(p.mana??0)<manaCost(s,21,p)||p.wardHP>0:(p.mana??0)<manaCost(s,17,p))return null;
+   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
+@@ -2610,7 +2615,7 @@
+  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
+  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
+  n.nextHit=s.time+cooldown;
+- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55+specialBuff(n,'critical'):1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
++ n.combat={w:{...w,range:w.range*(options.reach??1)*(w.line==='magic'&&w.spellId!==undefined?1+specialBuff(n,'magicRange'):1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55+specialBuff(n,'critical'):1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+  n.combatCue=cue;
+  return null;
+ }
+@@ -2625,7 +2630,7 @@
+  const {w,modular}=heroWeapon(n,k,gun);
+  if(!w)return 'Repair the broken weapon at a forge first.';
+  if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65||houseLevel(n)))return 'Stand within reach of a solid door.';
+- const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:w.line==='ranged'?((n.buffs?.eye??0)>s.time?(w.range+4)/w.range:1)*(1+specialBuff(n,'range')):1});
++ const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:w.line==='ranged'?((n.buffs?.eye??0)>s.time?(w.range+4)/w.range:1)*(1+specialBuff(n,'range')+((n.buffs?.eye??0)>s.time?specialBuff(n,'eyeRange'):0)):1});
+  if(!err)gearWear(modular);
+  return err;
+ }
+@@ -2667,6 +2672,7 @@
+   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
+    b.stamina=Math.max(0,(b.stamina??90)-18*(1-specialBuff(b,'impactEffort')));
+    gearWear(gearEquippedItem(b,'weapon'));
++   if(specialBuff(b,'guardRegen'))b.lastSpecialBlock=s.time;
+    warnWarband(s,b,a);
+    if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
+    else eventPoint(s,'block',b.x,b.y,b.x,b.y,b,'guard');
+@@ -2712,7 +2718,7 @@
+     hitIds.push(target.id);
+     const tower=s.buildings[target.inside];
+     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
+-     if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));}
++     if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w)*(1+specialBuff(n,'fortForce')));}
+     }else duelHit(s,n,target,a.w,a.k,a.mult);
+    }
+    // Older in-flight swings can finish under their old rules.
+@@ -3040,7 +3046,7 @@
+  if(gun&&gun.aim){k='ballista';attacker={...p,x:gun.x,y:gun.y};}
+  const {w,modular}=heroWeapon(p,k,k==='ballista'?gun:null);
+  if(!w)return 'Repair the broken weapon at a forge first.';
+- const reach=w.range+(p.buffs.eye>s.time&&w.line==='ranged'?4:0);
++ const reach=w.line==='ranged'?(w.range+(p.buffs.eye>s.time?4:0))*(1+specialBuff(p,'range')+(p.buffs.eye>s.time?specialBuff(p,'eyeRange'):0)):w.range;
+  if(distance(attacker,target)>reach)return 'Target outside weapon range.';
+  if(p.nextHit>s.time)return 'Weapon is not ready.';
+  const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0,p);
+@@ -3072,29 +3078,39 @@
+  n.nextHit=s.time+w.time*1.6*option(s,'attackRecovery');launch(s,n,e,w,n.weapon);
+ }
+ function specialFootPace(s,p,road){
+- const buff=p.buffs;
+- return (1+specialBuff(p,'walk')+specialBuff(p,road?'roadMove':'wildMove')+(p.hp<30?specialBuff(p,'nearDeathMove'):0))*
++ const buff=p.buffs,forest=specialBuff(p,'forestFeet'),snow=specialBuff(p,'snowFeet'),river=specialBuff(p,'riverFeet');
++ const ground=forest||snow||river?terrain(s,Math.floor(p.x),Math.floor(p.y)):null;
++ const covered=snow&&(s.snowWater?.[cellKey(Math.floor(p.x),Math.floor(p.y))]>0||realmClimate(s).snowCover>.35);
++ const terrainPace=(ground==='forest'?forest:ground==='river'&&!road?river:0)+(covered&&!waterTile(ground)?snow:0);
++ return (1+terrainPace+((p.lastHurt??-Infinity)+4>s.time?specialBuff(p,'walkingWounded'):0)+specialBuff(p,'walk')+specialBuff(p,road?'roadMove':'wildMove')+(p.hp<30?specialBuff(p,'nearDeathMove'):0))*
+   (buff?.treeWind>s.time?1.30:1)*(buff?.treeSlow>s.time?.75:1);
+ }
+ function treeCompany(s,p,radius){
+  return nearCombat(s,p.x,p.y,radius).filter(n=>n!==p&&(n.role>=2||n.party===p.role)&&
+   alive(n)&&!n.offline&&!n.ghost&&distance(n,p)<=radius&&inSameSpace(s,p,n)&&!isEnemyOf(s,p,n));
+ }
+-function treeDamage(s,a,b,w){
++function treeDamage(s,a,b,w,k){
+  const effect=(n,k)=>specialBuff(n,k),before=b.hp/maxHealth(s,b),melee=w.line==='melee',range=w.line==='ranged',magic=w.line==='magic';
+  let power=1+effect(a,w.line)+(before>=.8?effect(a,'opening'):0)+(before<.25?effect(a,'finish'):0)+(a.stamina<25?effect(a,'emptyPower'):0);
+- if(melee)power+=(a.hp<maxHealth(s,a)/2?effect(a,'meleeHurt'):0)+(before<.5?effect(a,'meleeLow'):0)+(a.buffs?.treeFury>s.time?.30:0);
+- if(range)power+=((a.strideLease??0)<=s.time?effect(a,'rangedStill'):0)+(a.stamina>=80?effect(a,'rangedFull'):0)+(effect(a,'rangedFar')&&distance(a,b)>=5?effect(a,'rangedFar'):0);
+- if(magic)power+=(w.element==='fire'?effect(a,'fire'):0)+(a.mana>=80?effect(a,'magicFull'):0);
++ if(melee)power+=(a.hp>maxHealth(s,a)*.85?effect(a,'meleeFresh'):0)+(k==='axe'?effect(a,'axeForce'):0)+((a.lastHurt??-Infinity)+4>s.time?effect(a,'meleeReprisal'):0)+(a.hp<maxHealth(s,a)/2?effect(a,'meleeHurt'):0)+(before<.5?effect(a,'meleeLow'):0);
++ if(range)power+=(effect(a,'rangedClose')&&distance(a,b)<=3?effect(a,'rangedClose'):0)+(k==='crossbow'?effect(a,'boltForce'):0)+
++  (b.buffs?.treeMarked>s.time?effect(a,'markedForce'):0)+(effect(a,'highShot')&&
++  (houseLevel(a)>houseLevel(b)||groundHeight(s,a.x,a.y)-groundHeight(s,b.x,b.y)>.3)?effect(a,'highShot'):0)+((a.strideLease??0)<=s.time?effect(a,'rangedStill'):0)+(a.stamina>=80?effect(a,'rangedFull'):0)+(effect(a,'rangedFar')&&distance(a,b)>=5?effect(a,'rangedFar'):0);
++ if(magic)power+=(w.spellId==='lance'?effect(a,'lanceForce'):0)+(w.element==='fire'?effect(a,'fire'):0)+(a.mana>=80?effect(a,'magicFull'):0);
++ if(a.buffs?.rally>s.time)power+=effect(a,'rallyDamage');
++ if(a.buffs?.treeDice>s.time)power+=effect(a,'diceForce');
++ power=Math.min(1.65,power);
+  if(a.buffs?.treeBanner>s.time)power+=.20;
++ if(melee&&a.buffs?.treeFury>s.time)power+=.30;
+  if(b.buffs?.treeMarked>s.time)power+=.20;
+- let resist=effect(b,w.line+'Armor')+(before<.3?effect(b,'dangerArmor'):0);
++ let resist=effect(b,w.line+'Armor')+(b.buffs?.treeBanner>s.time?effect(b,'bannerResist'):0)+
++  (b.buffs?.fortune>s.time?effect(b,'fortuneArmor'):0)+(melee&&b.wardHP>0?effect(b,'wardMeleeArmor'):0)+(before<.3?effect(b,'dangerArmor'):0);
+  if(effect(b,'companyArmor')&&treeCompany(s,b,6).length)resist+=effect(b,'companyArmor');
+  if(effect(b,'homeArmor')&&s.buildings[sector(s,b.x,b.y)]?.owner===b.role)resist+=effect(b,'homeArmor');
+- return power*(1-resist)*(b.buffs?.treeStone>s.time?.55:1)*(range&&b.buffs?.treeEvade>s.time?.45:1);
+-}
+-function treeSwingCost(s,n){return 7*(1-specialBuff(n,'meleeEffort'))*(n.buffs?.treeDance>s.time?.70:1);}
+-function treeMeleeTempo(s,n){return (n?.buffs?.treeDance>s.time?.35:0)+(n?.buffs?.treeFury>s.time?.20:0);}
++ return power*(1-Math.min(.50,resist))*(b.buffs?.treeStone>s.time?.55:1)*(range&&b.buffs?.treeEvade>s.time?.45:1);
++}
++function treeSwingCost(s,n){return 7*(1-specialBuff(n,'meleeEffort')-(n.stamina<30?specialBuff(n,'lowMeleeEffort'):0))*(n.buffs?.treeDance>s.time?.70:1);}
++function treeMeleeTempo(s,n){return (n?.stamina>75?specialBuff(n,'fullTempo'):0)+(n?.buffs?.treeDance>s.time?.35:0)+(n?.buffs?.treeFury>s.time?.20:0);}
+ function consumeLoadedDice(s,p){
+  if(!(p.buffs?.treeDice>s.time)||!(p.treeDiceLeft>0))return false;
+  p.treeDiceLeft--;return true;
+@@ -4307,13 +4323,13 @@
+     if(p.x!==strideX||p.y!==strideY)noteRealmStride(s,p,false);
+     recoverRealmStamina(s,p,start,dt);
+     const company=(specialBuff(p,'companyRegen')||specialBuff(p,'companyMend'))&&treeCompany(s,p,6).length>0;
+-    p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen')*(1+specialBuff(p,'manaRegen')+(p.mana<30?specialBuff(p,'manaLow'):0)+(company?specialBuff(p,'companyRegen'):0))*(p.buffs?.treeSpring>s.time?3:1));
++    p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen')*(1+specialBuff(p,'manaRegen')+(p.mana<30?specialBuff(p,'manaLow'):0)+(company?specialBuff(p,'companyRegen'):0)+(p.inside?specialBuff(p,'indoorMana'):0)+(p.buffs?.arcane>s.time?specialBuff(p,'arcaneMana'):0))*(p.buffs?.treeSpring>s.time?3:1));
+     const mend=((p.lastHurt??-Infinity)+5<s.time&&p.food>40&&p.water>40?specialBuff(p,'mend')+(company?specialBuff(p,'companyMend'):0):0)+(p.rest?.settled?specialBuff(p,'bedHeal'):0);
+     if(mend)p.hp=Math.min(maxHealth(s,p),p.hp+mend*dt);
+-    const need=(p.stats.endurance>=4?.8:1)*(p.buffs?.treeMarch>s.time?.5:1);
++    const need=(p.stats.endurance>=4?.8:1)*(p.buffs?.treeMarch>s.time?.5:1)*(1-(p.rest?.settled?specialBuff(p,'bedNeed'):0));
+     const elapsed=dt/realmClockPace(s);
+     const hunger=option(s,'hunger'),thirst=option(s,'thirst');
+-    p.food=Math.max(0,p.food-elapsed*.053*need*hunger*(1-specialBuff(p,'hunger')));p.water=Math.max(0,p.water-elapsed*.077*need*thirst*(1-specialBuff(p,'thirst')));
++    p.food=Math.max(0,p.food-elapsed*.053*need*hunger*(1-specialBuff(p,'hunger')-(p.food<30?specialBuff(p,'lowFood'):0)));p.water=Math.max(0,p.water-elapsed*.077*need*thirst*(1-specialBuff(p,'thirst')-(p.water<30?specialBuff(p,'lowWater'):0)-(p.sprinting?specialBuff(p,'runThirst'):0)));
+     if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(0,p.hp-elapsed*.35*option(s,'starvationDamage')*(1-specialBuff(p,'starvation')));
+    }
+    if(p.hp<=0){p.goal=null;p.task=null;p.guardHeld=false;delete p.rest;continue;}
+@@ -4358,7 +4374,10 @@
+  return Number.isFinite(ready)?ready:0;
+ }
+ function awardResidentFavor(s,p,n,amount,source,item){
+- const favor=clamp(residentFavor(p,n)+amount,0,100),ledger=p.residentFavor??={};
++ const previous=residentFavor(p,n);
++ if(source==='quest'&&previous<35)amount+=specialBuff(p,'lowFavorQuest');
++ if(source==='gift')amount+=(previous<25?specialBuff(p,'lowFavorGift'):0)+(['wood','fiber'].includes(item)?specialBuff(p,'supplyGift'):0);
++ const favor=clamp(previous+amount,0,100),ledger=p.residentFavor??={};
+  // Define an own key even for names shared with Object.prototype.
+  const entry={favor,...(source==='gift'?{giftAt:s.time+realmDayLength(s)}:
+   {giftAt:residentGiftReadyAt(p,n)})};
+@@ -5210,7 +5229,7 @@
+   const need=item==='water'?'water':'food';
+   if((!['water','food'].includes(item)&&!meal)||!p.pack[item]){err='No food or water in your pack.';break;}
+   add(p.pack,item,-1);
+-  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore')*(1+specialBuff(p,need==='food'?'foodValue':'waterValue')));break;
++  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore')*(1+specialBuff(p,need==='food'?'foodValue':'waterValue')+(need==='water'?((p.stamina<40?specialBuff(p,'drinkTired'):0)+(p.buffs?.fortune>s.time?specialBuff(p,'luckyDrink'):0)):0)));break;
+  }
+  case 'stat':
+   if(!own(STATS,a.stat)||p.points<1||specialRank(p,a.stat)>=SPECIAL_MAX){err='No point available or stat already at '+SPECIAL_MAX+'.';break;}
+@@ -9085,9 +9104,9 @@
+  }
+  if(profile){
+   restoreModularGear(p,profile);
+-  const learned=new Set(Array.isArray(profile.specialPicks)?profile.specialPicks.slice(0,84):[]);
+-  for(const branch of Object.keys(STATS))for(let i=1;i<=12;i++){
+-   const id=branch+'-'+i;if(learned.has(id))chooseSpecial(p,id);
++  const learned=new Set(Array.isArray(profile.specialPicks)?profile.specialPicks.slice(0,126):[]);
++  for(const branch of Object.values(SPECIAL_TREES))for(const {id} of branch){
++   if(learned.has(id))chooseSpecial(p,id);
+   }
+   for(let i=0;i<3;i++)if(typeof profile.specialSlots?.[i]==='string')assignSpecialSlot(p,profile.specialSlots[i],i);
+   const spells=learnedRealmSpells(profile.learnedSpells);
+--- a/docs/realms/special-panel.mjs
++++ b/docs/realms/special-panel.mjs
+@@ -8,7 +8,8 @@
+   '" aria-label="'+label+'" aria-pressed="'+(stat===id)+'"><b>'+label[0]+'</b><span>'+specialRank(p,id)+'</span></button>').join('');
+  const rows=Array.from({length:4},(_,i)=>{
+   const open=i===0||counts[i-1]>0;
+-  const cards=nodes.slice(i*3,i*3+3).map((n,j)=>{
++  const tier=nodes.filter(n=>n.tier===i);
++  const cards=tier.map((n,j)=>{
+    // Hidden names/effects never leave the data catalog or enter the DOM,
+    // including tooltips and accessibility labels.
+    if(!open)return '<div class="special-card special-unknown" role="img" aria-label="Locked upgrade '+(j+1)+'">????</div>';
+@@ -21,7 +22,7 @@
+      '<button type="button" data-act="specialLearn" data-id="'+n.id+'"'+(bank<1?' disabled':'')+'>Learn · 1 sub-point</button>')+'</div>';
+   }).join('');
+   return '<section class="special-tier"><h3>Tier '+(i+1)+(i===3?' · Signature moves':'')+'</h3>'+
+-   (!open?'<p>Learn one upgrade in Tier '+i+' to reveal this row.</p>':'')+'<div class="special-grid">'+cards+'</div></section>';
++   (!open?'<p>Learn one upgrade in Tier '+i+' to reveal this row.</p>':'')+'<div class="special-grid" data-cols="'+tier.length+'">'+cards+'</div></section>';
+  }).join('');
+  return '<div class="special-tree"><p><strong>'+p.points+' SPECIAL points</strong> · Earn one sub-point per 5 ranks, usable only in that letter. Learn one upgrade in a row to reveal the next.</p>'+
+   '<div class="special-tabs" role="group" aria-label="SPECIAL attributes">'+tabs+'</div><div class="special-heading"><div><h2>'+name+' · '+rank+' / '+SPECIAL_MAX+'</h2>'+
+--- a/docs/realms/special-tree.mjs
++++ b/docs/realms/special-tree.mjs
+@@ -1,17 +1,18 @@
+ // Ranks count toward a letter's own budget. Allocations are immutable arrays so
+ // clients can replay the same movement rules and cached bonuses cannot go stale.
+-export const SPECIAL_MAX=60;
++export const SPECIAL_MAX=90;
++export const SPECIAL_TIER_SIZES=Object.freeze([3,5,7,3]);
+ const sundry={
+  strength:[
+  ['Iron Grip','melee',.04,'Deal 4% more melee damage.'],
+  ['Balanced Swing','meleeEffort',.06,'Melee attacks use 6% less stamina.'],
+  ['Hammer Hand','doorForce',.08,'Melee strikes deal 8% more damage to doors.'],
+- ['Hold Fast','impactEffort',.07,'Blocking a hit uses 7% less stamina.'],
+- ['Heavy Follow-through','meleeLow',.05,'Deal 5% more melee damage to foes below half health.'],
+- ['Steady Posture','meleeArmor',.04,'Take 4% less melee damage.'],
+- ['War-tempered','meleeHurt',.06,'Deal 6% more melee damage while below half health.'],
+- ['Measured Force','meleeTempo',.05,'Recover 5% faster after melee attacks.'],
+- ['Full Draw','rangedFull',.05,'Deal 5% more ranged damage with at least 80 stamina.'],
++ ['Hold Fast','impactEffort',.08,'Blocking a hit uses 8% less stamina.'],
++ ['Heavy Follow-through','meleeLow',.08,'Deal 8% more melee damage to foes below half health.'],
++ ['Steady Posture','meleeArmor',.07,'Take 7% less melee damage.'],
++ ['War-tempered','meleeHurt',.1,'Deal 10% more melee damage while below half health.'],
++ ['Measured Force','meleeTempo',.1,'Recover 10% faster after melee attacks.'],
++ ['Full Draw','rangedFull',.1,'Deal 10% more ranged damage with at least 80 stamina.'],
+  ['Earthshaker','quake',2.5,24,'Strike nearby foes in every direction and delay their next attacks.'],
+  ['Berserker','fury',10,40,'For 10 seconds, deal 30% more melee damage and recover 20% faster after melee attacks.'],
+  ['Shieldbreaker','break',2,30,'Sunder the nearest foe in front of you and drain up to 35 of its guard stamina.']
+@@ -20,12 +21,12 @@
+  ['Keen Eyes','sight',1,'Reveal one extra tile of fog around you.'],
+  ['Still Aim','rangedStill',.05,'Deal 5% more ranged damage when standing still.'],
+  ['True Distance','range',.04,'Extend the reach of ranged attacks by 4%.'],
+- ['Gap Finder','opening',.05,'Deal 5% more damage against foes at 80% health or higher.'],
+- ['Spell Recognition','magicArmor',.04,'Take 4% less magic damage.'],
+- ['Patient Archer','rangedTempo',.05,'Recover 5% faster after ranged attacks.'],
+- ['Arrow Sense','rangedArmor',.04,'Take 4% less ranged damage.'],
+- ['Long Sight','eyeTime',2,'The classic Perception move lasts 2 seconds longer.'],
+- ['Far Shot','rangedFar',.06,'Deal 6% more ranged damage at 5 tiles or farther.'],
++ ['Gap Finder','opening',.08,'Deal 8% more damage against foes at 80% health or higher.'],
++ ['Spell Recognition','magicArmor',.08,'Take 8% less magic damage.'],
++ ['Patient Archer','rangedTempo',.08,'Recover 8% faster after ranged attacks.'],
++ ['Arrow Sense','rangedArmor',.1,'Take 10% less ranged damage.'],
++ ['Long Sight','eyeTime',4,'The classic Perception move lasts 4 seconds longer.'],
++ ['Far Shot','rangedFar',.12,'Deal 12% more ranged damage at 5 tiles or farther.'],
+  ['Eagle Survey','survey',12,36,'Immediately survey 12 extra tiles, then retain the wider sight for 12 seconds.'],
+  ['Marked Prey','mark',7,28,'Mark the nearest foe in front of you. All attackers deal 20% more damage to it for 9 seconds.'],
+  ['Pinning Volley','pin',7,32,'Hit up to three foes in a forward cone and slow their movement for 5 seconds.']
+@@ -34,12 +35,12 @@
+  ['Deep Lungs','sprintEffort',.06,'Sprinting drains 6% less stamina.'],
+  ['Field Rations','hunger',.06,'Hunger builds 6% more slowly.'],
+  ['Water Discipline','thirst',.06,'Thirst builds 6% more slowly.'],
+- ['Slow Breathing','stillRegen',.06,'Recover 6% more stamina while standing still.'],
++ ['Slow Breathing','stillRegen',.08,'Recover 8% more stamina while standing still.'],
+  ['Tough Constitution','starvation',.08,'Take 8% less damage from starvation and dehydration.'],
+- ['Mend Naturally','mend',.12,'Regain 0.12 health per second when well fed and not recently hurt.'],
+- ['Hardy Digestion','foodValue',.05,'Food restores 5% more hunger.'],
+- ['Efficient Hydration','waterValue',.05,'Drinks restore 5% more thirst.'],
+- ['Safe Recovery','bedHeal',.35,'Recover 0.35 health per second while resting in a safe bed.'],
++ ['Mend Naturally','mend',.2,'Regain 0.2 health per second when well fed and not recently hurt.'],
++ ['Hardy Digestion','foodValue',.1,'Food restores 10% more hunger.'],
++ ['Efficient Hydration','waterValue',.1,'Drinks restore 10% more thirst.'],
++ ['Safe Recovery','bedHeal',.5,'Recover 0.5 health per second while resting in a safe bed.'],
+  ['Unbroken Resolve','renew',30,37,'Immediately restore 30 health and 55 stamina.'],
+  ['Stone Skin','stone',10,44,'Take 45% less damage from attacks for 10 seconds.'],
+  ['Long March','march',16,45,'For 16 seconds, sprinting costs 45% less stamina and hunger and thirst build at half speed.']
+@@ -48,12 +49,12 @@
+  ['Gift of Rapport','gift',1,'Personal gifts grant 1 additional favor.'],
+  ['Trusted Confidant','questFavor',1,'Completing a resident’s quest grants 1 additional favor.'],
+  ['Warm Presence','companyRegen',.06,'Recover 6% more mana near a party member.'],
+- ['Shared Resolve','companyArmor',.03,'Take 3% less attack damage near a party member.'],
+- ['Field Encourager','rallyTime',2,'The classic Charisma move rallies allies for 2 extra seconds.'],
+- ['Trusted Healer','healOther',.06,'Healing spells restore 6% more health to someone other than yourself.'],
+- ['Banner Courage','homeArmor',.03,'Take 3% less attack damage on land you own.'],
+- ['Words of Comfort','companyMend',.10,'Regain 0.10 health per second near a party member when well fed and not recently hurt.'],
+- ['Generous Host','favoriteGift',1,'A gift the resident particularly likes grants 1 extra favor.'],
++ ['Shared Resolve','companyArmor',.07,'Take 7% less attack damage near a party member.'],
++ ['Field Encourager','rallyTime',4,'The classic Charisma move rallies allies for 4 extra seconds.'],
++ ['Trusted Healer','healOther',.08,'Healing spells restore 8% more health to someone other than yourself.'],
++ ['Banner Courage','homeArmor',.1,'Take 10% less attack damage on land you own.'],
++ ['Words of Comfort','companyMend',.2,'Regain 0.2 health per second near a party member when well fed and not recently hurt.'],
++ ['Generous Host','favoriteGift',2,'A gift the resident particularly likes grants 2 extra favor.'],
+  ['Battle Standard','banner',14,44,'Boost attack damage by 20% for yourself and nearby allies for 14 seconds.'],
+  ['Mercy Circle','mercy',6,42,'Restore 25 health to yourself and nearby injured allies.'],
+  ['Rallying Cry','rally',10,35,'Restore 35 stamina and speed up yourself and nearby allies for 10 seconds.']
+@@ -62,12 +63,12 @@
+  ['Clear Mind','manaRegen',.05,'Regenerate 5% more mana.'],
+  ['Economical Casting','manaEffort',.06,'Spells consume 6% less mana.'],
+  ['Spellcraft','magic',.04,'Deal 4% more spell damage.'],
+- ['Measured Casting','magicTempo',.05,'Recover 5% faster after casting attacks.'],
+- ['Ward Stitching','ward',.06,'Shield spells absorb 6% more projectile damage.'],
+- ['Tempered Flame','fire',.05,'Deal 5% more fire damage.'],
+- ['Deep Focus','manaLow',.07,'Regenerate 7% more mana while below 30 mana.'],
+- ['Mending Formula','healSelf',.06,'Healing spells restore 6% more health when cast on yourself.'],
+- ['Full Reservoir','magicFull',.05,'Deal 5% more spell damage with at least 80 mana.'],
++ ['Measured Casting','magicTempo',.08,'Recover 8% faster after casting attacks.'],
++ ['Ward Stitching','ward',.08,'Shield spells absorb 8% more projectile damage.'],
++ ['Tempered Flame','fire',.08,'Deal 8% more fire damage.'],
++ ['Deep Focus','manaLow',.1,'Regenerate 10% more mana while below 30 mana.'],
++ ['Mending Formula','healSelf',.1,'Healing spells restore 10% more health when cast on yourself.'],
++ ['Full Reservoir','magicFull',.1,'Deal 10% more spell damage with at least 80 mana.'],
+  ['Arcane Burst','burst',3.5,34,'Spend 20 mana to blast nearby foes with fire.'],
+  ['Mana Spring','spring',12,45,'Restore 25 mana now and triple mana regeneration for 12 seconds.'],
+  ['Aegis','aegis',5,46,'Protect yourself and nearby allies with projectile wards worth at least 45 damage.']
+@@ -75,13 +76,13 @@
+  agility:[
+  ['Light Foot','walk',.04,'Walk 4% faster.'],
+  ['Paced Stride','walkRegen',.06,'Recover 6% more stamina while walking.'],
+- ['Guarded Steps','guardWalk',.04,'Move 4% faster while blocking.'],
+- ['Trail Runner','roadMove',.04,'Move 4% faster on roads.'],
+- ['Wilderness Step','wildMove',.04,'Move 4% faster off roads.'],
++ ['Guarded Steps','guardWalk',.05,'Move 5% faster while blocking.'],
++ ['Trail Runner','roadMove',.08,'Move 8% faster on roads.'],
++ ['Wilderness Step','wildMove',.08,'Move 8% faster off roads.'],
+  ['Short Burst','runFull',.04,'Move 4% faster while sprinting with at least 80 stamina.'],
+- ['Relaxed Guard','guardEffort',.06,'Holding your guard drains 6% less stamina.'],
+- ['Fleet-footed','fleetTime',2,'The classic Agility move lasts 2 seconds longer.'],
+- ['Quick Recovery','emptyRegen',.06,'Recover 6% more stamina while below 20 stamina.'],
++ ['Relaxed Guard','guardEffort',.1,'Holding your guard drains 10% less stamina.'],
++ ['Fleet-footed','fleetTime',4,'The classic Agility move lasts 4 seconds longer.'],
++ ['Quick Recovery','emptyRegen',.1,'Recover 10% more stamina while below 20 stamina.'],
+  ['Windrunner','wind',8,35,'Move 30% faster for 8 seconds without going through obstacles.'],
+  ['Evasive Rhythm','evade',8,43,'Take 55% less damage from ranged hits for 8 seconds.'],
+  ['Blade Dance','dance',8,38,'Recover 35% faster after melee attacks and spend 30% less stamina on swings for 8 seconds.']
+@@ -90,19 +91,85 @@
+  ['Lucky Lessons','xp',.04,'Gain 4% more experience.'],
+  ['Fortune Favors','critical',.05,'Fortune critical hits deal 5% more damage.'],
+  ['Silver Lining','dangerArmor',.04,'Take 4% less attack damage below 30% health.'],
+- ['Fortune Held','fortuneTime',3,'Your classic Luck move stays ready for 3 extra seconds.'],
+- ['Scrappy Finish','finish',.04,'Deal 4% more attack damage to foes below 25% health.'],
+- ['Lucky Escape','nearDeathMove',.05,'Move 5% faster below 30 health.'],
+- ['Lucky Find','lootGold',.06,'A 6% seeded chance that a hostile drops one extra gold when you defeat it.'],
+- ['Turn of Chance','luckRegen',.06,'Recover 6% more stamina while a Fortune critical is ready.'],
+- ['Daring Strike','emptyPower',.04,'Deal 4% more attack damage below 25 stamina.'],
++ ['Fortune Held','fortuneTime',5,'Your classic Luck move stays ready for 5 extra seconds.'],
++ ['Scrappy Finish','finish',.08,'Deal 8% more attack damage to foes below 25% health.'],
++ ['Lucky Escape','nearDeathMove',.08,'Move 8% faster below 30 health.'],
++ ['Lucky Find','lootGold',.1,'A 10% seeded chance that a hostile drops one extra gold when you defeat it.'],
++ ['Turn of Chance','luckRegen',.1,'Recover 10% more stamina while a Fortune critical is ready.'],
++ ['Daring Strike','emptyPower',.1,'Deal 10% more attack damage below 25 stamina.'],
+  ['Loaded Dice','dice',10,37,'Your next three weapon attacks within 10 seconds are Fortune criticals.'],
+  ['Borrowed Time','borrow',10,52,'Survive one otherwise fatal attack at 1 health within 10 seconds.'],
+  ['Fortunate Reversal','reversal',22,42,'Restore 22 health and reset all seven original SPECIAL move cooldowns.']
+  ]
+ };
+-export const SPECIAL_TREES=Object.freeze(Object.fromEntries(Object.entries(sundry).map(([stat,rows])=>[stat,Object.freeze(rows.map((r,i)=>
+- Object.freeze({id:stat+'-'+(i+1),stat,tier:Math.floor(i/3),name:r[0],effect:r[1],amount:r[2],cooldown:i>=9?r[3]:0,description:r.at(-1)}))) ])));
++// New nodes append IDs 13–18 to preserve all learned nodes and move slots.
++const tierExtras={
++ strength:[
++ ['Fresh Steel','meleeFresh',.08,'Deal 8% more melee damage while above 85% health.'],
++ ['Blacksmith’s Grip','axeForce',.08,'Deal 8% more damage with axes.'],
++ ['Battering Ram','fortForce',.12,'Deal 12% more damage to defensive towers with melee strikes.'],
++ ['Hammer Rhythm','fullTempo',.10,'Recover 10% faster from melee attacks while above 75 stamina.'],
++ ['Fierce Reprisal','meleeReprisal',.12,'Deal 12% more melee damage for 4 seconds after taking a hit.'],
++ ['Unyielding Grip','lowMeleeEffort',.12,'Melee swings cost 12% less stamina when below 30 stamina.']
++ ],
++ perception:[
++ ['Close Aim','rangedClose',.08,'Deal 8% more ranged damage within 3 tiles.'],
++ ['Bolt Reader','boltForce',.08,'Deal 8% more damage with crossbows.'],
++ ['Track the Mark','markedForce',.12,'Deal 12% more ranged damage against foes marked by Marked Prey.'],
++ ['Dusk Eyes','nightSight',2,'Reveal two extra tiles of fog at night.'],
++ ['Warden’s Optics','eyeRange',.12,'Extend ranged weapon reach by an additional 12% while Eagle Eye is active.'],
++ ['High Ground','highShot',.12,'Deal 12% more ranged damage from higher ground or an upper floor.']
++ ],
++ endurance:[
++ ['Trail Hydration','runThirst',.08,'Thirst builds 8% more slowly while sprinting.'],
++ ['Cold Water','drinkTired',.08,'Drinks restore 8% more thirst when tired, below 40 stamina.'],
++ ['Rested Metabolism','bedNeed',.12,'Hunger and thirst build 12% more slowly while resting in a bed.'],
++ ['Steel Stomach','lowFood',.12,'Hunger builds 12% more slowly when below 30 food.'],
++ ['Desert Conditioning','lowWater',.12,'Thirst builds 12% more slowly when below 30 water.'],
++ ['Survival Instinct','starveStamina',.12,'Regenerate 12% more stamina while starving or dehydrated.']
++ ],
++ charisma:[
++ ['Common Cause','supplyGift',1,'Gifting wood or fiber to a resident earns one additional favor.'],
++ ['Field Fellowship','companyStamina',.08,'Recover 8% more stamina near a party member.'],
++ ['Earned Esteem','lowFavorQuest',3,'Finish a resident’s quest while below 35 favor with them to earn 3 extra favor.'],
++ ['Hard-Won Trust','lowFavorGift',3,'Give a gift while below 25 favor with a resident to earn 3 extra favor.'],
++ ['Hold the Banner','bannerResist',.12,'Take 12% less attack damage while under your Battle Standard buff.'],
++ ['Stand Together','rallyDamage',.12,'Deal 12% more attack damage while rallied.']
++ ],
++ intelligence:[
++ ['Quiet Study','indoorMana',.08,'Regenerate 8% more mana indoors.'],
++ ['Warding Lore','wardMeleeArmor',.08,'While a projectile ward is active, take 8% less melee damage.'],
++ ['Last Incantation','lowManaCost',.12,'Cast for 12% less mana while below 35 mana.'],
++ ['Lance Focus','lanceForce',.12,'Deal 12% more damage with Aether Lance.'],
++ ['Long Channel','magicRange',.10,'Extend the range of offensive spell projectiles by 10%.'],
++ ['Solitary Focus','arcaneMana',.12,'Regenerate 12% more mana while Arcane Surge is waiting to empower a spell.']
++ ],
++ agility:[
++ ['Woodland Feet','forestFeet',.08,'Move 8% faster over forest terrain.'],
++ ['Spring Step','lightSprint',.08,'Sprint 8% faster while not wearing armor.'],
++ ['Surefooted','snowFeet',.12,'Move 12% faster over snow-covered land.'],
++ ['Ford Runner','riverFeet',.12,'Move 12% faster while crossing a river off its bridge.'],
++ ['Retreat Tempo','walkingWounded',.12,'Move 12% faster for 4 seconds after taking a hit.'],
++ ['Guard Recovery','guardRegen',.12,'Regain 12% more stamina for 4 seconds after successfully blocking a hit.']
++ ],
++ luck:[
++ ['Narrow Escape','fortuneArmor',.08,'Take 8% less attack damage while a Fortune critical is ready.'],
++ ['Lucky Break','staminaOnKill',2,'Recover 2 stamina after defeating a hostile.'],
++ ['Lucky Draught','luckyDrink',.12,'Drinks restore 12% more thirst while a Fortune critical is ready.'],
++ ['Hard Lesson','killXP',.12,'Earn 12% more experience for personally defeating hostiles.'],
++ ['Streak of Fortune','diceForce',.12,'Deal 12% more damage while Loaded Dice is active.'],
++ ['Glint of Gold','goldEcho',.12,'A separate 12% chance that a hostile drops one extra gold when you defeat it.']
++ ]
++};
++
++const specialTierOrder=[[1,2,3],[4,5,6,13,14],[7,8,9,15,16,17,18],[10,11,12]];
++export const SPECIAL_TREES=Object.freeze(Object.fromEntries(Object.entries(sundry).map(([stat,original])=>{
++ const rows=[...original,...tierExtras[stat]];
++ return [stat,Object.freeze(specialTierOrder.flatMap((ids,tier)=>ids.map(index=>{
++  const r=rows[index-1];
++  return Object.freeze({id:stat+'-'+index,stat,tier,name:r[0],effect:r[1],amount:r[2],cooldown:tier===3?r[3]:0,description:r.at(-1)});
++ })))];
++})));
+ const specialIndex=Object.fromEntries(Object.values(SPECIAL_TREES).flat().map(n=>[n.id,n]));
+ export function specialNode(id){return typeof id==='string'&&Object.hasOwn(specialIndex,id)?specialIndex[id]:null;}
+ export function specialRank(p,stat){const n=p?.stats?.[stat];return Number.isFinite(n)?Math.min(SPECIAL_MAX,Math.max(1,Math.floor(n))):1;}
+@@ -114,7 +181,7 @@
+  let picks=specialCache.get(ids);
+  if(!picks){
+   const nodes=new Set(),effects={};
+-  for(const id of ids.slice(0,84)){const n=specialNode(id);if(n&&!nodes.has(id)){nodes.add(id);if(!n.cooldown)effects[n.effect]=n.amount;}}
++  for(const id of ids.slice(0,126)){const n=specialNode(id);if(n&&!nodes.has(id)){nodes.add(id);if(!n.cooldown)effects[n.effect]=n.amount;}}
+   picks={nodes,effects};specialCache.set(ids,picks);
+  }
+  return picks;
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -240,7 +240,7 @@
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+  localPose??={...me()};
+  const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
+- localPose.specialPicks=me().specialPicks;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
++ localPose.specialPicks=me().specialPicks;localPose.lastHurt=me().lastHurt;localPose.armor=me().armor;localPose.gearEquipped=me().gearEquipped;localPose.gearItems=me().gearItems;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
+@@ -1543,7 +1543,7 @@
+    (parents.length?'<p><b>Parents:</b> '+esc(parents.map(name).join(', '))+'</p>':'')+
+    (spouse?'<p><b>Spouse:</b> '+esc(spouse.name??'Unnamed')+'</p>':'')+
+    (offspring.length?'<p><b>Children:</b> '+esc(offspring.map(name).join(', '))+'</p>':'')+
+-   (fallen&&successor?button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
++   (fallen&&successor?'<small>Your heir inherits some base stats, but starts with a fresh SPECIAL perk tree.</small>'+button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
+  };
+  const groups=[...boards.entries()].sort(([a],[b])=>(a<0?Infinity:a)-(b<0?Infinity:b));
+  const roster=groups.map(([g,members])=>{
+--- a/host/public/realms/gameplay-guide.mjs
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -8,7 +8,7 @@
+ <ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At evening, tell your spouse <strong>I’d like to try for a child</strong>. If they agree, follow them to your shared bed and choose <strong>Join your spouse</strong> after nightfall. A full night may bring a child at dawn. Build a School for morning lessons, and guide your younger descendants toward a profession before they begin work at 18. The Family tree is in the Field Menu. After death, continue as a living descendant or, if none remain, archive the world and end the run. The town bell calls mothers and children home during major attacks.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+-<ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use those moves from the action bar or <strong>Shift + 1–7</strong>. Every five ranks awards a sub-point for that letter. Learn one upgrade per row to reveal the next of its four tiers. The last row unlocks signature moves, which can be equipped to the three extra action slots (<strong>Shift + 8, 9, or 0</strong>).</li><li>If your character falls, the realm continues. Continue as a living descendant, or archive your run if no heir survives. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
++<ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use those moves from the action bar or <strong>Shift + 1–7</strong>. Every five ranks awards a sub-point for that letter. Learn one upgrade per row to reveal the next. The four tiers have 3, 5, 7 and 3 choices; higher passive tiers typically give stronger benefits in more specific situations. The last row unlocks signature moves, which can be equipped to the three extra action slots (<strong>Shift + 8, 9, or 0</strong>).</li><li>If your character falls, the realm continues. Continue as a living descendant, or archive your run if no heir survives. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+ </details>
+ <details><summary>Talk, quest, and recruit</summary>
+ <ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 087">087</span><span>Deeper SPECIAL</span></summary>
++<ul><li>The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.</li><li>Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.</li><li>Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 086">086</span><span>SPECIAL Mastery</span></summary>
+ <ul><li>All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.</li><li>Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.</li><li>Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 085">085</span><span>Feedback Pause</span></summary>
+ <ul><li>In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now.</li></ul></details>
+--- a/host/public/realms/rpg-menu.css
++++ b/host/public/realms/rpg-menu.css
+@@ -249,3 +249,13 @@
+ .minimal-shell .ability-slot.earned-move{border-color:#c69e57;outline:1px solid #63502f}
+ @media (hover:none){.special-description{display:block}}
+ @media (max-width:520px){.special-card{padding:4px}.special-card button{min-height:32px}.special-title{font-size:.82rem}.special-grid{gap:4px}}
++
++/* Wider mastery sheet; wrap the larger tiers on narrow touch screens. */
++.minimal-shell dialog[data-sheet=special]{width:min(calc(100vw - 24px),1040px)}
++@media(min-width:820px){
++ .special-grid[data-cols="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
++ .special-grid[data-cols="7"]{grid-template-columns:repeat(7,minmax(0,1fr))}
++}
++@media(max-width:520px){
++ .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
++}
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,4 +1,4 @@
+-import {SPECIAL_MAX,specialRank,legacySpecialRank,specialNode,specialBuff,ownsSpecial,chooseSpecial,assignSpecialSlot} from './special-tree.mjs';
++import {SPECIAL_MAX,SPECIAL_TREES,specialRank,legacySpecialRank,specialNode,specialBuff,ownsSpecial,chooseSpecial,assignSpecialSlot} from './special-tree.mjs';
+ import {advanceCivicLife,awardCivicCombat,civicRankSpecial,isCivicCaptain} from './civic-ranks.mjs';
+ import {advanceRoyalRegiments,royalRegimentMemberBusy,royalEscortDelaysTrade,royalRegimentCandidates,assignRoyalRegiment} from './royal-regiments.mjs';
+ import {advanceRoyalCampaigns,requestRoyalCampaign,cancelRoyalCampaign,royalCampaignActive} from './royal-campaigns.mjs';
+@@ -34,7 +34,7 @@
+ const yieldCount=(s,units)=>Math.max(1,Math.round(units*option(s,'harvestYield')));
+ const damageScale=(s,w)=>option(s,{melee:'meleeDamage',ranged:'rangedDamage',magic:'magicDamage'}[w.line])??1;
+ const maxHealth=(s,n)=>n?.role?option(s,'heroHealth'):(n?.maxHp??100);
+-const manaCost=(s,n,who)=>Math.round(n*option(s,'spellCost'))*(1-specialBuff(who,'manaEffort'));
++const manaCost=(s,n,who)=>Math.round(n*option(s,'spellCost'))*(1-specialBuff(who,'manaEffort')-(who?.mana<35?specialBuff(who,'lowManaCost'):0));
+ export const realmCommissionSeconds=s=>DAY*1.35/option(s,'commissionSpeed');
+ export function realmTradePrice(s,k,mode='buy'){
+  const base=itemPrice(k);
+@@ -52,7 +52,7 @@
+ const stash=(s,k)=>s.buildings[k]?.stock;
+ const next=(s,p)=>p+(++s.serial);
+ function log(s,text){s.log.push({t:s.time,text});if(s.log.length>45)s.log.shift();}
+-function grant(s,p,n){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));if(specialBuff(p,'xp')){const extra=(p.specialXpCarry??0)+n*option(s,'experience')*specialBuff(p,'xp');p.xp+=Math.floor(extra);p.specialXpCarry=extra%1;}p.points+=Math.floor(p.xp/50)-was;}
++function grant(s,p,n,bonus=0){if(!p)return;const was=Math.floor(p.xp/50);p.xp+=Math.round(n*option(s,'experience'));if(bonus||specialBuff(p,'xp')){const extra=(p.specialXpCarry??0)+n*option(s,'experience')*(bonus+specialBuff(p,'xp'));p.xp+=Math.floor(extra);p.specialXpCarry=extra%1;}p.points+=Math.floor(p.xp/50)-was;}
+ function actor(id,x,y,role){
+  return {id,x,y,face:1,hp:100,mana:100,stamina:100,food:100,water:100,pack:{},quality:{},
+   weapon:null,armor:null,nextHit:0,buffs:{},role,goal:null,task:null};
+@@ -90,7 +90,7 @@
+ export function reveal(s,p,chart=0){
+  const perceptive=(p.stats?.perception??1)>=4;
+  const r=s.directed||s.options?.fogRadius!=null?option(s,'fogRadius')+(perceptive?6:0):(perceptive?7:4);
+- const rad=Math.max(chart,r+specialBuff(p,'sight')+(p.buffs?.eye>s.time?5:0)+(p.buffs?.treeSurvey>s.time?12:0));
++ const rad=Math.max(chart,r+specialBuff(p,'sight')+(isNight(s)?specialBuff(p,'nightSight'):0)+(p.buffs?.eye>s.time?5:0)+(p.buffs?.treeSurvey>s.time?12:0));
+  const px=Math.round(p.x*2)/2,py=Math.round(p.y*2)/2,key=px+','+py+':'+rad;
+  const stream=riverStreaming(s),firstStream=stream&&p.riverSight!==1;
+  if(p.fogAt===key&&!firstStream)return;p.fogAt=key;
+@@ -673,7 +673,8 @@
+  // movement cancels it immediately, and a lost packet cannot latch it.
+  const moving=clamp((p.strideLease??0)-start,0,dt);
+  const recover=(dt-moving)*24+(p.sprinting?0:moving*12);
+- p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen')*(1+specialBuff(p,'emptyRegen')*(p.stamina<20)+specialBuff(p,'luckRegen')*(p.buffs?.fortune>s.time))+(p.sprinting?0:moving*12*option(s,'staminaRegen')*specialBuff(p,'walkRegen'))+(dt-moving)*24*option(s,'staminaRegen')*specialBuff(p,'stillRegen'));
++ p.stamina=Math.min(100,(p.stamina??100)+recover*option(s,'staminaRegen')*(1+specialBuff(p,'emptyRegen')*(p.stamina<20)+specialBuff(p,'luckRegen')*(p.buffs?.fortune>s.time)+
++  ((!p.food||!p.water)?specialBuff(p,'starveStamina'):0)+((p.lastSpecialBlock??-Infinity)+4>s.time?specialBuff(p,'guardRegen'):0)+(specialBuff(p,'companyStamina')&&treeCompany(s,p,6).length?specialBuff(p,'companyStamina'):0))+(p.sprinting?0:moving*12*option(s,'staminaRegen')*specialBuff(p,'walkRegen'))+(dt-moving)*24*option(s,'staminaRegen')*specialBuff(p,'stillRegen'));
+  if(!moving)stopRealmStride(p);
+  if(p.sprintExhausted&&p.stamina>=SPRINT_READY)delete p.sprintExhausted;
+ }
+@@ -695,7 +696,7 @@
+  const drain=SPRINT_DRAIN*(1-specialBuff(p,'sprintEffort'))*(p.buffs?.treeMarch>s.time?.55:1);
+  const running=ready&&canRun?Math.min(dt,Math.max(0,stamina)/drain):0;
+  const stride=dt*rate*specialFootPace(s,p,road)*(guarding?.62*(1+specialBuff(p,'guardWalk')):1);
+- let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt*(1+(stamina>=80?specialBuff(p,'runFull')*2:0)):0));
++ let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt*(1+(stamina>=80?specialBuff(p,'runFull')*2:0)+(!p.armor&&!gearEquippedItem(p,'armor')?specialBuff(p,'lightSprint')*2:0)):0));
+  while(remaining>1e-6){
+   const step=Math.min(.22,remaining),mx=dx/length*step,my=dy/length*step;remaining-=step;
+   const stepTo=(x,y)=>{
+@@ -2382,7 +2383,7 @@
+  const wasAlive=target.hp>0&&!target.dead;
+  const hostileSource=s.foes[attacker.id],power=hostileSource?hostilePower(hostileSource):1;
+  const author=attacker.role?s.players[attacker.role]??attacker:attacker;
+- const tune=damageScale(s,w)*affinity*power,force=(tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(legacySpecialRank(attacker,w.stat)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune))*treeDamage(s,author,target,w);
++ const tune=damageScale(s,w)*affinity*power,force=(tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(legacySpecialRank(attacker,w.stat)+(s.royalRealms===1?civicRankSpecial(s.people[attacker.id],w.stat):0))*1.2-armor-(guarded?8:0))*tune))*treeDamage(s,author,target,w,k);
+  const earned=wasAlive&&!!hostileSource&&isEnemyOf(s,hostileSource,target);
+  const hpBefore=target.hp;
+  target.hp=Math.max(0,target.hp-force);
+@@ -2416,10 +2417,14 @@
+   if(oozeType(attacker))attacker.food=Math.min(100,(attacker.food??100)+15);
+   if(s.wildernessGrowth===1&&wildType(target))target.wildFellDay=realmCalendarTime(s)/DAY;
+   leaveHostileBody(s,target,true);
+-  if(specialBuff(author,'lootGold')>hash(s.seed,s.serial,Math.floor(s.time*20),6491)){
+-   const body=s.drops[target.corpseId];if(body)add(body.pack,'gold',1);
+-  }
+-  if(author.role&&typeof author.xp==='number')grant(s,author,24);else if(attacker.party)grant(s,s.players[attacker.party],15);
++  const luckyGold=Number(!!specialBuff(author,'lootGold')&&specialBuff(author,'lootGold')>hash(s.seed,s.serial,Math.floor(s.time*20),6491))+
++   Number(!!specialBuff(author,'goldEcho')&&specialBuff(author,'goldEcho')>hash(s.seed,s.serial,Math.floor(s.time*20),6493));
++  if(luckyGold){const body=s.drops[target.corpseId];if(body)add(body.pack,'gold',luckyGold);}
++  if(author.role&&typeof author.xp==='number'){
++   grant(s,author,24,specialBuff(author,'killXP'));
++   const recover=specialBuff(author,'staminaOnKill');
++   if(recover)author.stamina=Math.min(100,(author.stamina??0)+recover);
++  }else if(attacker.party)grant(s,s.players[attacker.party],15);
+   log(s,target.creature+' defeated.');
+  }
+  eventPoint(s,w.line,attacker.x,attacker.y,target.x,target.y,target,'actor',sound);
+@@ -2630,7 +2635,7 @@
+ function learnsRealmSpell(n,k){return !!record(REALM_SPELLS,k)&&Array.isArray(n.learnedSpells)&&n.learnedSpells.includes(k);}
+ function projectileSpell(w,spec){
+  // Retain the casting implement's gear effects; spell identity sets delivery and base cost.
+- return {...w,mana:spec.mana,range:spec.range,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed,element:spec.element};
++ return {...w,mana:spec.mana,range:spec.range,spellId:spec===REALM_SPELLS.lance?'lance':null,damage:Math.max(1,w.damage+spec.damage-WEAPONS.wand.damage),time:spec.time,blast:spec.blast,speed:spec.speed,element:spec.element};
+ }
+ function playerSpell(s,n,spell,target){
+  const {w,modular}=heroWeapon(n,n.weapon);
+@@ -2683,7 +2688,7 @@
+  // Compress all melee phases together to keep the immediate wind-up,
+  // visible midpoint and follow-through aligned with authoritative contact.
+  const faster=specialBuff(n,w.line==='melee'?'meleeTempo':w.line==='ranged'?'rangedTempo':'magicTempo')+(w.line==='melee'?treeMeleeTempo(s,n):0);
+- return {cooldown:cooldown*pace*(1-faster),wind:wind*pace,contact:contact*pace,
++ return {cooldown:cooldown*pace*Math.max(.35,1-faster),wind:wind*pace,contact:contact*pace,
+   duration:Math.max(wind+contact+.10,Math.min(.95,cooldown))*pace};
+ }
+ function attackCue(s,n,k,w,at){
+@@ -2699,7 +2704,7 @@
+  if(spell){
+   const {w}=heroWeapon(p,p.weapon),spec=record(REALM_SPELLS,spell);
+   if(w?.line!=='magic')return null;
+-  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana,p)?attackCue(s,p,p.weapon,projectileSpell(w,spec),at):null;
++  if(spec)return learnsRealmSpell(p,spell)&&(p.mana??0)>=manaCost(s,spec.mana,p)?attackCue(s,p,p.weapon,{...projectileSpell(w,spec),range:spec.range*(1+specialBuff(p,'magicRange'))},at):null;
+   if(!['heal','shield'].includes(spell))return null;
+   if(spell==='shield'?(p.mana??0)<manaCost(s,21,p)||p.wardHP>0:(p.mana??0)<manaCost(s,17,p))return null;
+   return {kind:spell,start:at,impact:at+.15,end:at+.75,x,y};
+@@ -2731,7 +2736,7 @@
+  const arcane=w.line==='magic'&&(n.buffs?.arcane??0)>s.time;
+  if(crit)n.buffs.fortune=0;if(arcane)n.buffs.arcane=0;
+  n.nextHit=s.time+cooldown;
+- n.combat={w:{...w,range:w.range*(options.reach??1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55+specialBuff(n,'critical'):1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
++ n.combat={w:{...w,range:w.range*(options.reach??1)*(w.line==='magic'&&w.spellId!==undefined?1+specialBuff(n,'magicRange'):1)},k,impact:cue.impact,contactEnd:cue.contactEnd,hitAt:cue.hitAt,dir:v,mult:(crit?1.55+specialBuff(n,'critical'):1)*(strong?1.3:1)*(arcane?1.3:1),wide:strong,door:options.door??null,gun:options.gun?.id??null};
+  n.combatCue=cue;
+  return null;
+ }
+@@ -2746,7 +2751,7 @@
+  const {w,modular}=heroWeapon(n,k,gun);
+  if(!w)return 'Repair the broken weapon at a forge first.';
+  if(door&&(!door.hp||!door.door?.hp||distance(n,doorPoint(door))>1.65||houseLevel(n)))return 'Stand within reach of a solid door.';
+- const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:w.line==='ranged'?((n.buffs?.eye??0)>s.time?(w.range+4)/w.range:1)*(1+specialBuff(n,'range')):1});
++ const err=startDuelAttack(s,n,k,w,{strong,gun,door:door?.id,reach:w.line==='ranged'?((n.buffs?.eye??0)>s.time?(w.range+4)/w.range:1)*(1+specialBuff(n,'range')+((n.buffs?.eye??0)>s.time?specialBuff(n,'eyeRange'):0)):1});
+  if(!err)gearWear(modular);
+  return err;
+ }
+@@ -2788,6 +2793,7 @@
+   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
+    b.stamina=Math.max(0,(b.stamina??90)-18*(1-specialBuff(b,'impactEffort')));
+    gearWear(gearEquippedItem(b,'weapon'));
++   if(specialBuff(b,'guardRegen'))b.lastSpecialBlock=s.time;
+    warnWarband(s,b,a);
+    if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
+    else eventPoint(s,'block',b.x,b.y,b.x,b.y,b,'guard');
+@@ -2833,7 +2839,7 @@
+     hitIds.push(target.id);
+     const tower=s.buildings[target.inside];
+     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
+-     if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w));}
++     if(!hitIds.includes(tower.id)){hitIds.push(tower.id);towerHit(s,tower,a.w.damage*a.mult*damageScale(s,a.w)*(1+specialBuff(n,'fortForce')));}
+     }else duelHit(s,n,target,a.w,a.k,a.mult);
+    }
+    // Older in-flight swings can finish under their old rules.
+@@ -3161,7 +3167,7 @@
+  if(gun&&gun.aim){k='ballista';attacker={...p,x:gun.x,y:gun.y};}
+  const {w,modular}=heroWeapon(p,k,k==='ballista'?gun:null);
+  if(!w)return 'Repair the broken weapon at a forge first.';
+- const reach=w.range+(p.buffs.eye>s.time&&w.line==='ranged'?4:0);
++ const reach=w.line==='ranged'?(w.range+(p.buffs.eye>s.time?4:0))*(1+specialBuff(p,'range')+(p.buffs.eye>s.time?specialBuff(p,'eyeRange'):0)):w.range;
+  if(distance(attacker,target)>reach)return 'Target outside weapon range.';
+  if(p.nextHit>s.time)return 'Weapon is not ready.';
+  const ammo=option(s,'ammoUse'),mp=manaCost(s,w.mana??0,p);
+@@ -3193,29 +3199,39 @@
+  n.nextHit=s.time+w.time*1.6*option(s,'attackRecovery');launch(s,n,e,w,n.weapon);
+ }
+ function specialFootPace(s,p,road){
+- const buff=p.buffs;
+- return (1+specialBuff(p,'walk')+specialBuff(p,road?'roadMove':'wildMove')+(p.hp<30?specialBuff(p,'nearDeathMove'):0))*
++ const buff=p.buffs,forest=specialBuff(p,'forestFeet'),snow=specialBuff(p,'snowFeet'),river=specialBuff(p,'riverFeet');
++ const ground=forest||snow||river?terrain(s,Math.floor(p.x),Math.floor(p.y)):null;
++ const covered=snow&&(s.snowWater?.[cellKey(Math.floor(p.x),Math.floor(p.y))]>0||realmClimate(s).snowCover>.35);
++ const terrainPace=(ground==='forest'?forest:ground==='river'&&!road?river:0)+(covered&&!waterTile(ground)?snow:0);
++ return (1+terrainPace+((p.lastHurt??-Infinity)+4>s.time?specialBuff(p,'walkingWounded'):0)+specialBuff(p,'walk')+specialBuff(p,road?'roadMove':'wildMove')+(p.hp<30?specialBuff(p,'nearDeathMove'):0))*
+   (buff?.treeWind>s.time?1.30:1)*(buff?.treeSlow>s.time?.75:1);
+ }
+ function treeCompany(s,p,radius){
+  return nearCombat(s,p.x,p.y,radius).filter(n=>n!==p&&(n.role>=2||n.party===p.role)&&
+   alive(n)&&!n.offline&&!n.ghost&&distance(n,p)<=radius&&inSameSpace(s,p,n)&&!isEnemyOf(s,p,n));
+ }
+-function treeDamage(s,a,b,w){
++function treeDamage(s,a,b,w,k){
+  const effect=(n,k)=>specialBuff(n,k),before=b.hp/maxHealth(s,b),melee=w.line==='melee',range=w.line==='ranged',magic=w.line==='magic';
+  let power=1+effect(a,w.line)+(before>=.8?effect(a,'opening'):0)+(before<.25?effect(a,'finish'):0)+(a.stamina<25?effect(a,'emptyPower'):0);
+- if(melee)power+=(a.hp<maxHealth(s,a)/2?effect(a,'meleeHurt'):0)+(before<.5?effect(a,'meleeLow'):0)+(a.buffs?.treeFury>s.time?.30:0);
+- if(range)power+=((a.strideLease??0)<=s.time?effect(a,'rangedStill'):0)+(a.stamina>=80?effect(a,'rangedFull'):0)+(effect(a,'rangedFar')&&distance(a,b)>=5?effect(a,'rangedFar'):0);
+- if(magic)power+=(w.element==='fire'?effect(a,'fire'):0)+(a.mana>=80?effect(a,'magicFull'):0);
++ if(melee)power+=(a.hp>maxHealth(s,a)*.85?effect(a,'meleeFresh'):0)+(k==='axe'?effect(a,'axeForce'):0)+((a.lastHurt??-Infinity)+4>s.time?effect(a,'meleeReprisal'):0)+(a.hp<maxHealth(s,a)/2?effect(a,'meleeHurt'):0)+(before<.5?effect(a,'meleeLow'):0);
++ if(range)power+=(effect(a,'rangedClose')&&distance(a,b)<=3?effect(a,'rangedClose'):0)+(k==='crossbow'?effect(a,'boltForce'):0)+
++  (b.buffs?.treeMarked>s.time?effect(a,'markedForce'):0)+(effect(a,'highShot')&&
++  (houseLevel(a)>houseLevel(b)||groundHeight(s,a.x,a.y)-groundHeight(s,b.x,b.y)>.3)?effect(a,'highShot'):0)+((a.strideLease??0)<=s.time?effect(a,'rangedStill'):0)+(a.stamina>=80?effect(a,'rangedFull'):0)+(effect(a,'rangedFar')&&distance(a,b)>=5?effect(a,'rangedFar'):0);
++ if(magic)power+=(w.spellId==='lance'?effect(a,'lanceForce'):0)+(w.element==='fire'?effect(a,'fire'):0)+(a.mana>=80?effect(a,'magicFull'):0);
++ if(a.buffs?.rally>s.time)power+=effect(a,'rallyDamage');
++ if(a.buffs?.treeDice>s.time)power+=effect(a,'diceForce');
++ power=Math.min(1.65,power);
+  if(a.buffs?.treeBanner>s.time)power+=.20;
++ if(melee&&a.buffs?.treeFury>s.time)power+=.30;
+  if(b.buffs?.treeMarked>s.time)power+=.20;
+- let resist=effect(b,w.line+'Armor')+(before<.3?effect(b,'dangerArmor'):0);
++ let resist=effect(b,w.line+'Armor')+(b.buffs?.treeBanner>s.time?effect(b,'bannerResist'):0)+
++  (b.buffs?.fortune>s.time?effect(b,'fortuneArmor'):0)+(melee&&b.wardHP>0?effect(b,'wardMeleeArmor'):0)+(before<.3?effect(b,'dangerArmor'):0);
+  if(effect(b,'companyArmor')&&treeCompany(s,b,6).length)resist+=effect(b,'companyArmor');
+  if(effect(b,'homeArmor')&&s.buildings[sector(s,b.x,b.y)]?.owner===b.role)resist+=effect(b,'homeArmor');
+- return power*(1-resist)*(b.buffs?.treeStone>s.time?.55:1)*(range&&b.buffs?.treeEvade>s.time?.45:1);
+-}
+-function treeSwingCost(s,n){return 7*(1-specialBuff(n,'meleeEffort'))*(n.buffs?.treeDance>s.time?.70:1);}
+-function treeMeleeTempo(s,n){return (n?.buffs?.treeDance>s.time?.35:0)+(n?.buffs?.treeFury>s.time?.20:0);}
++ return power*(1-Math.min(.50,resist))*(b.buffs?.treeStone>s.time?.55:1)*(range&&b.buffs?.treeEvade>s.time?.45:1);
++}
++function treeSwingCost(s,n){return 7*(1-specialBuff(n,'meleeEffort')-(n.stamina<30?specialBuff(n,'lowMeleeEffort'):0))*(n.buffs?.treeDance>s.time?.70:1);}
++function treeMeleeTempo(s,n){return (n?.stamina>75?specialBuff(n,'fullTempo'):0)+(n?.buffs?.treeDance>s.time?.35:0)+(n?.buffs?.treeFury>s.time?.20:0);}
+ function consumeLoadedDice(s,p){
+  if(!(p.buffs?.treeDice>s.time)||!(p.treeDiceLeft>0))return false;
+  p.treeDiceLeft--;return true;
+@@ -4428,13 +4444,13 @@
+     if(p.x!==strideX||p.y!==strideY)noteRealmStride(s,p,false);
+     recoverRealmStamina(s,p,start,dt);
+     const company=(specialBuff(p,'companyRegen')||specialBuff(p,'companyMend'))&&treeCompany(s,p,6).length>0;
+-    p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen')*(1+specialBuff(p,'manaRegen')+(p.mana<30?specialBuff(p,'manaLow'):0)+(company?specialBuff(p,'companyRegen'):0))*(p.buffs?.treeSpring>s.time?3:1));
++    p.mana=Math.min(100,p.mana+4*dt*option(s,'manaRegen')*(1+specialBuff(p,'manaRegen')+(p.mana<30?specialBuff(p,'manaLow'):0)+(company?specialBuff(p,'companyRegen'):0)+(p.inside?specialBuff(p,'indoorMana'):0)+(p.buffs?.arcane>s.time?specialBuff(p,'arcaneMana'):0))*(p.buffs?.treeSpring>s.time?3:1));
+     const mend=((p.lastHurt??-Infinity)+5<s.time&&p.food>40&&p.water>40?specialBuff(p,'mend')+(company?specialBuff(p,'companyMend'):0):0)+(p.rest?.settled?specialBuff(p,'bedHeal'):0);
+     if(mend)p.hp=Math.min(maxHealth(s,p),p.hp+mend*dt);
+-    const need=(p.stats.endurance>=4?.8:1)*(p.buffs?.treeMarch>s.time?.5:1);
++    const need=(p.stats.endurance>=4?.8:1)*(p.buffs?.treeMarch>s.time?.5:1)*(1-(p.rest?.settled?specialBuff(p,'bedNeed'):0));
+     const elapsed=dt/realmClockPace(s);
+     const hunger=option(s,'hunger'),thirst=option(s,'thirst');
+-    p.food=Math.max(0,p.food-elapsed*.053*need*hunger*(1-specialBuff(p,'hunger')));p.water=Math.max(0,p.water-elapsed*.077*need*thirst*(1-specialBuff(p,'thirst')));
++    p.food=Math.max(0,p.food-elapsed*.053*need*hunger*(1-specialBuff(p,'hunger')-(p.food<30?specialBuff(p,'lowFood'):0)));p.water=Math.max(0,p.water-elapsed*.077*need*thirst*(1-specialBuff(p,'thirst')-(p.water<30?specialBuff(p,'lowWater'):0)-(p.sprinting?specialBuff(p,'runThirst'):0)));
+     if(!p.food&&hunger>0||!p.water&&thirst>0)p.hp=Math.max(0,p.hp-elapsed*.35*option(s,'starvationDamage')*(1-specialBuff(p,'starvation')));
+    }
+    if(p.hp<=0){p.goal=null;p.task=null;p.guardHeld=false;delete p.rest;continue;}
+@@ -4479,7 +4495,10 @@
+  return Number.isFinite(ready)?ready:0;
+ }
+ function awardResidentFavor(s,p,n,amount,source,item){
+- const favor=clamp(residentFavor(p,n)+amount,0,100),ledger=p.residentFavor??={};
++ const previous=residentFavor(p,n);
++ if(source==='quest'&&previous<35)amount+=specialBuff(p,'lowFavorQuest');
++ if(source==='gift')amount+=(previous<25?specialBuff(p,'lowFavorGift'):0)+(['wood','fiber'].includes(item)?specialBuff(p,'supplyGift'):0);
++ const favor=clamp(previous+amount,0,100),ledger=p.residentFavor??={};
+  // Define an own key even for names shared with Object.prototype.
+  const entry={favor,...(source==='gift'?{giftAt:s.time+realmDayLength(s)}:
+   {giftAt:residentGiftReadyAt(p,n)})};
+@@ -5335,7 +5354,7 @@
+   const need=item==='water'?'water':'food';
+   if((!['water','food'].includes(item)&&!meal)||!p.pack[item]){err='No food or water in your pack.';break;}
+   add(p.pack,item,-1);
+-  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore')*(1+specialBuff(p,need==='food'?'foodValue':'waterValue')));break;
++  p[need]=Math.min(option(s,'heroNeeds'),p[need]+(meal??36)*option(s,need==='food'?'foodRestore':'waterRestore')*(1+specialBuff(p,need==='food'?'foodValue':'waterValue')+(need==='water'?((p.stamina<40?specialBuff(p,'drinkTired'):0)+(p.buffs?.fortune>s.time?specialBuff(p,'luckyDrink'):0)):0)));break;
+  }
+  case 'stat':
+   if(!own(STATS,a.stat)||p.points<1||specialRank(p,a.stat)>=SPECIAL_MAX){err='No point available or stat already at '+SPECIAL_MAX+'.';break;}
+@@ -9215,9 +9234,9 @@
+  }
+  if(profile){
+   restoreModularGear(p,profile);
+-  const learned=new Set(Array.isArray(profile.specialPicks)?profile.specialPicks.slice(0,84):[]);
+-  for(const branch of Object.keys(STATS))for(let i=1;i<=12;i++){
+-   const id=branch+'-'+i;if(learned.has(id))chooseSpecial(p,id);
++  const learned=new Set(Array.isArray(profile.specialPicks)?profile.specialPicks.slice(0,126):[]);
++  for(const branch of Object.values(SPECIAL_TREES))for(const {id} of branch){
++   if(learned.has(id))chooseSpecial(p,id);
+   }
+   for(let i=0;i<3;i++)if(typeof profile.specialSlots?.[i]==='string')assignSpecialSlot(p,profile.specialSlots[i],i);
+   const spells=learnedRealmSpells(profile.learnedSpells);
+--- a/host/public/realms/special-panel.mjs
++++ b/host/public/realms/special-panel.mjs
+@@ -8,7 +8,8 @@
+   '" aria-label="'+label+'" aria-pressed="'+(stat===id)+'"><b>'+label[0]+'</b><span>'+specialRank(p,id)+'</span></button>').join('');
+  const rows=Array.from({length:4},(_,i)=>{
+   const open=i===0||counts[i-1]>0;
+-  const cards=nodes.slice(i*3,i*3+3).map((n,j)=>{
++  const tier=nodes.filter(n=>n.tier===i);
++  const cards=tier.map((n,j)=>{
+    // Hidden names/effects never leave the data catalog or enter the DOM,
+    // including tooltips and accessibility labels.
+    if(!open)return '<div class="special-card special-unknown" role="img" aria-label="Locked upgrade '+(j+1)+'">????</div>';
+@@ -21,7 +22,7 @@
+      '<button type="button" data-act="specialLearn" data-id="'+n.id+'"'+(bank<1?' disabled':'')+'>Learn · 1 sub-point</button>')+'</div>';
+   }).join('');
+   return '<section class="special-tier"><h3>Tier '+(i+1)+(i===3?' · Signature moves':'')+'</h3>'+
+-   (!open?'<p>Learn one upgrade in Tier '+i+' to reveal this row.</p>':'')+'<div class="special-grid">'+cards+'</div></section>';
++   (!open?'<p>Learn one upgrade in Tier '+i+' to reveal this row.</p>':'')+'<div class="special-grid" data-cols="'+tier.length+'">'+cards+'</div></section>';
+  }).join('');
+  return '<div class="special-tree"><p><strong>'+p.points+' SPECIAL points</strong> · Earn one sub-point per 5 ranks, usable only in that letter. Learn one upgrade in a row to reveal the next.</p>'+
+   '<div class="special-tabs" role="group" aria-label="SPECIAL attributes">'+tabs+'</div><div class="special-heading"><div><h2>'+name+' · '+rank+' / '+SPECIAL_MAX+'</h2>'+
+--- a/host/public/realms/special-tree.mjs
++++ b/host/public/realms/special-tree.mjs
+@@ -1,17 +1,18 @@
+ // Ranks count toward a letter's own budget. Allocations are immutable arrays so
+ // clients can replay the same movement rules and cached bonuses cannot go stale.
+-export const SPECIAL_MAX=60;
++export const SPECIAL_MAX=90;
++export const SPECIAL_TIER_SIZES=Object.freeze([3,5,7,3]);
+ const sundry={
+  strength:[
+  ['Iron Grip','melee',.04,'Deal 4% more melee damage.'],
+  ['Balanced Swing','meleeEffort',.06,'Melee attacks use 6% less stamina.'],
+  ['Hammer Hand','doorForce',.08,'Melee strikes deal 8% more damage to doors.'],
+- ['Hold Fast','impactEffort',.07,'Blocking a hit uses 7% less stamina.'],
+- ['Heavy Follow-through','meleeLow',.05,'Deal 5% more melee damage to foes below half health.'],
+- ['Steady Posture','meleeArmor',.04,'Take 4% less melee damage.'],
+- ['War-tempered','meleeHurt',.06,'Deal 6% more melee damage while below half health.'],
+- ['Measured Force','meleeTempo',.05,'Recover 5% faster after melee attacks.'],
+- ['Full Draw','rangedFull',.05,'Deal 5% more ranged damage with at least 80 stamina.'],
++ ['Hold Fast','impactEffort',.08,'Blocking a hit uses 8% less stamina.'],
++ ['Heavy Follow-through','meleeLow',.08,'Deal 8% more melee damage to foes below half health.'],
++ ['Steady Posture','meleeArmor',.07,'Take 7% less melee damage.'],
++ ['War-tempered','meleeHurt',.1,'Deal 10% more melee damage while below half health.'],
++ ['Measured Force','meleeTempo',.1,'Recover 10% faster after melee attacks.'],
++ ['Full Draw','rangedFull',.1,'Deal 10% more ranged damage with at least 80 stamina.'],
+  ['Earthshaker','quake',2.5,24,'Strike nearby foes in every direction and delay their next attacks.'],
+  ['Berserker','fury',10,40,'For 10 seconds, deal 30% more melee damage and recover 20% faster after melee attacks.'],
+  ['Shieldbreaker','break',2,30,'Sunder the nearest foe in front of you and drain up to 35 of its guard stamina.']
+@@ -20,12 +21,12 @@
+  ['Keen Eyes','sight',1,'Reveal one extra tile of fog around you.'],
+  ['Still Aim','rangedStill',.05,'Deal 5% more ranged damage when standing still.'],
+  ['True Distance','range',.04,'Extend the reach of ranged attacks by 4%.'],
+- ['Gap Finder','opening',.05,'Deal 5% more damage against foes at 80% health or higher.'],
+- ['Spell Recognition','magicArmor',.04,'Take 4% less magic damage.'],
+- ['Patient Archer','rangedTempo',.05,'Recover 5% faster after ranged attacks.'],
+- ['Arrow Sense','rangedArmor',.04,'Take 4% less ranged damage.'],
+- ['Long Sight','eyeTime',2,'The classic Perception move lasts 2 seconds longer.'],
+- ['Far Shot','rangedFar',.06,'Deal 6% more ranged damage at 5 tiles or farther.'],
++ ['Gap Finder','opening',.08,'Deal 8% more damage against foes at 80% health or higher.'],
++ ['Spell Recognition','magicArmor',.08,'Take 8% less magic damage.'],
++ ['Patient Archer','rangedTempo',.08,'Recover 8% faster after ranged attacks.'],
++ ['Arrow Sense','rangedArmor',.1,'Take 10% less ranged damage.'],
++ ['Long Sight','eyeTime',4,'The classic Perception move lasts 4 seconds longer.'],
++ ['Far Shot','rangedFar',.12,'Deal 12% more ranged damage at 5 tiles or farther.'],
+  ['Eagle Survey','survey',12,36,'Immediately survey 12 extra tiles, then retain the wider sight for 12 seconds.'],
+  ['Marked Prey','mark',7,28,'Mark the nearest foe in front of you. All attackers deal 20% more damage to it for 9 seconds.'],
+  ['Pinning Volley','pin',7,32,'Hit up to three foes in a forward cone and slow their movement for 5 seconds.']
+@@ -34,12 +35,12 @@
+  ['Deep Lungs','sprintEffort',.06,'Sprinting drains 6% less stamina.'],
+  ['Field Rations','hunger',.06,'Hunger builds 6% more slowly.'],
+  ['Water Discipline','thirst',.06,'Thirst builds 6% more slowly.'],
+- ['Slow Breathing','stillRegen',.06,'Recover 6% more stamina while standing still.'],
++ ['Slow Breathing','stillRegen',.08,'Recover 8% more stamina while standing still.'],
+  ['Tough Constitution','starvation',.08,'Take 8% less damage from starvation and dehydration.'],
+- ['Mend Naturally','mend',.12,'Regain 0.12 health per second when well fed and not recently hurt.'],
+- ['Hardy Digestion','foodValue',.05,'Food restores 5% more hunger.'],
+- ['Efficient Hydration','waterValue',.05,'Drinks restore 5% more thirst.'],
+- ['Safe Recovery','bedHeal',.35,'Recover 0.35 health per second while resting in a safe bed.'],
++ ['Mend Naturally','mend',.2,'Regain 0.2 health per second when well fed and not recently hurt.'],
++ ['Hardy Digestion','foodValue',.1,'Food restores 10% more hunger.'],
++ ['Efficient Hydration','waterValue',.1,'Drinks restore 10% more thirst.'],
++ ['Safe Recovery','bedHeal',.5,'Recover 0.5 health per second while resting in a safe bed.'],
+  ['Unbroken Resolve','renew',30,37,'Immediately restore 30 health and 55 stamina.'],
+  ['Stone Skin','stone',10,44,'Take 45% less damage from attacks for 10 seconds.'],
+  ['Long March','march',16,45,'For 16 seconds, sprinting costs 45% less stamina and hunger and thirst build at half speed.']
+@@ -48,12 +49,12 @@
+  ['Gift of Rapport','gift',1,'Personal gifts grant 1 additional favor.'],
+  ['Trusted Confidant','questFavor',1,'Completing a resident’s quest grants 1 additional favor.'],
+  ['Warm Presence','companyRegen',.06,'Recover 6% more mana near a party member.'],
+- ['Shared Resolve','companyArmor',.03,'Take 3% less attack damage near a party member.'],
+- ['Field Encourager','rallyTime',2,'The classic Charisma move rallies allies for 2 extra seconds.'],
+- ['Trusted Healer','healOther',.06,'Healing spells restore 6% more health to someone other than yourself.'],
+- ['Banner Courage','homeArmor',.03,'Take 3% less attack damage on land you own.'],
+- ['Words of Comfort','companyMend',.10,'Regain 0.10 health per second near a party member when well fed and not recently hurt.'],
+- ['Generous Host','favoriteGift',1,'A gift the resident particularly likes grants 1 extra favor.'],
++ ['Shared Resolve','companyArmor',.07,'Take 7% less attack damage near a party member.'],
++ ['Field Encourager','rallyTime',4,'The classic Charisma move rallies allies for 4 extra seconds.'],
++ ['Trusted Healer','healOther',.08,'Healing spells restore 8% more health to someone other than yourself.'],
++ ['Banner Courage','homeArmor',.1,'Take 10% less attack damage on land you own.'],
++ ['Words of Comfort','companyMend',.2,'Regain 0.2 health per second near a party member when well fed and not recently hurt.'],
++ ['Generous Host','favoriteGift',2,'A gift the resident particularly likes grants 2 extra favor.'],
+  ['Battle Standard','banner',14,44,'Boost attack damage by 20% for yourself and nearby allies for 14 seconds.'],
+  ['Mercy Circle','mercy',6,42,'Restore 25 health to yourself and nearby injured allies.'],
+  ['Rallying Cry','rally',10,35,'Restore 35 stamina and speed up yourself and nearby allies for 10 seconds.']
+@@ -62,12 +63,12 @@
+  ['Clear Mind','manaRegen',.05,'Regenerate 5% more mana.'],
+  ['Economical Casting','manaEffort',.06,'Spells consume 6% less mana.'],
+  ['Spellcraft','magic',.04,'Deal 4% more spell damage.'],
+- ['Measured Casting','magicTempo',.05,'Recover 5% faster after casting attacks.'],
+- ['Ward Stitching','ward',.06,'Shield spells absorb 6% more projectile damage.'],
+- ['Tempered Flame','fire',.05,'Deal 5% more fire damage.'],
+- ['Deep Focus','manaLow',.07,'Regenerate 7% more mana while below 30 mana.'],
+- ['Mending Formula','healSelf',.06,'Healing spells restore 6% more health when cast on yourself.'],
+- ['Full Reservoir','magicFull',.05,'Deal 5% more spell damage with at least 80 mana.'],
++ ['Measured Casting','magicTempo',.08,'Recover 8% faster after casting attacks.'],
++ ['Ward Stitching','ward',.08,'Shield spells absorb 8% more projectile damage.'],
++ ['Tempered Flame','fire',.08,'Deal 8% more fire damage.'],
++ ['Deep Focus','manaLow',.1,'Regenerate 10% more mana while below 30 mana.'],
++ ['Mending Formula','healSelf',.1,'Healing spells restore 10% more health when cast on yourself.'],
++ ['Full Reservoir','magicFull',.1,'Deal 10% more spell damage with at least 80 mana.'],
+  ['Arcane Burst','burst',3.5,34,'Spend 20 mana to blast nearby foes with fire.'],
+  ['Mana Spring','spring',12,45,'Restore 25 mana now and triple mana regeneration for 12 seconds.'],
+  ['Aegis','aegis',5,46,'Protect yourself and nearby allies with projectile wards worth at least 45 damage.']
+@@ -75,13 +76,13 @@
+  agility:[
+  ['Light Foot','walk',.04,'Walk 4% faster.'],
+  ['Paced Stride','walkRegen',.06,'Recover 6% more stamina while walking.'],
+- ['Guarded Steps','guardWalk',.04,'Move 4% faster while blocking.'],
+- ['Trail Runner','roadMove',.04,'Move 4% faster on roads.'],
+- ['Wilderness Step','wildMove',.04,'Move 4% faster off roads.'],
++ ['Guarded Steps','guardWalk',.05,'Move 5% faster while blocking.'],
++ ['Trail Runner','roadMove',.08,'Move 8% faster on roads.'],
++ ['Wilderness Step','wildMove',.08,'Move 8% faster off roads.'],
+  ['Short Burst','runFull',.04,'Move 4% faster while sprinting with at least 80 stamina.'],
+- ['Relaxed Guard','guardEffort',.06,'Holding your guard drains 6% less stamina.'],
+- ['Fleet-footed','fleetTime',2,'The classic Agility move lasts 2 seconds longer.'],
+- ['Quick Recovery','emptyRegen',.06,'Recover 6% more stamina while below 20 stamina.'],
++ ['Relaxed Guard','guardEffort',.1,'Holding your guard drains 10% less stamina.'],
++ ['Fleet-footed','fleetTime',4,'The classic Agility move lasts 4 seconds longer.'],
++ ['Quick Recovery','emptyRegen',.1,'Recover 10% more stamina while below 20 stamina.'],
+  ['Windrunner','wind',8,35,'Move 30% faster for 8 seconds without going through obstacles.'],
+  ['Evasive Rhythm','evade',8,43,'Take 55% less damage from ranged hits for 8 seconds.'],
+  ['Blade Dance','dance',8,38,'Recover 35% faster after melee attacks and spend 30% less stamina on swings for 8 seconds.']
+@@ -90,19 +91,85 @@
+  ['Lucky Lessons','xp',.04,'Gain 4% more experience.'],
+  ['Fortune Favors','critical',.05,'Fortune critical hits deal 5% more damage.'],
+  ['Silver Lining','dangerArmor',.04,'Take 4% less attack damage below 30% health.'],
+- ['Fortune Held','fortuneTime',3,'Your classic Luck move stays ready for 3 extra seconds.'],
+- ['Scrappy Finish','finish',.04,'Deal 4% more attack damage to foes below 25% health.'],
+- ['Lucky Escape','nearDeathMove',.05,'Move 5% faster below 30 health.'],
+- ['Lucky Find','lootGold',.06,'A 6% seeded chance that a hostile drops one extra gold when you defeat it.'],
+- ['Turn of Chance','luckRegen',.06,'Recover 6% more stamina while a Fortune critical is ready.'],
+- ['Daring Strike','emptyPower',.04,'Deal 4% more attack damage below 25 stamina.'],
++ ['Fortune Held','fortuneTime',5,'Your classic Luck move stays ready for 5 extra seconds.'],
++ ['Scrappy Finish','finish',.08,'Deal 8% more attack damage to foes below 25% health.'],
++ ['Lucky Escape','nearDeathMove',.08,'Move 8% faster below 30 health.'],
++ ['Lucky Find','lootGold',.1,'A 10% seeded chance that a hostile drops one extra gold when you defeat it.'],
++ ['Turn of Chance','luckRegen',.1,'Recover 10% more stamina while a Fortune critical is ready.'],
++ ['Daring Strike','emptyPower',.1,'Deal 10% more attack damage below 25 stamina.'],
+  ['Loaded Dice','dice',10,37,'Your next three weapon attacks within 10 seconds are Fortune criticals.'],
+  ['Borrowed Time','borrow',10,52,'Survive one otherwise fatal attack at 1 health within 10 seconds.'],
+  ['Fortunate Reversal','reversal',22,42,'Restore 22 health and reset all seven original SPECIAL move cooldowns.']
+  ]
+ };
+-export const SPECIAL_TREES=Object.freeze(Object.fromEntries(Object.entries(sundry).map(([stat,rows])=>[stat,Object.freeze(rows.map((r,i)=>
+- Object.freeze({id:stat+'-'+(i+1),stat,tier:Math.floor(i/3),name:r[0],effect:r[1],amount:r[2],cooldown:i>=9?r[3]:0,description:r.at(-1)}))) ])));
++// New nodes append IDs 13–18 to preserve all learned nodes and move slots.
++const tierExtras={
++ strength:[
++ ['Fresh Steel','meleeFresh',.08,'Deal 8% more melee damage while above 85% health.'],
++ ['Blacksmith’s Grip','axeForce',.08,'Deal 8% more damage with axes.'],
++ ['Battering Ram','fortForce',.12,'Deal 12% more damage to defensive towers with melee strikes.'],
++ ['Hammer Rhythm','fullTempo',.10,'Recover 10% faster from melee attacks while above 75 stamina.'],
++ ['Fierce Reprisal','meleeReprisal',.12,'Deal 12% more melee damage for 4 seconds after taking a hit.'],
++ ['Unyielding Grip','lowMeleeEffort',.12,'Melee swings cost 12% less stamina when below 30 stamina.']
++ ],
++ perception:[
++ ['Close Aim','rangedClose',.08,'Deal 8% more ranged damage within 3 tiles.'],
++ ['Bolt Reader','boltForce',.08,'Deal 8% more damage with crossbows.'],
++ ['Track the Mark','markedForce',.12,'Deal 12% more ranged damage against foes marked by Marked Prey.'],
++ ['Dusk Eyes','nightSight',2,'Reveal two extra tiles of fog at night.'],
++ ['Warden’s Optics','eyeRange',.12,'Extend ranged weapon reach by an additional 12% while Eagle Eye is active.'],
++ ['High Ground','highShot',.12,'Deal 12% more ranged damage from higher ground or an upper floor.']
++ ],
++ endurance:[
++ ['Trail Hydration','runThirst',.08,'Thirst builds 8% more slowly while sprinting.'],
++ ['Cold Water','drinkTired',.08,'Drinks restore 8% more thirst when tired, below 40 stamina.'],
++ ['Rested Metabolism','bedNeed',.12,'Hunger and thirst build 12% more slowly while resting in a bed.'],
++ ['Steel Stomach','lowFood',.12,'Hunger builds 12% more slowly when below 30 food.'],
++ ['Desert Conditioning','lowWater',.12,'Thirst builds 12% more slowly when below 30 water.'],
++ ['Survival Instinct','starveStamina',.12,'Regenerate 12% more stamina while starving or dehydrated.']
++ ],
++ charisma:[
++ ['Common Cause','supplyGift',1,'Gifting wood or fiber to a resident earns one additional favor.'],
++ ['Field Fellowship','companyStamina',.08,'Recover 8% more stamina near a party member.'],
++ ['Earned Esteem','lowFavorQuest',3,'Finish a resident’s quest while below 35 favor with them to earn 3 extra favor.'],
++ ['Hard-Won Trust','lowFavorGift',3,'Give a gift while below 25 favor with a resident to earn 3 extra favor.'],
++ ['Hold the Banner','bannerResist',.12,'Take 12% less attack damage while under your Battle Standard buff.'],
++ ['Stand Together','rallyDamage',.12,'Deal 12% more attack damage while rallied.']
++ ],
++ intelligence:[
++ ['Quiet Study','indoorMana',.08,'Regenerate 8% more mana indoors.'],
++ ['Warding Lore','wardMeleeArmor',.08,'While a projectile ward is active, take 8% less melee damage.'],
++ ['Last Incantation','lowManaCost',.12,'Cast for 12% less mana while below 35 mana.'],
++ ['Lance Focus','lanceForce',.12,'Deal 12% more damage with Aether Lance.'],
++ ['Long Channel','magicRange',.10,'Extend the range of offensive spell projectiles by 10%.'],
++ ['Solitary Focus','arcaneMana',.12,'Regenerate 12% more mana while Arcane Surge is waiting to empower a spell.']
++ ],
++ agility:[
++ ['Woodland Feet','forestFeet',.08,'Move 8% faster over forest terrain.'],
++ ['Spring Step','lightSprint',.08,'Sprint 8% faster while not wearing armor.'],
++ ['Surefooted','snowFeet',.12,'Move 12% faster over snow-covered land.'],
++ ['Ford Runner','riverFeet',.12,'Move 12% faster while crossing a river off its bridge.'],
++ ['Retreat Tempo','walkingWounded',.12,'Move 12% faster for 4 seconds after taking a hit.'],
++ ['Guard Recovery','guardRegen',.12,'Regain 12% more stamina for 4 seconds after successfully blocking a hit.']
++ ],
++ luck:[
++ ['Narrow Escape','fortuneArmor',.08,'Take 8% less attack damage while a Fortune critical is ready.'],
++ ['Lucky Break','staminaOnKill',2,'Recover 2 stamina after defeating a hostile.'],
++ ['Lucky Draught','luckyDrink',.12,'Drinks restore 12% more thirst while a Fortune critical is ready.'],
++ ['Hard Lesson','killXP',.12,'Earn 12% more experience for personally defeating hostiles.'],
++ ['Streak of Fortune','diceForce',.12,'Deal 12% more damage while Loaded Dice is active.'],
++ ['Glint of Gold','goldEcho',.12,'A separate 12% chance that a hostile drops one extra gold when you defeat it.']
++ ]
++};
++
++const specialTierOrder=[[1,2,3],[4,5,6,13,14],[7,8,9,15,16,17,18],[10,11,12]];
++export const SPECIAL_TREES=Object.freeze(Object.fromEntries(Object.entries(sundry).map(([stat,original])=>{
++ const rows=[...original,...tierExtras[stat]];
++ return [stat,Object.freeze(specialTierOrder.flatMap((ids,tier)=>ids.map(index=>{
++  const r=rows[index-1];
++  return Object.freeze({id:stat+'-'+index,stat,tier,name:r[0],effect:r[1],amount:r[2],cooldown:tier===3?r[3]:0,description:r.at(-1)});
++ })))];
++})));
+ const specialIndex=Object.fromEntries(Object.values(SPECIAL_TREES).flat().map(n=>[n.id,n]));
+ export function specialNode(id){return typeof id==='string'&&Object.hasOwn(specialIndex,id)?specialIndex[id]:null;}
+ export function specialRank(p,stat){const n=p?.stats?.[stat];return Number.isFinite(n)?Math.min(SPECIAL_MAX,Math.max(1,Math.floor(n))):1;}
+@@ -114,7 +181,7 @@
+  let picks=specialCache.get(ids);
+  if(!picks){
+   const nodes=new Set(),effects={};
+-  for(const id of ids.slice(0,84)){const n=specialNode(id);if(n&&!nodes.has(id)){nodes.add(id);if(!n.cooldown)effects[n.effect]=n.amount;}}
++  for(const id of ids.slice(0,126)){const n=specialNode(id);if(n&&!nodes.has(id)){nodes.add(id);if(!n.cooldown)effects[n.effect]=n.amount;}}
+   picks={nodes,effects};specialCache.set(ids,picks);
+  }
+  return picks;
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -310,7 +310,7 @@
+  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
+  localPose??={...me()};
+  const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
+- localPose.specialPicks=me().specialPicks;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
++ localPose.specialPicks=me().specialPicks;localPose.lastHurt=me().lastHurt;localPose.armor=me().armor;localPose.gearEquipped=me().gearEquipped;localPose.gearItems=me().gearItems;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
+@@ -1638,7 +1638,7 @@
+    (parents.length?'<p><b>Parents:</b> '+esc(parents.map(name).join(', '))+'</p>':'')+
+    (spouse?'<p><b>Spouse:</b> '+esc(spouse.name??'Unnamed')+'</p>':'')+
+    (offspring.length?'<p><b>Children:</b> '+esc(offspring.map(name).join(', '))+'</p>':'')+
+-   (fallen&&successor?button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
++   (fallen&&successor?'<small>Your heir inherits some base stats, but starts with a fresh SPECIAL perk tree.</small>'+button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
+  };
+  const groups=[...boards.entries()].sort(([a],[b])=>(a<0?Infinity:a)-(b<0?Infinity:b));
+  const roster=groups.map(([g,members])=>{

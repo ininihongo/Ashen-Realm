@@ -57,7 +57,7 @@ const ancestor=(s,n)=>n.role?n.familyIdentity??n.id+'@'+(n.life??0):n.id;
  m.spouse='p2@0';p.spouse=m.id;p.lineageRoot='p2@0';
  const dead=s.people.Child={...person('Child','female'),hp:0,parents:[m.id,'p2@0'],ageOrigin:-34};
  const living=s.people.Grandchild={...person('Grandchild','male'),parents:['Child','Alden'],ageOrigin:-28,stats:{strength:2}};
- p.stats.strength=9;
+ p.stats.strength=20;p.specialPicks=['strength-1','strength-4','strength-7','strength-10'];p.specialSlots=['strength-10',null,null];
  const roster=familyTree(s,p);
  assert(roster.some(n=>n.id===dead.id&&!n.alive&&n.parents.includes('p2@0')));
  assert(roster.some(n=>n.id===living.id&&n.eligible&&n.relation==='Grandchild'));
@@ -67,7 +67,7 @@ const ancestor=(s,n)=>n.role?n.familyIdentity??n.id+'@'+(n.life??0):n.id;
  assert(!applyRealm(s,2,{action:'succession',choice:'new'}).ok);
  assert(applyRealm(s,2,{action:'succession',choice:'heir',id:living.id}).ok);
  const next=s.players[2];
- assert.equal(next.ageOrigin,-28);assert.equal(next.stats.strength,4);
+ assert.equal(next.ageOrigin,-28);assert.equal(next.stats.strength,5);assert.equal(next.specialPicks,undefined);assert.equal(next.specialSlots,undefined);
  assert.equal(next.lineageRoot,'p2@0');assert.equal(next.familyIdentity,living.id);
  assert.equal(next.x,living.x);assert.equal(s.people[living.id],undefined);
 }

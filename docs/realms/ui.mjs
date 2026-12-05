@@ -240,7 +240,7 @@ const shiftKeys=new Set();
  if(clickPrediction){localPose={...clickPrediction};clickPrediction=null;correction=null;}
  localPose??={...me()};
  const accepted=travel.buffer(...direction,travelMs,run);if(!accepted)return;
- localPose.specialPicks=me().specialPicks;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+ localPose.specialPicks=me().specialPicks;localPose.lastHurt=me().lastHurt;localPose.armor=me().armor;localPose.gearEquipped=me().gearEquipped;localPose.gearItems=me().gearItems;localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  const ox=localPose.x,oy=localPose.y;
  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
  const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
@@ -1543,7 +1543,7 @@ function familyChart(p,fallen=false){
    (parents.length?'<p><b>Parents:</b> '+esc(parents.map(name).join(', '))+'</p>':'')+
    (spouse?'<p><b>Spouse:</b> '+esc(spouse.name??'Unnamed')+'</p>':'')+
    (offspring.length?'<p><b>Children:</b> '+esc(offspring.map(name).join(', '))+'</p>':'')+
-   (fallen&&successor?button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
+   (fallen&&successor?'<small>Your heir inherits some base stats, but starts with a fresh SPECIAL perk tree.</small>'+button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
  };
  const groups=[...boards.entries()].sort(([a],[b])=>(a<0?Infinity:a)-(b<0?Infinity:b));
  const roster=groups.map(([g,members])=>{

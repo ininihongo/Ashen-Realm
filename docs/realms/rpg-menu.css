@@ -244,3 +244,13 @@
 .minimal-shell .ability-slot.earned-move{border-color:#c69e57;outline:1px solid #63502f}
 @media (hover:none){.special-description{display:block}}
 @media (max-width:520px){.special-card{padding:4px}.special-card button{min-height:32px}.special-title{font-size:.82rem}.special-grid{gap:4px}}
+
+/* Wider mastery sheet; wrap the larger tiers on narrow touch screens. */
+.minimal-shell dialog[data-sheet=special]{width:min(calc(100vw - 24px),1040px)}
+@media(min-width:820px){
+ .special-grid[data-cols="5"]{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .special-grid[data-cols="7"]{grid-template-columns:repeat(7,minmax(0,1fr))}
+}
+@media(max-width:520px){
+ .special-grid[data-cols="5"],.special-grid[data-cols="7"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

@@ -11,8 +11,8 @@ const state=()=>{const s=createRealm(6159,6);s.localDialogue=true;s.options=opts
 const go=(s,type,extra={},role=2)=>applyRealm(s,role,{action:type,...extra});
 const learned=(s,stat,picks)=>{const p=s.players[2];p.stats[stat]=60;for(const i of picks){const r=go(s,'specialLearn',{id:stat+'-'+i});assert(r.ok,r.message);}return p;};
 assert.equal(Object.keys(SPECIAL_TREES).length,7);
-assert.equal(all.length,84);assert.equal(new Set(all.map(x=>x.effect)).size,84);
-assert.equal(new Set(all.map(x=>x.name)).size,84);assert.equal(all.filter(x=>x.cooldown).length,21);
+assert.equal(all.length,SPECIAL_MAX/5*7);assert.equal(new Set(all.map(x=>x.effect)).size,all.length);
+assert.equal(new Set(all.map(x=>x.name)).size,all.length);assert.equal(all.filter(x=>x.cooldown).length,21);
 assert.equal(specialNode('__proto__'),null);
 {
  const s=state(),p=s.players[2],u=id=>go(s,'specialLearn',{id});
@@ -76,4 +76,4 @@ for(const list of Object.values(SPECIAL_TREES))for(const n of list.filter(x=>x.c
  predictRealmStep(s,p,1,0,.02);predictRealmStep(s,other,1,0,.02);
  assert(p.x>other.x,'movement perks run in shared prediction');
 }
-console.log('PASS SPECIAL: 84 unique upgrades, four gated tiers, old-save unlocks, persistence, all 21 moves, host-owned state, movement and survival effects.');
+console.log('PASS SPECIAL: unique upgrades, four gated tiers, old-save unlocks, persistence, all 21 moves, host-owned state, movement and survival effects.');
