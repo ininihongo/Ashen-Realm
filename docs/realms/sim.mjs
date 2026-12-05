@@ -465,7 +465,7 @@ function startHeroRest(s,p,mode){
  }
  const now=realmCalendarTime(s),today=Math.floor(now/DAY)*DAY,firstLight=today+17;
  const until=mode==='hour'?now+DAY/24:firstLight<=now+.04?firstLight+DAY:firstLight;
- p.goal=null;p.task=null;p.guardHeld=false;
+ p.goal=null;p.task=null;p.guardHeld=false;stopRealmStride(p);
  p.rest={house:bed.id,floor:bed.floor,until,mode,settled:false};
  return null;
 }
@@ -824,7 +824,7 @@ function recoverRealmStamina(s,p,start,dt){
 }
 export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  const length=Math.hypot(dx,dy);if(!length)return;
- if(p.rest){endFamilyRest(s,p);delete p.rest;}
+ if(p.rest)return;
  const oldX=p.x,oldY=p.y;
  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
@@ -871,6 +871,7 @@ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
 }
 export function replayRealmMotion(s,p,path,budget=Infinity){
+ if(p.rest)return 0;
  let used=0;
  for(const [dx,dy,ms,sprint] of path){
   let rest=Math.min(ms,budget-used);if(rest<=0)break;
@@ -880,7 +881,7 @@ export function replayRealmMotion(s,p,path,budget=Infinity){
  return used;
 }
 export function predictRealmGoal(s,p,dt){
- if(p.hp<=0||!p.goal)return;
+ if(p.hp<=0||p.rest||!p.goal)return;
  const x=p.x,y=p.y;
  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
  if(p.x!==x||p.y!==y)noteRealmStride(s,p,false);
@@ -4829,7 +4830,7 @@ function moveDuringBattle(s,p,path,budget){
  };
 }
 export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
- const p=s.players[role],moves=moveDuringBattle(s,p,path,budget);
+ const p=s.players[role],moves=moveDuringBattle(s,p,p.rest?[]:path,budget);
  advanceRealm(s,seconds*REALM_PLAY_RATE,active,false,moves);
  if(p.hp>0)moves.next(budget-moves.used);
  return moves.used;
@@ -4872,7 +4873,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    const p=s.players[i];if(!p)continue;
    const strideX=p.x,strideY=p.y;
    if(p.rest)checkHeroRest(s,p,dt);
-   if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
+   if(!frameDriven&&p.hp>0&&!p.rest&&p.goal&&walk(s,p,p.goal,dt,5.2)){
     p.goal=null;
     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
    }
@@ -5589,17 +5590,24 @@ function continueAfterDeath(s,p,a){
  return msg(true,line);
 }
 
+function dropHeldCorpse(s,p){
+ const d=corpseOnActor(s,p);
+ if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
+ delete p.bodyCarry;return msg(true,'Body placed at your feet.');
+}
 export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
- if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type)){stopRealmRest(s,p);return socialAction(s,p,a,type);}
+ if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type))return socialAction(s,p,a,type);
  if(type==='endRun'&&s.dynasty===1){
   if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
   dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
  }
  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
  if(type==='succession')return continueAfterDeath(s,p,a);
- if(p.rest&&!['sleep','wake','unstuck','keepSpeak','endSpeak'].includes(type))stopRealmRest(s,p);
+ if(p.rest&&type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+ if(p.rest&&!['wake','stop','keepSpeak','endSpeak'].includes(type))return msg(false,'Select Wake before moving or doing anything else.');
+ if(type==='attack'&&p.bodyCarry&&p.hp>0)return dropHeldCorpse(s,p);
  if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
   return msg(false,'A character’s base appearance and gender are permanent.');
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
@@ -5774,13 +5782,9 @@ export function applyRealm(s,role,a){
   if(!canReachCorpse(s,p,d))return msg(false,'Stand within reach of an unreserved body you are allowed to move.');
   if(p.bodyCart)return msg(false,'Unhitch the cart before carrying a body.');
   if(!holdBody(s,p,d))return msg(false,'You can carry only one body.');
-  return msg(true,'Body carried. Use the Field Menu to put it down, or bring it to a handcart.');
+  return msg(true,'Body carried. Press Attack to put it down, use the Field Menu, or bring it to a handcart.');
  }
- case 'dropCorpse':{
-  const d=corpseOnActor(s,p);
-  if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
-  delete p.bodyCarry;return msg(true,'Body placed at your feet.');
- }
+ case 'dropCorpse':return dropHeldCorpse(s,p);
  case 'hitchBodyCart':case 'loadBodyCart':case 'unloadBodyCart':
   return looseBodyCart(s,p,a,type);
  case 'corpseLoot':case 'harvestCorpse':{

@@ -21,7 +21,7 @@ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audi
 import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
 import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
-import {enableOceanCycle,enableFullerWater} from './hydrology.mjs';
+import {enableOceanCycle,enableFullerWater,enableDoubledWater} from './hydrology.mjs';
 import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
 import {renderRealmForge} from './gear-ui.mjs';
 import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
@@ -169,6 +169,7 @@ function receive(v,a={}){
  if(v.party)party=v.party;
  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
  if(v.world||v.patch){
+  const wasResting=!!me().rest;
   const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
   const clearances=new Map(Object.values(s.players).map(p=>[p.id,p.clearanceMove??0]));
   if(v.patch){
@@ -197,7 +198,10 @@ function receive(v,a={}){
    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
    if(history.length>12)history.shift();
   }
-  if(localPose&&mode==='live'&&!clickPrediction){
+  if(mode==='live'&&me().rest){
+   if(!wasResting)travel.reset();
+   localPose={...me()};correction=null;clickPrediction=null;strideX=strideY=0;lastVisualStride=null;
+  }else if(localPose&&mode==='live'&&!clickPrediction){
    const predicted=travel.replay(s,me());
    const changedFloor=predicted.inside!==localPose.inside||
      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
@@ -255,7 +259,7 @@ const shiftKeys=new Set();
  let resetTouch=()=>{},touchInspect=false;
  function sample(now){
  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
- if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
+ if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||me().rest||ms<=0)return;
  const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
  if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
  const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
@@ -366,7 +370,7 @@ function action(a,quiet=false){
     sample(mark);
     const aim=a.aim??aimHero(localPose??interpolated.get(me().id)??me());
     if(aim)a={...a,aim};
-    if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
+    if(!me().rest&&(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength')){
      if(combatPresentation.busy())return false;
      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
      setRealmFacing(actor,aim);
@@ -375,7 +379,7 @@ function action(a,quiet=false){
      if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
       touchStrike=strike={aim:[cue.x,cue.y]};
     }
-    if(a.action==='move'&&!movingInput()){
+    if(a.action==='move'&&!movingInput()&&!me().rest){
      const visual=interpolated.get(me().id)??me();
      clickPrediction={...me(),...visual,x:visual.x,y:visual.y,goal:{x:a.x,y:a.y},confirmed:false};
     }
@@ -523,7 +527,7 @@ if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  impacts.reset(s.impactSerial??0);contactUntil=0;
  enableDirector(s,{combat:true});
- if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableFullerWater(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+ if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableFullerWater(s);enableDoubledWater(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
@@ -964,14 +968,27 @@ async function gatherClick(node,aim){
   }
  }finally{gatherPending=false;}
 }
+let corpseDropPending=false;
+function dropBodyWithAttack(){
+ if(!me().bodyCarry)return false;
+ if(!corpseDropPending){
+  corpseDropPending=true;
+  void action({action:'dropCorpse'}).finally(()=>{corpseDropPending=false;});
+ }
+ return true;
+}
 function primaryCombat(aim,meleeOnly=false){
+ if(dropBodyWithAttack())return true;
  const spell=me().readySpell;
  const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
  if(meleeOnly&&(readied||previewCombatCue(s,me(),{action:'attack'})?.kind!=='melee'))return false;
  return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
 }
 function primaryAction(picked,meleeOnly=false){
- if(guardKey||me().hp<=0)return;
+ if(me().hp<=0)return;
+ if((meleeOnly&&picked?.sel==='node')||me().rest)return false;
+ if(picked?.sel!=='node'&&dropBodyWithAttack())return true;
+ if(guardKey)return;
  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
  if(picked?.sel==='node'){
   const d=distance(eye,picked);
@@ -1044,7 +1061,7 @@ function mapRelease(e){
    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
   }
   if(picked?.sel==='enemy'){
-   if(guardKey)return;
+   if(dropBodyWithAttack()||guardKey)return;
    const foe=s.foes[picked.id];
    if(!foe||foe.hp<=0||foe.dead)return;
    const {eye,aim:prior}=lookingAround(),dx=foe.x-eye.x,dy=foe.y-eye.y,d=Math.hypot(dx,dy);
@@ -1103,7 +1120,7 @@ function nearbyDoor(){
  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
 }
 async function attack(){
- if(layoutEditor.active())return;
+ if(layoutEditor.active()||dropBodyWithAttack())return;
  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
  if(door)return action({action:'door',id:door.id,mode:'strike'});
@@ -1240,7 +1257,7 @@ function hud(force=false){
    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
  $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?(p.runEnded?'Game over · no surviving heir':'Game over · choose an heir'):'');
 
- $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+ $('attack').disabled=mode==null||!p.bodyCarry&&(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
  $('interact').disabled=!mode||p.hp<=0;
  const useLabel=placing?.type==='marketZone'?'Finish zone':selected?'Use target':'Interact';
@@ -1756,7 +1773,7 @@ function body(){
    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
  }
- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. While carrying a body, Attack puts it down instead. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
 
  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
@@ -1787,7 +1804,7 @@ function body(){
    button('Break down door',{act:'doorChoice',id:b.id,mode:'strike'});
  }
  if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
- else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
+ else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Choose Wake or press Escape to get up early. Walking and sprinting cannot wake you.</p>'+
   button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+
   (familyEligibleBed(s,p)?(s.socialView?.spouse?
    '<p>Both of you must choose this at the same bed at night to try for a child.</p>'+button('Try for a child together',{act:'sleep',mode:'family'}):
@@ -2101,7 +2118,7 @@ $('body').addEventListener('click',async e=>{
  if(act==='viewConstruction')return open('construction',a.id);
  if(act==='openBed')return open('bed');
  if(act==='sleep'){
-  if(await action({action:'sleep',mode:a.mode})){$('dialog').close();keys.clear();if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Press Escape or move to wake.');}
+  if(await action({action:'sleep',mode:a.mode})){stopMotion();$('dialog').close();hud(true);if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Choose Wake or press Escape to get up.');}
   return;
  }
  if(act==='converse'){await talkTo(a.id);return;}
@@ -2302,7 +2319,7 @@ function keydown(e){
  }
  if(k==='i'&&!e.repeat){e.preventDefault();open('pack');return;}
  if(k==='v'&&firstUnlocked&&viewStyle==='relief'&&!e.repeat){e.preventDefault();changePerspective(!cam.fp);return;}
- if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
+ if(k==='escape'&&!me().rest&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
  if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
@@ -2339,7 +2356,8 @@ const touchControls=attachTouchControls({
  },
  tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
  doubleTap(e){
-  if(guardKey||placing||touchInspect)return;
+  if(placing||touchInspect)return;
+  if(dropBodyWithAttack()||guardKey)return;
   sample(performance.now());touchOwnsFacing=true;pointer=null;
   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
   const point=canvasPoint({x:e.clientX,y:e.clientY});
@@ -2479,7 +2497,7 @@ function pollRealmGamepad(now){
  const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
  if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
  if(state.pushed(PAD.accept))padClick();
- else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
+ else if(state.pushed(PAD.attack)&&!placing&&!dropBodyWithAttack())void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
 }
 window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
 document.addEventListener('keydown',e=>{

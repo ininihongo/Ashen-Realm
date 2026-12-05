@@ -1,0 +1,994 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 093">093</span><span>Bed Rest, Body Drop &amp; Fuller Water</span></summary>
++<ul><li>Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.</li><li>Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.</li><li>Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
+ <ul><li>Faction owners can grant Building, Interaction and Jobs separately under Friends → Faction. Membership alone grants no access.</li><li>Authorized builders can cancel work or demolish empty buildings. Stored goods remain with the faction owner.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 091">091</span><span>Clear Construction</span></summary>
+ <ul><li>Completed buildings and upgrades clear people and movable objects from the footprint before the new hitbox takes effect.</li><li>Use Field Menu → Unstuck to check whether your character can walk. It only moves a trapped character to a safe nearby space.</li></ul></details>
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -81,6 +81,28 @@
+ export function enableFullerWater(s){
+  if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
+  s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
++}
++// Once per realm, transfer a full matching share of mapped liquid stock
++// from the expanded sea reserve. Avoid changing carried water or the weather.
++export function enableDoubledWater(s){
++ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion!==1||s.waterBodyVolume===2)return false;
++ const feeds=s.waterFeeds??={},loose=s.voxelWater??={},beds=s.riverBeds??={};
++ const debit=Object.values(feeds).reduce((a,n)=>a+n,0)+Object.values(loose).reduce((a,n)=>a+n,0);
++ s.waterBodyVolume=2;
++ if(debit&&!drawOceanWater(s,debit)){delete s.waterBodyVolume;return false;}
++ for(const [k,n] of Object.entries(feeds)){
++  if(!n)continue;feeds[k]=n*2;
++  if(!beds[k]||s.roads?.[k]||s.roadLines?.[k]||s.roadBridges?.[k]||s.footpaths?.[k]||
++    s.voxelStrata?.[k]||s.sedimentBed?.[k]||Object.hasOwn(s.tileEarth??{},k))continue;
++  const [x,y]=k.split(',').map(Number);
++  if(s.earth?.[cellKey(...chunkAt(x,y))])continue;
++  // Maintain the pre-existing waterline for unmodified channels while adding volume.
++  // Impacted columns still flow normally and cannot seep through raised terrain.
++  beds[k]=Math.min(100,beds[k]+n/8);
++ }
++ for(const [k,n] of Object.entries(loose))if(n)loose[k]=n*2;
++ for(const k of Object.keys(s.riverChart??{}))if(s.riverChart[k]===6)s.riverChart[k]=7;
++ s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
+ }
+ const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+ // The balance uses whole water packets. Deterministic fractional rounding
+@@ -147,7 +169,8 @@
+   // A broad shallow shoulder shares the graded waterline, instead of
+   // becoming a second trough. The coastal taper meets the same estuary.
+   const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
+-  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
++  const sized=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
++  const units=s.waterBodyVolume===2?sized*2:sized;
+   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
+   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -465,7 +465,7 @@
+  }
+  const now=realmCalendarTime(s),today=Math.floor(now/DAY)*DAY,firstLight=today+17;
+  const until=mode==='hour'?now+DAY/24:firstLight<=now+.04?firstLight+DAY:firstLight;
+- p.goal=null;p.task=null;p.guardHeld=false;
++ p.goal=null;p.task=null;p.guardHeld=false;stopRealmStride(p);
+  p.rest={house:bed.id,floor:bed.floor,until,mode,settled:false};
+  return null;
+ }
+@@ -824,7 +824,7 @@
+ }
+ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
+  const length=Math.hypot(dx,dy);if(!length)return;
+- if(p.rest){endFamilyRest(s,p);delete p.rest;}
++ if(p.rest)return;
+  const oldX=p.x,oldY=p.y;
+  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
+  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
+@@ -871,6 +871,7 @@
+  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
+ }
+ export function replayRealmMotion(s,p,path,budget=Infinity){
++ if(p.rest)return 0;
+  let used=0;
+  for(const [dx,dy,ms,sprint] of path){
+   let rest=Math.min(ms,budget-used);if(rest<=0)break;
+@@ -880,7 +881,7 @@
+  return used;
+ }
+ export function predictRealmGoal(s,p,dt){
+- if(p.hp<=0||!p.goal)return;
++ if(p.hp<=0||p.rest||!p.goal)return;
+  const x=p.x,y=p.y;
+  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
+  if(p.x!==x||p.y!==y)noteRealmStride(s,p,false);
+@@ -4829,7 +4830,7 @@
+  };
+ }
+ export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
+- const p=s.players[role],moves=moveDuringBattle(s,p,path,budget);
++ const p=s.players[role],moves=moveDuringBattle(s,p,p.rest?[]:path,budget);
+  advanceRealm(s,seconds*REALM_PLAY_RATE,active,false,moves);
+  if(p.hp>0)moves.next(budget-moves.used);
+  return moves.used;
+@@ -4872,7 +4873,7 @@
+    const p=s.players[i];if(!p)continue;
+    const strideX=p.x,strideY=p.y;
+    if(p.rest)checkHeroRest(s,p,dt);
+-   if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
++   if(!frameDriven&&p.hp>0&&!p.rest&&p.goal&&walk(s,p,p.goal,dt,5.2)){
+     p.goal=null;
+     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
+    }
+@@ -5589,17 +5590,24 @@
+  return msg(true,line);
+ }
+ 
++function dropHeldCorpse(s,p){
++ const d=corpseOnActor(s,p);
++ if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
++ delete p.bodyCarry;return msg(true,'Body placed at your feet.');
++}
+ export function applyRealm(s,role,a){
+  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
+  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
+- if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type)){stopRealmRest(s,p);return socialAction(s,p,a,type);}
++ if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type))return socialAction(s,p,a,type);
+  if(type==='endRun'&&s.dynasty===1){
+   if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
+   dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
+  }
+  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+- if(p.rest&&!['sleep','wake','unstuck','keepSpeak','endSpeak'].includes(type))stopRealmRest(s,p);
++ if(p.rest&&type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
++ if(p.rest&&!['wake','stop','keepSpeak','endSpeak'].includes(type))return msg(false,'Select Wake before moving or doing anything else.');
++ if(type==='attack'&&p.bodyCarry&&p.hp>0)return dropHeldCorpse(s,p);
+  if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
+   return msg(false,'A character’s base appearance and gender are permanent.');
+  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+@@ -5774,13 +5782,9 @@
+   if(!canReachCorpse(s,p,d))return msg(false,'Stand within reach of an unreserved body you are allowed to move.');
+   if(p.bodyCart)return msg(false,'Unhitch the cart before carrying a body.');
+   if(!holdBody(s,p,d))return msg(false,'You can carry only one body.');
+-  return msg(true,'Body carried. Use the Field Menu to put it down, or bring it to a handcart.');
+- }
+- case 'dropCorpse':{
+-  const d=corpseOnActor(s,p);
+-  if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
+-  delete p.bodyCarry;return msg(true,'Body placed at your feet.');
+- }
++  return msg(true,'Body carried. Press Attack to put it down, use the Field Menu, or bring it to a handcart.');
++ }
++ case 'dropCorpse':return dropHeldCorpse(s,p);
+  case 'hitchBodyCart':case 'loadBodyCart':case 'unloadBodyCart':
+   return looseBodyCart(s,p,a,type);
+  case 'corpseLoot':case 'harvestCorpse':{
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -21,7 +21,7 @@
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+ import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
+-import {enableOceanCycle,enableFullerWater} from './hydrology.mjs';
++import {enableOceanCycle,enableFullerWater,enableDoubledWater} from './hydrology.mjs';
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+ import {renderRealmForge} from './gear-ui.mjs';
+ import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
+@@ -169,6 +169,7 @@
+  if(v.party)party=v.party;
+  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
+  if(v.world||v.patch){
++  const wasResting=!!me().rest;
+   const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
+   const clearances=new Map(Object.values(s.players).map(p=>[p.id,p.clearanceMove??0]));
+   if(v.patch){
+@@ -197,7 +198,10 @@
+    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
+    if(history.length>12)history.shift();
+   }
+-  if(localPose&&mode==='live'&&!clickPrediction){
++  if(mode==='live'&&me().rest){
++   if(!wasResting)travel.reset();
++   localPose={...me()};correction=null;clickPrediction=null;strideX=strideY=0;lastVisualStride=null;
++  }else if(localPose&&mode==='live'&&!clickPrediction){
+    const predicted=travel.replay(s,me());
+    const changedFloor=predicted.inside!==localPose.inside||
+      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+@@ -255,7 +259,7 @@
+  let resetTouch=()=>{},touchInspect=false;
+  function sample(now){
+  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
+- if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
++ if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||me().rest||ms<=0)return;
+  const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
+  if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
+  const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
+@@ -366,7 +370,7 @@
+     sample(mark);
+     const aim=a.aim??aimHero(localPose??interpolated.get(me().id)??me());
+     if(aim)a={...a,aim};
+-    if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
++    if(!me().rest&&(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength')){
+      if(combatPresentation.busy())return false;
+      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+      setRealmFacing(actor,aim);
+@@ -375,7 +379,7 @@
+      if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
+       touchStrike=strike={aim:[cue.x,cue.y]};
+     }
+-    if(a.action==='move'&&!movingInput()){
++    if(a.action==='move'&&!movingInput()&&!me().rest){
+      const visual=interpolated.get(me().id)??me();
+      clickPrediction={...me(),...visual,x:visual.x,y:visual.y,goal:{x:a.x,y:a.y},confirmed:false};
+     }
+@@ -523,7 +527,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableFullerWater(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableFullerWater(s);enableDoubledWater(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+@@ -964,14 +968,27 @@
+   }
+  }finally{gatherPending=false;}
+ }
++let corpseDropPending=false;
++function dropBodyWithAttack(){
++ if(!me().bodyCarry)return false;
++ if(!corpseDropPending){
++  corpseDropPending=true;
++  void action({action:'dropCorpse'}).finally(()=>{corpseDropPending=false;});
++ }
++ return true;
++}
+ function primaryCombat(aim,meleeOnly=false){
++ if(dropBodyWithAttack())return true;
+  const spell=me().readySpell;
+  const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
+  if(meleeOnly&&(readied||previewCombatCue(s,me(),{action:'attack'})?.kind!=='melee'))return false;
+  return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
+ }
+ function primaryAction(picked,meleeOnly=false){
+- if(guardKey||me().hp<=0)return;
++ if(me().hp<=0)return;
++ if((meleeOnly&&picked?.sel==='node')||me().rest)return false;
++ if(picked?.sel!=='node'&&dropBodyWithAttack())return true;
++ if(guardKey)return;
+  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
+  if(picked?.sel==='node'){
+   const d=distance(eye,picked);
+@@ -1044,7 +1061,7 @@
+    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
+   }
+   if(picked?.sel==='enemy'){
+-   if(guardKey)return;
++   if(dropBodyWithAttack()||guardKey)return;
+    const foe=s.foes[picked.id];
+    if(!foe||foe.hp<=0||foe.dead)return;
+    const {eye,aim:prior}=lookingAround(),dx=foe.x-eye.x,dy=foe.y-eye.y,d=Math.hypot(dx,dy);
+@@ -1103,7 +1120,7 @@
+  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
+ }
+ async function attack(){
+- if(layoutEditor.active())return;
++ if(layoutEditor.active()||dropBodyWithAttack())return;
+  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
+  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
+  if(door)return action({action:'door',id:door.id,mode:'strike'});
+@@ -1240,7 +1257,7 @@
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+  $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?(p.runEnded?'Game over · no surviving heir':'Game over · choose an heir'):'');
+ 
+- $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
++ $('attack').disabled=mode==null||!p.bodyCarry&&(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
+  $('interact').disabled=!mode||p.hp<=0;
+  const useLabel=placing?.type==='marketZone'?'Finish zone':selected?'Use target':'Interact';
+@@ -1756,7 +1773,7 @@
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
++ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. While carrying a body, Attack puts it down instead. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ 
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+@@ -1787,7 +1804,7 @@
+    button('Break down door',{act:'doorChoice',id:b.id,mode:'strike'});
+  }
+  if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
+- else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
++ else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Choose Wake or press Escape to get up early. Walking and sprinting cannot wake you.</p>'+
+   button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+
+   (familyEligibleBed(s,p)?(s.socialView?.spouse?
+    '<p>Both of you must choose this at the same bed at night to try for a child.</p>'+button('Try for a child together',{act:'sleep',mode:'family'}):
+@@ -2101,7 +2118,7 @@
+  if(act==='viewConstruction')return open('construction',a.id);
+  if(act==='openBed')return open('bed');
+  if(act==='sleep'){
+-  if(await action({action:'sleep',mode:a.mode})){$('dialog').close();keys.clear();if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Press Escape or move to wake.');}
++  if(await action({action:'sleep',mode:a.mode})){stopMotion();$('dialog').close();hud(true);if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Choose Wake or press Escape to get up.');}
+   return;
+  }
+  if(act==='converse'){await talkTo(a.id);return;}
+@@ -2302,7 +2319,7 @@
+  }
+  if(k==='i'&&!e.repeat){e.preventDefault();open('pack');return;}
+  if(k==='v'&&firstUnlocked&&viewStyle==='relief'&&!e.repeat){e.preventDefault();changePerspective(!cam.fp);return;}
+- if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
++ if(k==='escape'&&!me().rest&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
+  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
+  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
+  if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
+@@ -2339,7 +2356,8 @@
+  },
+  tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
+  doubleTap(e){
+-  if(guardKey||placing||touchInspect)return;
++  if(placing||touchInspect)return;
++  if(dropBodyWithAttack()||guardKey)return;
+   sample(performance.now());touchOwnsFacing=true;pointer=null;
+   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
+   const point=canvasPoint({x:e.clientX,y:e.clientY});
+@@ -2479,7 +2497,7 @@
+  const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
+  if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
+  if(state.pushed(PAD.accept))padClick();
+- else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
++ else if(state.pushed(PAD.attack)&&!placing&&!dropBodyWithAttack())void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
+ }
+ window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
+ document.addEventListener('keydown',e=>{
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,mobileColumnLimit,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -152,7 +152,7 @@
+ }
+ export function placeLooseWater(s,x,y,count,splash=true){
+  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0,after=n+count;
+- if(!Number.isInteger(count)||after<0||after>MOBILE_WATER_LIMIT)return false;
++ if(!Number.isInteger(count)||after<0||after>mobileColumnLimit(s))return false;
+  const revision=s.waterRevision??0;
+  let census=vsLooseCounts.get(water);
+  if(census?.revision!==revision)census=null;
+@@ -304,7 +304,7 @@
+  if(!channel(initial))return 0;
+  const column=(u,v)=>spillColumn(s,u,v);
+  const choose=(to,headGap)=>{
+-  if(looseWaterAt(s,to.x,to.y)>=MOBILE_WATER_LIMIT)return null;
++  if(looseWaterAt(s,to.x,to.y)>=mobileColumnLimit(s))return null;
+   const target=to.head??to.bed;
+   let best=null,back=null;
+   for(const [dx,dy] of voxelOffsets){
+@@ -346,7 +346,7 @@
+ }
+ function spillEdge(s,a,b){
+  const unit=waterUnitHeight(s);
+- if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
++ if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=mobileColumnLimit(s))return null;
+  const sill=vsSill(s,a,b),rim=Math.max(sill,b.bed),drop=a.head-(b.head??b.bed);
+  const clears=a.head>bankHead(a,b,rim,unit)+vsEps,raised=clears&&rim>a.bed+.035;
+  // A rising bed is not an uphill flow when the donor surface already
+@@ -361,7 +361,7 @@
+  const f=s.voxelFlow;if(!f||b.sea||stock<=0)return;
+  const pending=f.overflows??={};
+  if(!pending[b.id]&&Object.keys(pending).length>=24)return;
+- pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(MOBILE_WATER_LIMIT,(pending[b.id]?.stock??0)+stock),until:s.time+8};
++ pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(mobileColumnLimit(s),(pending[b.id]?.stock??0)+stock),until:s.time+8};
+ }
+ function cascadeVoxelSpill(s,a,b,stock,budget){
+  const unit=waterUnitHeight(s);
+@@ -383,7 +383,7 @@
+   best??=back;
+   if(!best)return;
+   const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim,unit)-vsEps)/unit));
+-  const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
++  const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:mobileColumnLimit(s)-looseWaterAt(s,best.b.x,best.b.y),
+    best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-unit)/(unit*(best.b.sea?1:2)))),budget.left);
+   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
+   budget.left-=n;
+@@ -527,7 +527,7 @@
+   let candidates=[];
+   for(const [dx,dy] of voxelOffsets){
+    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+-   if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
++   if(b.loose+arriving>=mobileColumnLimit(s)&&!b.sea)continue;
+    const sill=waterEdgeRim(s,a,b,water);
+    if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps)continue;
+    const target=(b.head??b.bed)+arriving*unit;
+@@ -569,7 +569,7 @@
+    const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*unit+vsEps;
+    if(metered&&!downhill&&from<=rim+unit+vsEps)return false;
+    if(sent>=stock||!decompress&&channelSent>=quota||drop<=minDrop+vsEps||from<=sill+vsEps||
+-      b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
++      b.loose+(incoming.get(b.id)??0)>=mobileColumnLimit(s)&&!b.sea)return false;
+    const clears=from>bankHead(a,b,rim,unit)+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+    reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035,beachReturn);
+@@ -667,7 +667,7 @@
+   if(b.sea||head<Math.max(vsSill(s,a,b),b.head)+.045||
+     (!a.sea&&rise>.105)||!voxelBorder(s,a.x,a.y,b.x,b.y,false))return 0;
+   const loose=looseWaterAt(s,a.x,a.y),fromNative=!loose;
+-  const cap=MOBILE_WATER_LIMIT-looseWaterAt(s,b.x,b.y);
++  const cap=mobileColumnLimit(s)-looseWaterAt(s,b.x,b.y);
+   const qty=Math.min(n,cap,fromNative?nativeWaterAt(s,a.x,a.y):loose,
+    Math.max(0,Math.floor((head-b.head+.044)/unit)));
+   if(!qty||!transferVoxelWater(s,a.x,a.y,b.x,b.y,qty,fromNative,Math.max(.07,head-b.head)))return 0;
+@@ -684,7 +684,7 @@
+   let targets=vsCardinal.map(([dx,dy])=>({b:census(a.x+dx,a.y+dy),along:dx*row.dx+dy*row.dy})).filter(v=>
+    !v.b.sea&&Math.hypot(v.b.x+.5-w.x,v.b.y+.5-w.y)<28&&(s.steadyWater===1||v.along>=0));
+   if(s.steadyWater===1){
+-   targets=targets.filter(({b})=>!seen.has(b.id)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT&&
++   targets=targets.filter(({b})=>!seen.has(b.id)&&looseWaterAt(s,b.x,b.y)<mobileColumnLimit(s)&&
+     a.head+energy>=Math.max(vsSill(s,a,b),b.head)+.056&&b.floor-a.floor<=.105&&voxelBorder(s,a.x,a.y,b.x,b.y,false));
+    const forward=targets.filter(v=>v.along>=0&&!isReturnRoute(s,a,v.b));
+    if(forward.length)targets=forward;
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1408,10 +1408,12 @@
+  const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
+  // Keep the complete intertidal profile unchanged. Farther down, the
+  // unchanged tide lies over a seafloor that is one fifth deeper.
++ const doubled=s.waterBodyVolume===2;
+  const seaDepth=naturalSea&&!s.tileEarth?.[tile]&&!s.voxelStrata?.[tile]&&!s.earth?.[cellKey(...chunkAt(x,y))]&&
+    !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
+    bed*.2*terrainFade((-bed-.20)/.12):0;
+- return bed+seaDepth+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ const extraSea=doubled&&seaDepth?(bed+seaDepth)*terrainFade((-bed-.20)/.12):0;
++ return bed+seaDepth+extraSea+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -1535,13 +1537,14 @@
+  return false;
+ }
+ export function waterCapacity(s,x,y){
++ const multiple=s.waterBodyVolume===2?2:1;
+  const t=terrain(s,x,y),bed=t==='ocean'||t==='sand'?groundHeight(s,x+.5,y+.5):undefined;
+- if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
++ if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7*multiple;
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
+  // Surveyed estuary water is finite river water on a coastal sand bed.
+- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2;
+- return t==='river'?(s.waterVolumeVersion===1?42:35):0;
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return (s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2)*multiple;
++ return t==='river'?(s.waterVolumeVersion===1?42:35)*multiple:0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+ // Freshwater pools and low coastal shore also exclude ordinary placement.
+@@ -1570,7 +1573,7 @@
+ export function oceanWaterAvailable(s){
+  const state=s.waterCycle;
+  if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
+- return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)-(state.taken-state.returned));
++ return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)*(s.waterBodyVolume===2?2:1)-(state.taken-state.returned));
+ }
+ export function drawOceanWater(s,n){
+  if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
+@@ -1600,6 +1603,7 @@
+ }
+ export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
++export const mobileColumnLimit=s=>s.waterBodyVolume===2?2*MOBILE_WATER_LIMIT:MOBILE_WATER_LIMIT;
+ // Stock and harvest quantities do not change when a packet gets shorter.
+ // New realms and migrated saves fit 80 packets in a height unit.
+ export const waterUnitHeight=s=>s.waterPacking===80?.0125:s.waterPacking===40?.025:s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+@@ -1938,7 +1942,7 @@
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+-   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35))))
++   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35)*(source.waterBodyVolume===2?2:1))))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+     throw Error('A saved sediment bed height is invalid.');
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -81,6 +81,28 @@
+ export function enableFullerWater(s){
+  if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
+  s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
++}
++// Once per realm, transfer a full matching share of mapped liquid stock
++// from the expanded sea reserve. Avoid changing carried water or the weather.
++export function enableDoubledWater(s){
++ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion!==1||s.waterBodyVolume===2)return false;
++ const feeds=s.waterFeeds??={},loose=s.voxelWater??={},beds=s.riverBeds??={};
++ const debit=Object.values(feeds).reduce((a,n)=>a+n,0)+Object.values(loose).reduce((a,n)=>a+n,0);
++ s.waterBodyVolume=2;
++ if(debit&&!drawOceanWater(s,debit)){delete s.waterBodyVolume;return false;}
++ for(const [k,n] of Object.entries(feeds)){
++  if(!n)continue;feeds[k]=n*2;
++  if(!beds[k]||s.roads?.[k]||s.roadLines?.[k]||s.roadBridges?.[k]||s.footpaths?.[k]||
++    s.voxelStrata?.[k]||s.sedimentBed?.[k]||Object.hasOwn(s.tileEarth??{},k))continue;
++  const [x,y]=k.split(',').map(Number);
++  if(s.earth?.[cellKey(...chunkAt(x,y))])continue;
++  // Maintain the pre-existing waterline for unmodified channels while adding volume.
++  // Impacted columns still flow normally and cannot seep through raised terrain.
++  beds[k]=Math.min(100,beds[k]+n/8);
++ }
++ for(const [k,n] of Object.entries(loose))if(n)loose[k]=n*2;
++ for(const k of Object.keys(s.riverChart??{}))if(s.riverChart[k]===6)s.riverChart[k]=7;
++ s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
+ }
+ const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+ // The balance uses whole water packets. Deterministic fractional rounding
+@@ -147,7 +169,8 @@
+   // A broad shallow shoulder shares the graded waterline, instead of
+   // becoming a second trough. The coastal taper meets the same estuary.
+   const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
+-  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
++  const sized=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
++  const units=s.waterBodyVolume===2?sized*2:sized;
+   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
+   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 093">093</span><span>Bed Rest, Body Drop &amp; Fuller Water</span></summary>
++<ul><li>Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.</li><li>Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.</li><li>Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
+ <ul><li>Faction owners can grant Building, Interaction and Jobs separately under Friends → Faction. Membership alone grants no access.</li><li>Authorized builders can cancel work or demolish empty buildings. Stored goods remain with the faction owner.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 091">091</span><span>Clear Construction</span></summary>
+ <ul><li>Completed buildings and upgrades clear people and movable objects from the footprint before the new hitbox takes effect.</li><li>Use Field Menu → Unstuck to check whether your character can walk. It only moves a trapped character to a safe nearby space.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -463,7 +463,7 @@
+  }
+  const now=realmCalendarTime(s),today=Math.floor(now/DAY)*DAY,firstLight=today+17;
+  const until=mode==='hour'?now+DAY/24:firstLight<=now+.04?firstLight+DAY:firstLight;
+- p.goal=null;p.task=null;p.guardHeld=false;
++ p.goal=null;p.task=null;p.guardHeld=false;stopRealmStride(p);
+  p.rest={house:bed.id,floor:bed.floor,until,mode,settled:false};
+  return null;
+ }
+@@ -839,7 +839,7 @@
+ }
+ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
+  const length=Math.hypot(dx,dy);if(!length)return;
+- if(p.rest){endFamilyRest(s,p);delete p.rest;}
++ if(p.rest)return;
+  const oldX=p.x,oldY=p.y;
+  const x=Math.floor(p.x),y=Math.floor(p.y),road=roadAt(s,x,y);
+  const haste=(p.buffs?.fleet??0)>s.time||(p.buffs?.rally??0)>s.time;
+@@ -886,6 +886,7 @@
+  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
+ }
+ export function replayRealmMotion(s,p,path,budget=Infinity){
++ if(p.rest)return 0;
+  let used=0;
+  for(const [dx,dy,ms,sprint] of path){
+   let rest=Math.min(ms,budget-used);if(rest<=0)break;
+@@ -895,7 +896,7 @@
+  return used;
+ }
+ export function predictRealmGoal(s,p,dt){
+- if(p.hp<=0||!p.goal)return;
++ if(p.hp<=0||p.rest||!p.goal)return;
+  const x=p.x,y=p.y;
+  if(walk(s,p,p.goal,dt*REALM_PLAY_RATE,5.2))p.goal=null;
+  if(p.x!==x||p.y!==y)noteRealmStride(s,p,false);
+@@ -4951,7 +4952,7 @@
+  };
+ }
+ export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
+- const p=s.players[role],moves=moveDuringBattle(s,p,path,budget);
++ const p=s.players[role],moves=moveDuringBattle(s,p,p.rest?[]:path,budget);
+  advanceRealm(s,seconds*REALM_PLAY_RATE,active,false,moves);
+  if(p.hp>0)moves.next(budget-moves.used);
+  return moves.used;
+@@ -4994,7 +4995,7 @@
+    const p=s.players[i];if(!p)continue;
+    const strideX=p.x,strideY=p.y;
+    if(p.rest)checkHeroRest(s,p,dt);
+-   if(!frameDriven&&p.hp>0&&p.goal&&walk(s,p,p.goal,dt,5.2)){
++   if(!frameDriven&&p.hp>0&&!p.rest&&p.goal&&walk(s,p,p.goal,dt,5.2)){
+     p.goal=null;
+     if(p.task){const result=applyRealm(s,i,p.task);if(!result.ok)log(s,result.message);p.task=null;}
+    }
+@@ -5711,17 +5712,24 @@
+  return msg(true,line);
+ }
+ 
++function dropHeldCorpse(s,p){
++ const d=corpseOnActor(s,p);
++ if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
++ delete p.bodyCarry;return msg(true,'Body placed at your feet.');
++}
+ export function applyRealm(s,role,a){
+  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
+  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
+- if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type)){stopRealmRest(s,p);return socialAction(s,p,a,type);}
++ if(['socialOffer','socialReply','socialKick','socialLeave','socialFactionPermission'].includes(type))return socialAction(s,p,a,type);
+  if(type==='endRun'&&s.dynasty===1){
+   if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
+   dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
+  }
+  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+- if(p.rest&&!['sleep','wake','unstuck','keepSpeak','endSpeak'].includes(type))stopRealmRest(s,p);
++ if(p.rest&&type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
++ if(p.rest&&!['wake','stop','keepSpeak','endSpeak'].includes(type))return msg(false,'Select Wake before moving or doing anything else.');
++ if(type==='attack'&&p.bodyCarry&&p.hp>0)return dropHeldCorpse(s,p);
+  if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
+   return msg(false,'A character’s base appearance and gender are permanent.');
+  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
+@@ -5898,13 +5906,9 @@
+   if(!canReachCorpse(s,p,d))return msg(false,'Stand within reach of an unreserved body you are allowed to move.');
+   if(p.bodyCart)return msg(false,'Unhitch the cart before carrying a body.');
+   if(!holdBody(s,p,d))return msg(false,'You can carry only one body.');
+-  return msg(true,'Body carried. Use the Field Menu to put it down, or bring it to a handcart.');
+- }
+- case 'dropCorpse':{
+-  const d=corpseOnActor(s,p);
+-  if(!d||p.ghost||!putDownBody(s,d,p))return msg(false,'You are not carrying a body.');
+-  delete p.bodyCarry;return msg(true,'Body placed at your feet.');
+- }
++  return msg(true,'Body carried. Press Attack to put it down, use the Field Menu, or bring it to a handcart.');
++ }
++ case 'dropCorpse':return dropHeldCorpse(s,p);
+  case 'hitchBodyCart':case 'loadBodyCart':case 'unloadBodyCart':
+   return looseBodyCart(s,p,a,type);
+  case 'corpseLoot':case 'harvestCorpse':{
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -239,6 +239,7 @@
+  if(v.party)party=v.party;
+  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
+  if(v.world||v.patch){
++  const wasResting=!!me().rest;
+   const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
+   const clearances=new Map(Object.values(s.players).map(p=>[p.id,p.clearanceMove??0]));
+   if(v.patch){
+@@ -267,7 +268,10 @@
+    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
+    if(history.length>12)history.shift();
+   }
+-  if(localPose&&mode==='live'&&!clickPrediction){
++  if(mode==='live'&&me().rest){
++   if(!wasResting)travel.reset();
++   localPose={...me()};correction=null;clickPrediction=null;strideX=strideY=0;lastVisualStride=null;
++  }else if(localPose&&mode==='live'&&!clickPrediction){
+    const predicted=travel.replay(s,me());
+    const changedFloor=predicted.inside!==localPose.inside||
+      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+@@ -325,7 +329,7 @@
+  let resetTouch=()=>{},touchInspect=false;
+  function sample(now){
+  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
+- if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
++ if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||me().rest||ms<=0)return;
+  const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
+  if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
+  const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
+@@ -436,7 +440,7 @@
+     sample(mark);
+     const aim=a.aim??aimHero(localPose??interpolated.get(me().id)??me());
+     if(aim)a={...a,aim};
+-    if(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength'){
++    if(!me().rest&&(['attack','spell'].includes(a.action)||a.action==='ability'&&a.stat==='strength')){
+      if(combatPresentation.busy())return false;
+      const p=me(),actor={...p,...(localPose?{x:localPose.x,y:localPose.y,aimX:localPose.aimX??p.aimX,aimY:localPose.aimY??p.aimY,face:localPose.face??p.face,inside:localPose.inside,houseHeight:localPose.houseHeight}:{}),guardHeld:guardKey};
+      setRealmFacing(actor,aim);
+@@ -445,7 +449,7 @@
+      if(touchOwnsFacing&&feedback!=null&&['melee','ranged','magic'].includes(cue?.kind))
+       touchStrike=strike={aim:[cue.x,cue.y]};
+     }
+-    if(a.action==='move'&&!movingInput()){
++    if(a.action==='move'&&!movingInput()&&!me().rest){
+      const visual=interpolated.get(me().id)??me();
+      clickPrediction={...me(),...visual,x:visual.x,y:visual.y,goal:{x:a.x,y:a.y},confirmed:false};
+     }
+@@ -1050,14 +1054,27 @@
+   }
+  }finally{gatherPending=false;}
+ }
++let corpseDropPending=false;
++function dropBodyWithAttack(){
++ if(!me().bodyCarry)return false;
++ if(!corpseDropPending){
++  corpseDropPending=true;
++  void action({action:'dropCorpse'}).finally(()=>{corpseDropPending=false;});
++ }
++ return true;
++}
+ function primaryCombat(aim,meleeOnly=false){
++ if(dropBodyWithAttack())return true;
+  const spell=me().readySpell;
+  const readied=typeof spell==='string'&&Object.hasOwn(REALM_SPELLS,spell)&&me().learnedSpells?.includes(spell);
+  if(meleeOnly&&(readied||previewCombatCue(s,me(),{action:'attack'})?.kind!=='melee'))return false;
+  return action(readied?{action:'spell',spell,aim}:{action:'attack',aim});
+ }
+ function primaryAction(picked,meleeOnly=false){
+- if(guardKey||me().hp<=0)return;
++ if(me().hp<=0)return;
++ if((meleeOnly&&picked?.sel==='node')||me().rest)return false;
++ if(picked?.sel!=='node'&&dropBodyWithAttack())return true;
++ if(guardKey)return;
+  const {eye,aim}=lookingAround(),foe=frontActor(eye,aim);
+  if(picked?.sel==='node'){
+   const d=distance(eye,picked);
+@@ -1139,7 +1156,7 @@
+    return gatherClick(picked,d>.06?[(picked.x-eye.x)/d,(picked.y-eye.y)/d]:aim);
+   }
+   if(picked?.sel==='enemy'){
+-   if(guardKey)return;
++   if(dropBodyWithAttack()||guardKey)return;
+    const foe=s.foes[picked.id];
+    if(!foe||foe.hp<=0||foe.dead)return;
+    const {eye,aim:prior}=lookingAround(),dx=foe.x-eye.x,dy=foe.y-eye.y,d=Math.hypot(dx,dy);
+@@ -1198,7 +1215,7 @@
+  return Object.values(s.buildings).find(b=>b.type!=='flag'&&b.hp>0&&distance(p,doorPoint(b))<=1.13);
+ }
+ async function attack(){
+- if(layoutEditor.active())return;
++ if(layoutEditor.active()||dropBodyWithAttack())return;
+  const a=targetNow(),door=a?.sel==='door'?s.buildings[a.id]:!a&&!s.combatRules?nearbyDoor():null;
+  if(s.combatRules===2)return action({action:'attack',...(door?{door:door.id}:{})});
+  if(door)return action({action:'door',id:door.id,mode:'strike'});
+@@ -1335,7 +1352,7 @@
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+  $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?(p.runEnded?'Game over · no surviving heir':'Game over · choose an heir'):'');
+ 
+- $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
++ $('attack').disabled=mode==null||!p.bodyCarry&&(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
+  $('interact').disabled=!mode||p.hp<=0;
+  const useLabel=placing?.type==='marketZone'?'Finish zone':selected?'Use target':'Interact';
+@@ -1851,7 +1868,7 @@
+    (status?'Current render: '+status.join(' × ')+'. ':'')+'</p>'+
+    '<button class="prim" type="submit">Apply display settings</button><p id="displayResult" role="status"></p></form>';
+  }
+- if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
++ if(which==='help')out='<div class="control-guide"><details open><summary>Move and look</summary><p><kbd>WASD</kbd> or drag to walk. Hold <kbd>Shift</kbd> while walking to sprint; standing still restores stamina twice as fast as walking. On touch, toggle <b>Sprint</b> to start at 25 stamina or more. Point the mouse to face a direction. Middle-drag pans. Use <kbd>↑</kbd> / <kbd>↓</kbd>, the wheel, or the zoom buttons.</p></details><details><summary>Interact and build</summary><p>Tap or click a target. Use <kbd>E</kbd> for nearby people and doors. <kbd>Shift</kbd>-click inspects the ground, <kbd>Alt</kbd>-click selects an object, and <kbd>B</kbd> opens Build. Raise a claim flag, then build shelter and storage.</p></details><details><summary>Combat and companies</summary><p>Primary click or <kbd>Space</kbd> attacks. On touch, double-tap the map to attack in that direction; a single tap still interacts. While carrying a body, Attack puts it down instead. Hold right-click, <kbd>Q</kbd>, or Block to guard. <kbd>X</kbd> opens the Spellbook; <kbd>H</kbd> heals and <kbd>R</kbd> shields. Use the action bar or <kbd>Shift</kbd> + <kbd>1–7</kbd> for unlocked SPECIAL moves. Select a company with <kbd>1–3</kbd>; <kbd>Shift</kbd>+<kbd>C</kbd> charges, <kbd>G</kbd> holds, <kbd>F</kbd> follows.</p></details><details><summary>Performance</summary><p id="performanceReadout" class="dim"></p></details></div>';
+ 
+  if(which==='room')out=SELF&&mode==='live'?'<p>Seed '+s.seed+' · Hosted by a player’s PC. This game uses preset conversations and doesn’t require a GPT account.</p>'+
+   (party.host?button('Export hero transfer',{act:'localExport',kind:'player'})+' '+button('Export charted world transfer',{act:'localExport',kind:'world'})+' <p class="dim">Export only if you trust the receiving host. The other host stages your signed file and sends back a transfer code.</p>':'')+
+@@ -1883,7 +1900,7 @@
+    button('Break down door',{act:'doorChoice',id:b.id,mode:'strike'});
+  }
+  if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
+- else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
++ else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Choose Wake or press Escape to get up early. Walking and sprinting cannot wake you.</p>'+
+   button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+
+   (familyEligibleBed(s,p)?(s.socialView?.spouse?
+    '<p>Both of you must choose this at the same bed at night to try for a child.</p>'+button('Try for a child together',{act:'sleep',mode:'family'}):
+@@ -2243,7 +2260,7 @@
+  if(act==='viewConstruction')return open('construction',a.id);
+  if(act==='openBed')return open('bed');
+  if(act==='sleep'){
+-  if(await action({action:'sleep',mode:a.mode})){$('dialog').close();keys.clear();if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Press Escape or move to wake.');}
++  if(await action({action:'sleep',mode:a.mode})){stopMotion();$('dialog').close();hud(true);if(a.mode!=='family'||!s.socialView?.spouse)hint('Resting. Choose Wake or press Escape to get up.');}
+   return;
+  }
+  if(act==='converse'){await talkTo(a.id);return;}
+@@ -2449,7 +2466,7 @@
+  }
+  if(k==='i'&&!e.repeat){e.preventDefault();open('pack');return;}
+  if(k==='v'&&firstUnlocked&&viewStyle==='relief'&&!e.repeat){e.preventDefault();changePerspective(!cam.fp);return;}
+- if(k==='escape'&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
++ if(k==='escape'&&!me().rest&&cam.fp&&document.pointerLockElement===canvas){document.exitPointerLock?.();return;}
+  if(['arrowup','arrowdown','w','a','s','d','e','b','q','h','r',' ','1','2','3','c','g','f','escape'].includes(k))e.preventDefault();
+  if(k==='arrowup'||k==='arrowdown')zoom(k==='arrowup'?1:-1);
+  if('wasd'.includes(k)&&k.length===1){if(!movingInput()){walkFrames=0;walkMoved=0;walkPeak=0;}sample(performance.now());if(!e.synthetic&&!touchX&&!touchY)releaseTouchFacing();keys.add(k);}
+@@ -2486,7 +2503,8 @@
+  },
+  tap(e){touchOwnsFacing=true;pointer=null;drag={button:0,directTap:true};mapRelease(e);},
+  doubleTap(e){
+-  if(guardKey||placing||touchInspect)return;
++  if(placing||touchInspect)return;
++  if(dropBodyWithAttack()||guardKey)return;
+   sample(performance.now());touchOwnsFacing=true;pointer=null;
+   const p=me(),eye=mode==='live'&&localPose?{...p,...localPose}:p;
+   const point=canvasPoint({x:e.clientX,y:e.clientY});
+@@ -2626,7 +2644,7 @@
+  const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
+  if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
+  if(state.pushed(PAD.accept))padClick();
+- else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
++ else if(state.pushed(PAD.attack)&&!placing&&!dropBodyWithAttack())void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
+ }
+ window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
+ document.addEventListener('keydown',e=>{
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,mobileColumnLimit,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -152,7 +152,7 @@
+ }
+ export function placeLooseWater(s,x,y,count,splash=true){
+  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0,after=n+count;
+- if(!Number.isInteger(count)||after<0||after>MOBILE_WATER_LIMIT)return false;
++ if(!Number.isInteger(count)||after<0||after>mobileColumnLimit(s))return false;
+  const revision=s.waterRevision??0;
+  let census=vsLooseCounts.get(water);
+  if(census?.revision!==revision)census=null;
+@@ -304,7 +304,7 @@
+  if(!channel(initial))return 0;
+  const column=(u,v)=>spillColumn(s,u,v);
+  const choose=(to,headGap)=>{
+-  if(looseWaterAt(s,to.x,to.y)>=MOBILE_WATER_LIMIT)return null;
++  if(looseWaterAt(s,to.x,to.y)>=mobileColumnLimit(s))return null;
+   const target=to.head??to.bed;
+   let best=null,back=null;
+   for(const [dx,dy] of voxelOffsets){
+@@ -346,7 +346,7 @@
+ }
+ function spillEdge(s,a,b){
+  const unit=waterUnitHeight(s);
+- if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
++ if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=mobileColumnLimit(s))return null;
+  const sill=vsSill(s,a,b),rim=Math.max(sill,b.bed),drop=a.head-(b.head??b.bed);
+  const clears=a.head>bankHead(a,b,rim,unit)+vsEps,raised=clears&&rim>a.bed+.035;
+  // A rising bed is not an uphill flow when the donor surface already
+@@ -361,7 +361,7 @@
+  const f=s.voxelFlow;if(!f||b.sea||stock<=0)return;
+  const pending=f.overflows??={};
+  if(!pending[b.id]&&Object.keys(pending).length>=24)return;
+- pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(MOBILE_WATER_LIMIT,(pending[b.id]?.stock??0)+stock),until:s.time+8};
++ pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(mobileColumnLimit(s),(pending[b.id]?.stock??0)+stock),until:s.time+8};
+ }
+ function cascadeVoxelSpill(s,a,b,stock,budget){
+  const unit=waterUnitHeight(s);
+@@ -383,7 +383,7 @@
+   best??=back;
+   if(!best)return;
+   const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim,unit)-vsEps)/unit));
+-  const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
++  const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:mobileColumnLimit(s)-looseWaterAt(s,best.b.x,best.b.y),
+    best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-unit)/(unit*(best.b.sea?1:2)))),budget.left);
+   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
+   budget.left-=n;
+@@ -527,7 +527,7 @@
+   let candidates=[];
+   for(const [dx,dy] of voxelOffsets){
+    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+-   if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
++   if(b.loose+arriving>=mobileColumnLimit(s)&&!b.sea)continue;
+    const sill=waterEdgeRim(s,a,b,water);
+    if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps)continue;
+    const target=(b.head??b.bed)+arriving*unit;
+@@ -569,7 +569,7 @@
+    const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*unit+vsEps;
+    if(metered&&!downhill&&from<=rim+unit+vsEps)return false;
+    if(sent>=stock||!decompress&&channelSent>=quota||drop<=minDrop+vsEps||from<=sill+vsEps||
+-      b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
++      b.loose+(incoming.get(b.id)??0)>=mobileColumnLimit(s)&&!b.sea)return false;
+    const clears=from>bankHead(a,b,rim,unit)+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+    reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035,beachReturn);
+@@ -667,7 +667,7 @@
+   if(b.sea||head<Math.max(vsSill(s,a,b),b.head)+.045||
+     (!a.sea&&rise>.105)||!voxelBorder(s,a.x,a.y,b.x,b.y,false))return 0;
+   const loose=looseWaterAt(s,a.x,a.y),fromNative=!loose;
+-  const cap=MOBILE_WATER_LIMIT-looseWaterAt(s,b.x,b.y);
++  const cap=mobileColumnLimit(s)-looseWaterAt(s,b.x,b.y);
+   const qty=Math.min(n,cap,fromNative?nativeWaterAt(s,a.x,a.y):loose,
+    Math.max(0,Math.floor((head-b.head+.044)/unit)));
+   if(!qty||!transferVoxelWater(s,a.x,a.y,b.x,b.y,qty,fromNative,Math.max(.07,head-b.head)))return 0;
+@@ -684,7 +684,7 @@
+   let targets=vsCardinal.map(([dx,dy])=>({b:census(a.x+dx,a.y+dy),along:dx*row.dx+dy*row.dy})).filter(v=>
+    !v.b.sea&&Math.hypot(v.b.x+.5-w.x,v.b.y+.5-w.y)<28&&(s.steadyWater===1||v.along>=0));
+   if(s.steadyWater===1){
+-   targets=targets.filter(({b})=>!seen.has(b.id)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT&&
++   targets=targets.filter(({b})=>!seen.has(b.id)&&looseWaterAt(s,b.x,b.y)<mobileColumnLimit(s)&&
+     a.head+energy>=Math.max(vsSill(s,a,b),b.head)+.056&&b.floor-a.floor<=.105&&voxelBorder(s,a.x,a.y,b.x,b.y,false));
+    const forward=targets.filter(v=>v.along>=0&&!isReturnRoute(s,a,v.b));
+    if(forward.length)targets=forward;
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1630,10 +1630,12 @@
+  const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
+  // Keep the complete intertidal profile unchanged. Farther down, the
+  // unchanged tide lies over a seafloor that is one fifth deeper.
++ const doubled=s.waterBodyVolume===2;
+  const seaDepth=naturalSea&&!s.tileEarth?.[tile]&&!s.voxelStrata?.[tile]&&!s.earth?.[cellKey(...chunkAt(x,y))]&&
+    !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
+    bed*.2*terrainFade((-bed-.20)/.12):0;
+- return bed+seaDepth+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ const extraSea=doubled&&seaDepth?(bed+seaDepth)*terrainFade((-bed-.20)/.12):0;
++ return bed+seaDepth+extraSea+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -1782,13 +1784,14 @@
+ }
+ const expandedSpringCapacity=here=>richerNodeCapacity(21,here);
+ export function waterCapacity(s,x,y){
++ const multiple=s.waterBodyVolume===2?2:1;
+  const t=terrain(s,x,y),bed=t==='ocean'||t==='sand'?groundHeight(s,x+.5,y+.5):undefined;
+- if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
++ if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7*multiple;
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?expandedSpringCapacity(realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
+  // Surveyed estuary water is finite river water on a coastal sand bed.
+- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2;
+- return t==='river'?(s.waterVolumeVersion===1?42:35):0;
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return (s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2)*multiple;
++ return t==='river'?(s.waterVolumeVersion===1?42:35)*multiple:0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+ // Freshwater pools and low coastal shore also exclude ordinary placement.
+@@ -1817,7 +1820,7 @@
+ export function oceanWaterAvailable(s){
+  const state=s.waterCycle;
+  if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
+- return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)-(state.taken-state.returned));
++ return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)*(s.waterBodyVolume===2?2:1)-(state.taken-state.returned));
+ }
+ export function drawOceanWater(s,n){
+  if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
+@@ -1847,6 +1850,7 @@
+ }
+ export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
++export const mobileColumnLimit=s=>s.waterBodyVolume===2?2*MOBILE_WATER_LIMIT:MOBILE_WATER_LIMIT;
+ // Stock and harvest quantities do not change when a packet gets shorter.
+ // New realms and migrated saves fit 80 packets in a height unit.
+ export const waterUnitHeight=s=>s.waterPacking===80?.0125:s.waterPacking===40?.025:s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+@@ -2194,7 +2198,7 @@
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+-   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35))))
++   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35)*(source.waterBodyVolume===2?2:1))))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+     throw Error('A saved sediment bed height is invalid.');
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {realmSocialView,stopRealmRest,enableRoyalRealms,validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,waterUnitHeight,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,enableFullerWater,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {realmSocialView,stopRealmRest,enableRoyalRealms,validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,waterUnitHeight,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,enableFullerWater,enableDoubledWater,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -243,6 +243,7 @@
+ }
+ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){
+  const codec=env?.ASHEN_SELF_HOSTED?env.ASHEN_LOCAL_CODEC:null;
++ const doubleWater=!!env?.ASHEN_SELF_HOSTED&&(env.ASHEN_HOST_SEQUENCE??85)>=94;
+  const fullerWater=!!env?.ASHEN_SELF_HOSTED&&(env.ASHEN_HOST_SEQUENCE??85)>=85;
+  const clock=env?.ASHEN_REALM_TIMING?()=>performance.now():()=>0;
+  const timing=(key,start)=>{if(env?.ASHEN_REALM_TIMING)env.ASHEN_REALM_TIMING[key]=(env.ASHEN_REALM_TIMING[key]??0)+clock()-start;};
+@@ -254,7 +255,7 @@
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN,chosen),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){Realms.enableRoyalRealms(g.world);g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true,true,true);if(fullerWater)Realms.enableFullerWater(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){Realms.enableRoyalRealms(g.world);g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true,true,true);if(fullerWater)Realms.enableFullerWater(g.world);if(doubleWater)Realms.enableDoubledWater(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+@@ -295,9 +296,10 @@
+   const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
+   const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true,true,true,true);
+   const volumePatched=fullerWater&&Realms.enableFullerWater(g.world);
++  const doublePatched=doubleWater&&Realms.enableDoubledWater(g.world);
+   const royalPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableRoyalRealms(g.world);
+   const appearancePatched=Realms.sealRealmAppearances(g.world);
+-  const basePatched=volumePatched||royalPatched||appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const basePatched=doublePatched||volumePatched||royalPatched||appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
+@@ -351,7 +353,9 @@
+   if(!presenceDue&&!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return view(g,role,now,{...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
+   Realms.setRealmFacing(g.world.players[role],a.aim);
+   const active=partyMembers(g,now);
+-  if((motion?.path.length||['wake','leave'].includes(a.action)))Realms.stopRealmRest(g.world,g.world.players[role]);
++  // A queued movement packet is acknowledged but cannot walk or wake a sleeper.
++  if(motion&&g.world.players[role].rest){motion.path=[];motion.active=false;}
++  if(a.action==='wake'||a.action==='leave')Realms.stopRealmRest(g.world,g.world.players[role]);
+   const elapsed=Math.min(2.4,Math.max(0,(now-g.at)/1000));
+   for(const [id,actor] of Object.entries(g.world.players))if(Number(id)>2){actor.offline=!active.includes(Number(id));if(actor.offline)actor.guardHeld=false;}
+   if(g.world.players[role])g.world.players[role].offline=false;

@@ -82,6 +82,28 @@ export function enableFullerWater(s){
  if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
  s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
 }
+// Once per realm, transfer a full matching share of mapped liquid stock
+// from the expanded sea reserve. Avoid changing carried water or the weather.
+export function enableDoubledWater(s){
+ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion!==1||s.waterBodyVolume===2)return false;
+ const feeds=s.waterFeeds??={},loose=s.voxelWater??={},beds=s.riverBeds??={};
+ const debit=Object.values(feeds).reduce((a,n)=>a+n,0)+Object.values(loose).reduce((a,n)=>a+n,0);
+ s.waterBodyVolume=2;
+ if(debit&&!drawOceanWater(s,debit)){delete s.waterBodyVolume;return false;}
+ for(const [k,n] of Object.entries(feeds)){
+  if(!n)continue;feeds[k]=n*2;
+  if(!beds[k]||s.roads?.[k]||s.roadLines?.[k]||s.roadBridges?.[k]||s.footpaths?.[k]||
+    s.voxelStrata?.[k]||s.sedimentBed?.[k]||Object.hasOwn(s.tileEarth??{},k))continue;
+  const [x,y]=k.split(',').map(Number);
+  if(s.earth?.[cellKey(...chunkAt(x,y))])continue;
+  // Maintain the pre-existing waterline for unmodified channels while adding volume.
+  // Impacted columns still flow normally and cannot seep through raised terrain.
+  beds[k]=Math.min(100,beds[k]+n/8);
+ }
+ for(const [k,n] of Object.entries(loose))if(n)loose[k]=n*2;
+ for(const k of Object.keys(s.riverChart??{}))if(s.riverChart[k]===6)s.riverChart[k]=7;
+ s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
+}
 const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
 // The balance uses whole water packets. Deterministic fractional rounding
 // avoids bias toward +33% on common three-packet banks: e.g. exactly 1/5
@@ -147,7 +169,8 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   // A broad shallow shoulder shares the graded waterline, instead of
   // becoming a second trough. The coastal taper meets the same estuary.
   const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
-  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
+  const sized=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
+  const units=s.waterBodyVolume===2?sized*2:sized;
   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
