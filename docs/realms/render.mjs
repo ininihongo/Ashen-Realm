@@ -9,7 +9,7 @@ import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resou
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
-import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -601,11 +601,11 @@ function drawClassicMist(ctx,cam,atlas,time){
  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
 }
 const waters2d=new WeakMap();
-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
+const EMPTY_2D_WATER={depth:0,visible:0,crest:0};
+const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
 function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ return {depth:waterMix(a.depth,b.depth,t),crest:waterMix(a.crest??0,b.crest??0,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
 }
 function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
  const z=cam.scale,w=cam.w,h=cam.h;
@@ -638,7 +638,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
    const kind=base!==null?terrain(s,x,y):null;
    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,visible:1}:EMPTY_2D_WATER;
    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
    if(!from.visible&&!to.visible)continue;
@@ -649,10 +649,10 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
  }
  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
  let shadeBudget=220;
- const plottedDepth=(x,y,otherwise)=>{
+ const plotted=(x,y,channel,otherwise)=>{
   const row=previous.cells.get(cellKey(x,y));if(!row)return otherwise;
   const t=waterBlend(time,row.start,row.duration);
-  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from.depth,row.to.depth,t):otherwise;
+  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from[channel],row.to[channel],t):otherwise;
  };
  const tinted=d=>waterColor(d).replace('rgb(','rgba(').replace(')',','+waterOpacity(d)+')');
  for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
@@ -673,8 +673,8 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
    const d=sample.depth;
    let shaded=false;
    if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
-    const gx=(plottedDepth(x+1,y,d)-plottedDepth(x-1,y,d))*.5;
-    const gy=(plottedDepth(x,y+1,d)-plottedDepth(x,y-1,d))*.5;
+    const gx=(plotted(x+1,y,'depth',d)-plotted(x-1,y,'depth',d))*.5;
+    const gy=(plotted(x,y+1,'depth',d)-plotted(x,y-1,'depth',d))*.5;
     const extent=(Math.abs(gx)+Math.abs(gy))*.5,norm=gx*gx+gy*gy;
     if(extent>.045){
      const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
@@ -686,18 +686,26 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
    }
    if(!shaded){ctx.fillStyle=waterColor(d);ctx.fillRect(tx,ty,z,z);}
   }
-  else if(Math.abs(sample.crest)>.003){
-   ctx.globalAlpha=Math.min(.22,Math.abs(sample.crest)*.56)*waterOpacity(sample.depth);
-   ctx.fillStyle=sample.crest>0?'#b5e9ff':'#234159';ctx.fillRect(tx,ty,z,z);
-   ctx.globalAlpha=waterOpacity(sample.depth);
-  }
-  if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
-   const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
-   stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
-  }
-  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
-   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
-   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
+  else if(Math.abs(sample.crest)>.004){
+   // Baked ocean still moves in Classic: blend a broad, very faint wave
+   // tint into the existing water instead of painting a white stroke.
+   const crest=sample.crest,alpha=v=>Math.min(.07,Math.abs(v)*.23)*waterOpacity(sample.depth);
+   const rgb=crest>0?'183,222,227':'23,47,72';
+   const shade=v=>'rgba('+rgb+','+alpha(Math.sign(v)===Math.sign(crest)?v:0)+')';
+   ctx.globalAlpha=1;
+   ctx.fillStyle=shade(crest);
+   if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
+    const gx=(plotted(x+1,y,'crest',crest)-plotted(x-1,y,'crest',crest))*.5;
+    const gy=(plotted(x,y+1,'crest',crest)-plotted(x,y-1,'crest',crest))*.5;
+    const norm=gx*gx+gy*gy,extent=(Math.abs(gx)+Math.abs(gy))*.5;
+    if(extent>.005){
+     const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
+     const ink=ctx.createLinearGradient(cx-ux,cy-uy,cx+ux,cy+uy);
+     ink.addColorStop(0,shade(crest-extent));ink.addColorStop(.5,shade(crest));ink.addColorStop(1,shade(crest+extent));
+     ctx.fillStyle=ink;shadeBudget--;
+    }
+   }
+   ctx.fillRect(tx,ty,z,z);
   }
   ctx.globalAlpha=1;
  }

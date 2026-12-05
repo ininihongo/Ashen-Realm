@@ -1349,8 +1349,11 @@ export function riverCrossSection(s,x,y,kind=terrain(s,x,y)){
  // Blend along the bank-to-centre section but never let the reference
  // rise above the nearby untouched bank. The last short tidal shoulder
  // approaches sea datum without inheriting a deep inland trench.
- const natural=profile(u,v);
- const target=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
+ const natural=profile(u,v),compact=s.deepRiverVersion===2;
+ const datum=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
+ // The smaller channel also sits slightly below its dry bank. Fade the
+ // shift to zero as the river meets the unchanged tidal datum.
+ const target=datum-(compact&&kind==='river'?.06*terrainFade((datum-.045)/.105):0);
  const width=Math.abs(centre)/.016;
  let channelCentre=kind==='river'&&width<=.22;
  if(kind==='river'&&!channelCentre){
@@ -1368,9 +1371,10 @@ export function riverCrossSection(s,x,y,kind=terrain(s,x,y)){
    terrain(s,x+ny*sign+nx*side,y+nx*sign+ny*side)==='river'));
   channelCentre=!closer&&along;
  }
- const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):0;
+ const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-(compact?.15:.22))/(compact?.85:.78))):0;
  const units=3+Math.round(29*deep);
- return {surface:target,units,centre:channelCentre};
+ const legacyDepth=compact&&kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):deep;
+ return {surface:target,units,legacyUnits:3+Math.round(29*legacyDepth),centre:channelCentre};
 }
 export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
 export function groundHeight(s,x,y){
@@ -1541,9 +1545,12 @@ export function returnOceanWater(s,n){
  if(!s.waterCycle||!Number.isSafeInteger(n)||n<1)return false;
  s.waterCycle.returned+=n;return true;
 }
-export const VOXEL_HEIGHT=.1;
+export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
 export const MOBILE_WATER_LIMIT=100;
-export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*VOXEL_HEIGHT;
+// A stored water packet always has the same harvest/ledger value. Compact
+// water needs twenty such packets to occupy one full height unit.
+export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
+export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
 export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
 // Render and route from the same finite fresh-water surface. Sea level
 // remains a tidal plane and is not raised by a bucket entering the coast.
@@ -1552,7 +1559,8 @@ export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terra
  const mobile=mobileWaterDepth(s,x,y);
  const stored=s.waterFeeds?.[cellKey(x,y)]??0;
  const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);
- const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?native*VOXEL_HEIGHT:Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT));
+ const unit=waterUnitHeight(s),rise=native*unit;
+ const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?rise:Math.min((kind==='river'?2.4:1.9)*unit,rise));
  return depth>0?bed+depth:null;
 }
 export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
@@ -1865,7 +1873,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3)throw Error('A saved river survey is invalid.');
+   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
@@ -1876,7 +1884,7 @@ export function annexWorld(host,source){
     // partial growth and active falls at the same age in the host realm.
     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
    }
-   if(field==='riverBeds'&&(!Number.isInteger(value)||value<1||value>100))throw Error('A saved riverbed is invalid.');
+   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
     throw Error('A saved water or snow amount is invalid.');
    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))

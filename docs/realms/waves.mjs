@@ -1,4 +1,4 @@
-import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
+import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,waterUnitHeight,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
 
 const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.22,WAVE_MAX_CREST=.43,WAVE_EPS=1e-7;
 const waveEdges=[[1,0],[0,1]];
@@ -259,6 +259,7 @@ function publishWaves(s,w){
  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
 }
 export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
+ const unit=waterUnitHeight(s);
  if(!s.waterCycle)return 0;
  const w=waveState(s);
  if(!realmOption(s,'voxelDynamics')){
@@ -350,17 +351,17 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
  }
  let moved=0;
  if(typeof writeWater==='function')for(const q of cells){
-  if(q.h<VOXEL_HEIGHT+.008||moved>=3)continue;
+  if(q.h<unit+.008||moved>=3)continue;
   const a=bedAt(q.x,q.y);if(!a.sea)continue;
   // Unlike old scripted run-up, even a crest cannot put bulk water
   // on an uphill bed. It can enter a real lower outlet or basin.
   const toward=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy)).filter(b=>
    !b.sea&&b.floor<=a.floor+WAVE_EPS&&!closed(b.x,b.y,a)&&
-   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+VOXEL_HEIGHT+WAVE_EPS&&
+   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+unit+WAVE_EPS&&
    looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT).sort((b,c)=>(b.head??b.floor)-(c.head??c.floor))[0];
   if(!toward||!drawOceanWater(s,1))continue;
   if(!writeWater(s,toward.x,toward.y,1,false,a)){returnOceanWater(s,1);continue;}
-  q.h-=VOXEL_HEIGHT;w.retired+=VOXEL_HEIGHT;cache.delete(toward.id);
+  q.h-=unit;w.retired+=unit;cache.delete(toward.id);
   foamAt(w,toward,toward.x-a.x,toward.y-a.y,.56);moved++;
  }
  if(Object.values(w.cells).some(q=>q.foam>.015))advectWaveFoam(w,bedAt,linked);

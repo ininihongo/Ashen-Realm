@@ -311,10 +311,13 @@ export function joinedWaterCorner(s,x,y,surface){
   const head=surface(x+dx,y+dy);if(head===null)continue;
   total+=head;low=Math.min(low,head);count++;
  }
- // An isolated water voxel tapers to a point rather than ending in a
- // vertical wall. Connected tiles evaluate the identical shared vertex.
- if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*reliefVertical(s);
- return (Math.min(total/count,low+.20)-(4-count)*.026)*reliefVertical(s);
+ // Let the terrain clip a truly sloping bank. Avoid pushing every
+ // partially wet corner down by a fixed height; that made connected
+ // channels look serrated from eye level. Only an exposed lone corner
+ // fades into its bank, using a very thin optical contact.
+ if(count===0)return joinedCorner(s,x,y)*reliefVertical(s);
+ if(count===1)return Math.min(low,joinedCorner(s,x,y)+.016)*reliefVertical(s);
+ return Math.min(total/count,low+.20)*reliefVertical(s);
 }
 // Color describes the whole stack. A partial first block uses the same
 // light blue as a full first block; its fill controls transparency alone.
@@ -337,7 +340,16 @@ export function smoothWaterRGB(depth){
  const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
 }
-export function smoothWaterOpacity(depth){return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)));}
+// A short optical fade sits entirely in the wet column; it never spreads
+// across dry land or changes the amount of liquid stored in the simulation.
+export const SMOOTH_WATER_EDGE_START=.003,SMOOTH_WATER_EDGE_END=.053;
+export function smoothWaterFeather(depth){
+ const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
+ return t*t*(3-2*t);
+}
+export function smoothWaterOpacity(depth){
+ return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
+}
 export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
 
 export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
@@ -354,9 +366,8 @@ export function waterDiamond(s,x,y,surface=null,corner=null){
  surface??=(u,v)=>waterRenderHead(s,u,v);
  const head=surface(x,y);if(head===null)return null;
  corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
- // Same four corner vertices and raised center as the solid diamond.
- // The tiny crown is visual only; physics always uses the raw water head.
- const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
+ // No per-tile crown: only actual hydrodynamic changes deform the surface.
+ const mid=head*reliefVertical(s);
  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
 }
 // Three subtle, advecting surface streaks per wet river tile. The signed
@@ -445,15 +456,14 @@ function emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feathe
  }
  return count;
 }
-const foamShades=['#98c8c5','#afd6d0','#c1e0d8','#d5ebe2','#e3f3eb','#eef8f1'];
-export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,foam=true){
+export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null){
  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
- const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
+ const ground=reliefDiamond(s,x,y);
  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
- return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
+ return waterFacets(mesh,x,y,water,ground,storedDepth,[],reliefVertical(s),true,0,true);
 }
-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
+export function waterFacets(mesh,x,y,water,ground,storedDepth,_legacyBands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
  // Color follows the fluid column, not the height of its crest.
  const tint=smooth?smoothWaterColor(storedDepth):waterColor(storedDepth),opacity=smooth?smoothWaterOpacity(storedDepth):waterOpacity(storedDepth);
  let count=0;
@@ -473,18 +483,7 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
   else for(let j=1;j+1<wet.length;j++){
    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
   }
-  if(wet.length<3)continue;
-  for(const {u,v,start,end,lo,hi,strength,current} of bands){
-   const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
-   const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
-   let foam=clipWaterPoly(wet,p=>across(p)-start);
-   foam=clipWaterPoly(foam,p=>end-across(p));
-   foam=clipWaterPoly(foam,p=>along(p)-lo);
-   foam=clipWaterPoly(foam,p=>hi-along(p));
-   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
-   const raise=p=>[p[0],p[1],p[2]+.016];
-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
-  }
+
  }
  return count;
 }

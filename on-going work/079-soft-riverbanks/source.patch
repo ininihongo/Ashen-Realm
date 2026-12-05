@@ -1,0 +1,1827 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
++<ul><li>Riverbeds are about half as deep and ease into the shoreline.</li><li>Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.</li><li>Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
+ <ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
+ <ul><li>Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.</li><li>Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.</li><li>The signed host update also includes the existing 076 river-mouth repair and player feedback forms.</li></ul></details>
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,waterUnitHeight} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -78,6 +78,7 @@
+ }
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
++ const compact=s.deepRiverVersion===2,goal=compact?4:3,unit=waterUnitHeight(s);
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+@@ -86,21 +87,27 @@
+   channel=true;
+   // Do not carve through player earthwork, roads, bridge supports, walls,
+   // a building footprint, or a place deliberately drained in an old save.
+-  if(beds[k]||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.roads?.[k]||s.roadBridges?.[k]||
++  const oldBed=beds[k]??0;
++  if(oldBed&&!compact||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++     s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+      wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
+-  if(kind==='sand'&&marineWaterAt(s,x,y,kind))continue;
++  const prior=riverNaturalHeight(s,x,y);
++  if(kind==='sand'&&marineWaterAt(s,x,y,kind,compact?prior:undefined))continue;
+   const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
+-  const prior=riverNaturalHeight(s,x,y),cut=Math.max(1,Math.min(100,Math.round((prior-profile.surface)*10+profile.units)));
+-  const stored=Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
++  const precision=compact?2:1,fullDepth=(oldBed?profile.legacyUnits:profile.units)*unit;
++  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-profile.surface+fullDepth)*10*precision)/precision));
++  // A previously charted bed keeps precisely the water it really holds:
++  // no refills of partially harvested channels and no ocean debit twice.
++  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+-  if(!feeds[k])extraFeeds++;
+-  extraBeds++;
++  if(!Object.hasOwn(feeds,k))extraFeeds++;
++  if(!oldBed)extraBeds++;
+   need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
+  }
+- if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=3;return true;}
++ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+- chart[id]=3;
++ chart[id]=goal;
+  for(const [x,y,k,stored,mobile,cut] of pending){
+   beds[k]=cut;feeds[k]=stored;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+@@ -112,12 +119,12 @@
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion===1;
+- if(chart[id]&&(!connected||chart[id]>=(deep?3:2)))return false;
++ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.deepRiverVersion===2?4:deep?3:2;
++ if(chart[id]&&(!connected||chart[id]>=goal))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+  if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
+- const dry=known?.dry??dryMainland,keyForDry=(deep?'deep/':connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
++ const dry=known?.dry??dryMainland,keyForDry=(deep?'deep'+goal+'/':connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
+  if(dry.has(keyForDry))return false;
+  if(deep)return prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+  if(connected)return prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+@@ -148,7 +155,7 @@
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
+  if(s.waterFlowPace===2){
+-  const goal=s.deepRiverVersion===1?3:2;
++  const goal=s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+   // Repair existing saves near the player first, then visit older charted
+   // chunks with the same bounded budget whether or not they are rendered.
+   const chart=s.riverChart??={};
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -9,7 +9,7 @@
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+-import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
++import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
+@@ -601,11 +601,11 @@
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
+ }
+ const waters2d=new WeakMap();
+-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
+-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
++const EMPTY_2D_WATER={depth:0,visible:0,crest:0};
++const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
+ function waterStyle(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
++ return {depth:waterMix(a.depth,b.depth,t),crest:waterMix(a.crest??0,b.crest??0,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+@@ -638,7 +638,7 @@
+    const kind=base!==null?terrain(s,x,y):null;
+    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
+      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
+-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
++   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,visible:1}:EMPTY_2D_WATER;
+    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
+    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
+    if(!from.visible&&!to.visible)continue;
+@@ -649,10 +649,10 @@
+  }
+  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
+  let shadeBudget=220;
+- const plottedDepth=(x,y,otherwise)=>{
++ const plotted=(x,y,channel,otherwise)=>{
+   const row=previous.cells.get(cellKey(x,y));if(!row)return otherwise;
+   const t=waterBlend(time,row.start,row.duration);
+-  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from.depth,row.to.depth,t):otherwise;
++  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from[channel],row.to[channel],t):otherwise;
+  };
+  const tinted=d=>waterColor(d).replace('rgb(','rgba(').replace(')',','+waterOpacity(d)+')');
+  for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
+@@ -673,8 +673,8 @@
+    const d=sample.depth;
+    let shaded=false;
+    if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
+-    const gx=(plottedDepth(x+1,y,d)-plottedDepth(x-1,y,d))*.5;
+-    const gy=(plottedDepth(x,y+1,d)-plottedDepth(x,y-1,d))*.5;
++    const gx=(plotted(x+1,y,'depth',d)-plotted(x-1,y,'depth',d))*.5;
++    const gy=(plotted(x,y+1,'depth',d)-plotted(x,y-1,'depth',d))*.5;
+     const extent=(Math.abs(gx)+Math.abs(gy))*.5,norm=gx*gx+gy*gy;
+     if(extent>.045){
+      const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
+@@ -686,18 +686,26 @@
+    }
+    if(!shaded){ctx.fillStyle=waterColor(d);ctx.fillRect(tx,ty,z,z);}
+   }
+-  else if(Math.abs(sample.crest)>.003){
+-   ctx.globalAlpha=Math.min(.22,Math.abs(sample.crest)*.56)*waterOpacity(sample.depth);
+-   ctx.fillStyle=sample.crest>0?'#b5e9ff':'#234159';ctx.fillRect(tx,ty,z,z);
+-   ctx.globalAlpha=waterOpacity(sample.depth);
+-  }
+-  if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
+-   const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
+-   stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+-  }
+-  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
+-   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
+-   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
++  else if(Math.abs(sample.crest)>.004){
++   // Baked ocean still moves in Classic: blend a broad, very faint wave
++   // tint into the existing water instead of painting a white stroke.
++   const crest=sample.crest,alpha=v=>Math.min(.07,Math.abs(v)*.23)*waterOpacity(sample.depth);
++   const rgb=crest>0?'183,222,227':'23,47,72';
++   const shade=v=>'rgba('+rgb+','+alpha(Math.sign(v)===Math.sign(crest)?v:0)+')';
++   ctx.globalAlpha=1;
++   ctx.fillStyle=shade(crest);
++   if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
++    const gx=(plotted(x+1,y,'crest',crest)-plotted(x-1,y,'crest',crest))*.5;
++    const gy=(plotted(x,y+1,'crest',crest)-plotted(x,y-1,'crest',crest))*.5;
++    const norm=gx*gx+gy*gy,extent=(Math.abs(gx)+Math.abs(gy))*.5;
++    if(extent>.005){
++     const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
++     const ink=ctx.createLinearGradient(cx-ux,cy-uy,cx+ux,cy+uy);
++     ink.addColorStop(0,shade(crest-extent));ink.addColorStop(.5,shade(crest));ink.addColorStop(1,shade(crest+extent));
++     ctx.fillStyle=ink;shadeBudget--;
++    }
++   }
++   ctx.fillRect(tx,ty,z,z);
+   }
+   ctx.globalAlpha=1;
+  }
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -5,11 +5,11 @@
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -143,60 +143,43 @@
+  gl.attachShader(program,compile(gl.VERTEX_SHADER,vertex));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  const p=gl.getAttribLocation(program,'pos'),c=gl.getAttribLocation(program,'color'),eye=gl.getUniformLocation(program,'eye'),unit=gl.getUniformLocation(program,'unit'),ambient=gl.getUniformLocation(program,'ambient');
+- // The physics still uses water packets. Connected render triangles use
+- // one optical material and interpolate depth, never drawing voxel borders.
+- const fluidVertex=`attribute vec4 surface; attribute vec4 bed;
+- attribute vec4 foamDirection; attribute vec4 foamStrength; attribute vec4 waterOffset;
++ // Physical wave packets still interpolate on a connected mesh. The
++ // surface uses depth and a subtle soft color cloud, never directional
++ // strokes, hard specular lines or per-tile highlights.
++ const fluidVertex=`attribute vec4 surface; attribute float bed; attribute vec4 waterOffset;
+  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
+- varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
++ varying mediump float depth; varying mediump vec2 waterPos;
+  ${lensGLSL}
+  void main(){
+   float z=mix(surface.z,surface.w,phase);
+   vec2 flowShift=mix(waterOffset.xy,waterOffset.zw,phase),xy=surface.xy+flowShift;
+   vec3 v=vec3(xy,z+.012)-eye;
+   gl_Position=projectRealm(v);mistOffset=xy-worldMist.xy;
+-  depth=z-bed.x;loc=vec3(bed.yz+flowShift,bed.w);foamWorld=mod(floor(surface.xy-bed.yz),32.)+loc.xy;
+-  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));riverSpeed=mix(foamStrength.z,foamStrength.w,phase);
++  depth=z-bed;
++  // Keep interpolation precise on faraway continents. The material
++  // repeats every 64 tiles so rebasing the eye doesn't move the color.
++  waterPos=xy-floor(eye.xy/64.)*64.;
+  }`;
+  const fluidFragment=`precision mediump float;
+- varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
+- uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float currentClock; uniform mediump float waterVertical; varying mediump float horizon;
++ varying mediump float depth; varying mediump vec2 waterPos;
++ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float waterVertical; varying mediump float horizon;
+  ${mistGLSL}
+- float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
++ float bloomSeed(vec2 cell){
++  return fract(sin(dot(mod(cell,8.),vec2(14.31,27.17)))*313.47);
++ }
++ float softBloom(vec2 p){
++  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
++  return mix(mix(bloomSeed(i),bloomSeed(i+vec2(1.,0.)),f.x),
++    mix(bloomSeed(i+vec2(0.,1.)),bloomSeed(i+vec2(1.,1.)),f.x),f.y);
++ }
+  void main(){
+   if(depth<=0.)discard;
+   float column=max(0.,depth/waterVertical);
+   float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06));
+   vec3 color=mix(vec3(${SMOOTH_WATER_DEEP.map(v=>(v/255).toFixed(6)).join(',')}),vec3(${SMOOTH_WATER_SHALLOW.map(v=>(v/255).toFixed(6)).join(',')}),transmission)*ambient;
+-  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column));
+-  // Continuous world-space variation, with no seams or grid. Physical
+-  // wave geometry and directional foam still follow the actual flow.
+-  float grain=sin(dot(foamWorld,vec2(.392699,.589049)));
+-  color*=1.+.018*grain;
+-  if(foam.z>.05){
+-   float speed=length(foam.xy);vec2 dir=speed>.01?foam.xy/speed:vec2(cos(loc.z*6.283),sin(loc.z*6.283));
+-   vec2 f=foamWorld;
+-   float a=dot(dir,loc.xy),b=dot(vec2(-dir.y,dir.x),loc.xy);
+-   vec2 grain=vec2(sin(6.28318*(f.x*.6875+f.y*.375)),sin(6.28318*(f.x*.3125-f.y*.8125)));
+-   vec2 bubbles=fract(f*vec2(10.,14.)+grain*.24)-.5;
+-   float speck=1.-smoothstep(.10,.38,length(bubbles));
+-   float threads=1.-smoothstep(.035,.23,abs(sin(6.28318*(f.x*.9375-f.y*.59375)+grain.x)));
+-   float arc=.19- .27*b*b+.08*grain.y;
+-   float head=band(a,arc-.16,arc+.09)*(1.-smoothstep(.32,.59,abs(b)));
+-   float trail=band(a,-.46,arc-.04)*(.32+.68*threads);
+-   float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
+-   color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
+-  }
+-  if(riverSpeed>.06&&length(foam.xy)>.04){
+-   vec2 dir=normalize(foam.xy),cross=vec2(-dir.y,dir.x);
+-   float travel=dot(dir,foamWorld),lane=dot(cross,foamWorld);
+-   float shear=sin(lane*19.+loc.z*3.);
+-   float run=fract(travel*1.63-currentClock*(.33+riverSpeed*.8)+shear*.26);
+-   float gleam=smoothstep(.13,.26,run)*(1.-smoothstep(.30,.48,run));
+-   float thread=1.-smoothstep(.10,.35,abs(sin(lane*21.+loc.z*5.)));
+-   float softEdge=(1.-smoothstep(.38,.55,max(abs(loc.x),abs(loc.y))));
+-   color=mix(color,vec3(.72,.92,.98)*ambient,gleam*thread*softEdge*min(.42,.12+riverSpeed*.38));
+-  }
++  float edge=smoothstep(${SMOOTH_WATER_EDGE_START},${SMOOTH_WATER_EDGE_END},column);
++  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column))*edge;
++  color*=1.+.024*(softBloom(waterPos/8.)-.5);
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+   gl_FragColor=vec4(distanceMist(color),fill);
+  }`;
+@@ -204,8 +187,8 @@
+  gl.attachShader(fluid,compile(gl.VERTEX_SHADER,fluidVertex));
+  gl.attachShader(fluid,compile(gl.FRAGMENT_SHADER,fluidFragment));gl.linkProgram(fluid);
+  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
+- const attrs=['surface','bed','foamDirection','foamStrength','waterOffset'].map(name=>gl.getAttribLocation(fluid,name));
+- const [fe,fu,fa,fp,fc,fd]=['eye','unit','ambient','phase','currentClock','waterVertical'].map(name=>gl.getUniformLocation(fluid,name));
++ const attrs=['surface','bed','waterOffset'].map(name=>gl.getAttribLocation(fluid,name));
++ const [fe,fu,fa,fp,fd]=['eye','unit','ambient','phase','waterVertical'].map(name=>gl.getUniformLocation(fluid,name));
+  const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
+  const setLens=(i,b,cam,sky,time)=>{
+   const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
+@@ -259,9 +242,9 @@
+    if(!values?.length){if(prior){gl.deleteBuffer(prior.buffer);fluidBatches.delete(id);}return;}
+    const buffer=prior?.buffer??gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.DYNAMIC_DRAW);
+-   fluidBatches.set(id,{buffer,count:values.length/20,start,duration,endsDry});
++   fluidBatches.set(id,{buffer,count:values.length/9,start,duration,endsDry});
+   },
+-  render(cam,scene,c,night,ctx,time,flowPace=1,vertical=2){
++  render(cam,scene,c,night,ctx,time,vertical=2){
+    if(gl.isContextLost())return false;
+    gl.viewport(0,0,canvas.width,canvas.height);
+    const basis=cam.fp?perspectiveBasis(cam):null;
+@@ -275,14 +258,14 @@
+    for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
+    if(!fluidBatches.size)return true;
+-   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fc,(time*flowPace)%240);gl.uniform1f(fd,vertical);
++   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fd,vertical);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
+    for(const [id,w] of fluidBatches){
+     const phase=waterBlend(time,w.start,w.duration);
+     if(phase===1&&w.endsDry){gl.deleteBuffer(w.buffer);fluidBatches.delete(id);continue;}
+     gl.uniform1f(fp,phase);gl.bindBuffer(gl.ARRAY_BUFFER,w.buffer);
+-    const sizes=[4,4,4,4,4],stride=80;let offset=0;
++    const sizes=[4,1,4],stride=36;let offset=0;
+     for(let i=0;i<attrs.length;i++){
+      gl.enableVertexAttribArray(attrs[i]);gl.vertexAttribPointer(attrs[i],sizes[i],gl.FLOAT,false,stride,offset);offset+=sizes[i]*4;
+     }
+@@ -343,11 +326,14 @@
+ function faceBounds(f,scale,dx,dy){
+  return [f.bounds[0]*scale+dx,f.bounds[1]*scale+dx,f.bounds[2]*scale+dy,f.bounds[3]*scale+dy];
+ }
+-function canvasWaterShade(ctx,pts,depth,light){
++function canvasWaterShade(ctx,pts,depth,light,mist=null,x=0,y=0){
+  const [a,b,c]=pts,[p,q,r]=depth;
+  const ax=b[0]-a[0],ay=b[1]-a[1],bx=c[0]-a[0],by=c[1]-a[1],det=ax*by-ay*bx;
+  const low=Math.min(p,q,r),high=Math.max(p,q,r);
+- const rgba=d=>'rgba('+smoothWaterRGB(d).map((v,i)=>Math.round(v*light[i])).join(',')+','+smoothWaterOpacity(d)+')';
++ const rgba=d=>{
++  const color=smoothWaterRGB(d).map((v,i)=>v*light[i]/255);
++  return 'rgba('+tintFog(mist,x,y,...color).map(v=>Math.round(v*255)).join(',')+','+smoothWaterOpacity(d)+')';
++ };
+  ctx.globalAlpha=1;
+  if(high-low<.035||Math.abs(det)<.8){ctx.fillStyle=rgba((p+q+r)/3);ctx.fill();return;}
+  const dx=((q-p)*by-(r-p)*ay)/det,dy=(ax*(r-p)-bx*(q-p))/det;
+@@ -412,12 +398,20 @@
+ function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
+  const b=perspectiveBasis(cam),w=cam.w,h=cam.h,f=h*.5*b.lens,faces=[];
+  const light=1-Math.min(.17,climate.cloud*.12);
+- const clip=(a,v)=>({x:a.x+(v.x-a.x)*(VIEW_NEAR-a.z)/(v.z-a.z),y:a.y+(v.y-a.y)*(VIEW_NEAR-a.z)/(v.z-a.z),z:VIEW_NEAR});
++ const clip=(a,v)=>{
++  const t=(VIEW_NEAR-a.z)/(v.z-a.z);
++  return {x:waterMix(a.x,v.x,t),y:waterMix(a.y,v.y,t),z:VIEW_NEAR,d:waterMix(a.d??0,v.d??0,t)};
++ };
++ const lightRGB=[.37,.28,.13].map(v=>light*(1-night*v));
+  for(const mesh of meshes){
+   const values=mesh.values,opacities=mesh.opacity;
+   for(let i=0;i<values.length;i+=18){
+-   const p=[];
+-   for(let j=i;j<i+18;j+=6)p.push(perspectiveSpace(cam,values[j],values[j+1],values[j+2],b));
++   const p=[],depth=mesh.waterDepth?.get(i/18);
++   for(let j=i;j<i+18;j+=6){
++    const point=perspectiveSpace(cam,values[j],values[j+1],values[j+2],b);
++    if(depth)point.d=depth[(j-i)/6];
++    p.push(point);
++   }
+    if(p.every(v=>v.z<VIEW_NEAR)||p.every(v=>v.z>VIEW_FAR))continue;
+    const points=[];
+    for(let j=0;j<3;j++){
+@@ -427,15 +421,21 @@
+    }
+    const q=points.map(v=>[w*.5+v.x*f/v.z,h*.5-v.y*f/v.z]);
+    if(q.every(v=>v[0]<0)||q.every(v=>v[0]>w)||q.every(v=>v[1]<0)||q.every(v=>v[1]>h))continue;
+-   const shade=[3,4,5].map((k,n)=>(values[i+k]+values[i+k+6]+values[i+k+12])/3*light*(1-night*[.37,.28,.13][n]));
+-   const rgb=tintFog(cam.mist,(values[i]+values[i+6]+values[i+12])/3,(values[i+1]+values[i+7]+values[i+13])/3,...shade).map(c=>Math.round(Math.max(0,Math.min(1,c))*255));
+-   faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1});
++   const shade=[3,4,5].map((k,n)=>(values[i+k]+values[i+k+6]+values[i+k+12])/3*lightRGB[n]);
++   const x=(values[i]+values[i+6]+values[i+12])/3,y=(values[i+1]+values[i+7]+values[i+13])/3;
++   const rgb=tintFog(cam.mist,x,y,...shade).map(c=>Math.round(Math.max(0,Math.min(1,c))*255));
++   faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1,
++    depth:depth?points.slice(0,3).map(p=>p.d):null,x,y});
+   }
+  }
+  ctx.fillStyle='rgb('+[.38-.30*night,.55-.43*night,.66-.48*night].map(v=>Math.round(v*255)).join(',')+')';
+  ctx.fillRect(0,0,w,h);faces.sort((a,b)=>b.z-a.z);
+- for(const {q,rgb,alpha} of faces){ctx.fillStyle='rgb('+rgb.join(',')+')';ctx.globalAlpha=alpha;
+-  ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fill();}
++ let gradients=240;
++ for(const {q,rgb,alpha,depth,x,y} of faces){
++  ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();
++  if(depth&&gradients>0){canvasWaterShade(ctx,q,depth,lightRGB,cam.mist,x,y);gradients--;}
++  else{ctx.fillStyle='rgb('+rgb.join(',')+')';ctx.globalAlpha=alpha;ctx.fill();}
++ }
+  ctx.globalAlpha=1;
+ }
+ function makeSoftware(owner){
+@@ -542,43 +542,38 @@
+  for(const u of [x-1,x+1])for(const v of [y-1,y+1])dirty.add(waterBatch(u,v));
+ }
+ const DRY_GAP=.018;
+-function fluidSample(s,x,y,ground,shape,kind){
+- const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
++function fluidSample(s,x,y,ground,shape){
++ const m=s.waterMotion?.[cellKey(x,y)];
+  let shift=[0,0];
+  if(s.waterFlowPace===2&&m?.crest>.018&&shape&&shape.every((q,i)=>q[2]-ground[i][2]>.18)&&
+     ground.every(q=>Math.abs(q[2]-ground[4][2])<.22)){
+   const sample=(u,v)=>s.waterMotion?.[cellKey(u,v)]?.crest??0;
+   shift=waterCrestOffset(m.crest,sample(x-1,y),sample(x+1,y),sample(x,y-1),sample(x,y+1));
+  }
+- return {shift,z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
+-  depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed+(m?.crest??0)):0,
+-  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0,shape?m?.flow??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
++ return {shift,z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP)};
+ }
+ function sampleBetween(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {shift:[0,1].map(i=>waterMix(a.shift?.[i]??0,b.shift?.[i]??0,t)),z:a.z.map((v,i)=>waterMix(v,b.z[i],t)),depth:waterMix(a.depth,b.depth,t),foam:a.foam.map((v,i)=>waterMix(v,b.foam[i],t)),sea:waterMix(a.sea??0,b.sea??0,t)};
+-}
+-const fluidEqual=(a,b)=>a.depth===b.depth&&(a.sea??0)===(b.sea??0)&&a.z.every((v,i)=>v===b.z[i])&&[0,1].every(i=>(a.shift?.[i]??0)===(b.shift?.[i]??0))&&a.foam.every((v,i)=>v===b.foam[i]);
++ return {shift:[0,1].map(i=>waterMix(a.shift?.[i]??0,b.shift?.[i]??0,t)),z:a.z.map((v,i)=>waterMix(v,b.z[i],t))};
++}
++const fluidEqual=(a,b)=>a.z.every((v,i)=>v===b.z[i])&&[0,1].every(i=>(a.shift?.[i]??0)===(b.shift?.[i]??0));
+ function packFluid(pairs){
+  const values=[];
+- for(const {ground,from,to,variant,x,y} of pairs.values())for(let f=0;f<4;f++)for(const i of [f,(f+1)%4,4]){
++ for(const {ground,from,to} of pairs.values())for(let f=0;f<4;f++)for(const i of [f,(f+1)%4,4]){
+   const [u,v,b]=ground[i];
+-  values.push(u,v,from.z[i],to.z[i],b,u-x-.5,v-y-.5,variant,
+-   from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.foam[3]??0,to.foam[3]??0,
++  values.push(u,v,from.z[i],to.z[i],b,
+    i===4?from.shift?.[0]??0:0,i===4?from.shift?.[1]??0:0,i===4?to.shift?.[0]??0:0,i===4?to.shift?.[1]??0:0);
+  }
+  return values;
+ }
+-function bakeFluid(s,pairs,t,time){
++function bakeFluid(s,pairs,t){
+  const mesh=new RealmMesh();mesh.layer=1;
+  for(const {ground,from,to,x,y} of pairs.values()){
+   const m=sampleBetween(from,to,t);
+   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
+   const rel=ground.map(([u,v,z],i)=>i===4&&m.shift?[u+m.shift[0],v+m.shift[1],z]:[u,v,z]);
+   const shape=rel.map(([u,v],i)=>[u,v,m.z[i]]);
+-  const motion={x:m.foam[0],y:m.foam[1],foam:m.foam[2],flow:m.foam[3]};
+-  const bands=[...waterFoamBands(s,x,y,motion),...waterCurrentBands(s,x,y,time,motion)];
+-  waterFacets(mesh,x,y,shape,rel,m.depth,bands,reliefVertical(s),false,0,true);
++  waterFacets(mesh,x,y,shape,rel,0,[],reliefVertical(s),true,0,true);
+  }
+  return mesh;
+ }
+@@ -605,11 +600,11 @@
+   if((t===undefined&&!s.voxelWater?.[id]&&!s.waterFeeds?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+-   const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
++   const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape);
+    const from=old?sampleBetween(old.from,old.to,priorPhase):
+-    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0,0]}:to;
++    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP)}:to;
+    if(shape||from.z.some((z,i)=>z>ground[i][2])){
+-    pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
++    pairs.set(id,{x,y,from,to,ground});
+     if(!fluidEqual(from,to))changed=true;
+     if(shape)wetNow=true;
+    }
+@@ -701,8 +696,8 @@
+      signatures.set(id,key+'/'+(typeof v==='number'?v:v?.used??0));
+     }
+    }
+-   for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
+-    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0,m.flow??0].join('/'));
++   for(const [id,m] of Object.entries(s.waterMotion??{})){
++    if(Number.isFinite(m.crest)&&m.crest!==0&&sampled(id))motions.set(id,m.crest);
+    }
+    const touched=id=>{
+     const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
+@@ -743,7 +738,7 @@
+     }else if(q.duration&&(active.has(b)||active.size<8)){
+      active.set(b,{q,step:-1});
+     }else{
+-     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1,time));
++     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
+     }
+    }
+ 
+@@ -753,7 +748,7 @@
+   for(const [b,a] of active){
+    const phase=waterBlend(time,a.q.start,a.q.duration),step=Math.floor((time-a.q.start)*(s.waterFlowPace===2?24:16));
+    if(step===a.step&&phase!==1)continue;
+-   backend.setWater(b,bakeFluid(s,a.q.pairs,phase,time));a.step=step;
++   backend.setWater(b,bakeFluid(s,a.q.pairs,phase));a.step=step;
+    if(phase===1)active.delete(b);
+   }
+   for(const [b,q] of packets){
+@@ -1123,7 +1118,7 @@
+    }
+   }
+   const darkness=realmNightShade(s,combatTime);
+-  if(!backend.render(cam,scene,c,darkness,ctx,t,s.waterFlowPace,reliefVertical(s)))return false;
++  if(!backend.render(cam,scene,c,darkness,ctx,t,reliefVertical(s)))return false;
+   canvas.dataset.backend=backend.kind;
+   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
+ 
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -8765,8 +8765,9 @@
+  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
+ }
+ 
+-export function enableSteadyWater(s,fast=false,deepRivers=false){
+- const changed=initializeSteadyWater(s,fast),deepChanged=deepRivers&&s.deepRiverVersion!==1;
+- if(deepChanged)s.deepRiverVersion=1;
++export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false){
++ const changed=initializeSteadyWater(s,fast);
++ const version=compactWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
++ if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+  return changed||deepChanged;
+ }
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -311,10 +311,13 @@
+   const head=surface(x+dx,y+dy);if(head===null)continue;
+   total+=head;low=Math.min(low,head);count++;
+  }
+- // An isolated water voxel tapers to a point rather than ending in a
+- // vertical wall. Connected tiles evaluate the identical shared vertex.
+- if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*reliefVertical(s);
+- return (Math.min(total/count,low+.20)-(4-count)*.026)*reliefVertical(s);
++ // Let the terrain clip a truly sloping bank. Avoid pushing every
++ // partially wet corner down by a fixed height; that made connected
++ // channels look serrated from eye level. Only an exposed lone corner
++ // fades into its bank, using a very thin optical contact.
++ if(count===0)return joinedCorner(s,x,y)*reliefVertical(s);
++ if(count===1)return Math.min(low,joinedCorner(s,x,y)+.016)*reliefVertical(s);
++ return Math.min(total/count,low+.20)*reliefVertical(s);
+ }
+ // Color describes the whole stack. A partial first block uses the same
+ // light blue as a full first block; its fill controls transparency alone.
+@@ -337,7 +340,16 @@
+  const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
+  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
+ }
+-export function smoothWaterOpacity(depth){return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)));}
++// A short optical fade sits entirely in the wet column; it never spreads
++// across dry land or changes the amount of liquid stored in the simulation.
++export const SMOOTH_WATER_EDGE_START=.003,SMOOTH_WATER_EDGE_END=.053;
++export function smoothWaterFeather(depth){
++ const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
++ return t*t*(3-2*t);
++}
++export function smoothWaterOpacity(depth){
++ return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
++}
+ export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
+ 
+ export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
+@@ -354,9 +366,8 @@
+  surface??=(u,v)=>waterRenderHead(s,u,v);
+  const head=surface(x,y);if(head===null)return null;
+  corner??=(u,v)=>joinedWaterCorner(s,u,v,surface);
+- // Same four corner vertices and raised center as the solid diamond.
+- // The tiny crown is visual only; physics always uses the raw water head.
+- const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
++ // No per-tile crown: only actual hydrodynamic changes deform the surface.
++ const mid=head*reliefVertical(s);
+  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
+ }
+ // Three subtle, advecting surface streaks per wet river tile. The signed
+@@ -445,15 +456,14 @@
+  }
+  return count;
+ }
+-const foamShades=['#98c8c5','#afd6d0','#c1e0d8','#d5ebe2','#e3f3eb','#eef8f1'];
+-export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,foam=true){
++export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null){
+  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
+  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
+- const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
++ const ground=reliefDiamond(s,x,y);
+  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
+- return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
+-}
+-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
++ return waterFacets(mesh,x,y,water,ground,storedDepth,[],reliefVertical(s),true,0,true);
++}
++export function waterFacets(mesh,x,y,water,ground,storedDepth,_legacyBands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
+  // Color follows the fluid column, not the height of its crest.
+  const tint=smooth?smoothWaterColor(storedDepth):waterColor(storedDepth),opacity=smooth?smoothWaterOpacity(storedDepth):waterOpacity(storedDepth);
+  let count=0;
+@@ -473,18 +483,7 @@
+   else for(let j=1;j+1<wet.length;j++){
+    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
+   }
+-  if(wet.length<3)continue;
+-  for(const {u,v,start,end,lo,hi,strength,current} of bands){
+-   const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
+-   const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
+-   let foam=clipWaterPoly(wet,p=>across(p)-start);
+-   foam=clipWaterPoly(foam,p=>end-across(p));
+-   foam=clipWaterPoly(foam,p=>along(p)-lo);
+-   foam=clipWaterPoly(foam,p=>hi-along(p));
+-   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
+-   const raise=p=>[p[0],p[1],p[2]+.016];
+-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
+-  }
++
+  }
+  return count;
+ }
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -487,7 +487,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -50,12 +50,12 @@
+ // Sub-tenth differences across a newly excavated cross-section come
+ // from integer depth quantization. Move actual tenths down a sufficient
+ // free-surface gradient, not toward a deep bed under a level surface.
+-const riverDepthThreshold=(s,a,b,downhill)=>downhill&&!s.riverBeds?.[cellKey(a.x,a.y)]&&!s.riverBeds?.[cellKey(b.x,b.y)]?VS_RIVER_HEAD:VOXEL_HEIGHT;
++const riverDepthThreshold=(s,a,b,downhill,unit)=>downhill&&!s.riverBeds?.[cellKey(a.x,a.y)]&&!s.riverBeds?.[cellKey(b.x,b.y)]?VS_RIVER_HEAD:unit;
+ 
+ // One packet clears an ordinary raised sill. The wet channel adds a
+-// second tenth of slack on its rising banks, so a single packet does not
++// second packet of slack on its rising banks, so a single packet does not
+ // slosh onto dry land and immediately fall back into the same reach.
+-const bankHead=(a,b,rim)=>rim+VOXEL_HEIGHT*(a.kind==='river'&&b.bed>a.bed+.006?2:1);
++const bankHead=(a,b,rim,unit)=>rim+unit*(a.kind==='river'&&b.bed>a.bed+.006?2:1);
+ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
+ const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
+ const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
+@@ -292,12 +292,13 @@
+  return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
+ }
+ function spillEdge(s,a,b){
++ const unit=waterUnitHeight(s);
+  if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
+  const sill=vsSill(s,a,b),rim=Math.max(sill,b.bed),drop=a.head-(b.head??b.bed);
+- const clears=a.head>bankHead(a,b,rim)+vsEps,raised=clears&&rim>a.bed+.035;
++ const clears=a.head>bankHead(a,b,rim,unit)+vsEps,raised=clears&&rim>a.bed+.035;
+  // A rising bed is not an uphill flow when the donor surface already
+  // stands higher than the neighboring ground and water behind the rim.
+- if(drop<=VOXEL_HEIGHT+vsEps||a.head<=sill+vsEps||b.bed>a.bed+.006&&!clears)return null;
++ if(drop<=unit+vsEps||a.head<=sill+vsEps||b.bed>a.bed+.006&&!clears)return null;
+  return {b,drop,raised,rim};
+ }
+ // Once a real lip overtops the released packet traverses an open descending
+@@ -310,6 +311,7 @@
+  pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(MOBILE_WATER_LIMIT,(pending[b.id]?.stock??0)+stock),until:s.time+8};
+ }
+ function cascadeVoxelSpill(s,a,b,stock,budget){
++ const unit=waterUnitHeight(s);
+  const seen=new Set([a.id]);
+  let step=0;
+  for(;step<vsSpillHops&&budget.left>0&&stock>0&&!b.sea;step++){
+@@ -327,9 +329,9 @@
+   const returning=!best&&!!back;
+   best??=back;
+   if(!best)return;
+-  const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim)-vsEps)/VOXEL_HEIGHT));
++  const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim,unit)-vsEps)/unit));
+   const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
+-   best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
++   best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-unit)/(unit*(best.b.sea?1:2)))),budget.left);
+   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
+   budget.left-=n;
+   if(returning)return; // An open cul-de-sac drains once, not in a same-tick cycle.
+@@ -380,6 +382,7 @@
+ // Already-running fronts continue in fog. No atlas-wide scan per frame.
+ export function noticeVoxelSources(s,active){
+  if(!realmOption(s,'voxelDynamics'))return;
++ const unit=waterUnitHeight(s);
+  const f=s.voxelFlow??={tick:0,next:s.time+(s.waterFlowPace===2?WATER_FLOW_SLICE/2:vsStep),cursor:0,front:{}};
+  if(s.time<(f.scanAt??0))return;
+  f.scanAt=s.time+1.2/waterStepPace(s);
+@@ -405,7 +408,7 @@
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+     if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
+     const sill=waterEdgeRim(s,a,b,column);
+-    return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed))+vsEps);
++    return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps);
+    })){wakeVoxel(s,u,v);woke++;}
+   }
+  }
+@@ -425,6 +428,7 @@
+ // own existing water continue downstream in one pass. Arriving water
+ // cannot jump a second tile that same pass.
+ function vsWaterPass(s,cells,budget){
++ const unit=waterUnitHeight(s);
+  const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
+  const flow=s.voxelFlow,riverCredits=flow.riverCredits??={};
+  let riverCreditCount=Object.keys(riverCredits).length;
+@@ -462,20 +466,20 @@
+     }
+    }
+   }
+-  // Send at most one tenth-block to each eligible neighbor per pass.
++  // Start with one conserved liquid packet per eligible edge.
+   // Start at the lowest target surface, then consider its solid bed.
+   // Equal-height ground can spread water; a lower bed can keep the
+-  // last tenth moving. A flat one-tenth head difference rests instead
++  // last packet moving. A one-packet head difference rests instead
+   // of swapping back and forth forever at the ledger's precision.
+   let candidates=[];
+   for(const [dx,dy] of voxelOffsets){
+    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+    if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
+    const sill=waterEdgeRim(s,a,b,water);
+-   if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed))+vsEps)continue;
+-   const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
++   if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps)continue;
++   const target=(b.head??b.bed)+arriving*unit;
+    const downhill=riverGrade(a,b);
+-   const beachReturn=backwash===b,minDrop=beachReturn?.035:riverDepthThreshold(s,a,b,downhill);
++   const beachReturn=backwash===b,minDrop=beachReturn?.035:riverDepthThreshold(s,a,b,downhill,unit);
+    if(head-target<=minDrop+vsEps)continue;
+    const lift=waterKineticHead(s,x,y,dx,dy);
+    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
+@@ -488,7 +492,7 @@
+   // to lower *surfaces* on its sides. Keep those routes independent of
+   // the friction budget of the downstream face, but only under real head.
+   const relief=a.kind==='river'&&loose>=3&&candidates.some(z=>!z.downhill&&
+-   head-Math.max(z.target,z.sill,z.b.bed)>2*VOXEL_HEIGHT+vsEps);
++   head-Math.max(z.target,z.sill,z.b.bed)>2*unit+vsEps);
+   candidates.sort((u,v)=>(relief?0:Number(v.downhill)-Number(u.downhill))||u.target-v.target||u.b.bed-v.b.bed||
+    v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
+   const preferred=candidates.find(z=>z.downhill),metered=a.kind==='river'&&!!preferred;
+@@ -503,17 +507,17 @@
+    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
+   }
+   let sent=0,channelSent=0;
+-  const sourceHead=()=>loose||s.riverBeds?.[id]?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock+held-sent)*VOXEL_HEIGHT);
++  const sourceHead=()=>loose||s.riverBeds?.[id]?head-sent*unit:bed+Math.min((a.kind==='river'?2.4:1.9)*unit,(stock+held-sent)*unit);
+   const send=(z)=>{
+-   const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
++   const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*unit;
+    const drop=from-target,rim=Math.max(sill,b.bed);
+    // Flood overflow must still clear the bank and one whole packet. It
+    // does not become an artificial side entrance at low-flow heights.
+-   const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*VOXEL_HEIGHT+vsEps;
+-   if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
++   const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*unit+vsEps;
++   if(metered&&!downhill&&from<=rim+unit+vsEps)return false;
+    if(sent>=stock||!decompress&&channelSent>=quota||drop<=minDrop+vsEps||from<=sill+vsEps||
+       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
+-   const clears=from>bankHead(a,b,rim)+vsEps;
++   const clears=from>bankHead(a,b,rim,unit)+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+    reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035,beachReturn);
+    sent++;if(!decompress)channelSent++;
+@@ -525,11 +529,11 @@
+    // nearly level shoulder while the lower routes still have room.
+    if(!relief&&lowest&&z.target>lowest.target+.20+vsEps){
+     for(let i=0;i<2;i++){
+-     const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
++     const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*unit;
+      if(z.target<=t+.20+vsEps||!send(lowest))break;
+     }
+-    const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
+-    if(z.target>t+.20+vsEps&&sourceHead()-t>VOXEL_HEIGHT+vsEps)break;
++    const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*unit;
++    if(z.target>t+.20+vsEps&&sourceHead()-t>unit+vsEps)break;
+    }
+    if(send(z)&&!lowest)lowest=z;
+   }
+@@ -588,6 +592,7 @@
+ // volume already in the named wet cells. The rest of the hydrology solver
+ // drains and equilibrates these cells with the rest of the world.
+ export function advanceTidalWater(s,w){
++ const unit=waterUnitHeight(s);
+  const moved=[],next={},seen=new Set();
+  const census=(x,y)=>{
+   const floor=vsHeight(s,x,y),sea=marineWaterAt(s,x,y,undefined,floor);
+@@ -602,7 +607,7 @@
+   const loose=looseWaterAt(s,a.x,a.y),fromNative=!loose;
+   const cap=MOBILE_WATER_LIMIT-looseWaterAt(s,b.x,b.y);
+   const qty=Math.min(n,cap,fromNative?nativeWaterAt(s,a.x,a.y):loose,
+-   Math.max(0,Math.floor((head-b.head+.044)/VOXEL_HEIGHT)));
++   Math.max(0,Math.floor((head-b.head+.044)/unit)));
+   if(!qty||!transferVoxelWater(s,a.x,a.y,b.x,b.y,qty,fromNative,Math.max(.07,head-b.head)))return 0;
+   const dx=b.x-a.x,dy=b.y-a.y;
+   moved.push({x:b.x,y:b.y,dx,dy,units:qty,energy});
+--- a/docs/realms/waves.mjs
++++ b/docs/realms/waves.mjs
+@@ -1,4 +1,4 @@
+-import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
++import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,waterUnitHeight,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
+ 
+ const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.22,WAVE_MAX_CREST=.43,WAVE_EPS=1e-7;
+ const waveEdges=[[1,0],[0,1]];
+@@ -259,6 +259,7 @@
+  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
+ }
+ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
++ const unit=waterUnitHeight(s);
+  if(!s.waterCycle)return 0;
+  const w=waveState(s);
+  if(!realmOption(s,'voxelDynamics')){
+@@ -350,17 +351,17 @@
+  }
+  let moved=0;
+  if(typeof writeWater==='function')for(const q of cells){
+-  if(q.h<VOXEL_HEIGHT+.008||moved>=3)continue;
++  if(q.h<unit+.008||moved>=3)continue;
+   const a=bedAt(q.x,q.y);if(!a.sea)continue;
+   // Unlike old scripted run-up, even a crest cannot put bulk water
+   // on an uphill bed. It can enter a real lower outlet or basin.
+   const toward=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy)).filter(b=>
+    !b.sea&&b.floor<=a.floor+WAVE_EPS&&!closed(b.x,b.y,a)&&
+-   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+VOXEL_HEIGHT+WAVE_EPS&&
++   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+unit+WAVE_EPS&&
+    looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT).sort((b,c)=>(b.head??b.floor)-(c.head??c.floor))[0];
+   if(!toward||!drawOceanWater(s,1))continue;
+   if(!writeWater(s,toward.x,toward.y,1,false,a)){returnOceanWater(s,1);continue;}
+-  q.h-=VOXEL_HEIGHT;w.retired+=VOXEL_HEIGHT;cache.delete(toward.id);
++  q.h-=unit;w.retired+=unit;cache.delete(toward.id);
+   foamAt(w,toward,toward.x-a.x,toward.y-a.y,.56);moved++;
+  }
+  if(Object.values(w.cells).some(q=>q.foam>.015))advectWaveFoam(w,bedAt,linked);
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1349,8 +1349,11 @@
+  // Blend along the bank-to-centre section but never let the reference
+  // rise above the nearby untouched bank. The last short tidal shoulder
+  // approaches sea datum without inheriting a deep inland trench.
+- const natural=profile(u,v);
+- const target=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
++ const natural=profile(u,v),compact=s.deepRiverVersion===2;
++ const datum=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
++ // The smaller channel also sits slightly below its dry bank. Fade the
++ // shift to zero as the river meets the unchanged tidal datum.
++ const target=datum-(compact&&kind==='river'?.06*terrainFade((datum-.045)/.105):0);
+  const width=Math.abs(centre)/.016;
+  let channelCentre=kind==='river'&&width<=.22;
+  if(kind==='river'&&!channelCentre){
+@@ -1368,9 +1371,10 @@
+    terrain(s,x+ny*sign+nx*side,y+nx*sign+ny*side)==='river'));
+   channelCentre=!closer&&along;
+  }
+- const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):0;
++ const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-(compact?.15:.22))/(compact?.85:.78))):0;
+  const units=3+Math.round(29*deep);
+- return {surface:target,units,centre:channelCentre};
++ const legacyDepth=compact&&kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):deep;
++ return {surface:target,units,legacyUnits:3+Math.round(29*legacyDepth),centre:channelCentre};
+ }
+ export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
+ export function groundHeight(s,x,y){
+@@ -1541,9 +1545,12 @@
+  if(!s.waterCycle||!Number.isSafeInteger(n)||n<1)return false;
+  s.waterCycle.returned+=n;return true;
+ }
+-export const VOXEL_HEIGHT=.1;
++export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
+-export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*VOXEL_HEIGHT;
++// A stored water packet always has the same harvest/ledger value. Compact
++// water needs twenty such packets to occupy one full height unit.
++export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
++export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
+ export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+ // Render and route from the same finite fresh-water surface. Sea level
+ // remains a tidal plane and is not raised by a bucket entering the coast.
+@@ -1552,7 +1559,8 @@
+  const mobile=mobileWaterDepth(s,x,y);
+  const stored=s.waterFeeds?.[cellKey(x,y)]??0;
+  const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);
+- const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?native*VOXEL_HEIGHT:Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT));
++ const unit=waterUnitHeight(s),rise=native*unit;
++ const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?rise:Math.min((kind==='river'?2.4:1.9)*unit,rise));
+  return depth>0?bed+depth:null;
+ }
+ export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
+@@ -1865,7 +1873,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
+@@ -1876,7 +1884,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+-   if(field==='riverBeds'&&(!Number.isInteger(value)||value<1||value>100))throw Error('A saved riverbed is invalid.');
++   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -1,4 +1,4 @@
+-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings} from './world.mjs';
++import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,waterUnitHeight} from './world.mjs';
+ import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
+ 
+ const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
+@@ -78,6 +78,7 @@
+ }
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
++ const compact=s.deepRiverVersion===2,goal=compact?4:3,unit=waterUnitHeight(s);
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+@@ -86,21 +87,27 @@
+   channel=true;
+   // Do not carve through player earthwork, roads, bridge supports, walls,
+   // a building footprint, or a place deliberately drained in an old save.
+-  if(beds[k]||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.roads?.[k]||s.roadBridges?.[k]||
++  const oldBed=beds[k]??0;
++  if(oldBed&&!compact||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++     s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+      wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&b.type!=='flag'&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
+-  if(kind==='sand'&&marineWaterAt(s,x,y,kind))continue;
++  const prior=riverNaturalHeight(s,x,y);
++  if(kind==='sand'&&marineWaterAt(s,x,y,kind,compact?prior:undefined))continue;
+   const profile=riverCrossSection(s,x,y,kind);if(!profile)continue;
+-  const prior=riverNaturalHeight(s,x,y),cut=Math.max(1,Math.min(100,Math.round((prior-profile.surface)*10+profile.units)));
+-  const stored=Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
++  const precision=compact?2:1,fullDepth=(oldBed?profile.legacyUnits:profile.units)*unit;
++  const cut=Math.max(1/precision,Math.min(100,Math.round((prior-profile.surface+fullDepth)*10*precision)/precision));
++  // A previously charted bed keeps precisely the water it really holds:
++  // no refills of partially harvested channels and no ocean debit twice.
++  const stored=oldBed?(feeds[k]??0):Math.max(feeds[k]??0,profile.units),loose=pools[k]??0;
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+-  if(!feeds[k])extraFeeds++;
+-  extraBeds++;
++  if(!Object.hasOwn(feeds,k))extraFeeds++;
++  if(!oldBed)extraBeds++;
+   need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
+  }
+- if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=3;return true;}
++ if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+- chart[id]=3;
++ chart[id]=goal;
+  for(const [x,y,k,stored,mobile,cut] of pending){
+   beds[k]=cut;feeds[k]=stored;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+@@ -112,12 +119,12 @@
+ export function prepareRiverChunk(s,cx,cy){
+  if(!riverStreaming(s))return;
+  const id=cellKey(cx,cy),chart=s.riverChart??={};
+- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion===1;
+- if(chart[id]&&(!connected||chart[id]>=(deep?3:2)))return false;
++ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.deepRiverVersion===2?4:deep?3:2;
++ if(chart[id]&&(!connected||chart[id]>=goal))return false;
+  const atlas=s.atlas?.length?s.atlas:null;
+  let known=atlas?riverSurveyAt.get(s):null;
+  if(atlas&&(!known||known.atlas!==atlas)){known={atlas,dry:new Set()};riverSurveyAt.set(s,known);}
+- const dry=known?.dry??dryMainland,keyForDry=(deep?'deep/':connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
++ const dry=known?.dry??dryMainland,keyForDry=(deep?'deep'+goal+'/':connected?'channel/':'')+(atlas?id:s.seed+'/'+s.settlementGen+'/'+id);
+  if(dry.has(keyForDry))return false;
+  if(deep)return prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+  if(connected)return prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry);
+@@ -148,7 +155,7 @@
+  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
+  state.riverAt=s.time+.62;
+  if(s.waterFlowPace===2){
+-  const goal=s.deepRiverVersion===1?3:2;
++  const goal=s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+   // Repair existing saves near the player first, then visit older charted
+   // chunks with the same bounded budget whether or not they are rendered.
+   const chart=s.riverChart??={};
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 079">079</span><span>Soft Riverbanks</span></summary>
++<ul><li>Riverbeds are about half as deep and ease into the shoreline.</li><li>Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.</li><li>Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 078">078</span><span>Character Creation</span></summary>
+ <ul><li>Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.</li><li>Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.</li><li>Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 077">077</span><span>Deep Rivers and Clear Water</span></summary>
+ <ul><li>Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.</li><li>Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.</li><li>The signed host update also includes the existing 076 river-mouth repair and player feedback forms.</li></ul></details>
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -11,7 +11,7 @@
+ import {roadLinePoints} from './road-alignment.mjs';
+ import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+-import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
++import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
+@@ -631,11 +631,11 @@
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
+ }
+ const waters2d=new WeakMap();
+-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
+-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
++const EMPTY_2D_WATER={depth:0,visible:0,crest:0};
++const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
+ function waterStyle(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
++ return {depth:waterMix(a.depth,b.depth,t),crest:waterMix(a.crest??0,b.crest??0,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+@@ -668,7 +668,7 @@
+    const kind=base!==null?terrain(s,x,y):null;
+    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
+      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
+-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
++   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,visible:1}:EMPTY_2D_WATER;
+    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
+    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
+    if(!from.visible&&!to.visible)continue;
+@@ -679,10 +679,10 @@
+  }
+  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;
+  let shadeBudget=220;
+- const plottedDepth=(x,y,otherwise)=>{
++ const plotted=(x,y,channel,otherwise)=>{
+   const row=previous.cells.get(cellKey(x,y));if(!row)return otherwise;
+   const t=waterBlend(time,row.start,row.duration);
+-  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from.depth,row.to.depth,t):otherwise;
++  return waterMix(row.from.visible,row.to.visible,t)>.01?waterMix(row.from[channel],row.to[channel],t):otherwise;
+  };
+  const tinted=d=>waterColor(d).replace('rgb(','rgba(').replace(')',','+waterOpacity(d)+')');
+  for(const [id,{point:[x,y],from,to,start,duration}] of previous.cells){
+@@ -703,8 +703,8 @@
+    const d=sample.depth;
+    let shaded=false;
+    if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
+-    const gx=(plottedDepth(x+1,y,d)-plottedDepth(x-1,y,d))*.5;
+-    const gy=(plottedDepth(x,y+1,d)-plottedDepth(x,y-1,d))*.5;
++    const gx=(plotted(x+1,y,'depth',d)-plotted(x-1,y,'depth',d))*.5;
++    const gy=(plotted(x,y+1,'depth',d)-plotted(x,y-1,'depth',d))*.5;
+     const extent=(Math.abs(gx)+Math.abs(gy))*.5,norm=gx*gx+gy*gy;
+     if(extent>.045){
+      const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
+@@ -716,18 +716,26 @@
+    }
+    if(!shaded){ctx.fillStyle=waterColor(d);ctx.fillRect(tx,ty,z,z);}
+   }
+-  else if(Math.abs(sample.crest)>.003){
+-   ctx.globalAlpha=Math.min(.22,Math.abs(sample.crest)*.56)*waterOpacity(sample.depth);
+-   ctx.fillStyle=sample.crest>0?'#b5e9ff':'#234159';ctx.fillRect(tx,ty,z,z);
+-   ctx.globalAlpha=waterOpacity(sample.depth);
+-  }
+-  if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
+-   const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
+-   stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+-  }
+-  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
+-   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
+-   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
++  else if(Math.abs(sample.crest)>.004){
++   // Baked ocean still moves in Classic: blend a broad, very faint wave
++   // tint into the existing water instead of painting a white stroke.
++   const crest=sample.crest,alpha=v=>Math.min(.07,Math.abs(v)*.23)*waterOpacity(sample.depth);
++   const rgb=crest>0?'183,222,227':'23,47,72';
++   const shade=v=>'rgba('+rgb+','+alpha(Math.sign(v)===Math.sign(crest)?v:0)+')';
++   ctx.globalAlpha=1;
++   ctx.fillStyle=shade(crest);
++   if(z>=6&&shadeBudget>0&&ctx.createLinearGradient){
++    const gx=(plotted(x+1,y,'crest',crest)-plotted(x-1,y,'crest',crest))*.5;
++    const gy=(plotted(x,y+1,'crest',crest)-plotted(x,y-1,'crest',crest))*.5;
++    const norm=gx*gx+gy*gy,extent=(Math.abs(gx)+Math.abs(gy))*.5;
++    if(extent>.005){
++     const cx=tx+z*.5,cy=ty+z*.5,ux=z*gx*extent/norm,uy=z*gy*extent/norm;
++     const ink=ctx.createLinearGradient(cx-ux,cy-uy,cx+ux,cy+uy);
++     ink.addColorStop(0,shade(crest-extent));ink.addColorStop(.5,shade(crest));ink.addColorStop(1,shade(crest+extent));
++     ctx.fillStyle=ink;shadeBudget--;
++    }
++   }
++   ctx.fillRect(tx,ty,z,z);
+   }
+   ctx.globalAlpha=1;
+  }
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -7,11 +7,11 @@
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_FLORA,DAY,SIDE,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
++import {exactRoadAt,REALM_FLORA,DAY,SIDE,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterAt,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -145,71 +145,52 @@
+  gl.attachShader(program,compile(gl.VERTEX_SHADER,vertex));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fragment));gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  const p=gl.getAttribLocation(program,'pos'),c=gl.getAttribLocation(program,'color'),eye=gl.getUniformLocation(program,'eye'),unit=gl.getUniformLocation(program,'unit'),ambient=gl.getUniformLocation(program,'ambient');
+- // The physics still uses water packets. Connected render triangles use
+- // one optical material and interpolate depth, never drawing voxel borders.
+- const fluidVertex=`attribute vec4 surface; attribute vec4 bed;
+- attribute vec4 foamDirection; attribute vec4 foamStrength; attribute vec4 waterOffset;
++ // Physical wave packets still interpolate on a connected mesh. The
++ // surface uses depth and a subtle soft color cloud, never directional
++ // strokes, hard specular lines or per-tile highlights.
++ const fluidVertex=`attribute vec4 surface; attribute float bed; attribute vec4 waterOffset;
+  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
+- varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
++ varying mediump float depth; varying mediump vec2 waterPos;
+  ${lensGLSL}
+  void main(){
+   float z=mix(surface.z,surface.w,phase);
+   vec2 flowShift=mix(waterOffset.xy,waterOffset.zw,phase),xy=surface.xy+flowShift;
+   vec3 v=vec3(xy,z+.012)-eye;
+   gl_Position=projectRealm(v);mistOffset=xy-worldMist.xy;
+-  depth=z-bed.x;loc=vec3(bed.yz+flowShift,bed.w);foamWorld=mod(floor(surface.xy-bed.yz),32.)+loc.xy;
+-  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));riverSpeed=mix(foamStrength.z,foamStrength.w,phase);
++  depth=z-bed;
++  // Keep interpolation precise on faraway continents. The material
++  // repeats every 64 tiles so rebasing the eye doesn't move the color.
++  waterPos=xy-floor(eye.xy/64.)*64.;
+  }`;
+  const fluidFragment=`precision mediump float;
+- varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
+- uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float currentClock; uniform mediump float waterVertical; varying mediump float horizon;
++ varying mediump float depth; varying mediump vec2 waterPos;
++ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float waterVertical; varying mediump float horizon;
+  ${mistGLSL}
+- float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
++ float bloomSeed(vec2 cell){
++  return fract(sin(dot(mod(cell,8.),vec2(14.31,27.17)))*313.47);
++ }
++ float softBloom(vec2 p){
++  vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
++  return mix(mix(bloomSeed(i),bloomSeed(i+vec2(1.,0.)),f.x),
++    mix(bloomSeed(i+vec2(0.,1.)),bloomSeed(i+vec2(1.,1.)),f.x),f.y);
++ }
+  void main(){
+   if(depth<=0.)discard;
+   float column=max(0.,depth/waterVertical);
+   float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06));
+   vec3 color=mix(vec3(${SMOOTH_WATER_DEEP.map(v=>(v/255).toFixed(6)).join(',')}),vec3(${SMOOTH_WATER_SHALLOW.map(v=>(v/255).toFixed(6)).join(',')}),transmission)*ambient;
+-  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column));
+-  // Continuous world-space variation, with no seams or grid. Physical
+-  // wave geometry and directional foam still follow the actual flow.
+-  float grain=sin(dot(foamWorld,vec2(.392699,.589049)));
+-  color*=1.+.018*grain;
+-  if(foam.z>.05){
+-   float speed=length(foam.xy);vec2 dir=speed>.01?foam.xy/speed:vec2(cos(loc.z*6.283),sin(loc.z*6.283));
+-   vec2 f=foamWorld;
+-   float a=dot(dir,loc.xy),b=dot(vec2(-dir.y,dir.x),loc.xy);
+-   vec2 grain=vec2(sin(6.28318*(f.x*.6875+f.y*.375)),sin(6.28318*(f.x*.3125-f.y*.8125)));
+-   vec2 bubbles=fract(f*vec2(10.,14.)+grain*.24)-.5;
+-   float speck=1.-smoothstep(.10,.38,length(bubbles));
+-   float threads=1.-smoothstep(.035,.23,abs(sin(6.28318*(f.x*.9375-f.y*.59375)+grain.x)));
+-   float arc=.19- .27*b*b+.08*grain.y;
+-   float head=band(a,arc-.16,arc+.09)*(1.-smoothstep(.32,.59,abs(b)));
+-   float trail=band(a,-.46,arc-.04)*(.32+.68*threads);
+-   float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
+-   color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
+-  }
+-  if(riverSpeed>.06&&length(foam.xy)>.04){
+-   vec2 dir=normalize(foam.xy),cross=vec2(-dir.y,dir.x);
+-   float travel=dot(dir,foamWorld),lane=dot(cross,foamWorld);
+-   float shear=sin(lane*19.+loc.z*3.);
+-   float run=fract(travel*1.63-currentClock*(.33+riverSpeed*.8)+shear*.26);
+-   float gleam=smoothstep(.13,.26,run)*(1.-smoothstep(.30,.48,run));
+-   float thread=1.-smoothstep(.10,.35,abs(sin(lane*21.+loc.z*5.)));
+-   float softEdge=(1.-smoothstep(.38,.55,max(abs(loc.x),abs(loc.y))));
+-   color=mix(color,vec3(.72,.92,.98)*ambient,gleam*thread*softEdge*min(.42,.12+riverSpeed*.38));
+-  }
++  float edge=smoothstep(${SMOOTH_WATER_EDGE_START},${SMOOTH_WATER_EDGE_END},column);
++  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column))*edge;
++  color*=1.+.024*(softBloom(waterPos/8.)-.5);
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+-  // Feather the contact in world units, so shallow faces do not form
+-  // blue fringes on dry ground at eye height. Volume remains unchanged.
+-  gl_FragColor=vec4(distanceMist(color),fill*smoothstep(.002,.074,depth));
++  gl_FragColor=vec4(distanceMist(color),fill);
+  }`;
+  const fluid=gl.createProgram();
+  gl.attachShader(fluid,compile(gl.VERTEX_SHADER,fluidVertex));
+  gl.attachShader(fluid,compile(gl.FRAGMENT_SHADER,fluidFragment));gl.linkProgram(fluid);
+  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
+- const attrs=['surface','bed','foamDirection','foamStrength','waterOffset'].map(name=>gl.getAttribLocation(fluid,name));
+- const [fe,fu,fa,fp,fc,fd]=['eye','unit','ambient','phase','currentClock','waterVertical'].map(name=>gl.getUniformLocation(fluid,name));
++ const attrs=['surface','bed','waterOffset'].map(name=>gl.getAttribLocation(fluid,name));
++ const [fe,fu,fa,fp,fd]=['eye','unit','ambient','phase','waterVertical'].map(name=>gl.getUniformLocation(fluid,name));
+  const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
+  const setLens=(i,b,cam,sky,time)=>{
+   const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
+@@ -263,9 +244,9 @@
+    if(!values?.length){if(prior){gl.deleteBuffer(prior.buffer);fluidBatches.delete(id);}return;}
+    const buffer=prior?.buffer??gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.DYNAMIC_DRAW);
+-   fluidBatches.set(id,{buffer,count:values.length/20,start,duration,endsDry});
++   fluidBatches.set(id,{buffer,count:values.length/9,start,duration,endsDry});
+   },
+-  render(cam,scene,c,night,ctx,time,flowPace=1,vertical=2){
++  render(cam,scene,c,night,ctx,time,vertical=2){
+    if(gl.isContextLost())return false;
+    gl.viewport(0,0,canvas.width,canvas.height);
+    const basis=cam.fp?perspectiveBasis(cam):null;
+@@ -279,14 +260,14 @@
+    for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
+    if(!fluidBatches.size)return true;
+-   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fc,(time*flowPace)%240);gl.uniform1f(fd,vertical);
++   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fd,vertical);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
+    for(const [id,w] of fluidBatches){
+     const phase=waterBlend(time,w.start,w.duration);
+     if(phase===1&&w.endsDry){gl.deleteBuffer(w.buffer);fluidBatches.delete(id);continue;}
+     gl.uniform1f(fp,phase);gl.bindBuffer(gl.ARRAY_BUFFER,w.buffer);
+-    const sizes=[4,4,4,4,4],stride=80;let offset=0;
++    const sizes=[4,1,4],stride=36;let offset=0;
+     for(let i=0;i<attrs.length;i++){
+      gl.enableVertexAttribArray(attrs[i]);gl.vertexAttribPointer(attrs[i],sizes[i],gl.FLOAT,false,stride,offset);offset+=sizes[i]*4;
+     }
+@@ -347,11 +328,14 @@
+ function faceBounds(f,scale,dx,dy){
+  return [f.bounds[0]*scale+dx,f.bounds[1]*scale+dx,f.bounds[2]*scale+dy,f.bounds[3]*scale+dy];
+ }
+-function canvasWaterShade(ctx,pts,depth,light){
++function canvasWaterShade(ctx,pts,depth,light,mist=null,x=0,y=0){
+  const [a,b,c]=pts,[p,q,r]=depth;
+  const ax=b[0]-a[0],ay=b[1]-a[1],bx=c[0]-a[0],by=c[1]-a[1],det=ax*by-ay*bx;
+  const low=Math.min(p,q,r),high=Math.max(p,q,r);
+- const rgba=d=>'rgba('+smoothWaterRGB(d).map((v,i)=>Math.round(v*light[i])).join(',')+','+smoothWaterOpacity(d)+')';
++ const rgba=d=>{
++  const color=smoothWaterRGB(d).map((v,i)=>v*light[i]/255);
++  return 'rgba('+tintFog(mist,x,y,...color).map(v=>Math.round(v*255)).join(',')+','+smoothWaterOpacity(d)+')';
++ };
+  ctx.globalAlpha=1;
+  if(high-low<.035||Math.abs(det)<.8){ctx.fillStyle=rgba((p+q+r)/3);ctx.fill();return;}
+  const dx=((q-p)*by-(r-p)*ay)/det,dy=(ax*(r-p)-bx*(q-p))/det;
+@@ -416,12 +400,20 @@
+ function paintPerspectiveSoftware(ctx,cam,meshes,night,climate){
+  const b=perspectiveBasis(cam),w=cam.w,h=cam.h,f=h*.5*b.lens,faces=[];
+  const light=1-Math.min(.17,climate.cloud*.12);
+- const clip=(a,v)=>({x:a.x+(v.x-a.x)*(VIEW_NEAR-a.z)/(v.z-a.z),y:a.y+(v.y-a.y)*(VIEW_NEAR-a.z)/(v.z-a.z),z:VIEW_NEAR});
++ const clip=(a,v)=>{
++  const t=(VIEW_NEAR-a.z)/(v.z-a.z);
++  return {x:waterMix(a.x,v.x,t),y:waterMix(a.y,v.y,t),z:VIEW_NEAR,d:waterMix(a.d??0,v.d??0,t)};
++ };
++ const lightRGB=[.37,.28,.13].map(v=>light*(1-night*v));
+  for(const mesh of meshes){
+   const values=mesh.values,opacities=mesh.opacity;
+   for(let i=0;i<values.length;i+=18){
+-   const p=[];
+-   for(let j=i;j<i+18;j+=6)p.push(perspectiveSpace(cam,values[j],values[j+1],values[j+2],b));
++   const p=[],depth=mesh.waterDepth?.get(i/18);
++   for(let j=i;j<i+18;j+=6){
++    const point=perspectiveSpace(cam,values[j],values[j+1],values[j+2],b);
++    if(depth)point.d=depth[(j-i)/6];
++    p.push(point);
++   }
+    if(p.every(v=>v.z<VIEW_NEAR)||p.every(v=>v.z>VIEW_FAR))continue;
+    const points=[];
+    for(let j=0;j<3;j++){
+@@ -431,15 +423,21 @@
+    }
+    const q=points.map(v=>[w*.5+v.x*f/v.z,h*.5-v.y*f/v.z]);
+    if(q.every(v=>v[0]<0)||q.every(v=>v[0]>w)||q.every(v=>v[1]<0)||q.every(v=>v[1]>h))continue;
+-   const shade=[3,4,5].map((k,n)=>(values[i+k]+values[i+k+6]+values[i+k+12])/3*light*(1-night*[.37,.28,.13][n]));
+-   const rgb=tintFog(cam.mist,(values[i]+values[i+6]+values[i+12])/3,(values[i+1]+values[i+7]+values[i+13])/3,...shade).map(c=>Math.round(Math.max(0,Math.min(1,c))*255));
+-   faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1});
++   const shade=[3,4,5].map((k,n)=>(values[i+k]+values[i+k+6]+values[i+k+12])/3*lightRGB[n]);
++   const x=(values[i]+values[i+6]+values[i+12])/3,y=(values[i+1]+values[i+7]+values[i+13])/3;
++   const rgb=tintFog(cam.mist,x,y,...shade).map(c=>Math.round(Math.max(0,Math.min(1,c))*255));
++   faces.push({q,z:points.reduce((n,v)=>n+v.z,0)/points.length,rgb,alpha:opacities[i/18]??1,
++    depth:depth?points.slice(0,3).map(p=>p.d):null,x,y});
+   }
+  }
+  ctx.fillStyle='rgb('+[.38-.30*night,.55-.43*night,.66-.48*night].map(v=>Math.round(v*255)).join(',')+')';
+  ctx.fillRect(0,0,w,h);faces.sort((a,b)=>b.z-a.z);
+- for(const {q,rgb,alpha} of faces){ctx.fillStyle='rgb('+rgb.join(',')+')';ctx.globalAlpha=alpha;
+-  ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fill();}
++ let gradients=240;
++ for(const {q,rgb,alpha,depth,x,y} of faces){
++  ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();
++  if(depth&&gradients>0){canvasWaterShade(ctx,q,depth,lightRGB,cam.mist,x,y);gradients--;}
++  else{ctx.fillStyle='rgb('+rgb.join(',')+')';ctx.globalAlpha=alpha;ctx.fill();}
++ }
+  ctx.globalAlpha=1;
+ }
+ function makeSoftware(owner){
+@@ -604,43 +602,38 @@
+  for(const u of [x-1,x+1])for(const v of [y-1,y+1])dirty.add(waterBatch(u,v));
+ }
+ const DRY_GAP=.018;
+-function fluidSample(s,x,y,ground,shape,kind){
+- const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
++function fluidSample(s,x,y,ground,shape){
++ const m=s.waterMotion?.[cellKey(x,y)];
+  let shift=[0,0];
+  if(s.waterFlowPace===2&&m?.crest>.018&&shape&&shape.every((q,i)=>q[2]-ground[i][2]>.18)&&
+     ground.every(q=>Math.abs(q[2]-ground[4][2])<.22)){
+   const sample=(u,v)=>s.waterMotion?.[cellKey(u,v)]?.crest??0;
+   shift=waterCrestOffset(m.crest,sample(x-1,y),sample(x+1,y),sample(x,y-1),sample(x,y+1));
+  }
+- return {shift,z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
+-  depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed):0,
+-  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0,shape?m?.flow??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
++ return {shift,z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP)};
+ }
+ function sampleBetween(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {shift:[0,1].map(i=>waterMix(a.shift?.[i]??0,b.shift?.[i]??0,t)),z:a.z.map((v,i)=>waterMix(v,b.z[i],t)),depth:waterMix(a.depth,b.depth,t),foam:a.foam.map((v,i)=>waterMix(v,b.foam[i],t)),sea:waterMix(a.sea??0,b.sea??0,t)};
+-}
+-const fluidEqual=(a,b)=>a.depth===b.depth&&(a.sea??0)===(b.sea??0)&&a.z.every((v,i)=>v===b.z[i])&&[0,1].every(i=>(a.shift?.[i]??0)===(b.shift?.[i]??0))&&a.foam.every((v,i)=>v===b.foam[i]);
++ return {shift:[0,1].map(i=>waterMix(a.shift?.[i]??0,b.shift?.[i]??0,t)),z:a.z.map((v,i)=>waterMix(v,b.z[i],t))};
++}
++const fluidEqual=(a,b)=>a.z.every((v,i)=>v===b.z[i])&&[0,1].every(i=>(a.shift?.[i]??0)===(b.shift?.[i]??0));
+ function packFluid(pairs){
+  const values=[];
+- for(const {ground,from,to,variant,x,y} of pairs.values())for(let f=0;f<4;f++)for(const i of [f,(f+1)%4,4]){
++ for(const {ground,from,to} of pairs.values())for(let f=0;f<4;f++)for(const i of [f,(f+1)%4,4]){
+   const [u,v,b]=ground[i];
+-  values.push(u,v,from.z[i],to.z[i],b,u-x-.5,v-y-.5,variant,
+-   from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.foam[3]??0,to.foam[3]??0,
++  values.push(u,v,from.z[i],to.z[i],b,
+    i===4?from.shift?.[0]??0:0,i===4?from.shift?.[1]??0:0,i===4?to.shift?.[0]??0:0,i===4?to.shift?.[1]??0:0);
+  }
+  return values;
+ }
+-function bakeFluid(s,pairs,t,time){
++function bakeFluid(s,pairs,t){
+  const mesh=new RealmMesh();mesh.layer=1;
+  for(const {ground,from,to,x,y} of pairs.values()){
+   const m=sampleBetween(from,to,t);
+   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
+   const rel=ground.map(([u,v,z],i)=>i===4&&m.shift?[u+m.shift[0],v+m.shift[1],z]:[u,v,z]);
+   const shape=rel.map(([u,v],i)=>[u,v,m.z[i]]);
+-  const motion={x:m.foam[0],y:m.foam[1],foam:m.foam[2],flow:m.foam[3]};
+-  const bands=[...waterFoamBands(s,x,y,motion),...waterCurrentBands(s,x,y,time,motion)];
+-  waterFacets(mesh,x,y,shape,rel,m.depth,bands,reliefVertical(s),true,0,true);
++  waterFacets(mesh,x,y,shape,rel,0,[],reliefVertical(s),true,0,true);
+  }
+  return mesh;
+ }
+@@ -667,11 +660,11 @@
+   if((t===undefined&&!s.voxelWater?.[id]&&!s.waterFeeds?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+-   const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
++   const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape);
+    const from=old?sampleBetween(old.from,old.to,priorPhase):
+-    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0,0]}:to;
++    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP)}:to;
+    if(shape||from.z.some((z,i)=>z>ground[i][2])){
+-    pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
++    pairs.set(id,{x,y,from,to,ground});
+     if(!fluidEqual(from,to))changed=true;
+     if(shape)wetNow=true;
+    }
+@@ -763,8 +756,8 @@
+      signatures.set(id,key+'/'+(typeof v==='number'?v:v?.used??0));
+     }
+    }
+-   for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
+-    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0,m.flow??0].join('/'));
++   for(const [id,m] of Object.entries(s.waterMotion??{})){
++    if(Number.isFinite(m.crest)&&m.crest!==0&&sampled(id))motions.set(id,m.crest);
+    }
+    const touched=id=>{
+     const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
+@@ -805,7 +798,7 @@
+     }else if(q.duration&&(active.has(b)||active.size<8)){
+      active.set(b,{q,step:-1});
+     }else{
+-     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1,time));
++     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
+     }
+    }
+ 
+@@ -815,7 +808,7 @@
+   for(const [b,a] of active){
+    const phase=waterBlend(time,a.q.start,a.q.duration),step=Math.floor((time-a.q.start)*(s.waterFlowPace===2?24:16));
+    if(step===a.step&&phase!==1)continue;
+-   backend.setWater(b,bakeFluid(s,a.q.pairs,phase,time));a.step=step;
++   backend.setWater(b,bakeFluid(s,a.q.pairs,phase));a.step=step;
+    if(phase===1)active.delete(b);
+   }
+   for(const [b,q] of packets){
+@@ -1214,7 +1207,7 @@
+    }
+   }
+   const darkness=realmNightShade(s,combatTime);
+-  if(!backend.render(cam,scene,c,darkness,ctx,t,s.waterFlowPace,reliefVertical(s)))return false;
++  if(!backend.render(cam,scene,c,darkness,ctx,t,reliefVertical(s)))return false;
+   canvas.dataset.backend=backend.kind;
+   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
+ 
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -8895,8 +8895,9 @@
+  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
+ }
+ 
+-export function enableSteadyWater(s,fast=false,deepRivers=false){
+- const changed=initializeSteadyWater(s,fast),deepChanged=deepRivers&&s.deepRiverVersion!==1;
+- if(deepChanged)s.deepRiverVersion=1;
++export function enableSteadyWater(s,fast=false,deepRivers=false,compactWater=false){
++ const changed=initializeSteadyWater(s,fast);
++ const version=compactWater?2:deepRivers?1:0,deepChanged=(s.deepRiverVersion??0)<version;
++ if(deepChanged){s.deepRiverVersion=version;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+  return changed||deepChanged;
+ }
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -311,10 +311,13 @@
+   const head=surface(x+dx,y+dy);if(head===null)continue;
+   total+=head;low=Math.min(low,head);count++;
+  }
+- // An isolated water voxel tapers to a point rather than ending in a
+- // vertical wall. Connected tiles evaluate the identical shared vertex.
+- if(count<=1)return (Math.min(joinedCorner(s,x,y),low)-.105)*reliefVertical(s);
+- return (Math.min(total/count,low+.20)-(4-count)*.026)*reliefVertical(s);
++ // Let the terrain clip a truly sloping bank. Avoid pushing every
++ // partially wet corner down by a fixed height; that made connected
++ // channels look serrated from eye level. Only an exposed lone corner
++ // fades into its bank, using a very thin optical contact.
++ if(count===0)return joinedCorner(s,x,y)*reliefVertical(s);
++ if(count===1)return Math.min(low,joinedCorner(s,x,y)+.016)*reliefVertical(s);
++ return Math.min(total/count,low+.20)*reliefVertical(s);
+ }
+ // Color describes the whole stack. A partial first block uses the same
+ // light blue as a full first block; its fill controls transparency alone.
+@@ -337,7 +340,16 @@
+  const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
+  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
+ }
+-export function smoothWaterOpacity(depth){return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)));}
++// A short optical fade sits entirely in the wet column; it never spreads
++// across dry land or changes the amount of liquid stored in the simulation.
++export const SMOOTH_WATER_EDGE_START=.003,SMOOTH_WATER_EDGE_END=.053;
++export function smoothWaterFeather(depth){
++ const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
++ return t*t*(3-2*t);
++}
++export function smoothWaterOpacity(depth){
++ return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
++}
+ export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
+ 
+ export function waterRenderHead(s,x,y,bed=tileElevation(s,x,y),kind=terrain(s,x,y)){
+@@ -448,15 +460,14 @@
+  }
+  return count;
+ }
+-const foamShades=['#98c8c5','#afd6d0','#c1e0d8','#d5ebe2','#e3f3eb','#eef8f1'];
+-export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,foam=true){
++export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null){
+  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
+  const water=waterDiamond(s,x,y,surface,corner);if(water===null)return 0;
+- const ground=reliefDiamond(s,x,y),bands=foam?waterFoamBands(s,x,y):[];
++ const ground=reliefDiamond(s,x,y);
+  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
+- return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
+-}
+-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
++ return waterFacets(mesh,x,y,water,ground,storedDepth,[],reliefVertical(s),true,0,true);
++}
++export function waterFacets(mesh,x,y,water,ground,storedDepth,_legacyBands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0,smooth=false){
+  // Color follows the fluid column, not the height of its crest.
+  const tint=smooth?smoothWaterColor(storedDepth):waterColor(storedDepth),opacity=smooth?smoothWaterOpacity(storedDepth):waterOpacity(storedDepth);
+  let count=0;
+@@ -477,18 +488,7 @@
+    const a=wet[0],b=wet[j],c=wet[j+1],coverage=feather?Math.min(1,(a[3]+b[3]+c[3])*vertical/.13):1;
+    mesh.tri(a.slice(0,3),b.slice(0,3),c.slice(0,3),tint,opacity*coverage);count++;
+   }
+-  if(wet.length<3)continue;
+-  for(const {u,v,start,end,lo,hi,strength,current} of bands){
+-   const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
+-   const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
+-   let foam=clipWaterPoly(wet,p=>across(p)-start);
+-   foam=clipWaterPoly(foam,p=>end-across(p));
+-   foam=clipWaterPoly(foam,p=>along(p)-lo);
+-   foam=clipWaterPoly(foam,p=>hi-along(p));
+-   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
+-   const raise=p=>[p[0],p[1],p[2]+.016];
+-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
+-  }
++
+  }
+  return count;
+ }
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -558,7 +558,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,waterUnitHeight,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -50,12 +50,12 @@
+ // Sub-tenth differences across a newly excavated cross-section come
+ // from integer depth quantization. Move actual tenths down a sufficient
+ // free-surface gradient, not toward a deep bed under a level surface.
+-const riverDepthThreshold=(s,a,b,downhill)=>downhill&&!s.riverBeds?.[cellKey(a.x,a.y)]&&!s.riverBeds?.[cellKey(b.x,b.y)]?VS_RIVER_HEAD:VOXEL_HEIGHT;
++const riverDepthThreshold=(s,a,b,downhill,unit)=>downhill&&!s.riverBeds?.[cellKey(a.x,a.y)]&&!s.riverBeds?.[cellKey(b.x,b.y)]?VS_RIVER_HEAD:unit;
+ 
+ // One packet clears an ordinary raised sill. The wet channel adds a
+-// second tenth of slack on its rising banks, so a single packet does not
++// second packet of slack on its rising banks, so a single packet does not
+ // slosh onto dry land and immediately fall back into the same reach.
+-const bankHead=(a,b,rim)=>rim+VOXEL_HEIGHT*(a.kind==='river'&&b.bed>a.bed+.006?2:1);
++const bankHead=(a,b,rim,unit)=>rim+unit*(a.kind==='river'&&b.bed>a.bed+.006?2:1);
+ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
+ const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
+ const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
+@@ -292,12 +292,13 @@
+  return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
+ }
+ function spillEdge(s,a,b){
++ const unit=waterUnitHeight(s);
+  if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
+  const sill=vsSill(s,a,b),rim=Math.max(sill,b.bed),drop=a.head-(b.head??b.bed);
+- const clears=a.head>bankHead(a,b,rim)+vsEps,raised=clears&&rim>a.bed+.035;
++ const clears=a.head>bankHead(a,b,rim,unit)+vsEps,raised=clears&&rim>a.bed+.035;
+  // A rising bed is not an uphill flow when the donor surface already
+  // stands higher than the neighboring ground and water behind the rim.
+- if(drop<=VOXEL_HEIGHT+vsEps||a.head<=sill+vsEps||b.bed>a.bed+.006&&!clears)return null;
++ if(drop<=unit+vsEps||a.head<=sill+vsEps||b.bed>a.bed+.006&&!clears)return null;
+  return {b,drop,raised,rim};
+ }
+ // Once a real lip overtops the released packet traverses an open descending
+@@ -310,6 +311,7 @@
+  pending[b.id]={ux:a.x,uy:a.y,x:b.x,y:b.y,stock:Math.min(MOBILE_WATER_LIMIT,(pending[b.id]?.stock??0)+stock),until:s.time+8};
+ }
+ function cascadeVoxelSpill(s,a,b,stock,budget){
++ const unit=waterUnitHeight(s);
+  const seen=new Set([a.id]);
+  let step=0;
+  for(;step<vsSpillHops&&budget.left>0&&stock>0&&!b.sea;step++){
+@@ -327,9 +329,9 @@
+   const returning=!best&&!!back;
+   best??=back;
+   if(!best)return;
+-  const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim)-vsEps)/VOXEL_HEIGHT));
++  const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim,unit)-vsEps)/unit));
+   const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
+-   best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
++   best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-unit)/(unit*(best.b.sea?1:2)))),budget.left);
+   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
+   budget.left-=n;
+   if(returning)return; // An open cul-de-sac drains once, not in a same-tick cycle.
+@@ -380,6 +382,7 @@
+ // Already-running fronts continue in fog. No atlas-wide scan per frame.
+ export function noticeVoxelSources(s,active){
+  if(!realmOption(s,'voxelDynamics'))return;
++ const unit=waterUnitHeight(s);
+  const f=s.voxelFlow??={tick:0,next:s.time+(s.waterFlowPace===2?WATER_FLOW_SLICE/2:vsStep),cursor:0,front:{}};
+  if(s.time<(f.scanAt??0))return;
+  f.scanAt=s.time+1.2/waterStepPace(s);
+@@ -405,7 +408,7 @@
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+     if(head-other<=riverDepthThreshold(s,a,b,riverGrade(a,b))+vsEps)return false;
+     const sill=waterEdgeRim(s,a,b,column);
+-    return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed))+vsEps);
++    return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps);
+    })){wakeVoxel(s,u,v);woke++;}
+   }
+  }
+@@ -425,6 +428,7 @@
+ // own existing water continue downstream in one pass. Arriving water
+ // cannot jump a second tile that same pass.
+ function vsWaterPass(s,cells,budget){
++ const unit=waterUnitHeight(s);
+  const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
+  const flow=s.voxelFlow,riverCredits=flow.riverCredits??={};
+  let riverCreditCount=Object.keys(riverCredits).length;
+@@ -462,20 +466,20 @@
+     }
+    }
+   }
+-  // Send at most one tenth-block to each eligible neighbor per pass.
++  // Start with one conserved liquid packet per eligible edge.
+   // Start at the lowest target surface, then consider its solid bed.
+   // Equal-height ground can spread water; a lower bed can keep the
+-  // last tenth moving. A flat one-tenth head difference rests instead
++  // last packet moving. A one-packet head difference rests instead
+   // of swapping back and forth forever at the ledger's precision.
+   let candidates=[];
+   for(const [dx,dy] of voxelOffsets){
+    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
+    if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
+    const sill=waterEdgeRim(s,a,b,water);
+-   if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed))+vsEps)continue;
+-   const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
++   if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed),unit)+vsEps)continue;
++   const target=(b.head??b.bed)+arriving*unit;
+    const downhill=riverGrade(a,b);
+-   const beachReturn=backwash===b,minDrop=beachReturn?.035:riverDepthThreshold(s,a,b,downhill);
++   const beachReturn=backwash===b,minDrop=beachReturn?.035:riverDepthThreshold(s,a,b,downhill,unit);
+    if(head-target<=minDrop+vsEps)continue;
+    const lift=waterKineticHead(s,x,y,dx,dy);
+    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
+@@ -488,7 +492,7 @@
+   // to lower *surfaces* on its sides. Keep those routes independent of
+   // the friction budget of the downstream face, but only under real head.
+   const relief=a.kind==='river'&&loose>=3&&candidates.some(z=>!z.downhill&&
+-   head-Math.max(z.target,z.sill,z.b.bed)>2*VOXEL_HEIGHT+vsEps);
++   head-Math.max(z.target,z.sill,z.b.bed)>2*unit+vsEps);
+   candidates.sort((u,v)=>(relief?0:Number(v.downhill)-Number(u.downhill))||u.target-v.target||u.b.bed-v.b.bed||
+    v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
+   const preferred=candidates.find(z=>z.downhill),metered=a.kind==='river'&&!!preferred;
+@@ -503,17 +507,17 @@
+    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
+   }
+   let sent=0,channelSent=0;
+-  const sourceHead=()=>loose||s.riverBeds?.[id]?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock+held-sent)*VOXEL_HEIGHT);
++  const sourceHead=()=>loose||s.riverBeds?.[id]?head-sent*unit:bed+Math.min((a.kind==='river'?2.4:1.9)*unit,(stock+held-sent)*unit);
+   const send=(z)=>{
+-   const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
++   const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*unit;
+    const drop=from-target,rim=Math.max(sill,b.bed);
+    // Flood overflow must still clear the bank and one whole packet. It
+    // does not become an artificial side entrance at low-flow heights.
+-   const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*VOXEL_HEIGHT+vsEps;
+-   if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
++   const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*unit+vsEps;
++   if(metered&&!downhill&&from<=rim+unit+vsEps)return false;
+    if(sent>=stock||!decompress&&channelSent>=quota||drop<=minDrop+vsEps||from<=sill+vsEps||
+       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
+-   const clears=from>bankHead(a,b,rim)+vsEps;
++   const clears=from>bankHead(a,b,rim,unit)+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+    reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035,beachReturn);
+    sent++;if(!decompress)channelSent++;
+@@ -525,11 +529,11 @@
+    // nearly level shoulder while the lower routes still have room.
+    if(!relief&&lowest&&z.target>lowest.target+.20+vsEps){
+     for(let i=0;i<2;i++){
+-     const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
++     const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*unit;
+      if(z.target<=t+.20+vsEps||!send(lowest))break;
+     }
+-    const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
+-    if(z.target>t+.20+vsEps&&sourceHead()-t>VOXEL_HEIGHT+vsEps)break;
++    const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*unit;
++    if(z.target>t+.20+vsEps&&sourceHead()-t>unit+vsEps)break;
+    }
+    if(send(z)&&!lowest)lowest=z;
+   }
+@@ -588,6 +592,7 @@
+ // volume already in the named wet cells. The rest of the hydrology solver
+ // drains and equilibrates these cells with the rest of the world.
+ export function advanceTidalWater(s,w){
++ const unit=waterUnitHeight(s);
+  const moved=[],next={},seen=new Set();
+  const census=(x,y)=>{
+   const floor=vsHeight(s,x,y),sea=marineWaterAt(s,x,y,undefined,floor);
+@@ -602,7 +607,7 @@
+   const loose=looseWaterAt(s,a.x,a.y),fromNative=!loose;
+   const cap=MOBILE_WATER_LIMIT-looseWaterAt(s,b.x,b.y);
+   const qty=Math.min(n,cap,fromNative?nativeWaterAt(s,a.x,a.y):loose,
+-   Math.max(0,Math.floor((head-b.head+.044)/VOXEL_HEIGHT)));
++   Math.max(0,Math.floor((head-b.head+.044)/unit)));
+   if(!qty||!transferVoxelWater(s,a.x,a.y,b.x,b.y,qty,fromNative,Math.max(.07,head-b.head)))return 0;
+   const dx=b.x-a.x,dy=b.y-a.y;
+   moved.push({x:b.x,y:b.y,dx,dy,units:qty,energy});
+--- a/host/public/realms/waves.mjs
++++ b/host/public/realms/waves.mjs
+@@ -1,4 +1,4 @@
+-import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
++import {SIDE,cellKey,hash,terrain,groundHeight,groundCornerHeight,waterSurfaceLevel,marineWaterAt,looseWaterAt,realmOption,drawOceanWater,returnOceanWater,waterUnitHeight,MOBILE_WATER_LIMIT,sameRealmLand,wallBlocks} from './world.mjs';
+ 
+ const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.22,WAVE_MAX_CREST=.43,WAVE_EPS=1e-7;
+ const waveEdges=[[1,0],[0,1]];
+@@ -259,6 +259,7 @@
+  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
+ }
+ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
++ const unit=waterUnitHeight(s);
+  if(!s.waterCycle)return 0;
+  const w=waveState(s);
+  if(!realmOption(s,'voxelDynamics')){
+@@ -350,17 +351,17 @@
+  }
+  let moved=0;
+  if(typeof writeWater==='function')for(const q of cells){
+-  if(q.h<VOXEL_HEIGHT+.008||moved>=3)continue;
++  if(q.h<unit+.008||moved>=3)continue;
+   const a=bedAt(q.x,q.y);if(!a.sea)continue;
+   // Unlike old scripted run-up, even a crest cannot put bulk water
+   // on an uphill bed. It can enter a real lower outlet or basin.
+   const toward=waveAxes.map(([dx,dy])=>bedAt(a.x+dx,a.y+dy)).filter(b=>
+    !b.sea&&b.floor<=a.floor+WAVE_EPS&&!closed(b.x,b.y,a)&&
+-   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+VOXEL_HEIGHT+WAVE_EPS&&
++   a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+unit+WAVE_EPS&&
+    looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT).sort((b,c)=>(b.head??b.floor)-(c.head??c.floor))[0];
+   if(!toward||!drawOceanWater(s,1))continue;
+   if(!writeWater(s,toward.x,toward.y,1,false,a)){returnOceanWater(s,1);continue;}
+-  q.h-=VOXEL_HEIGHT;w.retired+=VOXEL_HEIGHT;cache.delete(toward.id);
++  q.h-=unit;w.retired+=unit;cache.delete(toward.id);
+   foamAt(w,toward,toward.x-a.x,toward.y-a.y,.56);moved++;
+  }
+  if(Object.values(w.cells).some(q=>q.foam>.015))advectWaveFoam(w,bedAt,linked);
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1571,8 +1571,11 @@
+  // Blend along the bank-to-centre section but never let the reference
+  // rise above the nearby untouched bank. The last short tidal shoulder
+  // approaches sea datum without inheriting a deep inland trench.
+- const natural=profile(u,v);
+- const target=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
++ const natural=profile(u,v),compact=s.deepRiverVersion===2;
++ const datum=kind==='sand'?Math.max(0,Math.min(natural*.36,.07)):Math.min(profile(cx,cy)+.025,natural+.035);
++ // The smaller channel also sits slightly below its dry bank. Fade the
++ // shift to zero as the river meets the unchanged tidal datum.
++ const target=datum-(compact&&kind==='river'?.06*terrainFade((datum-.045)/.105):0);
+  const width=Math.abs(centre)/.016;
+  let channelCentre=kind==='river'&&width<=.22;
+  if(kind==='river'&&!channelCentre){
+@@ -1590,9 +1593,10 @@
+    terrain(s,x+ny*sign+nx*side,y+nx*sign+ny*side)==='river'));
+   channelCentre=!closer&&along;
+  }
+- const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):0;
++ const deep=kind==='river'?(channelCentre?1:1-terrainFade((width-(compact?.15:.22))/(compact?.85:.78))):0;
+  const units=3+Math.round(29*deep);
+- return {surface:target,units,centre:channelCentre};
++ const legacyDepth=compact&&kind==='river'?(channelCentre?1:1-terrainFade((width-.22)/.78)):deep;
++ return {surface:target,units,legacyUnits:3+Math.round(29*legacyDepth),centre:channelCentre};
+ }
+ export const tideLevel=time=>.10*(typeof time==='number'?1:realmOption(time,'tideStrength'))*Math.sin((typeof time==='number'?time:realmCalendarTime(time))*Math.PI/110);
+ export function groundHeight(s,x,y){
+@@ -1788,9 +1792,12 @@
+  if(!s.waterCycle||!Number.isSafeInteger(n)||n<1)return false;
+  s.waterCycle.returned+=n;return true;
+ }
+-export const VOXEL_HEIGHT=.1;
++export const VOXEL_HEIGHT=.1; // Solid earthwork, not a liquid quantity.
+ export const MOBILE_WATER_LIMIT=100;
+-export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*VOXEL_HEIGHT;
++// A stored water packet always has the same harvest/ledger value. Compact
++// water needs twenty such packets to occupy one full height unit.
++export const waterUnitHeight=s=>s.deepRiverVersion===2?.05:VOXEL_HEIGHT;
++export const mobileWaterDepth=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0)*waterUnitHeight(s);
+ export const looseWaterAt=(s,x,y)=>(s.voxelWater?.[cellKey(Math.floor(x),Math.floor(y))]??0);
+ // Render and route from the same finite fresh-water surface. Sea level
+ // remains a tidal plane and is not raised by a bucket entering the coast.
+@@ -1799,7 +1806,8 @@
+  const mobile=mobileWaterDepth(s,x,y);
+  const stored=s.waterFeeds?.[cellKey(x,y)]??0;
+  const native=s.waterFeeds?(stored>0?Math.min(stored,waterCapacity(s,x,y)):0):nativeWaterAt(s,x,y);
+- const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?native*VOXEL_HEIGHT:Math.min(kind==='river'?.24:.19,native*VOXEL_HEIGHT));
++ const unit=waterUnitHeight(s),rise=native*unit;
++ const depth=mobile+(s.riverBeds?.[cellKey(x,y)]?rise:Math.min((kind==='river'?2.4:1.9)*unit,rise));
+  return depth>0?bed+depth:null;
+ }
+ export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
+@@ -2118,7 +2126,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.wildernessGrowth===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4)throw Error('A saved river survey is invalid.');
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+@@ -2132,7 +2140,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+-   if(field==='riverBeds'&&(!Number.isInteger(value)||value<1||value>100))throw Error('A saved riverbed is invalid.');
++   if(field==='riverBeds'&&(!Number.isInteger(value*2)||value<.5||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,waterUnitHeight,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -204,7 +204,7 @@
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN,chosen),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+@@ -241,7 +241,7 @@
+   const resourcePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableBountifulResources(g.world);
+   const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
+   const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
+-  const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true);
++  const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true,true);
+   const appearancePatched=Realms.sealRealmAppearances(g.world);
+   const basePatched=appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
