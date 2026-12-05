@@ -9,17 +9,26 @@ const vsStep=.42,vsBudget=42,vsEps=1e-8,vsSpillHops=48,vsSpillBudget=144;
 // short slices. Real dam-break overflow still bypasses this scheduler.
 export const WATER_FLOW_SLICE=vsStep/3,WATER_FLOW_SLICE_CAP=vsBudget/3;
 const RETURN_MEMORY=5.2;
-export function initializeSteadyWater(s){
- if(s.steadyWater===1)return false;
+const waterStepPace=s=>s.waterFlowPace===2?2:1;
+export function initializeSteadyWater(s,fast=false){
+ const changed=s.steadyWater!==1||fast&&s.waterFlowPace!==2;
  s.steadyWater=1;
- return true;
+ if(fast&&s.waterFlowPace!==2){
+  s.waterFlowPace=2;
+  if(s.voxelFlow)s.voxelFlow.next=Math.min(s.voxelFlow.next??Infinity,s.time+WATER_FLOW_SLICE/2);
+  if(s.waterWaves){
+   s.waterWaves.next=Math.min(s.waterWaves.next??Infinity,s.time+.09);
+   s.waterWaves.publishAt=Math.min(s.waterWaves.publishAt??0,s.time+.18);
+  }
+ }
+ return changed;
 }
 function rememberArrival(s,x,y,u,v){
  if(s.steadyWater!==1)return;
  const f=s.voxelFlow,id=cellKey(u,v);
  if(!f?.front[id])return;
  const routes=f.arrivals??={};
- (routes[id]??={})[cellKey(x,y)]=s.time+RETURN_MEMORY;
+ (routes[id]??={})[cellKey(x,y)]=s.time+RETURN_MEMORY/waterStepPace(s);
 }
 function isReturnRoute(s,a,b){
  return s.steadyWater===1&&(s.voxelFlow?.arrivals?.[a.id]?.[b.id]??-1)>s.time;
@@ -76,15 +85,15 @@ function voxelBorder(s,x,y,u,v,solid){
  return !voxelObstruction(s,u,v,{x,y},solid);
 }
 export function wakeVoxel(s,x,y,geological=false){
- const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
+ const f=s.voxelFlow??={tick:0,next:s.time+(s.waterFlowPace===2?WATER_FLOW_SLICE/2:vsStep),cursor:0,front:{}};
  for(const [dx,dy] of [[0,0],...voxelOffsets]){
   const k=cellKey(x+dx,y+dy);
   if(!Object.hasOwn(f.front,k)){
    const n=vsFrontCount(f.front);if(n>=VOXEL_FRONT_MAX)continue;
    vsFrontCounts.set(f.front,n+1);
   }
-  if(geological)(f.fault??={})[k]=f.tick+26;
-  f.front[k]=f.tick+26;
+  if(geological)(f.fault??={})[k]=f.tick+26*waterStepPace(s);
+  f.front[k]=Math.max(f.tick+26,f.fault?.[k]??0);
  }
 }
 // Local earthworks must react even when the general front is busy
@@ -358,14 +367,14 @@ function instantOverflowAt(s,x,y){
 // Already-running fronts continue in fog. No atlas-wide scan per frame.
 export function noticeVoxelSources(s,active){
  if(!realmOption(s,'voxelDynamics'))return;
- const f=s.voxelFlow??={tick:0,next:s.time+vsStep,cursor:0,front:{}};
+ const f=s.voxelFlow??={tick:0,next:s.time+(s.waterFlowPace===2?WATER_FLOW_SLICE/2:vsStep),cursor:0,front:{}};
  if(s.time<(f.scanAt??0))return;
- f.scanAt=s.time+1.2;
+ f.scanAt=s.time+1.2/waterStepPace(s);
  // Round-robin persistent liquid instead of a visibility-only scan.
  // Only cells with an open downhill head are reactivated. A still lake
  // uses no ongoing fine simulation, even when a player is nearby.
  if(s.time>=(f.remoteAt??0)){
-  f.remoteAt=s.time+1.2;
+  f.remoteAt=s.time+1.2/waterStepPace(s);
   const pools=Object.keys(s.voxelWater??{}),stored=Object.keys(s.waterFeeds??{}),total=pools.length+stored.length;
   let scanned=0,woke=0;
   while(scanned<Math.min(total,36)&&woke<6){
@@ -615,7 +624,8 @@ export function advanceTidalWater(s,w){
 }
 function steadyWaterSlice(s,f){
  const slice=f.slice??=0;
- f.next=Math.max(f.next+WATER_FLOW_SLICE,s.time+WATER_FLOW_SLICE*.25);
+ const interval=WATER_FLOW_SLICE/waterStepPace(s);
+ f.next=Math.max(f.next+interval,s.time+interval*.25);
  f.slice=(slice+1)%3;
  if(!slice){
   f.tick++;
@@ -653,7 +663,7 @@ function steadyWaterSlice(s,f){
  work.sort((a,b)=>a.y-b.y||a.x-b.x);
  const water=vsWaterPass(s,work,budget),earth=new Set();
  let solid=0;
- if(f.tick%2===0)for(const {key,x,y} of work)if((f.fault?.[key]??0)>=f.tick&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
+ if(f.tick%(2*waterStepPace(s))===0)for(const {key,x,y} of work)if((f.fault?.[key]??0)>=f.tick&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
  if(solid)vsMarkMap(s);
  return {water,solid};
 }
@@ -703,4 +713,27 @@ export function advanceVoxelWaves(s,active,climate){
  },blocked:(x,y,from)=>
   from?(voxelObstruction(s,x,y,from,false)||!sameRealmLand(s,vsPoint(from.x,from.y),vsPoint(x,y))&&
     !(marineWaterAt(s,from.x,from.y)&&marineWaterAt(s,x,y))):voxelObstruction(s,x,y,null,false)});
+}
+
+// Dedicated hosts sometimes advance a 0.2-second world slice. Schedule the
+// faster liquid-only beats inside it without re-running combat or NPC logic.
+export function advanceLiquidWindow(s,start,active,climate){
+ const end=s.time,flow=s.voxelFlow;
+ if(!realmOption(s,'voxelDynamics')){
+  tickVoxelTerrain(s);
+  if(s.waterCycle&&(!s.waterWaves||end+vsEps>=s.waterWaves.next))advanceVoxelWaves(s,active,climate());
+  return;
+ }
+ let weather;
+ try{
+  if(s.waterCycle&&!s.waterWaves){s.time=start;advanceVoxelWaves(s,active,weather??=climate());}
+  for(let i=0;i<8;i++){
+   const liquid=flow?.next??Infinity,wave=s.waterWaves?.next??Infinity;
+   const due=Math.min(liquid,wave);
+   if(due>end+vsEps)break;
+   s.time=Math.max(start,Math.min(end,due));
+   if(liquid<=s.time+vsEps)tickVoxelTerrain(s);
+   if(wave<=s.time+vsEps)advanceVoxelWaves(s,active,weather??=climate());
+  }
+ }finally{s.time=end;}
 }

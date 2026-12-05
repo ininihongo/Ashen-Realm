@@ -292,6 +292,11 @@ if(mode==='test'){
    for(const name of ['test-steady-water.mjs','test-active-spillways.mjs'])
     execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:15000});
  }
+ if(c.sequence>=76){
+  const test=join(root,'on-going work','076-smooth-fast-water','test-water-motion.mjs');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:15000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

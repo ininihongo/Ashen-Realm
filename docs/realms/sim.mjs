@@ -11,7 +11,7 @@ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_F
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
 import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
-import {initializeSteadyWater,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
 import {gearStats,gearEquippedItem,gearWear,gearForgeAction,gearEquipAction,gearClaimOrder,gearForgeCommission,gearFinishCommission,restoreModularGear} from './gear.mjs';
@@ -4140,8 +4140,12 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
   if(s.directed){
    if(s.waterCycle&&s.time+1e-7>=Math.min(s.waterCycle.next,s.localDialogue&&s.settlementGen>=3?(s.waterCycle.riverAt??0):Infinity))advanceOceanCycle(s,active,realmClimate(s));
-   noticeVoxelSources(s,active);tickVoxelTerrain(s);
-   if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
+   noticeVoxelSources(s,active);
+   if(s.waterFlowPace===2)advanceLiquidWindow(s,start,active,()=>realmClimate(s));
+   else{
+    tickVoxelTerrain(s);
+    if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
+   }
    directedTick(s,dt,active);
   }
   dynastyFinishFalls(s);
@@ -8743,4 +8747,4 @@ export function realmCustomEvent(s,p,kind,townId,rival){
  return {...out,message:out.message??'Event planned. Its participants will act in the world.'};
 }
 
-export function enableSteadyWater(s){return initializeSteadyWater(s);}
+export function enableSteadyWater(s,fast=false){return initializeSteadyWater(s,fast);}

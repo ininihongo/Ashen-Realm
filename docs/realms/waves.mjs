@@ -4,6 +4,7 @@ const WAVE_STEP=.18,WAVE_MAX_CELLS=384,WAVE_MAX_SPEED=.22,WAVE_MAX_CREST=.43,WAV
 const waveEdges=[[1,0],[0,1]];
 const waveAxes=[[0,-1],[-1,0],[1,0],[0,1]];
 const waveLook=[[0,0],[2,0],[-2,0],[0,2],[0,-2],[4,0],[-4,0],[0,4],[0,-4],[3,3],[-3,3],[-3,-3],[3,-3],[7,1],[-7,-1],[1,-7],[-1,7],[9,0],[-9,0],[0,9],[0,-9],[13,0],[-13,0],[0,13],[0,-13],[11,11],[-11,11],[11,-11],[-11,-11],[18,0],[-18,0],[0,18],[0,-18]];
+const waveInterval=s=>s.waterFlowPace===2?WAVE_STEP/2:WAVE_STEP;
 const waveClamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const waveRound=(v,step)=>Math.round(v/step)*step;
 function waveState(s){
@@ -16,7 +17,7 @@ function waveState(s){
    const tip=line.chain?.[0];
    if(tip&&looseWaterAt(s,tip.x,tip.y)>0)beach[tip.id]={x:line.x,y:line.y,until:s.time+5};
   }
-  s.waterWaves={volumeModel:1,next:s.time+WAVE_STEP,publishAt:0,windAt:0,tick:0,cells:{},faces:{},momentum:old?.momentum??{},beach,retired:0};
+  s.waterWaves={volumeModel:1,next:s.time+waveInterval(s),publishAt:0,windAt:0,tick:0,cells:{},faces:{},momentum:old?.momentum??{},beach,retired:0};
   delete s.waterDetail;
   if(s.waterMotion){s.waterMotion={};s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
  }
@@ -265,7 +266,8 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   if(s.waterDetail)delete s.waterDetail;
   w.next=s.time+.60;return 0;
  }if(s.time+WAVE_EPS<w.next)return 0;
- w.next=Math.max(w.next+WAVE_STEP,s.time-WAVE_STEP);w.tick++;
+ const interval=waveInterval(s);
+ w.next=Math.max(w.next+interval,s.time-interval);w.tick++;
  // Reuse static height and shore geometry across pulses. Topology itself
  // is checked against today's wet cells, tide and walls every step, so a
  // new inlet links immediately and a drained sill separates the two sides.
@@ -364,6 +366,6 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
  if(Object.values(w.cells).some(q=>q.foam>.015))advectWaveFoam(w,bedAt,linked);
  for(const [id,e] of Object.entries(w.beach??{}))if(e.until<s.time||!s.voxelWater?.[id])delete w.beach[id];
  if(w.tick%5===0)for(const id of Object.keys(w.momentum))if(!(s.voxelWater?.[id]>0))delete w.momentum[id];
- if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+.36;publishWaves(s,w);}
+ if(s.time+WAVE_EPS>=w.publishAt){w.publishAt=s.time+interval*2;publishWaves(s,w);}
  return moved;
 }

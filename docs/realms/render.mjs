@@ -9,7 +9,7 @@ import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -580,7 +580,16 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
   const ids=new Set([...first,...previous?.cells.keys()??[]]),cells=new Map();
   const spill=s.waterSpillRevision??0,source=[s.mapRevision??0,s.waterRevision??0,s.waterMotionRevision??0,Math.round(tideLevel(s)*48)].join('/');
   const cadence=source===previous?.source?previous.cadence:time;
-  const blend=waterBlendDuration(time,previous?.cadence??null);
+  let blend=waterBlendDuration(time,previous?.cadence??null);
+  const motionRev=s.waterMotionRevision??0,volumeRev=s.waterRevision??0;
+  let waveAt=previous?.waveAt??null,volumeAt=previous?.volumeAt??null,waveCadence=previous?.waveCadence??0,volumeCadence=previous?.volumeCadence??0;
+  if(s.waterFlowPace===2){
+   const crest=previous?.motionRev!==motionRev;
+   const observed=crest?waterTravelDuration(time,waveAt,waveCadence,.56):waterTravelDuration(time,volumeAt,volumeCadence,.24);
+   blend=observed.duration;
+   if(crest){waveAt=time;waveCadence=observed.cadence;}
+   if(previous?.volumeRev!==volumeRev){volumeCadence=waterTravelDuration(time,volumeAt,volumeCadence,.24).cadence;volumeAt=time;}
+  }
   const duration=previous&&previous.spill!==spill?Math.min(.095,blend):blend;
   const sight=waterSightSnapshot(p,rx-rw,ry-rh,rx+rw,ry+rh);
   for(const id of ids){
@@ -596,7 +605,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
    if(!from.visible&&!to.visible)continue;
    cells.set(id,{point:[x,y],from,to,start:time,duration});
   }
-  previous={key,version,cells,sight,spill,source,cadence};
+  previous={key,version,cells,sight,spill,source,cadence,motionRev,volumeRev,waveAt,volumeAt,waveCadence,volumeCadence};
   waters2d.set(canvas,previous);
  }
  const xmin=cam.x-w/2/z-1,xmax=cam.x+w/2/z,ymin=cam.y-h/2/z-1,ymax=cam.y+h/2/z;

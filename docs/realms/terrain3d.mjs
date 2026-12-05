@@ -75,6 +75,28 @@ const mix=(a,b,t)=>a+(b-a)*t;
 // starts at the currently displayed surface, even if the last one is in flight.
 export const waterBlend=(t,start,duration)=>duration>0?Math.max(0,Math.min(1,(t-start)/duration)):1;
 export const waterBlendDuration=(t,previous)=>previous===null||t<=previous?0:Math.max(.12,Math.min(.54,(t-previous)*.86));
+// Use a crest clock independent of the staggered volume packets. A slight
+// overlap leaves no deliberate hold at the end of each normal wave frame.
+export function waterTravelDuration(time,previous,estimate,fallback=.43){
+ const observed=previous!==null&&Number.isFinite(previous)&&time>previous?time-previous:fallback;
+ const clock=Math.max(.095,Math.min(.74,observed));
+ const cadence=estimate?mix(estimate,clock,.38):clock;
+ return {cadence,duration:Math.max(.13,Math.min(.80,cadence*1.10))};
+}
+// Fit a concave crest through the real cell sample and its neighbors. The
+// vertex can travel within its tile, so the peak doesn't just swap heights
+// between stationary tile centers. Never move ground or change stored depth.
+export function waterCrestOffset(crest,left,right,above,below){
+ if(!(crest>.018))return [0,0];
+ const axis=(a,b)=>{
+  if(!Number.isFinite(a)||!Number.isFinite(b))return 0;
+  const cup=a+b-2*crest;
+  if(cup>=-.006)return 0;
+  const limit=Math.min(1,-cup/.035);
+  return Math.max(-.24,Math.min(.24,.5*(a-b)/cup))*limit;
+ };
+ return [axis(left,right),axis(above,below)];
+}
 // Preserve the last drawn fog mask, not a mutable hero reference. Water
 // entering the view with land is already wet; only a known dry bed animates.
 export function waterSightSnapshot(p,l,t,r,b){
@@ -332,7 +354,7 @@ export function waterCurrentBands(s,x,y,time,motion=s.waterMotion?.[cellKey(x,y)
  if(flow<.06||n<.01)return [];
  const u=dx/n,v=dy/n,lines=[];
  for(let i=0;i<3;i++){
-  const h=hash(s.seed,x,y,550+i),shift=h+time*(.27+flow*.95),pos=shift-Math.floor(shift);
+  const h=hash(s.seed,x,y,550+i),shift=h+time*(s.waterFlowPace===2?2:1)*(.27+flow*.95),pos=shift-Math.floor(shift);
   const edge=(pos-.5)*.79,fade=Math.min(1,pos*7,(1-pos)*7);
   const lo=(i-1)*.19+(h-.5)*.063,span=.12+.10*h;
   lines.push({u,v,start:edge-span/2,end:edge+span/2,lo,hi:lo+.023,strength:Math.min(1,fade*(.28+flow*.64)),current:true});
@@ -391,13 +413,14 @@ function emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feathe
  const rgb=[1,3,5].map(k=>parseInt(tint.slice(k,k+2),16));
  let count=0;
  for(const {tri,weights,light} of waterDetailFaces[i]){
-  const points=tri.map(([u,v],j)=>{
-   let z=0,bed=0;
+  const points=tri.map((_,j)=>{
+   let z=0,bed=0,u=0,v=0;
    for(let k=0;k<3;k++){
-    z+=water[face[k]][2]*weights[j][k];
-    bed+=ground[face[k]][2]*weights[j][k];
+    const weight=weights[j][k],p=water[face[k]];
+    u+=p[0]*weight;v+=p[1]*weight;z+=p[2]*weight;
+    bed+=ground[face[k]][2]*weight;
    }
-   return [x+u,y+v,z+.012,(z-bed)/vertical];
+   return [u,v,z+.012,(z-bed)/vertical];
   });
   if(points.every(p=>p[3]<=0))continue;
   const wet=points.every(p=>p[3]>0)?points:clipWaterPoly(points,p=>p[3]);
