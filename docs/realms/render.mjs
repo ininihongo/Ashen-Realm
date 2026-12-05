@@ -6,7 +6,7 @@ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
 import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
-import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
@@ -220,6 +220,12 @@ function nodeDraw(ctx,n,x,y,z,t,plants,snow,plant=null,hasFruit=true){
   shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
   shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
+ }else if(n==='grass'){
+  const base=plants[0],tip=plants[1];
+  for(const [dx,h] of [[-.23,.20],[-.13,.35],[.02,.44],[.16,.29],[.25,.18]]){
+   const i=x+dx*z*.64;stroke(ctx,i,y+z*.08,i+dx*z*.33,y-z*h*.65,base,Math.max(1,z*.039));
+   if(z>17)stroke(ctx,i+dx*z*.2,y-z*h*.30,i+dx*z*.33,y-z*h*.65,tip,Math.max(1,z*.022));
+  }
  }else if(n==='bush'){
   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
   if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
@@ -390,7 +396,7 @@ function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
- const version=[heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[Math.floor(realmCalendarTime(s)/DAY*4),heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');

@@ -1,0 +1,1181 @@
+--- a/docs/realms/assets3d.mjs
++++ b/docs/realms/assets3d.mjs
+@@ -85,6 +85,17 @@
+  addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
+ }
+ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
++ if(kind==='grass'){
++  const color=palette(climate),a=variation*tau,blades=5;
++  for(let i=0;i<blades;i++){
++   const phaseA=a+i*2.39996,sx=Math.cos(phaseA),sy=Math.sin(phaseA),ample=(.08+phase(variation,i)*.10)*sizeScale;
++   const xx=x+sx*ample*.65,yy=y+sy*ample*.65,w=(.018+i%2*.009)*sizeScale;
++   const z=(.18+phase(variation,i+8)*.19)*sizeScale;
++   mesh.tri([xx-sy*w,yy+sx*w,h+.012],[xx+sy*w,yy-sx*w,h+.012],[xx+sx*ample,yy+sy*ample,h+z],i%2?color[0]:color[1]);
++  }
++  return;
++ }
++
+  if(!kind||kind==='clear')return;
+  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
+  if(kind==='spring'){
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -6,7 +6,7 @@
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -220,6 +220,12 @@
+   shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
+   shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
+   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
++ }else if(n==='grass'){
++  const base=plants[0],tip=plants[1];
++  for(const [dx,h] of [[-.23,.20],[-.13,.35],[.02,.44],[.16,.29],[.25,.18]]){
++   const i=x+dx*z*.64;stroke(ctx,i,y+z*.08,i+dx*z*.33,y-z*h*.65,base,Math.max(1,z*.039));
++   if(z>17)stroke(ctx,i+dx*z*.2,y-z*h*.30,i+dx*z*.33,y-z*h*.65,tip,Math.max(1,z*.022));
++  }
+  }else if(n==='bush'){
+   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+   if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
+@@ -390,7 +396,7 @@
+  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+- const version=[heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
++ const version=[Math.floor(realmCalendarTime(s)/DAY*4),heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
+     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
+   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -3,7 +3,7 @@
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
++import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+@@ -464,7 +464,7 @@
+   model.layer=2;
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;if(n==='spring')native.push({x,y,t});
+-   if(n&&n!=='clear'&&n!=='spring'){
++   if(n&&n!=='clear'&&n!=='spring'&&(n!=='grass'||(x-region.x)**2+(y-region.y)**2<=34**2)){
+     const h=reliefHeight(s,x+.5,y+.5);
+     addLandscapeModel(model,n,x+.5,y+.5,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0);
+     if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:x+.5,y:y+.5,v});
+@@ -802,7 +802,7 @@
+   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
+   const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
++  const key=[Math.floor(realmCalendarTime(s)/DAY*4),fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+    const patches=groundChunks(s,p,region,c);
+    const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,mergeWildWarbands,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -10,7 +10,7 @@
+ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+-import {realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -726,6 +726,16 @@
+ function harvest(s,p,k,mode,works=false){
+  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
++ const kindHere=resourceAt(s,x,y);
++ if(kindHere==='grass'&&mode!=='scoop'){
++  if(distance(p,pos)>1.7)return 'Walk within reach first.';
++  const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
++  if(q.amount<1)return 'This grass is growing back.';
++  const start=realmCalendarTime(s),amount=q.amount-1;
++  s.nodes[k]={kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
++   };
++  add(p.pack,'fiber',1);bumpMap(s);return null;
++ }
+  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
+  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+@@ -2020,7 +2030,11 @@
+  const guarded=(target.buffs?.guard??0)>s.time;
+  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
+  const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+- target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);}
++ target.hp=Math.max(0,target.hp-force);
++ if(force>0){
++  gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);
++  if(realmWildHostiles(s)&&!target.dead&&target.bandId)wildBandDamage(s,attacker,target,target.hp===0,message=>log(s,message));
++ }
+  if(target.hp===0&&s.foes[target.id]){
+   if(target.dead)return;target.dead=true;
+   if(oozeType(attacker)&&slime&&w.oozeBite&&oozeTouches(attacker,target)){
+@@ -2145,6 +2159,7 @@
+ function isEnemyOf(s,a,b){
+  if(a===b||a.id===b.id)return false;
+  if(wildType(a)||wildType(b))return wildFoes(a,b);
++ if(rivalWildWarbands(s,a,b))return true;
+  if(a.creature||b.creature){
+   const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
+   if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
+@@ -2995,12 +3010,6 @@
+    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
+   }
+   if(!danger){
+-   if(sustained&&kin==='Orc'&&e.bandId&&!e.camp&&!e.event&&(e.nextBandJoin??0)<=s.time){
+-    e.nextBandJoin=s.time+4;
+-    const candidate=nearest(nearby.filter(p=>smartHostileKin(p)==='Goblin'&&p.bandId&&p.bandId!==e.bandId&&
+-     !p.camp&&!p.event&&distance(p,e)<=6.5),e);
+-    if(candidate)mergeWildWarbands(s,e,candidate);
+-   }
+    if(sustained)shareBandRations(s,e);
+    if(campStep(s,e,dt))continue;
+    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+@@ -3629,7 +3638,10 @@
+  return true;
+ }
+ function foesTick(s,dt){
+- if(realmWildHostiles(s))for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
++ if(realmWildHostiles(s)){
++  for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
++  advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
++ }
+  if(usesDuels(s)){duelFoes(s,dt);return;}
+  for(const e of Object.values(s.foes)){
+   if(e.dead)continue;
+@@ -3739,6 +3751,7 @@
+   }
+ 
+   constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
++  updateMeadowGrass(s);
+   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
+   if(s.directed){
+    if(s.waterCycle&&s.time+1e-7>=Math.min(s.waterCycle.next,s.localDialogue&&s.settlementGen>=3?(s.waterCycle.riverAt??0):Infinity))advanceOceanCycle(s,active,realmClimate(s));
+@@ -4025,7 +4038,7 @@
+   err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
+   if(!err){
+    grant(s,p,2);
+-   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
++   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':['grass','bush'].includes(kind)?'foliage':'wood';
+    eventPoint(s,'gather',p.x,p.y,x+.5,y+.5,null,'gather',true,material);
+   }
+   break;
+@@ -5778,7 +5791,7 @@
+   find:for(let r=1;r<=5;r++)for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+    if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
+    const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
+-   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
++   if((cell&&cell!=='clear'&&cell!=='grass')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
+    if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
+    dest={x:u+.5,y:v+.5};break find;
+   }
+@@ -6392,8 +6405,10 @@
+  let task=n.laborTarget;
+  if(!task||task.item!==item||task.expires<s.time){
+   if((n.searchLaborAt??0)>s.time)return;
+-  const tag={food:'bush',water:'water',wood:'tree',fiber:'bush',stone:'stone'}[item];
+-  const q=tag&&nearNode(s,t,tag,item==='water'?32:20,null,t.flag??'unfounded',item);
++  const tag={food:'bush',water:'water',wood:'tree',fiber:'grass',stone:'stone'}[item];
++  const access=t.flag??'unfounded';
++  const q=tag&&(nearNode(s,t,tag,item==='water'?32:20,null,access,item)??
++   (item==='fiber'?nearNode(s,t,'bush',20,null,access,item):null));
+   n.searchLaborAt=s.time+3;
+   if(!q){n.laborTarget=null;return;}
+   n.laborTarget=task={...q,item,expires:s.time+29};
+@@ -6431,7 +6446,7 @@
+  if((d.nextOrcFounding??0)>s.time)return false;
+  d.nextOrcFounding=s.time+12;
+  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
++  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+  const chief=candidates[0];
+  if(!chief)return false;
+  chief.nextOrcFounding=s.time+39;
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -16,7 +16,7 @@
+ }
+ // Map drawing only needs the land and fog in its buffered view. A tree
+ // falling in another district must not re-upload the visible terrain or water.
+-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','tileEarth','voxelStrata','sedimentBed'];
++const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','voxelStrata','sedimentBed'];
+ const stampChunkFields=['earth','claims'];
+ export function regionMapStamp(cache,s,p,l,t,r,b){
+  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -817,7 +817,7 @@
+   }
+  }
+  if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim,meleeOnly);
+- const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
++ const node=nearbyResources(eye,aim).filter(q=>!(foe&&q.kind==='grass')).sort((a,b)=>a.d-b.d)[0];
+  if(node&&(!foe||node.d<foe.d))return meleeOnly?false:gatherClick(node,aim);
+  if(s.combatRules===2)return primaryCombat(aim,meleeOnly);
+  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
+@@ -1508,12 +1508,13 @@
+   const name=kind&&kind!=='clear'?kind:context.kind;
+   const stagedBush=s.settlementGen>=3&&kind==='bush'&&stock?.food!==undefined&&stock?.fiber!==undefined;
+   const quantity=stagedBush?' · '+stock.amount+' / '+stock.cap+' available ('+stock.food+' food, '+stock.fiber+' fiber)':
+-   ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
++   ['tree','bush','stone','grass'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+(stock?.kind==='spring'&&stock.cap>0?' / '+stock.cap:'')+' available':'';
+   const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
+   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
++   kind==='grass'?'Gather 1 fiber by hand. Cut grass grows back on dry ground.':
+    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
+    (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -105,6 +105,7 @@
+  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
+  if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
+  if(n+count)water[k]=n+count;else delete water[k];
++ if((n===0)!==(n+count===0))syncGrassWater(s,x,y);
+  wakeVoxel(s,x,y);markWaterChanged(s);
+  if(splash&&count>0){
+   splashWave(s,x,y,count);
+--- a/docs/realms/wildlife.mjs
++++ b/docs/realms/wildlife.mjs
+@@ -145,18 +145,178 @@
+  tail.mergedInto=lead.id;
+  return true;
+ }
++const WAR_BAND_INFLUENCE=23,WAR_BAND_BOUNDS=33,WAR_BAND_PATIENCE=58;
++const bandActor=n=>n?.hp>0&&!n.dead&&!n.camp&&!n.flag&&!n.event&&!!smartHostileKin(n);
++function roamingBand(s,n){
++ const band=n?.bandId&&s.hostileBands?.[n.bandId];
++ return band&&!band.settled&&!band.mergedInto&&['orc','goblin'].includes(band.kind)?band:null;
++}
++function bandMembers(s,band){
++ return [...new Set(band.members??[])].map(id=>s.foes[id])
++  .filter(n=>bandActor(n)&&n.bandId===band.id);
++}
++function bandChief(s,band,members=bandMembers(s,band)){
++ return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
++  members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
++}
++// This check is used by damage, targeting, and friendly fire, rather than
++// running a separate combat model or deciding a result at range.
++export function rivalWildWarbands(s,a,b){
++ if(!a?.bandId||!b?.bandId||a.bandId===b.bandId||a.camp||b.camp||a.flag||b.flag||a.event||b.event)return false;
++ const from=roamingBand(s,a),to=roamingBand(s,b);
++ return !!(from&&to&&from.clash?.other===to.id&&to.clash?.other===from.id);
++}
++function endBandClash(s,band,pause=14){
++ const other=s.hostileBands?.[band.clash?.other];
++ if(other?.clash?.other===band.id){delete other.clash;other.parleyUntil=s.time+pause;}
++ delete band.clash;band.parleyUntil=s.time+pause;
++}
++function crownBandOrc(band,n){
++ band.leader=n.id;band.kind='orc';
++ Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
++}
++function takeBandSurvivors(s,winner,loser,chief){
++ const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
++ endBandClash(s,loser);endBandClash(s,winner);
++ loser.mergedInto=winner.id;
++ // Keep each old den's original roster and each actor's packSite so save
++ // reload and revisiting the old den can never respawn living members.
++ for(const n of incoming){
++  if(n!==chief&&n.chieftain){
++   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
++  }
++  if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
++  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
++ }
++ const kin=new Set([...retinue,...incoming].map(smartHostileKin));
++ if(kin.size>1)winner.mixed=true;
++ if(chief)crownBandOrc(winner,chief);
++}
++function bannerWords(s,n,message,log){
++ if(Object.values(s.players??{}).some(p=>!p.offline&&!p.ghost&&p.hp>0&&distance(p,n)<21))log(message);
++}
++// Called only by real damage. For succession a grown/settled camp is
++// deliberately excluded: those factions have their own established rules.
++export function wildBandDamage(s,source,target,lethal,log=()=>{}){
++ if(!target?.bandId||!source?.id)return;
++ const attacker=s.foes[source.id];
++ if(!bandActor(attacker))return;
++ const losing=roamingBand(s,target);
++ if(!losing)return;
++ if(rivalWildWarbands(s,attacker,target)){
++  losing.clash.lastHit=s.time;
++  s.hostileBands[attacker.bandId].clash.lastHit=s.time;
++ }
++ if(!lethal||!target.chieftain||smartHostileKin(target)!=='Orc'||target.camp||target.flag||target.event)return;
++ const winning=roamingBand(s,attacker);
++ const kin=smartHostileKin(attacker);
++ const members=bandMembers(s,losing);
++ endBandClash(s,losing,24);
++ if(kin==='Orc'){
++  if(winning&&winning!==losing&&bandChief(s,winning)===attacker){
++   takeBandSurvivors(s,winning,losing,attacker);
++  }else{
++   // A regular Orc is the chief of the party they won, not their old
++   // party. No other chief is removed and no followers appear at a camp.
++   if(winning&&winning!==losing)winning.members=winning.members.filter(id=>id!==attacker.id);
++   if(!(losing.members??=[]).includes(attacker.id))losing.members.push(attacker.id);
++   attacker.bandId=losing.id;
++   if(new Set([...members,attacker].map(smartHostileKin)).size>1)losing.mixed=true;
++   delete attacker.battleRally;delete attacker.battleRetreat;
++   crownBandOrc(losing,attacker);
++  }
++  bannerWords(s,target,'An Orc took command after killing the chieftain.',log);
++  return;
++ }
++ if(kin==='Goblin'){
++  const candidates=members.filter(n=>smartHostileKin(n)==='Orc').sort((a,b)=>a.id.localeCompare(b.id));
++  if(candidates.length){
++   const local=realmLocalCoordinates(s,target.x,target.y);
++   const pick=Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),
++    17411+wildNameSeed(target.id)+wildNameSeed(attacker.id))*candidates.length);
++   crownBandOrc(losing,candidates[pick]);
++   bannerWords(s,target,'A Goblin slew the chief. Another Orc took command.',log);
++  }else{
++   delete losing.leader;
++   bannerWords(s,target,'The chieftain fell. No Orc remained to take command.',log);
++  }
++ }
++}
++function closestBandPair(s,a,b){
++ // Use the actual member positions to detect separated columns. At most
++ // the occupants of these two present bands are examined.
++ let near=null,best=Infinity;
++ for(const n of a)for(const o of b){
++  if((n.inside??null)!==(o.inside??null))continue;
++  const dx=n.x-o.x,dy=n.y-o.y,gap=dx*dx+dy*dy;
++  if(gap<best&&sameRealmLand(s,n,o)){near=[n,o];best=gap;}
++ }
++ return near&&{a:near[0],b:near[1],gap:Math.sqrt(best)};
++}
++function bandVitality(units){
++ return units.reduce((sum,n)=>sum+(smartHostileKin(n)==='Orc'?1.4:1)*
++  Math.max(.25,Math.min(1,n.hp/Math.max(1,n.maxHp??n.hp))),0);
++}
++function viableSubmission(loser,winner,state){
++ if(!loser.length||!winner.length||winner.length<=loser.length)return false;
++ const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
++ return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
++}
++export function advanceWildWarbands(s,nearby,log=()=>{}){
++ const bands=s.hostileBands,d=s.director;
++ if(!bands||!d||s.time<(d.wildBandAuditAt??0))return;
++ d.wildBandAuditAt=s.time+.9;
++ const views=new Map();
++ for(const band of Object.values(bands)){
++  if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
++  const units=bandMembers(s,band);
++  if(!units.length){if(band.clash)endBandClash(s,band);continue;}
++  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
++ }
++ for(const {band,units,chief} of views.values()){
++  if(!band.clash||band.mergedInto)continue;
++  const peer=views.get(band.clash.other);
++  if(!peer||peer.band.clash?.other!==band.id||peer.band.mergedInto){endBandClash(s,band);continue;}
++  if(band.id>peer.band.id)continue;
++  const pair=closestBandPair(s,units,peer.units);
++  if(!pair||pair.gap>WAR_BAND_BOUNDS||s.time-Math.max(band.clash.started,band.clash.lastHit??0)>WAR_BAND_PATIENCE){
++   endBandClash(s,band,24);continue;
++  }
++  band.clash.x=pair.b.x;band.clash.y=pair.b.y;
++  peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
++  if(pair.gap>6)continue;
++  if(chief&&viableSubmission(peer.units,units,peer.band.clash)){
++   takeBandSurvivors(s,band,peer.band,chief);
++   bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
++  }else if(peer.chief&&viableSubmission(units,peer.units,band.clash)){
++   takeBandSurvivors(s,peer.band,band,peer.chief);
++   bannerWords(s,peer.chief,'A weakened warband yielded and joined the Orc chief.',log);
++  }
++ }
++ for(const {band,units,chief} of views.values()){
++  if(!chief||chief.orcChallenge||chief.battleRally?.until>s.time||band.clash||band.mergedInto||(band.parleyUntil??0)>s.time)continue;
++  const pick=nearby(chief).filter(n=>bandActor(n)&&n.bandId&&n.bandId!==band.id&&
++   distance(chief,n)<=WAR_BAND_INFLUENCE&&sameRealmLand(s,chief,n)).sort((a,b)=>distance(chief,a)-distance(chief,b)||a.id.localeCompare(b.id))
++   .find(n=>{const peer=views.get(n.bandId);return peer&&!peer.band.mergedInto&&!peer.band.clash&&(peer.band.parleyUntil??0)<=s.time;});
++  if(!pick)continue;
++  const peer=views.get(pick.bandId);
++  band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
++  peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
++  bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
++ }
++}
+ const bandRejoin=new WeakMap();
+ export function hostileBandWalk(s,n,dt,blocked,walk){
+  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+  let memo=bandCircles.get(band);
+  if(memo?.time!==s.time){
+   const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
+-  const lead=units.find(o=>o.chieftain)??units[0];
++  const lead=units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
+   memo={time:s.time,units,lead};bandCircles.set(band,memo);
+  }
+  const {units,lead}=memo;if(!lead)return false;
+  const roving=band.kind==='orc',period=roving?24:10;
+- if(s.time>=band.moveAt){
++ if(!band.clash&&s.time>=band.moveAt){
+   band.turn++;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+@@ -168,12 +328,13 @@
+    band.goal=spot;break;
+   }
+  }
+- if(!band.goal)return false;
++ const goal=band.clash??band.goal;
++ if(!goal)return false;
+  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,lead);
+  const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
+  bandRejoin.set(n,{leader:lead,catching:catchUp});
+- const center=catchUp?lead:band.goal;
++ const center=catchUp?lead:goal;
+  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
+  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
+  if(distance(n,at)>.24){
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -630,11 +630,71 @@
+  const fiber=Math.min(stock.amount,fiberReserve);
+  return {...stock,fiberReserve,fiber,food:stock.amount-fiber};
+ };
++// Grass occupies naturally empty ground, without replacing forage, trees
++// or ore. Uncut clumps are generated from the realm seed, not stored.
++function meadowGrassAt(s,x,y,point){
++ if(!(s.settlementGen>=3)||!point||Math.abs(x)<=2&&Math.abs(y)<=2)return false;
++ const here=realmLocalCoordinates(s,...point),r=hash(here.seed,here.x,here.y,6152);
++ if(r>=.16)return false;
++ const t=terrain(s,x,y);
++ return t==='grass'||(t==='forest'||t==='hill')&&r<.055;
++}
++export const GRASS_FLOOD_TIME=DAY/6;
++const meadowPosition=(s,x,y,saved,point)=>({x:x+.5,y:y+.5});
++function grassWetAt(s,x,y){
++ const key=cellKey(x,y);
++ return (s.voxelWater?.[key]??0)>0||(s.waterFeeds?.[key]??0)>0||waterTile(terrain(s,x,y));
++}
++function grassRoadAt(s,x,y){return !!(roadAt(s,x,y)||s.footpaths?.[cellKey(x,y)]||s.roadTypes?.[cellKey(x,y)]);}
++function grassClearGround(s,x,y,pos){return !grassWetAt(s,x,y)&&!grassRoadAt(s,x,y)&&!resourceSetback(s,x,y,pos);}
++function grassFoundAt(s,x,y,point,saved){
++ if(saved)return saved.kind==='grass';
++ return meadowGrassAt(s,x,y,point)&&!baseNode(s,...point);
++}
++export function syncGrassWater(s,x,y){
++ if(!(s.settlementGen>=3))return;
++ const key=cellKey(x,y),existing=s.grassFlood?.[key];
++ if(Number.isFinite(existing)){
++  if(!grassWetAt(s,x,y)){delete s.grassFlood[key];s.mapRevision=(s.mapRevision??0)+1;}
++  return;
++ }
++ const saved=s.nodes?.[key],point=saved?[x,y]:resourceNaturalPoint(s,x,y);
++ if(!grassFoundAt(s,x,y,point,saved)||!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||
++    resourceSetback(s,x,y,meadowPosition(s,x,y,saved,point)))return;
++ (s.grassFlood??={})[key]=realmCalendarTime(s);
++ s.mapRevision=(s.mapRevision??0)+1;
++}
++export function updateMeadowGrass(s){
++ if(!(s.settlementGen>=3)||(s.grassCheckAt??0)>s.time)return;
++ s.grassCheckAt=s.time+.85;
++ // Reconcile sparse standing water after loading old saves, annexing
++ // and shifting terrain. Active flow records dry/wet transitions directly.
++ if((s.grassSurveyAt??0)<=s.time){
++  s.grassSurveyAt=s.time+10;
++  for(const bank of [s.voxelWater,s.waterFeeds])for(const key in bank){
++   if(!(bank[key]>0)||Number.isFinite(s.grassFlood?.[key]))continue;
++   const [x,y]=key.split(',').map(Number);syncGrassWater(s,x,y);
++  }
++ }
++ const now=realmCalendarTime(s);let changed=false;
++ for(const key in s.grassFlood){
++  const [x,y]=key.split(',').map(Number),saved=s.nodes?.[key];
++  if(!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||saved&&saved.kind!=='grass'){
++   delete s.grassFlood[key];changed=true;continue;
++  }
++  if(now-s.grassFlood[key]+1e-8<GRASS_FLOOD_TIME)continue;
++  // A long flood kills the roots, including already-clipped grass.
++  (s.nodes??={})[key]={kind:'clear',ready:0};
++  delete s.grassFlood[key];changed=true;
++ }
++ if(changed)s.mapRevision=(s.mapRevision??0)+1;
++}
+ export function resourceAt(s,x,y){
+  const changed=s.nodes?.[cellKey(x,y)];
+  if(changed)return resourceMature(s,changed)?'tree':changed.kind;
+  const source=plateSource(s,x,y);
+- return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
++ const point=source?(Number.isFinite(source[0])?source:null):[x,y];
++ return point?(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null)):null;
+ }
+ // Effective stock is evaluated from its saved clock; fog, render watches and
+ // travel do not advance it, and unharvested terrain takes no save space.
+@@ -652,8 +712,19 @@
+  const saved=s.nodes?.[cellKey(x,y)];
+  const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+  if(!point)return null;
+- const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):baseNode(s,...point);
++ const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null));
+  if(!kind||kind==='clear')return null;
++ const position=meadowPosition(s,x,y,saved,point);
++ if(kind==='grass'){
++  if(!grassClearGround(s,x,y,position))return null;
++  const here=realmLocalCoordinates(s,...point);
++  const cap=saved?.cap??(2+Math.floor(hash(here.seed,here.x,here.y,6153)*3));
++  const growth=saved?.growthEnd;
++  const age=Number.isFinite(growth)?Math.max(0,Math.min(1,(realmCalendarTime(s)-(saved.growthStart??growth))/(growth-(saved.growthStart??growth)+1e-8))):1;
++  const prior=saved?.amount??cap,amount=realmCalendarTime(s)>=growth||age>=1?cap:Math.min(cap,prior+Math.floor((cap-prior)*age));
++  return {...position,kind,cap,amount,form:.54+.46*amount/cap};
++ }
++
+  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+@@ -738,6 +809,7 @@
+ export function nodeAt(s,x,y){
+  const kind=resourceAt(s,x,y);
+  if(!kind||kind==='clear')return kind;
++ if(kind==='grass')return grassClearGround(s,x,y,meadowPosition(s,x,y))?'grass':null;
+  if(resourceSetback(s,x,y))return null;
+  return kind==='tree'&&roadAt(s,x,y)?null:kind;
+ }
+@@ -1746,6 +1818,7 @@
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
++    if(value.kind==='grass')for(const key of ['growthStart','growthEnd'])if(Number.isFinite(value[key]))value[key]+=host.time-source.time;
+     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
+     else clock(value,['ready']);
+     // A full historical offset, including times at or below zero, keeps
+--- a/host/public/realms/assets3d.mjs
++++ b/host/public/realms/assets3d.mjs
+@@ -86,6 +86,17 @@
+  addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species],true,null,detail);
+ }
+ export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true,deposit=null,detail=0){
++ if(kind==='grass'){
++  const color=palette(climate),a=variation*tau,blades=detail?7:4;
++  for(let i=0;i<blades;i++){
++   const phaseA=a+i*2.39996,sx=Math.cos(phaseA),sy=Math.sin(phaseA),ample=(.08+phase(variation,i)*.10)*sizeScale;
++   const xx=x+sx*ample*.65,yy=y+sy*ample*.65,w=(.018+i%2*.009)*sizeScale;
++   const z=(.18+phase(variation,i+8)*.19)*sizeScale;
++   mesh.tri([xx-sy*w,yy+sx*w,h+.012],[xx+sy*w,yy-sx*w,h+.012],[xx+sx*ample,yy+sy*ample,h+z],i%2?color[0]:color[1]);
++  }
++  return;
++ }
++
+  if(detail>0){
+   const at=([a,b,z])=>[x+a*sizeScale,y+b*sizeScale,h+z*sizeScale];
+   const local={tri(a,b,d,color){mesh.tri(at(a),at(b),at(d),color);}};
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -227,6 +227,12 @@
+   shape(ctx,[[x-z*.36,y+z*.05],[x,y-z*.62],[x+z*.36,y+z*.05]],plants[0]);
+   shape(ctx,[[x-z*.27,y-z*.10],[x-z*.015,y-z*.60],[x+z*.18,y-z*.16]],plants[1]);
+   if(snow>.18)shape(ctx,[[x-z*.15,y-z*.31],[x,y-z*.59],[x+z*.13,y-z*.27]],'rgba(237,248,250,'+snow*.88+')');
++ }else if(n==='grass'){
++  const base=plants[0],tip=plants[1];
++  for(const [dx,h] of [[-.23,.20],[-.13,.35],[.02,.44],[.16,.29],[.25,.18]]){
++   const i=x+dx*z*.64;stroke(ctx,i,y+z*.08,i+dx*z*.33,y-z*h*.65,base,Math.max(1,z*.039));
++   if(z>17)stroke(ctx,i+dx*z*.2,y-z*h*.30,i+dx*z*.33,y-z*h*.65,tip,Math.max(1,z*.022));
++  }
+  }else if(n==='bush'){
+   for(const [dx,dy,r] of [[-.17,.04,.19],[.12,.07,.20],[0,-.09,.21]])dot(ctx,x+dx*z,y+dy*z,r*z,plants[2]);
+   if(hasFruit)for(const [dx,dy] of [[-.12,.10],[.11,-.06],[.23,.07]])dot(ctx,x+dx*z,y+dy*z,.047*z,plant?.berry??plants[3]);
+@@ -380,7 +386,7 @@
+      if(node){
+       const art=(kind,size,hasFruit,deposit)=>{
+        const plant=REALM_FLORA[node.species],variation=hash(s.seed,x,y,82);
+-       if(z>=(cam.mist?.mode==='low'?23:14)&&drawResourceSprite(ctx,kind,X(rx),Y(ry),size,variation,c,plant,hasFruit,deposit))return;
++       if(kind!=='grass'&&z>=(cam.mist?.mode==='low'?23:14)&&drawResourceSprite(ctx,kind,X(rx),Y(ry),size,variation,c,plant,hasFruit,deposit))return;
+        nodeDraw(ctx,kind==='drySpring'?'stone':kind,X(rx),Y(ry),size,t,plants,snow,plant,hasFruit,deposit);
+       };
+       if(n!=='sapling'||node.growth==null)art(n==='spring'&&s.directed&&!waterAt(s,x,y)?'drySpring':n,z*resourceVisualScale(node),!node.species||node.food>0,node.deposit);
+@@ -415,7 +421,7 @@
+  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+- const version=[heraldry.stamp,s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
++ const version=[heraldry.stamp,s.settlementGen>=3?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
+     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
+   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -497,7 +497,7 @@
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;
+    if(n==='spring')native.push({x,y,t});
+-   if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)){
++   if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)&&(n!=='grass'||(x-art.x)**2+(y-art.y)**2<=(art.outer+3)**2)){
+     const rx=node.x??x+.5,ry=node.y??y+.5;
+     plants.push({node,n,rx,ry,x,y,v});
+    }
+@@ -523,7 +523,7 @@
+  for(const q of outer.slice(0,art.extra))levels.set(q.key,3); // outer rank, renders as tier 1
+  for(const q of plants){
+   const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry),level=levels.get(q.key)??0,detail=level===3?1:level;
+-  if(detail===2&&n!=='spring')resourceGroundContact(model,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
++  if(detail===2&&n!=='spring'&&n!=='grass')resourceGroundContact(model,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
+   const dry=n==='spring'&&s.directed&&!waterAt(s,x,y),kind=dry?(detail?'drySpring':'stone'):n;
+   if(n!=='sapling'||node.growth==null)addLandscapeModel(model,kind,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit,detail);
+   if((n==='stump'||n==='sapling')&&node.growth>0)addLandscapeModel(model,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,
+@@ -862,7 +862,7 @@
+   ax=sceneryAnchor(eye.x,ax);ay=sceneryAnchor(eye.y,ay);
+   const art={x:ax,y:ay,...sceneryRanges(lowPower,software,cam.fp||cam.scale>=24)};
+   const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[s.wildernessGrowth===1?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
++  const key=[s.settlementGen>=3?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+   if(version!==key){
+    const patches=groundChunks(s,p,region,c);
+    const land=paintLand(s,p,cam,c,region,art,priorLevels);priorLevels=land.levels;backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,mergeWildWarbands,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -11,7 +11,7 @@
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+-import {realmSettlementSpacing,surveySettlementConnector,exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -764,6 +764,15 @@
+  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+  const [x,y]=k.split(',').map(Number),kindHere=resourceAt(s,x,y);
+  const pos=!kindHere||kindHere==='clear'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y);
++ if(kindHere==='grass'&&mode!=='scoop'){
++  if(distance(p,pos)>1.7)return 'Walk within reach first.';
++  const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
++  if(q.amount<1)return 'This grass is growing back.';
++  const start=realmCalendarTime(s),amount=q.amount-1;
++  s.nodes[k]={kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
++   ...resourceOffset(q.x,q.y)};
++  add(p.pack,'fiber',1);bumpMap(s);return null;
++ }
+  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
+  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+@@ -811,7 +820,7 @@
+  if(flag&&(flag.generated||flag.owner&&flag.owner!==p.role))return fail('That soil belongs to another faction.');
+  if(wetPlacementTile(s,x,y)||!['grass','forest'].includes(terrain(s,x,y))||blocked(s,at.x,at.y)||roadAt(s,x,y)||resourceSetback(s,x,y,at))return fail('Plant on clear, dry grass or forest soil.');
+  const kind=nodeAt(s,x,y);
+- if((kind&&kind!=='clear'&&(s.settlementGen>=3||kind!=='stump'))||s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')return fail('This tile already supports a resource.');
++ if((kind&&kind!=='clear'&&kind!=='grass'&&(s.settlementGen>=3||kind!=='stump'))||s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')return fail('This tile already supports a resource.');
+  if(s.floatObjects===1)for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++){
+   if(u===x&&v===y)continue;
+   if(distance(resourcePosition(s,u,v),at)<.42&&Object.hasOwn(clearMode,nodeAt(s,u,v)))return fail('Leave more room around the neighbouring resource.');
+@@ -2140,7 +2149,11 @@
+  const guarded=(target.buffs?.guard??0)>s.time;
+  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
+  const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
+- target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);}
++ target.hp=Math.max(0,target.hp-force);
++ if(force>0){
++  gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);
++  if(realmWildHostiles(s)&&!target.dead&&target.bandId)wildBandDamage(s,attacker,target,target.hp===0,message=>log(s,message));
++ }
+  if(target.hp===0&&s.foes[target.id]){
+   if(target.dead)return;target.dead=true;
+   if(oozeType(attacker)&&slime&&w.oozeBite&&oozeTouches(attacker,target)){
+@@ -2266,6 +2279,7 @@
+ function isEnemyOf(s,a,b){
+  if(a===b||a.id===b.id)return false;
+  if(wildType(a)||wildType(b))return wildFoes(a,b);
++ if(rivalWildWarbands(s,a,b))return true;
+  if(a.creature||b.creature){
+   const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
+   if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
+@@ -3116,12 +3130,6 @@
+    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
+   }
+   if(!danger){
+-   if(sustained&&kin==='Orc'&&e.bandId&&!e.camp&&!e.event&&(e.nextBandJoin??0)<=s.time){
+-    e.nextBandJoin=s.time+4;
+-    const candidate=nearest(nearby.filter(p=>smartHostileKin(p)==='Goblin'&&p.bandId&&p.bandId!==e.bandId&&
+-     !p.camp&&!p.event&&distance(p,e)<=6.5),e);
+-    if(candidate)mergeWildWarbands(s,e,candidate);
+-   }
+    if(sustained)shareBandRations(s,e);
+    if(campStep(s,e,dt))continue;
+    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+@@ -3750,7 +3758,10 @@
+  return true;
+ }
+ function foesTick(s,dt){
+- if(realmWildHostiles(s))for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
++ if(realmWildHostiles(s)){
++  for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
++  advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
++ }
+  if(usesDuels(s)){duelFoes(s,dt);return;}
+  for(const e of Object.values(s.foes)){
+   if(e.dead)continue;
+@@ -3860,6 +3871,7 @@
+   }
+ 
+   constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
++  updateMeadowGrass(s);
+   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
+   if(s.directed){
+    if(s.waterCycle&&s.time+1e-7>=Math.min(s.waterCycle.next,s.localDialogue&&s.settlementGen>=3?(s.waterCycle.riverAt??0):Infinity))advanceOceanCycle(s,active,realmClimate(s));
+@@ -4147,7 +4159,7 @@
+   err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
+   if(!err){
+    grant(s,p,2);
+-   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
++   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':['grass','bush'].includes(kind)?'foliage':'wood';
+    const pt=kind&&kind!=='clear'?position:{x:x+.5,y:y+.5};
+    eventPoint(s,'gather',p.x,p.y,pt.x,pt.y,null,'gather',true,material);
+   }
+@@ -5905,7 +5917,7 @@
+   find:for(let r=1;r<=5;r++)for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
+    if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
+    const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
+-   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
++   if((cell&&cell!=='clear'&&cell!=='grass')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
+    if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
+    const pt=s.floatObjects===1?{x:u+.23+.54*hash(s.seed,u,v,743),y:v+.23+.54*hash(s.seed,u,v,744)}:{x:u+.5,y:v+.5};
+    if(blocked(s,pt.x,pt.y)||resourceSetback(s,u,v,pt)||s.nodes[cellKey(u,v)]?.kind==='bushDormant')continue;
+@@ -5917,7 +5929,7 @@
+  if(walk(s,n,dest,dt,2.9)){
+   const k=cellKey(Math.floor(dest.x),Math.floor(dest.y)),node=nodeAt(s,Math.floor(dest.x),Math.floor(dest.y));
+   const planted=plantedTree(s,Math.floor(dest.x),Math.floor(dest.y),65);
+-  if(planted&&(!node||node==='clear')&&s.nodes[k]?.kind!=='bushDormant'&&!wetPlacementTile(s,dest.x,dest.y)&&!resourceSetback(s,Math.floor(dest.x),Math.floor(dest.y),dest)){add(n.pack,'seed',-1);s.nodes[k]={...planted,...(s.floatObjects===1?resourceOffset(dest.x,dest.y):{})};bumpMap(s);}
++  if(planted&&(!node||node==='clear'||node==='grass')&&s.nodes[k]?.kind!=='bushDormant'&&!wetPlacementTile(s,dest.x,dest.y)&&!resourceSetback(s,Math.floor(dest.x),Math.floor(dest.y),dest)){add(n.pack,'seed',-1);s.nodes[k]={...planted,...(s.floatObjects===1?resourceOffset(dest.x,dest.y):{})};bumpMap(s);}
+   n.task=null;n.workAt=s.time+.8;
+  }
+ }
+@@ -6522,8 +6534,10 @@
+  let task=n.laborTarget;
+  if(!task||task.item!==item||task.expires<s.time){
+   if((n.searchLaborAt??0)>s.time)return;
+-  const tag={food:'bush',water:'water',wood:'tree',fiber:'bush',stone:'stone'}[item];
+-  const q=tag&&nearNode(s,t,tag,item==='water'?32:20,null,t.flag??'unfounded',item);
++  const tag={food:'bush',water:'water',wood:'tree',fiber:'grass',stone:'stone'}[item];
++  const access=t.flag??'unfounded';
++  const q=tag&&(nearNode(s,t,tag,item==='water'?32:20,null,access,item)??
++   (item==='fiber'?nearNode(s,t,'bush',20,null,access,item):null));
+   n.searchLaborAt=s.time+3;
+   if(!q){n.laborTarget=null;return;}
+   n.laborTarget=task={...q,item,expires:s.time+29};
+@@ -6561,7 +6575,7 @@
+  if((d.nextOrcFounding??0)>s.time)return false;
+  d.nextOrcFounding=s.time+12;
+  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
++  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+  const chief=candidates[0];
+  if(!chief)return false;
+  chief.nextOrcFounding=s.time+39;
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -16,7 +16,7 @@
+ }
+ // Map drawing only needs the land and fog in its buffered view. A tree
+ // falling in another district must not re-upload the visible terrain or water.
+-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','tileEarth','voxelStrata','sedimentBed'];
++const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','grassFlood','tileEarth','voxelStrata','sedimentBed'];
+ const stampChunkFields=['earth','claims'];
+ export function regionMapStamp(cache,s,p,l,t,r,b){
+  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -902,7 +902,7 @@
+   }
+  }
+  if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim,meleeOnly);
+- const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
++ const node=nearbyResources(eye,aim).filter(q=>!(foe&&q.kind==='grass')).sort((a,b)=>a.d-b.d)[0];
+  if(node&&(!foe||node.d<foe.d))return meleeOnly?false:gatherClick(node,aim);
+  if(s.combatRules===2)return primaryCombat(aim,meleeOnly);
+  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
+@@ -1603,12 +1603,13 @@
+   const name=stock?.deposit??(kind&&kind!=='clear'?kind:context.kind);
+   const stagedBush=s.settlementGen>=3&&kind==='bush'&&stock?.food!==undefined&&stock?.fiber!==undefined;
+   const quantity=stagedBush?' · '+stock.amount+' / '+stock.cap+' available ('+stock.food+' food, '+stock.fiber+' fiber)':
+-   ['tree','bush','stone'].includes(kind)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
++   ['tree','bush','stone','grass'].includes(kind)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+(stock?.kind==='spring'&&stock.cap>0?' / '+stock.cap:'')+' available':'';
+   const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
+   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
++   kind==='grass'?'Gather 1 fiber by hand. Cut grass grows back on dry ground.':
+    stagedBush?(s.wildernessGrowth===1?'Gather fruit first, then fiber. New shoots take four in-game days to mature.':'Left-click for food first, then fiber. The bush disappears when stripped.'):
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
+    (stock?.remainingDays>0&&(stock?.growth!=null||kind==='bush'&&stock.form<1)?'<p>Full size in '+stock.remainingDays.toFixed(1)+' in-game days.</p>':'')+
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -1,5 +1,5 @@
+ import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
+-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
++import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+ 
+ // A surface stack shares the existing earthwork height. A sparse record only
+ // names layers that differ from the locally generated substrate.
+@@ -105,6 +105,7 @@
+  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
+  if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
+  if(n+count)water[k]=n+count;else delete water[k];
++ if((n===0)!==(n+count===0))syncGrassWater(s,x,y);
+  wakeVoxel(s,x,y);markWaterChanged(s);
+  if(splash&&count>0){
+   splashWave(s,x,y,count);
+--- a/host/public/realms/wildlife.mjs
++++ b/host/public/realms/wildlife.mjs
+@@ -145,18 +145,178 @@
+  tail.mergedInto=lead.id;
+  return true;
+ }
++const WAR_BAND_INFLUENCE=23,WAR_BAND_BOUNDS=33,WAR_BAND_PATIENCE=58;
++const bandActor=n=>n?.hp>0&&!n.dead&&!n.camp&&!n.flag&&!n.event&&!!smartHostileKin(n);
++function roamingBand(s,n){
++ const band=n?.bandId&&s.hostileBands?.[n.bandId];
++ return band&&!band.settled&&!band.mergedInto&&['orc','goblin'].includes(band.kind)?band:null;
++}
++function bandMembers(s,band){
++ return [...new Set(band.members??[])].map(id=>s.foes[id])
++  .filter(n=>bandActor(n)&&n.bandId===band.id);
++}
++function bandChief(s,band,members=bandMembers(s,band)){
++ return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
++  members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
++}
++// This check is used by damage, targeting, and friendly fire, rather than
++// running a separate combat model or deciding a result at range.
++export function rivalWildWarbands(s,a,b){
++ if(!a?.bandId||!b?.bandId||a.bandId===b.bandId||a.camp||b.camp||a.flag||b.flag||a.event||b.event)return false;
++ const from=roamingBand(s,a),to=roamingBand(s,b);
++ return !!(from&&to&&from.clash?.other===to.id&&to.clash?.other===from.id);
++}
++function endBandClash(s,band,pause=14){
++ const other=s.hostileBands?.[band.clash?.other];
++ if(other?.clash?.other===band.id){delete other.clash;other.parleyUntil=s.time+pause;}
++ delete band.clash;band.parleyUntil=s.time+pause;
++}
++function crownBandOrc(band,n){
++ band.leader=n.id;band.kind='orc';
++ Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
++}
++function takeBandSurvivors(s,winner,loser,chief){
++ const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
++ endBandClash(s,loser);endBandClash(s,winner);
++ loser.mergedInto=winner.id;
++ // Keep each old den's original roster and each actor's packSite so save
++ // reload and revisiting the old den can never respawn living members.
++ for(const n of incoming){
++  if(n!==chief&&n.chieftain){
++   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
++  }
++  if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
++  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
++ }
++ const kin=new Set([...retinue,...incoming].map(smartHostileKin));
++ if(kin.size>1)winner.mixed=true;
++ if(chief)crownBandOrc(winner,chief);
++}
++function bannerWords(s,n,message,log){
++ if(Object.values(s.players??{}).some(p=>!p.offline&&!p.ghost&&p.hp>0&&distance(p,n)<21))log(message);
++}
++// Called only by real damage. For succession a grown/settled camp is
++// deliberately excluded: those factions have their own established rules.
++export function wildBandDamage(s,source,target,lethal,log=()=>{}){
++ if(!target?.bandId||!source?.id)return;
++ const attacker=s.foes[source.id];
++ if(!bandActor(attacker))return;
++ const losing=roamingBand(s,target);
++ if(!losing)return;
++ if(rivalWildWarbands(s,attacker,target)){
++  losing.clash.lastHit=s.time;
++  s.hostileBands[attacker.bandId].clash.lastHit=s.time;
++ }
++ if(!lethal||!target.chieftain||smartHostileKin(target)!=='Orc'||target.camp||target.flag||target.event)return;
++ const winning=roamingBand(s,attacker);
++ const kin=smartHostileKin(attacker);
++ const members=bandMembers(s,losing);
++ endBandClash(s,losing,24);
++ if(kin==='Orc'){
++  if(winning&&winning!==losing&&bandChief(s,winning)===attacker){
++   takeBandSurvivors(s,winning,losing,attacker);
++  }else{
++   // A regular Orc is the chief of the party they won, not their old
++   // party. No other chief is removed and no followers appear at a camp.
++   if(winning&&winning!==losing)winning.members=winning.members.filter(id=>id!==attacker.id);
++   if(!(losing.members??=[]).includes(attacker.id))losing.members.push(attacker.id);
++   attacker.bandId=losing.id;
++   if(new Set([...members,attacker].map(smartHostileKin)).size>1)losing.mixed=true;
++   delete attacker.battleRally;delete attacker.battleRetreat;
++   crownBandOrc(losing,attacker);
++  }
++  bannerWords(s,target,'An Orc took command after killing the chieftain.',log);
++  return;
++ }
++ if(kin==='Goblin'){
++  const candidates=members.filter(n=>smartHostileKin(n)==='Orc').sort((a,b)=>a.id.localeCompare(b.id));
++  if(candidates.length){
++   const local=realmLocalCoordinates(s,target.x,target.y);
++   const pick=Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),
++    17411+wildNameSeed(target.id)+wildNameSeed(attacker.id))*candidates.length);
++   crownBandOrc(losing,candidates[pick]);
++   bannerWords(s,target,'A Goblin slew the chief. Another Orc took command.',log);
++  }else{
++   delete losing.leader;
++   bannerWords(s,target,'The chieftain fell. No Orc remained to take command.',log);
++  }
++ }
++}
++function closestBandPair(s,a,b){
++ // Use the actual member positions to detect separated columns. At most
++ // the occupants of these two present bands are examined.
++ let near=null,best=Infinity;
++ for(const n of a)for(const o of b){
++  if((n.inside??null)!==(o.inside??null))continue;
++  const dx=n.x-o.x,dy=n.y-o.y,gap=dx*dx+dy*dy;
++  if(gap<best&&sameRealmLand(s,n,o)){near=[n,o];best=gap;}
++ }
++ return near&&{a:near[0],b:near[1],gap:Math.sqrt(best)};
++}
++function bandVitality(units){
++ return units.reduce((sum,n)=>sum+(smartHostileKin(n)==='Orc'?1.4:1)*
++  Math.max(.25,Math.min(1,n.hp/Math.max(1,n.maxHp??n.hp))),0);
++}
++function viableSubmission(loser,winner,state){
++ if(!loser.length||!winner.length||winner.length<=loser.length)return false;
++ const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
++ return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
++}
++export function advanceWildWarbands(s,nearby,log=()=>{}){
++ const bands=s.hostileBands,d=s.director;
++ if(!bands||!d||s.time<(d.wildBandAuditAt??0))return;
++ d.wildBandAuditAt=s.time+.9;
++ const views=new Map();
++ for(const band of Object.values(bands)){
++  if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
++  const units=bandMembers(s,band);
++  if(!units.length){if(band.clash)endBandClash(s,band);continue;}
++  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
++ }
++ for(const {band,units,chief} of views.values()){
++  if(!band.clash||band.mergedInto)continue;
++  const peer=views.get(band.clash.other);
++  if(!peer||peer.band.clash?.other!==band.id||peer.band.mergedInto){endBandClash(s,band);continue;}
++  if(band.id>peer.band.id)continue;
++  const pair=closestBandPair(s,units,peer.units);
++  if(!pair||pair.gap>WAR_BAND_BOUNDS||s.time-Math.max(band.clash.started,band.clash.lastHit??0)>WAR_BAND_PATIENCE){
++   endBandClash(s,band,24);continue;
++  }
++  band.clash.x=pair.b.x;band.clash.y=pair.b.y;
++  peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
++  if(pair.gap>6)continue;
++  if(chief&&viableSubmission(peer.units,units,peer.band.clash)){
++   takeBandSurvivors(s,band,peer.band,chief);
++   bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
++  }else if(peer.chief&&viableSubmission(units,peer.units,band.clash)){
++   takeBandSurvivors(s,peer.band,band,peer.chief);
++   bannerWords(s,peer.chief,'A weakened warband yielded and joined the Orc chief.',log);
++  }
++ }
++ for(const {band,units,chief} of views.values()){
++  if(!chief||chief.orcChallenge||chief.battleRally?.until>s.time||band.clash||band.mergedInto||(band.parleyUntil??0)>s.time)continue;
++  const pick=nearby(chief).filter(n=>bandActor(n)&&n.bandId&&n.bandId!==band.id&&
++   distance(chief,n)<=WAR_BAND_INFLUENCE&&sameRealmLand(s,chief,n)).sort((a,b)=>distance(chief,a)-distance(chief,b)||a.id.localeCompare(b.id))
++   .find(n=>{const peer=views.get(n.bandId);return peer&&!peer.band.mergedInto&&!peer.band.clash&&(peer.band.parleyUntil??0)<=s.time;});
++  if(!pick)continue;
++  const peer=views.get(pick.bandId);
++  band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
++  peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
++  bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
++ }
++}
+ const bandRejoin=new WeakMap();
+ export function hostileBandWalk(s,n,dt,blocked,walk){
+  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+  let memo=bandCircles.get(band);
+  if(memo?.time!==s.time){
+   const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
+-  const lead=units.find(o=>o.chieftain)??units[0];
++  const lead=units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
+   memo={time:s.time,units,lead};bandCircles.set(band,memo);
+  }
+  const {units,lead}=memo;if(!lead)return false;
+  const roving=band.kind==='orc',period=roving?24:10;
+- if(s.time>=band.moveAt){
++ if(!band.clash&&s.time>=band.moveAt){
+   band.turn++;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+@@ -168,12 +328,13 @@
+    band.goal=spot;break;
+   }
+  }
+- if(!band.goal)return false;
++ const goal=band.clash??band.goal;
++ if(!goal)return false;
+  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,lead);
+  const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
+  bandRejoin.set(n,{leader:lead,catching:catchUp});
+- const center=catchUp?lead:band.goal;
++ const center=catchUp?lead:goal;
+  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
+  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
+  if(distance(n,at)>.24){
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -723,11 +723,71 @@
+  const fiber=Math.min(stock.amount,fiberReserve);
+  return {...stock,fiberReserve,fiber,food:stock.amount-fiber};
+ };
++// Grass occupies naturally empty ground, without replacing forage, trees
++// or ore. Uncut clumps are generated from the realm seed, not stored.
++function meadowGrassAt(s,x,y,point){
++ if(!(s.settlementGen>=3)||!point||Math.abs(x)<=2&&Math.abs(y)<=2)return false;
++ const here=realmLocalCoordinates(s,...point),r=hash(here.seed,here.x,here.y,6152);
++ if(r>=.16)return false;
++ const t=terrain(s,x,y);
++ return t==='grass'||(t==='forest'||t==='hill')&&r<.055;
++}
++export const GRASS_FLOOD_TIME=DAY/6;
++const meadowPosition=(s,x,y,saved,point)=>resourcePosition(s,x,y,saved,point);
++function grassWetAt(s,x,y){
++ const key=cellKey(x,y);
++ return (s.voxelWater?.[key]??0)>0||(s.waterFeeds?.[key]??0)>0||waterTile(terrain(s,x,y));
++}
++function grassRoadAt(s,x,y){return !!(roadAt(s,x,y)||s.footpaths?.[cellKey(x,y)]||s.roadTypes?.[cellKey(x,y)]);}
++function grassClearGround(s,x,y,pos){return !grassWetAt(s,x,y)&&!grassRoadAt(s,x,y)&&!resourceSetback(s,x,y,pos);}
++function grassFoundAt(s,x,y,point,saved){
++ if(saved)return saved.kind==='grass';
++ return meadowGrassAt(s,x,y,point)&&!baseNode(s,...point);
++}
++export function syncGrassWater(s,x,y){
++ if(!(s.settlementGen>=3))return;
++ const key=cellKey(x,y),existing=s.grassFlood?.[key];
++ if(Number.isFinite(existing)){
++  if(!grassWetAt(s,x,y)){delete s.grassFlood[key];s.mapRevision=(s.mapRevision??0)+1;}
++  return;
++ }
++ const saved=s.nodes?.[key],point=saved?[x,y]:resourceNaturalPoint(s,x,y);
++ if(!grassFoundAt(s,x,y,point,saved)||!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||
++    resourceSetback(s,x,y,meadowPosition(s,x,y,saved,point)))return;
++ (s.grassFlood??={})[key]=realmCalendarTime(s);
++ s.mapRevision=(s.mapRevision??0)+1;
++}
++export function updateMeadowGrass(s){
++ if(!(s.settlementGen>=3)||(s.grassCheckAt??0)>s.time)return;
++ s.grassCheckAt=s.time+.85;
++ // Reconcile sparse standing water after loading old saves, annexing
++ // and shifting terrain. Active flow records dry/wet transitions directly.
++ if((s.grassSurveyAt??0)<=s.time){
++  s.grassSurveyAt=s.time+10;
++  for(const bank of [s.voxelWater,s.waterFeeds])for(const key in bank){
++   if(!(bank[key]>0)||Number.isFinite(s.grassFlood?.[key]))continue;
++   const [x,y]=key.split(',').map(Number);syncGrassWater(s,x,y);
++  }
++ }
++ const now=realmCalendarTime(s);let changed=false;
++ for(const key in s.grassFlood){
++  const [x,y]=key.split(',').map(Number),saved=s.nodes?.[key];
++  if(!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||saved&&saved.kind!=='grass'){
++   delete s.grassFlood[key];changed=true;continue;
++  }
++  if(now-s.grassFlood[key]+1e-8<GRASS_FLOOD_TIME)continue;
++  // A long flood kills the roots, including already-clipped grass.
++  (s.nodes??={})[key]={kind:'clear',ready:0};
++  delete s.grassFlood[key];changed=true;
++ }
++ if(changed)s.mapRevision=(s.mapRevision??0)+1;
++}
+ export function resourceAt(s,x,y){
+  const changed=s.nodes?.[cellKey(x,y)];
+  if(changed)return cycleKind(s,changed);
+  const source=plateSource(s,x,y);
+- return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
++ const point=source?(Number.isFinite(source[0])?source:null):[x,y];
++ return point?(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null)):null;
+ }
+ // Effective stock is evaluated from its saved clock; fog, render watches and
+ // travel do not advance it, and unharvested terrain takes no save space.
+@@ -745,9 +805,19 @@
+  const saved=s.nodes?.[cellKey(x,y)];
+  const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+  if(!point)return null;
+- const kind=saved?cycleKind(s,saved):baseNode(s,...point);
++ const kind=saved?cycleKind(s,saved):(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null));
+  if(!kind||kind==='clear')return null;
+  const position=resourcePosition(s,x,y,saved,point);
++ if(kind==='grass'){
++  if(!grassClearGround(s,x,y,position))return null;
++  const here=realmLocalCoordinates(s,...point);
++  const cap=saved?.cap??(2+Math.floor(hash(here.seed,here.x,here.y,6153)*3));
++  const growth=saved?.growthEnd;
++  const age=Number.isFinite(growth)?Math.max(0,Math.min(1,(realmCalendarTime(s)-(saved.growthStart??growth))/(growth-(saved.growthStart??growth)+1e-8))):1;
++  const prior=saved?.amount??cap,amount=realmCalendarTime(s)>=growth||age>=1?cap:Math.min(cap,prior+Math.floor((cap-prior)*age));
++  return {...position,kind,cap,amount,form:.54+.46*amount/cap};
++ }
++
+  if(!raw&&(resourceSetback(s,x,y,position)||(kind==='tree'||s.wildernessGrowth===1&&saved?.kind==='bushDormant')&&roadAt(s,x,y)))return null;
+  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
+  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
+@@ -866,6 +936,7 @@
+ export function nodeAt(s,x,y){
+  const kind=resourceAt(s,x,y);
+  if(!kind||kind==='clear')return kind;
++ if(kind==='grass')return grassClearGround(s,x,y,meadowPosition(s,x,y))?'grass':null;
+  if(resourceSetback(s,x,y,s.floatObjects===1?resourcePosition(s,x,y):null))return null;
+  return (kind==='tree'||s.wildernessGrowth===1&&s.nodes?.[cellKey(x,y)]?.kind==='bushDormant')&&roadAt(s,x,y)?null:kind;
+ }
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -13,7 +13,7 @@
+  eligible.add(self.id);
+  return realmSpeech.view(room,now,id=>eligible.has(id));
+ }
+-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
++const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+  const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,...publicActor}=n;
+@@ -23,7 +23,7 @@
+  return [k,publicActor];
+ })):row;
+ function worldView(s,g,role){
+- const {director:full,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
++ const {director:full,grassSurveyAt:internalGrassSurvey,grassCheckAt:internalGrassCheck,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
+  view.sprintVersion=1;view.autoSprintVersion=1;
+  // A reinforcement call has no public cue until that player has charted
+  // the source location. The host still processes every call normally.

@@ -145,18 +145,178 @@ export function mergeWildWarbands(s,orc,goblin){
  tail.mergedInto=lead.id;
  return true;
 }
+const WAR_BAND_INFLUENCE=23,WAR_BAND_BOUNDS=33,WAR_BAND_PATIENCE=58;
+const bandActor=n=>n?.hp>0&&!n.dead&&!n.camp&&!n.flag&&!n.event&&!!smartHostileKin(n);
+function roamingBand(s,n){
+ const band=n?.bandId&&s.hostileBands?.[n.bandId];
+ return band&&!band.settled&&!band.mergedInto&&['orc','goblin'].includes(band.kind)?band:null;
+}
+function bandMembers(s,band){
+ return [...new Set(band.members??[])].map(id=>s.foes[id])
+  .filter(n=>bandActor(n)&&n.bandId===band.id);
+}
+function bandChief(s,band,members=bandMembers(s,band)){
+ return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
+  members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
+}
+// This check is used by damage, targeting, and friendly fire, rather than
+// running a separate combat model or deciding a result at range.
+export function rivalWildWarbands(s,a,b){
+ if(!a?.bandId||!b?.bandId||a.bandId===b.bandId||a.camp||b.camp||a.flag||b.flag||a.event||b.event)return false;
+ const from=roamingBand(s,a),to=roamingBand(s,b);
+ return !!(from&&to&&from.clash?.other===to.id&&to.clash?.other===from.id);
+}
+function endBandClash(s,band,pause=14){
+ const other=s.hostileBands?.[band.clash?.other];
+ if(other?.clash?.other===band.id){delete other.clash;other.parleyUntil=s.time+pause;}
+ delete band.clash;band.parleyUntil=s.time+pause;
+}
+function crownBandOrc(band,n){
+ band.leader=n.id;band.kind='orc';
+ Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
+}
+function takeBandSurvivors(s,winner,loser,chief){
+ const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
+ endBandClash(s,loser);endBandClash(s,winner);
+ loser.mergedInto=winner.id;
+ // Keep each old den's original roster and each actor's packSite so save
+ // reload and revisiting the old den can never respawn living members.
+ for(const n of incoming){
+  if(n!==chief&&n.chieftain){
+   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
+  }
+  if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
+  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
+ }
+ const kin=new Set([...retinue,...incoming].map(smartHostileKin));
+ if(kin.size>1)winner.mixed=true;
+ if(chief)crownBandOrc(winner,chief);
+}
+function bannerWords(s,n,message,log){
+ if(Object.values(s.players??{}).some(p=>!p.offline&&!p.ghost&&p.hp>0&&distance(p,n)<21))log(message);
+}
+// Called only by real damage. For succession a grown/settled camp is
+// deliberately excluded: those factions have their own established rules.
+export function wildBandDamage(s,source,target,lethal,log=()=>{}){
+ if(!target?.bandId||!source?.id)return;
+ const attacker=s.foes[source.id];
+ if(!bandActor(attacker))return;
+ const losing=roamingBand(s,target);
+ if(!losing)return;
+ if(rivalWildWarbands(s,attacker,target)){
+  losing.clash.lastHit=s.time;
+  s.hostileBands[attacker.bandId].clash.lastHit=s.time;
+ }
+ if(!lethal||!target.chieftain||smartHostileKin(target)!=='Orc'||target.camp||target.flag||target.event)return;
+ const winning=roamingBand(s,attacker);
+ const kin=smartHostileKin(attacker);
+ const members=bandMembers(s,losing);
+ endBandClash(s,losing,24);
+ if(kin==='Orc'){
+  if(winning&&winning!==losing&&bandChief(s,winning)===attacker){
+   takeBandSurvivors(s,winning,losing,attacker);
+  }else{
+   // A regular Orc is the chief of the party they won, not their old
+   // party. No other chief is removed and no followers appear at a camp.
+   if(winning&&winning!==losing)winning.members=winning.members.filter(id=>id!==attacker.id);
+   if(!(losing.members??=[]).includes(attacker.id))losing.members.push(attacker.id);
+   attacker.bandId=losing.id;
+   if(new Set([...members,attacker].map(smartHostileKin)).size>1)losing.mixed=true;
+   delete attacker.battleRally;delete attacker.battleRetreat;
+   crownBandOrc(losing,attacker);
+  }
+  bannerWords(s,target,'An Orc took command after killing the chieftain.',log);
+  return;
+ }
+ if(kin==='Goblin'){
+  const candidates=members.filter(n=>smartHostileKin(n)==='Orc').sort((a,b)=>a.id.localeCompare(b.id));
+  if(candidates.length){
+   const local=realmLocalCoordinates(s,target.x,target.y);
+   const pick=Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),
+    17411+wildNameSeed(target.id)+wildNameSeed(attacker.id))*candidates.length);
+   crownBandOrc(losing,candidates[pick]);
+   bannerWords(s,target,'A Goblin slew the chief. Another Orc took command.',log);
+  }else{
+   delete losing.leader;
+   bannerWords(s,target,'The chieftain fell. No Orc remained to take command.',log);
+  }
+ }
+}
+function closestBandPair(s,a,b){
+ // Use the actual member positions to detect separated columns. At most
+ // the occupants of these two present bands are examined.
+ let near=null,best=Infinity;
+ for(const n of a)for(const o of b){
+  if((n.inside??null)!==(o.inside??null))continue;
+  const dx=n.x-o.x,dy=n.y-o.y,gap=dx*dx+dy*dy;
+  if(gap<best&&sameRealmLand(s,n,o)){near=[n,o];best=gap;}
+ }
+ return near&&{a:near[0],b:near[1],gap:Math.sqrt(best)};
+}
+function bandVitality(units){
+ return units.reduce((sum,n)=>sum+(smartHostileKin(n)==='Orc'?1.4:1)*
+  Math.max(.25,Math.min(1,n.hp/Math.max(1,n.maxHp??n.hp))),0);
+}
+function viableSubmission(loser,winner,state){
+ if(!loser.length||!winner.length||winner.length<=loser.length)return false;
+ const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
+ return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
+}
+export function advanceWildWarbands(s,nearby,log=()=>{}){
+ const bands=s.hostileBands,d=s.director;
+ if(!bands||!d||s.time<(d.wildBandAuditAt??0))return;
+ d.wildBandAuditAt=s.time+.9;
+ const views=new Map();
+ for(const band of Object.values(bands)){
+  if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
+  const units=bandMembers(s,band);
+  if(!units.length){if(band.clash)endBandClash(s,band);continue;}
+  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
+ }
+ for(const {band,units,chief} of views.values()){
+  if(!band.clash||band.mergedInto)continue;
+  const peer=views.get(band.clash.other);
+  if(!peer||peer.band.clash?.other!==band.id||peer.band.mergedInto){endBandClash(s,band);continue;}
+  if(band.id>peer.band.id)continue;
+  const pair=closestBandPair(s,units,peer.units);
+  if(!pair||pair.gap>WAR_BAND_BOUNDS||s.time-Math.max(band.clash.started,band.clash.lastHit??0)>WAR_BAND_PATIENCE){
+   endBandClash(s,band,24);continue;
+  }
+  band.clash.x=pair.b.x;band.clash.y=pair.b.y;
+  peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
+  if(pair.gap>6)continue;
+  if(chief&&viableSubmission(peer.units,units,peer.band.clash)){
+   takeBandSurvivors(s,band,peer.band,chief);
+   bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
+  }else if(peer.chief&&viableSubmission(units,peer.units,band.clash)){
+   takeBandSurvivors(s,peer.band,band,peer.chief);
+   bannerWords(s,peer.chief,'A weakened warband yielded and joined the Orc chief.',log);
+  }
+ }
+ for(const {band,units,chief} of views.values()){
+  if(!chief||chief.orcChallenge||chief.battleRally?.until>s.time||band.clash||band.mergedInto||(band.parleyUntil??0)>s.time)continue;
+  const pick=nearby(chief).filter(n=>bandActor(n)&&n.bandId&&n.bandId!==band.id&&
+   distance(chief,n)<=WAR_BAND_INFLUENCE&&sameRealmLand(s,chief,n)).sort((a,b)=>distance(chief,a)-distance(chief,b)||a.id.localeCompare(b.id))
+   .find(n=>{const peer=views.get(n.bandId);return peer&&!peer.band.mergedInto&&!peer.band.clash&&(peer.band.parleyUntil??0)<=s.time;});
+  if(!pick)continue;
+  const peer=views.get(pick.bandId);
+  band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
+  peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
+  bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
+ }
+}
 const bandRejoin=new WeakMap();
 export function hostileBandWalk(s,n,dt,blocked,walk){
  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
  let memo=bandCircles.get(band);
  if(memo?.time!==s.time){
   const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
-  const lead=units.find(o=>o.chieftain)??units[0];
+  const lead=units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
   memo={time:s.time,units,lead};bandCircles.set(band,memo);
  }
  const {units,lead}=memo;if(!lead)return false;
  const roving=band.kind==='orc',period=roving?24:10;
- if(s.time>=band.moveAt){
+ if(!band.clash&&s.time>=band.moveAt){
   band.turn++;band.moveAt=s.time+period;band.goal=null;
   const cell=realmLocalCoordinates(s,lead.x,lead.y);
   for(let i=0;i<15;i++){
@@ -168,12 +328,13 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
    band.goal=spot;break;
   }
  }
- if(!band.goal)return false;
+ const goal=band.clash??band.goal;
+ if(!goal)return false;
  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
  const prior=bandRejoin.get(n),gap=distance(n,lead);
  const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
  bandRejoin.set(n,{leader:lead,catching:catchUp});
- const center=catchUp?lead:band.goal;
+ const center=catchUp?lead:goal;
  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
  if(distance(n,at)>.24){

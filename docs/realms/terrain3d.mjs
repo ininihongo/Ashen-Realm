@@ -16,7 +16,7 @@ function sampleCache(bank,s){
 }
 // Map drawing only needs the land and fog in its buffered view. A tree
 // falling in another district must not re-upload the visible terrain or water.
-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','tileEarth','voxelStrata','sedimentBed'];
+const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','voxelStrata','sedimentBed'];
 const stampChunkFields=['earth','claims'];
 export function regionMapStamp(cache,s,p,l,t,r,b){
  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;

@@ -1,5 +1,5 @@
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,mergeWildWarbands,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
@@ -10,7 +10,7 @@ import {advanceWeatherEvents} from './weather.mjs';
 import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -726,6 +726,16 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
 function harvest(s,p,k,mode,works=false){
  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
  const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
+ const kindHere=resourceAt(s,x,y);
+ if(kindHere==='grass'&&mode!=='scoop'){
+  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+  const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
+  if(q.amount<1)return 'This grass is growing back.';
+  const start=realmCalendarTime(s),amount=q.amount-1;
+  s.nodes[k]={kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
+   };
+  add(p.pack,'fiber',1);bumpMap(s);return null;
+ }
  if(distance(p,pos)>1.7)return 'Walk within reach first.';
  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
@@ -2020,7 +2030,11 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
  const guarded=(target.buffs?.guard??0)>s.time;
  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
  const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
- target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);}
+ target.hp=Math.max(0,target.hp-force);
+ if(force>0){
+  gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);
+  if(realmWildHostiles(s)&&!target.dead&&target.bandId)wildBandDamage(s,attacker,target,target.hp===0,message=>log(s,message));
+ }
  if(target.hp===0&&s.foes[target.id]){
   if(target.dead)return;target.dead=true;
   if(oozeType(attacker)&&slime&&w.oozeBite&&oozeTouches(attacker,target)){
@@ -2145,6 +2159,7 @@ function aimVector(n){
 function isEnemyOf(s,a,b){
  if(a===b||a.id===b.id)return false;
  if(wildType(a)||wildType(b))return wildFoes(a,b);
+ if(rivalWildWarbands(s,a,b))return true;
  if(a.creature||b.creature){
   const d=s.director,from=d?.towns[a.camp],to=d?.towns[b.camp];
   if(from&&to&&(from.faction===to.faction||alliedTowns(s,d,from,to)))return false;
@@ -2995,12 +3010,6 @@ function duelFoes(s,dt){
    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
   }
   if(!danger){
-   if(sustained&&kin==='Orc'&&e.bandId&&!e.camp&&!e.event&&(e.nextBandJoin??0)<=s.time){
-    e.nextBandJoin=s.time+4;
-    const candidate=nearest(nearby.filter(p=>smartHostileKin(p)==='Goblin'&&p.bandId&&p.bandId!==e.bandId&&
-     !p.camp&&!p.event&&distance(p,e)<=6.5),e);
-    if(candidate)mergeWildWarbands(s,e,candidate);
-   }
    if(sustained)shareBandRations(s,e);
    if(campStep(s,e,dt))continue;
    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
@@ -3629,7 +3638,10 @@ function hostileNeeds(s,e,dt){
  return true;
 }
 function foesTick(s,dt){
- if(realmWildHostiles(s))for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
+ if(realmWildHostiles(s)){
+  for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
+  advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
+ }
  if(usesDuels(s)){duelFoes(s,dt);return;}
  for(const e of Object.values(s.foes)){
   if(e.dead)continue;
@@ -3739,6 +3751,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
   }
 
   constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
+  updateMeadowGrass(s);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
   if(s.directed){
    if(s.waterCycle&&s.time+1e-7>=Math.min(s.waterCycle.next,s.localDialogue&&s.settlementGen>=3?(s.waterCycle.riverAt??0):Infinity))advanceOceanCycle(s,active,realmClimate(s));
@@ -4025,7 +4038,7 @@ export function applyRealm(s,role,a){
   err=houseLevel(p)?'Go downstairs to gather outdoor resources.':harvest(s,p,k,a.mode);
   if(!err){
    grant(s,p,2);
-   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':kind==='bush'?'foliage':'wood';
+   const material=kind==='water'||kind==='spring'||a.mode==='scoop'?'water':kind==='stone'?'stone':['grass','bush'].includes(kind)?'foliage':'wood';
    eventPoint(s,'gather',p.x,p.y,x+.5,y+.5,null,'gather',true,material);
   }
   break;
@@ -5778,7 +5791,7 @@ function plantingWork(s,n,dt){
   find:for(let r=1;r<=5;r++)for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){
    if(Math.max(Math.abs(x),Math.abs(y))!==r)continue;
    const u=Math.floor(tree.x)+x,v=Math.floor(tree.y)+y,cell=nodeAt(s,u,v);
-   if((cell&&cell!=='clear')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
+   if((cell&&cell!=='clear'&&cell!=='grass')||buildingAt(s,u+.5,v+.5,.28)||roadAt(s,u,v)||wetPlacementTile(s,u,v))continue;
    if(s.claims[cellKey(...chunkAt(u,v))]!==n.flag)continue;
    dest={x:u+.5,y:v+.5};break find;
   }
@@ -6392,8 +6405,10 @@ function fieldGather(s,t,n,stock,item,dt){
  let task=n.laborTarget;
  if(!task||task.item!==item||task.expires<s.time){
   if((n.searchLaborAt??0)>s.time)return;
-  const tag={food:'bush',water:'water',wood:'tree',fiber:'bush',stone:'stone'}[item];
-  const q=tag&&nearNode(s,t,tag,item==='water'?32:20,null,t.flag??'unfounded',item);
+  const tag={food:'bush',water:'water',wood:'tree',fiber:'grass',stone:'stone'}[item];
+  const access=t.flag??'unfounded';
+  const q=tag&&(nearNode(s,t,tag,item==='water'?32:20,null,access,item)??
+   (item==='fiber'?nearNode(s,t,'bush',20,null,access,item):null));
   n.searchLaborAt=s.time+3;
   if(!q){n.laborTarget=null;return;}
   n.laborTarget=task={...q,item,expires:s.time+29};
@@ -6431,7 +6446,7 @@ function orcFoundFromBand(s,d,camps){
  if((d.nextOrcFounding??0)>s.time)return false;
  d.nextOrcFounding=s.time+12;
  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
-  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
  const chief=candidates[0];
  if(!chief)return false;
  chief.nextOrcFounding=s.time+39;

@@ -1,5 +1,5 @@
 import {tickWaterWaves,splashWave,carryWaterFlow,waveDisplacement,waterKineticHead,waterReflectFlow} from './waves.mjs';
-import {SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
+import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,terrain,sameRealmLand,voxelType,looseWaterAt,nativeWaterAt,consumeNativeWater,returnOceanWater,marineWaterAt,realmOption,realmDayLength,roadAt,chunkAt,VOXEL_HEIGHT,MOBILE_WATER_LIMIT,waterSurfaceLevel,markWaterChanged,wallBlocks} from './world.mjs';
 
 // A surface stack shares the existing earthwork height. A sparse record only
 // names layers that differ from the locally generated substrate.
@@ -105,6 +105,7 @@ export function placeLooseWater(s,x,y,count,splash=true){
  const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
  if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
  if(n+count)water[k]=n+count;else delete water[k];
+ if((n===0)!==(n+count===0))syncGrassWater(s,x,y);
  wakeVoxel(s,x,y);markWaterChanged(s);
  if(splash&&count>0){
   splashWave(s,x,y,count);

@@ -85,6 +85,17 @@ export function addFallingTreeModel(mesh,node,x,y,h,variation,climate,time){
  addLandscapeModel(tree,'tree',0,0,0,variation,climate,k,REALM_FLORA[node.species]);
 }
 export function addLandscapeModel(mesh,kind,x,y,h,variation=.5,climate,sizeScale=1,plant=null,hasFruit=true){
+ if(kind==='grass'){
+  const color=palette(climate),a=variation*tau,blades=5;
+  for(let i=0;i<blades;i++){
+   const phaseA=a+i*2.39996,sx=Math.cos(phaseA),sy=Math.sin(phaseA),ample=(.08+phase(variation,i)*.10)*sizeScale;
+   const xx=x+sx*ample*.65,yy=y+sy*ample*.65,w=(.018+i%2*.009)*sizeScale;
+   const z=(.18+phase(variation,i+8)*.19)*sizeScale;
+   mesh.tri([xx-sy*w,yy+sx*w,h+.012],[xx+sy*w,yy-sx*w,h+.012],[xx+sx*ample,yy+sy*ample,h+z],i%2?color[0]:color[1]);
+  }
+  return;
+ }
+
  if(!kind||kind==='clear')return;
  const q=palette(climate),r=variation,snow=minmax(climate?.snowCover??0,0,1),angle=r*tau;
  if(kind==='spring'){

@@ -817,7 +817,7 @@ function primaryAction(picked,meleeOnly=false){
   }
  }
  if(picked?.sel==='enemy'&&foe&&s.combatRules===2)return primaryCombat(aim,meleeOnly);
- const node=nearbyResources(eye,aim).sort((a,b)=>a.d-b.d)[0];
+ const node=nearbyResources(eye,aim).filter(q=>!(foe&&q.kind==='grass')).sort((a,b)=>a.d-b.d)[0];
  if(node&&(!foe||node.d<foe.d))return meleeOnly?false:gatherClick(node,aim);
  if(s.combatRules===2)return primaryCombat(aim,meleeOnly);
  if(foe&&!meleeOnly)return action({action:'attack',target:foe.id,aim});
@@ -1508,12 +1508,13 @@ function body(){
   const name=kind&&kind!=='clear'?kind:context.kind;
   const stagedBush=s.settlementGen>=3&&kind==='bush'&&stock?.food!==undefined&&stock?.fiber!==undefined;
   const quantity=stagedBush?' · '+stock.amount+' / '+stock.cap+' available ('+stock.food+' food, '+stock.fiber+' fiber)':
-   ['tree','bush','stone'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
+   ['tree','bush','stone','grass'].includes(name)&&stock?' · '+stock.amount+' / '+stock.cap+' available':
    ['water','spring'].includes(name)?' · '+waterAt(s,x,y)+(stock?.kind==='spring'&&stock.cap>0?' / '+stock.cap:'')+' available':'';
   const plant=REALM_FLORA[stock?.species],region=REALM_BIOMES[realmBiomeAt(s,x,y)];
   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
+   kind==='grass'?'Gather 1 fiber by hand. Cut grass grows back on dry ground.':
    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
    (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+

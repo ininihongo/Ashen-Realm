@@ -630,11 +630,71 @@ const bushStock=(stock,reserve=null)=>{
  const fiber=Math.min(stock.amount,fiberReserve);
  return {...stock,fiberReserve,fiber,food:stock.amount-fiber};
 };
+// Grass occupies naturally empty ground, without replacing forage, trees
+// or ore. Uncut clumps are generated from the realm seed, not stored.
+function meadowGrassAt(s,x,y,point){
+ if(!(s.settlementGen>=3)||!point||Math.abs(x)<=2&&Math.abs(y)<=2)return false;
+ const here=realmLocalCoordinates(s,...point),r=hash(here.seed,here.x,here.y,6152);
+ if(r>=.16)return false;
+ const t=terrain(s,x,y);
+ return t==='grass'||(t==='forest'||t==='hill')&&r<.055;
+}
+export const GRASS_FLOOD_TIME=DAY/6;
+const meadowPosition=(s,x,y,saved,point)=>({x:x+.5,y:y+.5});
+function grassWetAt(s,x,y){
+ const key=cellKey(x,y);
+ return (s.voxelWater?.[key]??0)>0||(s.waterFeeds?.[key]??0)>0||waterTile(terrain(s,x,y));
+}
+function grassRoadAt(s,x,y){return !!(roadAt(s,x,y)||s.footpaths?.[cellKey(x,y)]||s.roadTypes?.[cellKey(x,y)]);}
+function grassClearGround(s,x,y,pos){return !grassWetAt(s,x,y)&&!grassRoadAt(s,x,y)&&!resourceSetback(s,x,y,pos);}
+function grassFoundAt(s,x,y,point,saved){
+ if(saved)return saved.kind==='grass';
+ return meadowGrassAt(s,x,y,point)&&!baseNode(s,...point);
+}
+export function syncGrassWater(s,x,y){
+ if(!(s.settlementGen>=3))return;
+ const key=cellKey(x,y),existing=s.grassFlood?.[key];
+ if(Number.isFinite(existing)){
+  if(!grassWetAt(s,x,y)){delete s.grassFlood[key];s.mapRevision=(s.mapRevision??0)+1;}
+  return;
+ }
+ const saved=s.nodes?.[key],point=saved?[x,y]:resourceNaturalPoint(s,x,y);
+ if(!grassFoundAt(s,x,y,point,saved)||!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||
+    resourceSetback(s,x,y,meadowPosition(s,x,y,saved,point)))return;
+ (s.grassFlood??={})[key]=realmCalendarTime(s);
+ s.mapRevision=(s.mapRevision??0)+1;
+}
+export function updateMeadowGrass(s){
+ if(!(s.settlementGen>=3)||(s.grassCheckAt??0)>s.time)return;
+ s.grassCheckAt=s.time+.85;
+ // Reconcile sparse standing water after loading old saves, annexing
+ // and shifting terrain. Active flow records dry/wet transitions directly.
+ if((s.grassSurveyAt??0)<=s.time){
+  s.grassSurveyAt=s.time+10;
+  for(const bank of [s.voxelWater,s.waterFeeds])for(const key in bank){
+   if(!(bank[key]>0)||Number.isFinite(s.grassFlood?.[key]))continue;
+   const [x,y]=key.split(',').map(Number);syncGrassWater(s,x,y);
+  }
+ }
+ const now=realmCalendarTime(s);let changed=false;
+ for(const key in s.grassFlood){
+  const [x,y]=key.split(',').map(Number),saved=s.nodes?.[key];
+  if(!grassWetAt(s,x,y)||grassRoadAt(s,x,y)||saved&&saved.kind!=='grass'){
+   delete s.grassFlood[key];changed=true;continue;
+  }
+  if(now-s.grassFlood[key]+1e-8<GRASS_FLOOD_TIME)continue;
+  // A long flood kills the roots, including already-clipped grass.
+  (s.nodes??={})[key]={kind:'clear',ready:0};
+  delete s.grassFlood[key];changed=true;
+ }
+ if(changed)s.mapRevision=(s.mapRevision??0)+1;
+}
 export function resourceAt(s,x,y){
  const changed=s.nodes?.[cellKey(x,y)];
  if(changed)return resourceMature(s,changed)?'tree':changed.kind;
  const source=plateSource(s,x,y);
- return source?(Number.isFinite(source[0])?baseNode(s,source[0],source[1]):null):baseNode(s,x,y);
+ const point=source?(Number.isFinite(source[0])?source:null):[x,y];
+ return point?(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null)):null;
 }
 // Effective stock is evaluated from its saved clock; fog, render watches and
 // travel do not advance it, and unharvested terrain takes no save space.
@@ -652,8 +712,19 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
  const saved=s.nodes?.[cellKey(x,y)];
  const point=saved?[x,y]:resourceNaturalPoint(s,x,y);
  if(!point)return null;
- const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):baseNode(s,...point);
+ const kind=saved?(resourceMature(s,saved)?'tree':saved.kind):(baseNode(s,...point)??(meadowGrassAt(s,x,y,point)?'grass':null));
  if(!kind||kind==='clear')return null;
+ const position=meadowPosition(s,x,y,saved,point);
+ if(kind==='grass'){
+  if(!grassClearGround(s,x,y,position))return null;
+  const here=realmLocalCoordinates(s,...point);
+  const cap=saved?.cap??(2+Math.floor(hash(here.seed,here.x,here.y,6153)*3));
+  const growth=saved?.growthEnd;
+  const age=Number.isFinite(growth)?Math.max(0,Math.min(1,(realmCalendarTime(s)-(saved.growthStart??growth))/(growth-(saved.growthStart??growth)+1e-8))):1;
+  const prior=saved?.amount??cap,amount=realmCalendarTime(s)>=growth||age>=1?cap:Math.min(cap,prior+Math.floor((cap-prior)*age));
+  return {...position,kind,cap,amount,form:.54+.46*amount/cap};
+ }
+
  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
@@ -738,6 +809,7 @@ export function resourceSetback(s,x,y){
 export function nodeAt(s,x,y){
  const kind=resourceAt(s,x,y);
  if(!kind||kind==='clear')return kind;
+ if(kind==='grass')return grassClearGround(s,x,y,meadowPosition(s,x,y))?'grass':null;
  if(resourceSetback(s,x,y))return null;
  return kind==='tree'&&roadAt(s,x,y)?null:kind;
 }
@@ -1746,6 +1818,7 @@ export function annexWorld(host,source){
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
+    if(value.kind==='grass')for(const key of ['growthStart','growthEnd'])if(Number.isFinite(value[key]))value[key]+=host.time-source.time;
     if(value.regrows===true&&Number.isFinite(value.ready))value.ready+=timeDelta;
     else clock(value,['ready']);
     // A full historical offset, including times at or below zero, keeps
