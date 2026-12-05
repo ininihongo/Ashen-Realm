@@ -37,21 +37,28 @@ function foothold(s,d,id,x,y,faction,chief=true){
   const n=unit(s,'roving'+row,8.5+row*.56,5.5,{bandId:'roving',chieftain:row===0,advisor:row===0});
   n.pack={wood:8,food:3,water:3,fiber:6,stone:3}; 
  }
- s.hostileBands={roving:{members:Object.keys(s.foes)}};
+ for(let row=0;row<8;row++){
+  const n=unit(s,'rovingGoblin'+row,8.0+(row%4)*.56,6.3+Math.floor(row/4)*.65,
+   {warKind:'Goblin',creature:'Goblin forager',weapon:'axe',bandId:'roving',bandJob:'forager'});
+  n.pack={wood:8,food:3,water:3,fiber:6,stone:3};
+ }
+ s.hostileBands={roving:{id:'roving',kind:'orc',x:8.5,y:5.5,moveAt:1e6,turn:0,members:Object.keys(s.foes)}};
  const coords=Object.fromEntries(Object.values(s.foes).map(n=>[n.id,[n.x,n.y]]));
  advanceRealm(s,.2,[]);
  const t=Object.values(d.towns)[0];
  assert(t?.warKind==='Orc'&&t.leader==='roving0'&&!t.flag,'an existing chief and company plan a neutral camp without spawning a flag');
- assert.equal(s.hostileBands.roving.settled,t.id);
- assert.equal(Object.keys(s.foes).length,4,'no reinforcements invented');
+ assert.equal(s.hostileBands.roving.founding.town,t.id);
+ assert(!s.hostileBands.roving.settled);
+ assert.equal(Object.keys(s.foes).length,12,'no reinforcements invented');
  for(const n of Object.values(s.foes))assert.deepEqual([n.x,n.y],coords[n.id]);
  assert.equal(Object.keys(s.buildings).length,0);
- for(let i=0;i<40&&!t.flag;i++)advanceRealm(s,1,[]);
+ for(let i=0;i<85&&!t.flag;i++)advanceRealm(s,1,[]);
+ assert.equal(s.hostileBands.roving.settled,t.id);
  assert(t.flag,'the band reached and built the banner in the world');
  assert(t.roster.every(id=>s.foes[id].flag===t.flag),'founders attach to the physical new banner');
  assert(d.journal.some(e=>e.type==='orc.founders_departed'));
  assert(d.journal.some(e=>e.type==='goblin.camp_founded'));
- for(let i=0;i<135;i++)advanceRealm(s,1,[]);
+ for(let i=0;i<210;i++)advanceRealm(s,1,[]);
  const facilities=buildingsOf(s,null,t.flag).map(b=>b.type);
  assert(facilities.includes('store')&&facilities.includes('tent'),'founders later physically build store and shelter');
  assert(facilities.includes('gatherer')||facilities.includes('lumber'),'camp advances by adding a production structure');

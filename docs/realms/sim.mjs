@@ -1,5 +1,5 @@
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
@@ -2797,6 +2797,7 @@ function ability(s,p,a){
 }
 function enemyStyle(e){
  const beast=wildType(e);if(beast)return wildWeapon(beast);
+ if(e.chieftain&&smartHostileKin(e)==='Orc')return WEAPONS.spellstaff;
  const profile=WAR_KIN[smartHostileKin(e)];
  return e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
  :e.tier===2?{damage:profile?.ranged??13,time:profile?.bowRecovery??1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
@@ -2974,6 +2975,7 @@ function duelFoes(s,dt){
  for(const e of Object.values(s.foes)){
   if(e.dead||e.hp<=0)continue;
   const kin=smartHostileKin(e),profile=WAR_KIN[kin];
+  if(e.chieftain&&kin==='Orc')equipOrcChieftain(e);
   const oldTop=e.wild==='raptor'?33:profile?.formerHp;
   if(oldTop&&e.maxHp===oldTop){
    const top=e.wild==='raptor'?WILD_BEASTS.raptor.hp:profile.hp;
@@ -2998,7 +3000,10 @@ function duelFoes(s,dt){
   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
    foeDrivenAt.set(e,s.time);continue;
   }
-  if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
+  if(sustained&&(!danger||distance(e,danger)>1.5)){
+   if(!danger)shareBandRations(s,e);
+   if(hostileNeeds(s,e,dt,!danger)){foeDrivenAt.set(e,s.time);continue;}
+  }
   const assist=kin?battleRallyGoal(s,e):null;
   if(!danger&&assist){
    foeDrivenAt.set(e,s.time);
@@ -3010,7 +3015,6 @@ function duelFoes(s,dt){
    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
   }
   if(!danger){
-   if(sustained)shareBandRations(s,e);
    if(campStep(s,e,dt))continue;
    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
@@ -3567,20 +3571,26 @@ function hostileMetabolism(s,e,dt){
  if(Object.values(s.players).some(p=>!p.offline&&distance(p,e)<18))log(s,e.creature+(e.water<=0?' died of thirst.':' starved.'));
 }
 function shareBandRations(s,e){
- if(e.bandJob!=='forager'||!e.bandId||e.camp||e.event)return;
+ if(!e.bandId||e.camp||e.event)return;
  const band=s.hostileBands?.[e.bandId];
+ if(e.bandJob!=='forager'&&!band?.foragers?.includes(e.id))return;
  for(const id of band?.members??[]){
   const peer=s.foes[id];
-  if(peer===e||!peer?.hp||distance(e,peer)>1.7)continue;
-  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<46)shift(e.pack,peer.pack,k,1);
+  if(peer===e||!peer?.hp||peer.bandId!==e.bandId||distance(e,peer)>1.9)continue;
+  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<63&&!(peer.pack[k]>0))shift(e.pack,peer.pack,k,1);
  }
 }
-function hostileNeeds(s,e,dt){
+function hostileNeeds(s,e,dt,collect=false){
  const diet=hostileDiet(e);
  if(diet==='contact')return false;
  const hungry=e.food<46,thirsty=e.water<50;
- if(!hungry&&!thirsty){e.frontierNeed=null;return false;}
+ const band=collect&&!e.camp&&!e.event?s.hostileBands?.[e.bandId]:null;
+ const forager=band&&!band.clash?band.foragers?.indexOf(e.id)??-1:-1;
+ const reserve=forager>=0&&!hungry&&!thirsty;
+ const wantFood=hungry||reserve&&(e.pack?.food??0)<2,wantWater=thirsty||reserve&&(e.pack?.water??0)<2;
+ if(!wantFood&&!wantWater){e.frontierNeed=null;return false;}
  let goal=e.frontierNeed;
+ if(goal&&(goal.kind==='food'?!wantFood:!wantWater)){e.frontierNeed=null;goal=null;}
  if(goal&&(s.time>=goal.until||goal.stock&&!(s.buildings[goal.stock]?.stock?.[goal.kind]>0)||goal.kind==='water'&&!goal.stock&&!drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))||
   goal.pile&&!s.drops[goal.pile]?.pack?.food)){
   e.frontierNeed=null;goal=null;
@@ -3588,10 +3598,11 @@ function hostileNeeds(s,e,dt){
  if(!goal&&(e.nextNeedSearch??0)<=s.time){
   const q={x:Math.floor(e.x)+.5,y:Math.floor(e.y)+.5};
   e.nextNeedSearch=s.time+3+hash(s.seed,Math.floor(e.x),Math.floor(e.y),2291)*3;
-  const order=thirsty&&(!hungry||e.water<=e.food+8)?['water','food']:['food','water'];
+  const waterFirst=reserve?forager===1:thirsty&&(!hungry||e.water<=e.food+8);
+  const order=waterFirst?['water','food']:['food','water'];
   const access=e.warKind?(e.flag??'wild-hostile'):null;
   for(const kind of order){
-   if(kind==='water'&&!thirsty||kind==='food'&&!hungry)continue;
+   if(kind==='water'&&!wantWater||kind==='food'&&!wantFood)continue;
    let source=null;
    if(e.flag){
     const depot=buildingsOf(s,'store',e.flag).find(b=>(b.stock[kind]??0)>0);
@@ -3611,7 +3622,7 @@ function hostileNeeds(s,e,dt){
      const carcass=hostileCorpse(s,e,14);if(carcass)source={x:carcass.x,y:carcass.y,pile:carcass.id};
     }else source=nearNode(s,q,diet==='minerals'?'stone':'bush',13,null,access,'food');
    }
-   if(source){goal=e.frontierNeed={...source,kind,until:s.time+25};break;}
+   if(source){goal=e.frontierNeed={...source,kind,until:s.time+(reserve?12:25),...(reserve?{provision:true}:{})};break;}
   }
 
  }
@@ -3627,12 +3638,14 @@ function hostileNeeds(s,e,dt){
   const pile=s.drops[goal.pile];
   if(pile?.pack?.food>0){shift(pile.pack,e.pack,'food',1);success=nibbleSupplies(s,e);if(!count(pile.pack))delete s.drops[pile.id];}
  }else if(goal.kind==='water'){
-  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop'))success=nibbleSupplies(s,e);
+  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop')){success=true;nibbleSupplies(s,e);}
  }else if(diet==='minerals'){
   const prior=e.pack.stone??0;if(!harvest(s,e,key,'stone')&&(e.pack.stone??0)>prior){
    add(e.pack,'stone',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;success=true;
   }
- }else if(!harvest(s,e,key,'food'))success=nibbleSupplies(s,e);
+ }else if(!harvest(s,e,key,'food')){success=true;nibbleSupplies(s,e);}
+ if(success&&goal.provision)eventPoint(s,'gather',e.x,e.y,goal.x,goal.y,e,'gather',false,goal.kind==='water'?'water':'foliage');
+ if(success&&goal.provision)e.nextNeedSearch=Math.max(e.nextNeedSearch??0,s.time+2.8);
  e.frontierNeed=null;
  if(!success)e.nextNeedSearch=s.time+2;
  return true;
@@ -6261,6 +6274,7 @@ function newWanderer(s,t,order,loc,hostile){
    n.hp=n.maxHp=WAR_KIN[kind]?.hp??49;
    if(role==='scout'){n.tier=2;n.weapon='bow';}
    else n.weapon=kind==='Orc'?'greatclub':'axe';
+   if(n.chieftain)equipOrcChieftain(n);
   }
  }
  else n.name=noms[s.serial%noms.length]+' the Pioneer';
@@ -6274,7 +6288,11 @@ function startFounding(s,d,loc,hostile=true){
  const names=hostile?['Bramblebank','Miretooth','Cinderbark','Thornhide','Hollowfern','Blackreeds']:['Fern Crossing','Copper Hollow','Rook’s Rest','Willowwatch','Briarford','Wren’s Gate'];
  const roll=Math.floor(hash(s.seed,Math.floor(loc.x),Math.floor(loc.y),638)*names.length);
  const name=names[roll]+(hostile?' camp':'');
- const t={...loc,id,kind:hostile?'warcamp':'camp',faction:hostile?hostileClans[roll%hostileClans.length]:name,name,flag:null,
+ // New independent Orc holds come from existing bands that recruited their
+ // Goblin workforce, not from the generic background camp generator.
+ let faction=hostile?hostileClans[roll%hostileClans.length]:name;
+ if(faction==='Broken Tusk'&&realmWildHostiles(s))faction=roll<3?'Mossfang':'Red Briar';
+ const t={...loc,id,kind:hostile?'warcamp':'camp',faction,name,flag:null,
   stage:'gathering',generated:true,roster:[],structures:[],streetPlan:2,count:0,basket:{},setupAt:s.time+5,started:s.time};
  if(hostile&&realmWildHostiles(s))t.warKind=clanKin[t.faction];
  if(t.warKind==='Orc'){t.faction='orc:'+id;t.orcSociety=1;}
@@ -6442,38 +6460,73 @@ function orcChief(s,t){
  const n=t&&s.foes[t.leader];
  return alive(n)&&!n.arriving&&n.chieftain&&n.camp===t.id?n:null;
 }
+function travelingOrcs(s,band){
+ return [...new Set(band.members??[])].map(id=>s.foes[id]).filter(n=>
+  alive(n)&&n.bandId===band.id&&!n.camp&&!n.event&&smartHostileKin(n));
+}
+function mixedCampRole(n){
+ if(equipOrcChieftain(n)){n.campDuty=null;return;}
+ // Goblins are builders, haulers and gatherers; Orcs escort and defend.
+ n.militia=smartHostileKin(n)==='Orc';
+ n.orcJob=n.militia?n.bandJob==='scout'?'scout':'warrior':'laborer';
+ n.campDuty=n.militia?null:'labor';
+}
 function orcFoundFromBand(s,d,camps){
  if((d.nextOrcFounding??0)>s.time)return false;
  d.nextOrcFounding=s.time+12;
  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
-  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
- const chief=candidates[0];
- if(!chief)return false;
- chief.nextOrcFounding=s.time+39;
- const band=s.hostileBands?.[chief.bandId],members=(band?.members??Object.keys(s.foes)).map(id=>s.foes[id])
-  .filter(n=>alive(n)&&smartHostileKin(n)&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
- if(members.filter(n=>n.warKind==='Orc').length<3)return false;
- const loc=goblinLoc(s,d,chief,6,20);
- if(!loc||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))return false;
- const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
- if(d.towns[id])return false;
- const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
-  flag:null,stage:'gathering',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,
-  setupAt:s.time+5,started:s.time};
- for(const n of members){
-  n.advisor=!!n.chieftain;
-  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
-  n.leader=n===chief;
-  Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,task:null,arriving:false});
+  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+ for(const chief of candidates.slice(0,6)){
+  const band=s.hostileBands?.[chief.bandId];
+  if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
+  const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
+  const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
+  if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
+  chief.nextOrcFounding=s.time+39;
+  const loc=goblinLoc(s,d,chief,8,26);
+  if(!loc||wetBuildingFootprint(s,loc.x,loc.y,townBody(s,'flag'))||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))continue;
+  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
+  if(record(d.towns,id))continue;
+  const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,goblinWorkforce:true,expeditionBand:chief.bandId,
+   faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
+   flag:null,stage:'scouting',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,started:s.time};
+  d.towns[id]=t;band.founding={town:id,...loc,until:s.time+180};
+  noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,goblins:needed,members:t.roster.slice(),x:t.x,y:t.y});
+  return true;
  }
- d.towns[id]=t;if(band)band.settled=id;
- noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
+ return false;
+}
+function mixedCampArrival(s,d,t){
+ const band=s.hostileBands?.[t.expeditionBand],trip=band?.founding;
+ const members=band?travelingOrcs(s,band):[];
+ const chief=members.find(n=>n.id===band?.leader&&n.chieftain)??members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc');
+ const builders=members.filter(n=>smartHostileKin(n)==='Goblin');
+ if(!trip||trip.town!==t.id||band.settled||band.mergedInto||!chief||builders.length<2||
+    trip.until<=s.time||sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||buildingAt(s,t.x,t.y,.8)){
+  if(trip?.town===t.id)delete band.founding;
+  // This is only a reservation: no structure, claim or deliveries exist yet.
+  delete d.towns[t.id];noteWorld(s,'orc.founders_turned_back',{town:t.id});
+  return false;
+ }
+ t.leader=chief.id;
+ if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
+ if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
+ if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
+ t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;
+ for(const n of members){
+  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
+  mixedCampRole(n);
+  if(n.arriving)n.campDuty='arriving';
+ }
+ delete t.expeditionBand;delete band.founding;band.settled=t.id;
+ noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
  return true;
 }
 function rallyOrc(s,t,n){
  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
  n.advisor=!!n.chieftain;
  Object.assign(n,{camp:t.id,flag:t.flag,arriving:true,arrivalLimit:s.time+110,campDuty:'arriving',militia:false,task:null});
+ if(t.goblinWorkforce){mixedCampRole(n);n.campDuty='arriving';}
  t.roster=t.roster.filter(id=>id!==n.id);t.roster.push(n.id);
  noteWorld(s,'orc.recruit_agreed',{town:t.id,recruit:n.id,job:n.orcJob});
 }
@@ -6500,8 +6553,12 @@ function orcRecruit(s,d,t,live,capacity,dt){
  if(live.length>=capacity||live.some(n=>n.arriving)||(t.nextOrcRecruit??0)>s.time||!buildingsOf(s,'store',t.flag).length||
    !buildingsOf(s,null,t.flag).some(b=>HOUSING.includes(b.type)))return;
  t.nextOrcRecruit=s.time+26*strategicPace(s);
- const free=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&!n.camp&&!n.event&&!n.frontierNeed&&
-  (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n));
+ const free=Object.values(s.foes).filter(n=>{
+  const band=s.hostileBands?.[n.bandId],kin=smartHostileKin(n);
+  return alive(n)&&!n.camp&&!n.event&&!n.frontierNeed&&(kin==='Orc'||t.goblinWorkforce&&kin==='Goblin')&&
+   !band?.clash&&!band?.founding&&!(t.goblinWorkforce&&band?.members.some(id=>alive(s.foes[id])&&s.foes[id].chieftain&&s.foes[id].bandId===n.bandId))&&
+   (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n);
+ });
  const stray=nearest(free,t);if(!stray)return;
  const depot=buildingsOf(s,'store',t.flag)[0];
  if((depot.stock.food??0)<2||(depot.stock.water??0)<2)return;
@@ -6546,6 +6603,7 @@ function orcBoundary(s,t,dt){
 function livingFactionWork(s,d,dt){
  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
  for(const t of towns){
+  if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
   if(!live.length&&hostile){
    if(t.stage!=='cleared'){
@@ -6567,7 +6625,7 @@ function livingFactionWork(s,d,dt){
    t.orcSociety=1;
    const chief=s.foes[t.leader];
    if(!t.parent&&alive(chief)&&chief.leader){
-    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';
+    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';equipOrcChieftain(chief);
    }
    const parent=d.towns[t.parent];
    t.faction=parent&&(parent.warKind==='Orc'||parent.faction==='Broken Tusk')?(parent.faction?.startsWith('orc:')?parent.faction:'orc:'+parent.id):'orc:'+t.id;
@@ -6579,13 +6637,14 @@ function livingFactionWork(s,d,dt){
    // silently become a leader when the current chief is killed.
    const chief=orcChief(s,t)??live.find(n=>n.chieftain&&!n.arriving);
    t.leader=chief?.id??null;
-   for(const n of live)n.leader=n.id===t.leader;
+   for(const n of live){n.leader=n.id===t.leader;if(n===chief)equipOrcChieftain(n);}
   }else if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
   // Arrivals walk in; neither founding nor reinforcement appears at the banner.
   for(const n of live)if(n.arriving){
    if(n.frontierNeed)continue;
    if(distance(n,t)<1.6||walk(s,n,t,dt,2.6)){
-    delete n.arriving;n.x0=n.x;n.y0=n.y;n.campDuty='labor';
+    delete n.arriving;n.x0=n.x;n.y0=n.y;
+    if(t.goblinWorkforce&&t.warKind==='Orc')mixedCampRole(n);else n.campDuty='labor';
     noteWorld(s,'goblin.camp_recruited',{town:t.id,member:n.id});
    }else if(s.time>n.arrivalLimit){delete n.arriving;delete n.campDuty;n.camp=null;n.flag=null;t.roster=t.roster.filter(id=>id!==n.id);}
   }
@@ -6595,7 +6654,7 @@ function livingFactionWork(s,d,dt){
    orcBoundary(s,t,dt);
   }
   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
-   n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
   if(!hands.length)continue;
   t.basket??={};
   const depot=flag&&buildingsOf(s,'store',t.flag)[0],stock=depot?.stock??t.basket;
@@ -6654,7 +6713,7 @@ function livingFactionWork(s,d,dt){
    const plot=flag?findLot(s,t,type,t,true):t;
    if(plot)t.project={id:'frontier:'+t.id,flag:t.flag,materials:{},x:plot.x,y:plot.y,facing:plot.facing,angle:plot.angle,type,started:s.time};
   }
-  const builder=t.project&&hands.find(n=>!n.task);
+  const builder=t.project&&hands.find(n=>!n.task&&(!t.goblinWorkforce||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time));
   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
    const b=t.project;b.materials??={};b.flag??=t.flag;
    if(s.retribution&&!siteReady(b,costs)){
@@ -6724,7 +6783,7 @@ function livingFactionWork(s,d,dt){
     }
    }
    const military=live.filter(n=>n.militia).length;
-   if(hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
+   if(!t.goblinWorkforce&&hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
      !hands[0].event&&!hands[0].task&&!hands[0].chieftain&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
     const n=hands[0];n.militia=true;n.campDuty=null;
     n.tier=t.warKind&&military%4===2?3:military%3===1?2:1;

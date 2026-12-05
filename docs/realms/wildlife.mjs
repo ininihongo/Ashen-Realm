@@ -50,6 +50,13 @@ export function smartHostileKin(n){
  if(n?.warKind)return null;
  return /^Orc\b/.test(n?.creature??'')?'Orc':/^(?:Briar )?Goblin\b/i.test(n?.creature??'')?'Goblin':null;
 }
+// A chieftain commands and casts; the militia roster contains soldiers,
+ // never the band’s chief. Existing saves are normalized in the sim ticks.
+export function equipOrcChieftain(n){
+ if(!n?.chieftain||smartHostileKin(n)!=='Orc')return false;
+ n.tier=3;n.weapon='spellstaff';n.militia=false;
+ return true;
+}
 const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
 const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
 export function seededHostileSize(seed,x,y,kind,salt=0){
@@ -121,6 +128,7 @@ export function scoutWildPacks(s,p,blocked,spawn){
     Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
      hp:WAR_KIN[kin]?.hp??49,maxHp:WAR_KIN[kin]?.hp??49,
      tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
+    if(chief)equipOrcChieftain(n);
    }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
    else configureOoze(s,n,h.species);
    band.members.push(key);
@@ -174,6 +182,7 @@ function endBandClash(s,band,pause=14){
 function crownBandOrc(band,n){
  band.leader=n.id;band.kind='orc';
  Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
+ equipOrcChieftain(n);
 }
 function takeBandSurvivors(s,winner,loser,chief){
  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
@@ -183,7 +192,7 @@ function takeBandSurvivors(s,winner,loser,chief){
  // reload and revisiting the old den can never respawn living members.
  for(const n of incoming){
   if(n!==chief&&n.chieftain){
-   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
+   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
   }
   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
   n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
@@ -271,7 +280,13 @@ export function advanceWildWarbands(s,nearby,log=()=>{}){
   if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
   const units=bandMembers(s,band);
   if(!units.length){if(band.clash)endBandClash(s,band);continue;}
-  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
+  const chief=bandChief(s,band,units);
+  if(chief){
+   const eligible=units.filter(n=>smartHostileKin(n)==='Goblin');
+   const ready=eligible.sort((a,b)=>Number(b.bandJob==='forager')-Number(a.bandJob==='forager')||a.id.localeCompare(b.id)).slice(0,2).map(n=>n.id);
+   if(ready.join('|')!==band.foragers?.join('|'))band.foragers=ready;
+  }else delete band.foragers;
+  views.set(band.id,{band,units,chief});
  }
  for(const {band,units,chief} of views.values()){
   if(!band.clash||band.mergedInto)continue;
@@ -316,7 +331,7 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
  }
  const {units,lead}=memo;if(!lead)return false;
  const roving=band.kind==='orc',period=roving?24:10;
- if(!band.clash&&s.time>=band.moveAt){
+ if(!band.clash&&!band.founding&&s.time>=band.moveAt){
   band.turn++;band.moveAt=s.time+period;band.goal=null;
   const cell=realmLocalCoordinates(s,lead.x,lead.y);
   for(let i=0;i<15;i++){
@@ -328,7 +343,7 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
    band.goal=spot;break;
   }
  }
- const goal=band.clash??band.goal;
+ const goal=band.clash??band.founding??band.goal;
  if(!goal)return false;
  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
  const prior=bandRejoin.get(n),gap=distance(n,lead);

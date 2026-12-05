@@ -409,3 +409,123 @@ export function stitchedRelief(s,cells){
  }
  return {vertices,faces};
 }
+// Presentation only. A charted 16×16 simulation chunk is subdivided into
+// 4×4 mesh jobs; neighboring jobs still sample the same canonical heights.
+export const RELIEF_BATCH=4;
+export const reliefBudget=(low,software)=>low||software?{cells:32,near:4.5,ms:2}:{cells:64,near:6,ms:3};
+const batchKey=(x,y)=>cellKey(Math.floor(x/RELIEF_BATCH),Math.floor(y/RELIEF_BATCH));
+
+// Build an edit index once per map revision, rather than searching every
+// world dictionary separately for every queued tile. Halos cover corners,
+// normals, links, and resource placement checks across patch boundaries.
+export function reliefEditIndex(s,area){
+ const index=new Map();
+ const overlaps=(x,y,rx,ry)=>!area||rx>=area.x-area.r&&x<=area.x+area.r&&ry>=area.y-area.r&&y<=area.y+area.r;
+ const push=(x,y,text,pad=2,rx=x+1,ry=y+1)=>{
+  if(!overlaps(x-pad,y-pad,rx+pad,ry+pad))return;
+  for(let j=Math.floor((y-pad)/RELIEF_BATCH);j<=Math.floor((ry+pad)/RELIEF_BATCH);j++)
+   for(let i=Math.floor((x-pad)/RELIEF_BATCH);i<=Math.floor((rx+pad)/RELIEF_BATCH);i++){
+    const k=cellKey(i,j);index.set(k,(index.get(k)??'')+text);
+   }
+ };
+ const point=id=>id.split(',').map(Number);
+ for(const field of stampCellFields)for(const [id,value] of Object.entries(s[field]??{})){
+  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+  const pad=field==='roadLines'?3:2;
+  if(overlaps(x-pad,y-pad,x+1+pad,y+1+pad))push(x,y,field+id+JSON.stringify(value)+';',pad);
+ }
+ for(const [id,value] of Object.entries(s.earth??{})){
+  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+  push(x*SIDE,y*SIDE,'earth'+id+value+';',2,(x+1)*SIDE,(y+1)*SIDE);
+ }
+ for(const b of Object.values(s.buildings??{}))if(b.hp>0&&!b.buried){
+  const pad=(b.radius??1)+5;
+  push(b.x,b.y,'building'+JSON.stringify([b.id,b.x,b.y,b.type,b.radius,b.angle,b.facing])+';',pad);
+ }
+ return index;
+}
+
+export function createReliefSchedule(){
+ let active=new Map(),pending=[],wantedKey=null,world=null,hero=null,queuePlace=null,editIndex,indexArea,rev;
+ const cache=new Map();
+ return (s,p,region,key,focus,settings,callbacks)=>{
+  const start=callbacks.now??(()=>performance.now());
+  let changed=false,fresh=[];
+  if(world!==s||hero!==p){
+   active=new Map();pending=[];cache.clear();
+   wantedKey=queuePlace=null;rev=undefined;editIndex=indexArea=null;world=s;hero=p;changed=true;
+  }
+  if(wantedKey!==key){
+   wantedKey=key;queuePlace=null;
+   const {x,y,r}=region;
+   if(!editIndex||rev!==s.mapRevision||
+      Math.max(Math.abs(x-indexArea.x),Math.abs(y-indexArea.y))+r+SIDE+4>indexArea.r){
+    indexArea={x,y,r:r+SIDE*3};
+    editIndex=reliefEditIndex(s,indexArea);rev=s.mapRevision;
+   }
+   const list=callbacks.plan(editIndex);
+   const wanted=new Set(list.map(q=>q.id));
+   for(const id of active.keys())if(!wanted.has(id)){active.delete(id);changed=true;}
+   pending=[];
+   for(const q of list){
+    const old=cache.get(q.id);
+    // No former charted face or former fog-culled plant can be displayed
+    // after its visibility mask changes. A pure material edit may retain
+    // the last render until the replacement is ready.
+    const subset=(a,b)=>(a&b)===a;
+    const usable=old&&subset(old.ground,q.ground)&&subset(old.land,q.land)&&subset(old.wet,q.wet);
+    if(usable&&active.get(q.id)!==old){active.set(q.id,old);changed=true;}
+    if(!usable&&active.delete(q.id))changed=true;
+    if(old?.stamp!==q.stamp)pending.push(q);
+   }
+   const margin=2*SIDE,reach=r+margin;
+   const discard=[];
+   for(const [id,q] of cache)if(!wanted.has(id)){
+    if(q.x+RELIEF_BATCH<x-reach||q.x>x+reach||q.y+RELIEF_BATCH<y-reach||q.y>y+reach)cache.delete(id);
+    else discard.push(id);
+   }
+   const maxCached=Math.max(112*SIDE*SIDE/(RELIEF_BATCH*RELIEF_BATCH),wanted.size);
+   const arriving=list.filter(q=>!cache.has(q.id)).length;
+   for(const id of discard)if(cache.size+arriving>maxCached)cache.delete(id);
+  }
+  const {x,y,fp}=focus;
+  const near=settings.near;
+  const interval=(a,b)=>Math.max(0,b-a,a-b-RELIEF_BATCH);
+  const distance=q=>interval(x,q.x)**2+interval(y,q.y)**2;
+  const orderKey=cellKey(Math.floor(x/2),Math.floor(y/2))+'/'+(fp?Math.round(fp.yaw*4):'ortho')+'/'+near;
+  if(queuePlace!==orderKey&&pending.length){
+   queuePlace=orderKey;
+   const dx=Math.cos(fp?.yaw??0),dy=Math.sin(fp?.yaw??0);
+   const rank=q=>{
+    const d=distance(q);
+    if(d<=near*near||!fp)return d;
+    const front=(q.x+2-x)*dx+(q.y+2-y)*dy;
+    return near*near+(d-near*near)*(front>=0?1:3);
+   };
+   pending=pending.map(q=>[q,rank(q)]).sort((a,b)=>a[1]-b[1]).map(v=>v[0]);
+  }
+  let local=0,far=0;
+  const build=q=>{
+   const built={...q,...callbacks.build(q,cache.get(q.id))};
+   cache.delete(q.id);cache.set(q.id,built);active.set(q.id,built);
+   fresh.push(built);changed=true;
+  };
+  // Recheck the exact position every frame; even between sort steps a
+  // new nearby job jumps ahead of all distant work. The distant budget
+  // starts afterward and includes generation, not mere queue dispatch.
+  if(pending.length){
+   pending=pending.filter(q=>{
+    if(distance(q)>near*near)return true;
+    build(q);local+=q.count;return false;
+   });
+   const time=start();
+   let done=0;
+   for(const q of pending){
+    if(far+q.count>settings.cells||far>0&&start()-time>=settings.ms)break;
+    build(q);far+=q.count;done++;
+   }
+   if(done)pending.splice(0,done);
+  }
+  return {active,changed,fresh,local,far,pending:pending.length,loaded:(x,y)=>active.get(batchKey(x,y))?.covers(x,y)??false};
+ };
+}

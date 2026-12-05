@@ -182,7 +182,7 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
  }
  if(sel==='enemy'){
   const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
-  const hints=[[/Chieftain/i,'Attracts nearby rival warbands and can take command of their survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
+  const hints=[[/Chieftain/i,'A spellcaster who leads foragers and can rally rival warband survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
    [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
   card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
    ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);

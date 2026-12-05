@@ -1,0 +1,2425 @@
+--- a/docs/realms/field-guide.mjs
++++ b/docs/realms/field-guide.mjs
+@@ -182,7 +182,7 @@
+  }
+  if(sel==='enemy'){
+   const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
+-  const hints=[[/Chieftain/i,'Attracts nearby rival warbands and can take command of their survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
++  const hints=[[/Chieftain/i,'A spellcaster who leads foragers and can rally rival warband survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
+    [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
+   card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
+    ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
+--- a/docs/realms/hover-card.mjs
++++ b/docs/realms/hover-card.mjs
+@@ -1,4 +1,4 @@
+-export const REALM_HOVER_DELAY=2200;
++export const REALM_HOVER_DELAY=1000;
+ const pointerSlop=5;
+ const interactive='button,summary,a[href],select,output,[data-meter],[data-tip-id],[data-stat-tip],[data-rule-search],.loot-card,.rpg-balance,.rpg-entry,.rpg-detail,#phase,#climate,#region,#heroTitle,#heroLevel,#zoomLabel';
+ export function hoverCardPosition(point,size,viewport){
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -295,7 +295,7 @@
+  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
+  return true;
+ }
+-function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
++function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
+  const width=cam.w,height=cam.h,z=cam.scale;
+  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
+  const mist=cam.mist,roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
+@@ -303,7 +303,7 @@
+  const shade=makeGroundShading(s,c,snow,b);
+  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
+  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
+- const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
++ const {x0,x1,y0,y1}=bounds;
+  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
+  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
+  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
+@@ -371,46 +371,140 @@
+     }
+    }
+   }
+-  const q=sitesFor(s,cx,cy,s.settlementGen);
+-  if(q&&explored(p,q.x,q.y)){
+-   const x=X(q.x),y=Y(q.y), n={camp:1,farm:2,village:4,town:6,city:9}[q.kind];
+-   if(roadNames&&!s.director?.towns[q.id]){
+-    if(q.kind==='farm')for(let j=0;j<5;j++){
+-     const u=x-1.18*z+j*.47*z,v=y+.63*z;
+-     stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
++ }
++}
++const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
++export const CLASSIC_TILE_BUDGET=64;
++export function classicPaintPlan(vision,x0,y0,x1,y1,focusX,focusY,edge=SIDE){
++ const jobs=[];
++ // Start from the sparse explored chart; a strategic camera can encompass
++ // an enormous rectangle that contains almost no surveyed tiles.
++ for(const id in vision){
++  const rows=vision[id],split=id.indexOf(',');
++  if(!rows||split<1)continue;
++  const cx=Number(id.slice(0,split)),cy=Number(id.slice(split+1)),left=cx*edge,top=cy*edge;
++  if(left>x1||left+edge<=x0||top>y1||top+edge<=y0)continue;
++  for(let dy=0;dy<edge;dy+=CLASSIC_PATCH)for(let dx=0;dx<edge;dx+=CLASSIC_PATCH){
++   const a=left+dx,b=top+dy,c=Math.min(a+CLASSIC_PATCH,left+edge),d=Math.min(b+CLASSIC_PATCH,top+edge);
++   if(a>x1||c<=x0||b>y1||d<=y0)continue;
++   let any=false;
++   const bits=((1<<(c-a))-1)<<dx;
++   for(let j=dy;j<dy+d-b;j++)if(rows[j]&bits){any=true;break;}
++   if(!any)continue;
++   jobs.push({id:cellKey(a,b),chunk:id,cx,cy,a,b,c,d,rank:(a+(c-a)/2-focusX)**2+(b+(d-b)/2-focusY)**2});
++  }
++ }
++ return jobs.sort((a,b)=>a.rank-b.rank||a.b-b.b||a.a-b.a);
++}
++export function classicPaintFrame(queue,paint,{low=false,now=()=>performance.now()}={}){
++ const start=now(),budget=low?32:CLASSIC_TILE_BUDGET,deadline=low?2.2:3.4;
++ let work=0,tiles=0;
++ while(queue.length&&tiles<budget&&(work===0||now()-start<deadline)){
++  const q=queue.shift(),count=(q.c-q.a)*(q.d-q.b);
++  if(work&&tiles+count>budget){queue.unshift(q);break;}
++  paint(q);work++;tiles+=count;
++ }
++ return {work,tiles,pending:queue.length};
++}
++function mergeClassicQueue(atlas,jobs){
++ const previous=new Set(atlas.pending.map(q=>q.id));
++ // Missing art first, then old queued refreshes. Ordinary fog/revision
++ // changes can't keep restarting the nearest tile and starving the edge.
++ atlas.pending=jobs.filter(q=>!atlas.parts.has(q.id)).concat(
++  jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
++  jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
++}
++function drawClassicSites(ctx,s,p,cam,atlas){
++ const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
++ for(const site of atlas.sites.values()){
++  if(!site||!explored(p,site.x,site.y))continue;
++  const x=X(site.x),y=Y(site.y);
++  if(x< -80||y< -40||x>cam.w+80||y>cam.h+40)continue;
++  const n={camp:1,farm:2,village:4,town:6,city:9}[site.kind];
++  if(z>9&&!s.director?.towns[site.id]){
++   if(site.kind==='farm')for(let j=0;j<5;j++){
++    const u=x-1.18*z+j*.47*z,v=y+.63*z;
++    stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
++   }
++   for(let i=0;i<n;i++){
++    const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
++    building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
++   }
++  }
++  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
++ }
++}
++function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
++ const old=mapAtlases.get(canvas),z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6),ratio=Math.min(1.5,canvas.width/Math.max(1,w));
++ const scope=old&&old.world===s&&old.hero===p&&s.time+1e-6>=old.time&&(p.fogRevision??0)>=old.fog;
++ const keep=scope&&old.scale===z&&old.w===w&&old.h===h&&old.ratio===ratio&&Math.abs(old.x-cam.x)*z<=pad*.75&&Math.abs(old.y-cam.y)*z<=pad*.75;
++ const snap=v=>Math.round(v*z*ratio)/(z*ratio);
++ const cx=keep?old.x:snap(cam.x),cy=keep?old.y:snap(cam.y),pw=w+pad*2,ph=h+pad*2,rx=pw/2/z,ry=ph/2/z;
++ const x0=Math.floor(cx-rx)-1,x1=Math.ceil(cx+rx)+1,y0=Math.floor(cy-ry)-1,y1=Math.ceil(cy+ry)+1;
++ let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
++ const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
++ const theme=[heraldry.stamp,Math.floor(realmCalendarTime(s)/DAY*4),fogStamp(cam.mist),s.seed,s.settlementGen,
++  s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
++ const version=theme+'/'+stamp;
++ let atlas=old;
++ if(!keep){
++  const surface=canvas.ownerDocument.createElement('canvas');
++  surface.width=Math.ceil(pw*ratio);surface.height=Math.ceil(ph*ratio);
++  const layer=surface.getContext('2d',{alpha:false});layer.setTransform(ratio,0,0,ratio,0,0);
++  layer.fillStyle='#14242c';layer.fillRect(0,0,pw,ph);
++  const parts=new Map(),sites=new Map(),copied=new Set();
++  if(scope){
++   // Reproject the previous atlas while the new one is populated. It
++   // carries only this same hero's explored art, never another save's.
++   const scale=z/old.scale,dx=(old.x-cx)*z+pw/2-old.pw/2*scale,dy=(old.y-cy)*z+ph/2-old.ph/2*scale;
++   layer.drawImage(old.surface,dx,dy,old.pw*scale,old.ph*scale);
++   for(const [id,v] of old.parts){
++    const q=v.q;
++    if(q.a>=x0&&q.b>=y0&&q.c<=x1&&q.d<=y1&&q.a>=old.bounds[0]+1&&q.b>=old.bounds[1]+1&&q.c<=old.bounds[2]-1&&q.d<=old.bounds[3]-1){
++     copied.add(id);if(scale===1&&old.ratio===ratio)parts.set(id,v);
+     }
+-    for(let i=0;i<n;i++){
+-     const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
+-     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
+-    }
+-   }
+-   dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,q.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
+-  }
+- }
+-}
+-const mapRegionStamps=new WeakMap();
+-function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
+- let atlas=mapAtlases.get(canvas);
+- const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
+- let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
+- const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+- const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+- const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+- const version=[Math.floor(realmCalendarTime(s)/DAY*4),heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+- if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
+-    Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
+-  const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
+-  // Static map art only. Actors, projectiles, projections, and UI stay on the main display.
+-  const ratio=Math.min(1.5,canvas.width/Math.max(1,w));
+-  const pw=w+pad*2,ph=h+pad*2;
+-  const sw=Math.ceil(pw*ratio),sh=Math.ceil(ph*ratio);
+-  if(surface.width!==sw)surface.width=sw;
+-  if(surface.height!==sh)surface.height=sh;
+-  const layer=surface.getContext('2d',{alpha:false});
+-  layer.setTransform(ratio,0,0,ratio,0,0);
+-  const falls=[],bridges=[],mistMask=cam.mist?exploredPath(p,{...cam,x:cx,y:cy,w:pw,h:ph}):null;
+-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges,heraldry);
+-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges,mistMask};mapAtlases.set(canvas,atlas);
++   }
++   for(const [id,v] of old.sites)if(v&&v.x>=x0&&v.x<=x1&&v.y>=y0&&v.y<=y1)sites.set(id,v);
++  }
++  atlas={surface,layer,w,h,pw,ph,pad,x:cx,y:cy,scale:z,ratio,parts,sites,copied,pending:[],falls:[],bridges:[],world:s,hero:p,bounds:[x0,y0,x1,y1]};
++  atlas.falling=new Map();atlas.crossings=new Map();
++  for(const v of parts.values()){if(v.falls.length)atlas.falling.set(v.q.id,v.falls);if(v.bridges.length)atlas.crossings.set(v.q.id,v.bridges);}
++  mapAtlases.set(canvas,atlas);
++ }
++ const atlasCam={...cam,x:cx,y:cy,w:pw,h:ph};
++ if(atlas.version!==version){
++  const jobs=classicPaintPlan(p.vision,x0,y0,x1,y1,cam.x,cam.y);
++  mergeClassicQueue(atlas,jobs);
++  atlas.mistMask=cam.mist?exploredPath(p,atlasCam):null;
++  atlas.version=version;
++ }
++ atlas.time=s.time;atlas.fog=p.fogRevision??0;
++ let altered=false;
++ const stats=classicPaintFrame(atlas.pending,q=>{
++  const layers=atlas.parts.get(q.id),region=layers?.region??{};
++  const sig=regionMapStamp(region,s,p,q.a,q.b,q.c,q.d);
++  if(layers&&layers.sig===sig&&layers.theme===theme)return;
++  const px=x=>Math.round(((x-cx)*z+pw/2)*ratio)/ratio,py=y=>Math.round(((y-cy)*z+ph/2)*ratio)/ratio;
++  const {layer}=atlas,falls=[],bridges=[];
++  layer.save();layer.beginPath();
++  layer.rect(px(q.a),py(q.b),px(q.c)-px(q.a),py(q.d)-py(q.b));layer.clip();
++  // A one-tile halo supplies art that crosses the edge of its own tile.
++  // Only the core rectangle is committed to this atlas.
++  mapArt(layer,s,p,atlasCam,c,canvas.ownerDocument,falls,bridges,heraldry,{x0:q.a-1,y0:q.b-1,x1:q.c,y1:q.d});
++  layer.restore();
++  const core=o=>o.x>=q.a&&o.x<q.c&&o.y>=q.b&&o.y<q.d;
++  const newFalls=falls.filter(core),newBridges=bridges.filter(core);
++  atlas.parts.set(q.id,{q,region,sig,theme,falls:newFalls,bridges:newBridges});
++  if(newFalls.length){atlas.falling.set(q.id,newFalls);altered=true;}else if(atlas.falling.delete(q.id))altered=true;
++  if(newBridges.length){atlas.crossings.set(q.id,newBridges);altered=true;}else if(atlas.crossings.delete(q.id))altered=true;
++  atlas.sites.set(q.chunk,sitesFor(s,q.cx,q.cy,s.settlementGen)??null);
++ },{low:cam.mist?.mode==='low'});
++ if(altered||!keep){
++  atlas.falls=[...atlas.falling.values()].flat().filter(f=>f.node.fellAt+TREE_FALL_SECONDS>=s.time-.5);
++  atlas.bridges=[...atlas.crossings.values()].flat();
++ }
++ if(canvas.dataset){
++  canvas.dataset.classicTerrainTiles=String(stats.tiles);canvas.dataset.classicTerrainPending=String(stats.pending);
+  }
+  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
+  return atlas;
+@@ -418,13 +512,18 @@
+ function exploredPath(p,cam){
+  const path=new Path2D(),z=cam.scale;
+  const left=Math.floor(cam.x-cam.w/2/z)-1,right=Math.ceil(cam.x+cam.w/2/z)+1;
+- const bottom=Math.ceil(cam.y+cam.h/2/z)+1;
+- for(let y=Math.floor(cam.y-cam.h/2/z)-1;y<=bottom;y++){
+-  let run=null;
+-  for(let x=left;x<=right+1;x++){
+-   if(x<=right&&explored(p,x,y)){run??=x;continue;}
+-   if(run===null)continue;
+-   path.rect((run-cam.x)*z+cam.w/2,(y-cam.y)*z+cam.h/2,(x-run)*z,z);run=null;
++ const top=Math.floor(cam.y-cam.h/2/z)-1,bottom=Math.ceil(cam.y+cam.h/2/z)+1;
++ for(const id in p.vision){
++  const [cx,cy]=id.split(',').map(Number),sx=cx*SIDE,sy=cy*SIDE;
++  if(sx>right||sx+SIDE<=left||sy>bottom||sy+SIDE<=top)continue;
++  const rows=p.vision[id];
++  for(let j=Math.max(0,top-sy);j<=Math.min(SIDE-1,bottom-sy);j++){
++   const row=rows[j];if(!row)continue;
++   let first=null;
++   for(let i=Math.max(0,left-sx);i<=Math.min(SIDE,right-sx+1);i++){
++    if(i<SIDE&&sx+i<=right&&(row&(1<<i))){first??=i;continue;}
++    if(first!==null){path.rect((sx+first-cam.x)*z+cam.w/2,(sy+j-cam.y)*z+cam.h/2,(i-first)*z,z);first=null;}
++   }
+   }
+  }
+  return path;
+@@ -449,7 +548,7 @@
+  if(t===0||a===b)return a;if(t===1)return b;
+  return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+-function drawMovingWater(canvas,ctx,s,p,cam,time){
++function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+  const key=s.seed+'/'+p.id+'/'+p.role;
+  const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
+@@ -485,6 +584,10 @@
+   const phase=waterBlend(time,start,duration);
+   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
+   if(x<xmin||x>xmax||y<ymin||y>ymax||!fogShown(cam.mist,x+.5,y+.5,3)||!explored(p,x,y))continue;
++  // Draw water only over a completed/cached patch. The solver and the
++  // interpolation clock keep running while the artwork loads.
++  const key=cellKey(Math.floor(x/CLASSIC_PATCH)*CLASSIC_PATCH,Math.floor(y/CLASSIC_PATCH)*CLASSIC_PATCH);
++  if(!atlas.parts.has(key)&&!atlas.copied.has(key))continue;
+   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
+   const sample=waterStyle(from,to,phase);
+   if(sample.visible<=0)continue;
+@@ -642,7 +745,7 @@
+  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
+  const c=realmClimate(s);
+  const heraldry=factionVisuals(s),atlas=drawCachedMap(canvas,ctx,s,p,cam,c,heraldry);
+- drawMovingWater(canvas,ctx,s,p,cam,time);
++ drawMovingWater(canvas,ctx,s,p,cam,time,atlas);
+  for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1&&fogShown(cam.mist,bridge.x,bridge.y,2))
+   drawClassicBridge(ctx,bridge,X,Y,z);
+  if(atlas?.falls.length){
+@@ -653,6 +756,7 @@
+    return true;
+   });
+  }
++ drawClassicSites(ctx,s,p,cam,atlas);
+  const darkness=realmNightShade(s,combatTime);
+  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
+  // Pending projects are shown as surveyed stakes, not usable roads.
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -7,7 +7,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -426,23 +426,9 @@
+  const q=(x,y)=>[x,y,reliefHeight(s,x,y)+.073];
+  mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
+ }
+-function paintLand(s,p,cam,climate,region){
++function paintLand(s,p,cam,climate,region,cells){
+  const model=new RealmMesh(),native=[],falls=[];
+- const left=region.x-region.r,right=region.x+region.r,top=region.y-region.r,bottom=region.y+region.r;
+- const cx0=Math.floor(left/SIDE),cx1=Math.floor(right/SIDE);
+- const charts=[];
+- for(let y=top;y<=bottom;y++){
+-  const cy=Math.floor(y/SIDE),row=y-cy*SIDE;
+-  if(y===top||row===0)for(let cx=cx0;cx<=cx1;cx++)charts[cx-cx0]=p.vision[cellKey(cx,cy)];
+-  for(let cx=cx0;cx<=cx1;cx++){
+-   let mask=charts[cx-cx0]?.[row]??0;
+-   if(!mask)continue;
+-   const offset=cx*SIDE;
+-   while(mask){
+-    const x=offset+31-Math.clz32(mask&-mask);mask&=mask-1;
+-    if(x<left||x>right)continue;
+-
+-  if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
++ for(const {x,y} of cells){
+   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
+   const tidal=tidalCell(s,x,y,t);
+   if(t==='river'||tidal)native.push({x,y,t,tidal});
+@@ -472,8 +458,6 @@
+    if(material==='rubble'){
+     const h=reliefHeight(s,x+.5,y+.5);for(let i=0;i<3;i++)model.box(x+.31+i*.15,y+.52-i*.075,h,.14+i*.021,.16,.07+i*.02,'#9b9a8c',v*4+i);
+    }
+-  }
+- }
+   }
+  }
+  return {model,native,falls};
+@@ -531,7 +515,7 @@
+  }
+  return mesh;
+ }
+-function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,time){
++function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,time,loaded){
+  const snow=new RealmMesh(),pairs=new Map();
+  let changed=false,wetNow=false;
+  snow.layer=1;
+@@ -551,7 +535,7 @@
+  const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0,old=prior?.pairs.get(id);
+-  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!explored(p,x,y))continue;
++  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+@@ -582,34 +566,54 @@
+  }
+  return true;
+ }
+-function waterDrawCache(backend,native,region,sight,prior){
+- const fixed=new Map(),marine=new Set(),uploaded=new Set(prior?.packets.keys()),snowDrawn=new Set(prior?.snowDrawn),active=new Map(prior?.active);
+- let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true,lastTime=prior?.lastTime??null,lastSpill=prior?.lastSpill??null;
+- const packets=new Map(prior?.packets);
+- for(const {x,y,t,tidal} of native){
+-  const b=waterBatch(x,y);
+-  if(!fixed.has(b))fixed.set(b,new Map());
+-  fixed.get(b).set(cellKey(x,y),t);
+-  if(tidal)affectWaterBatches(marine,x,y);
+- }
+- return {backend,sight,packets,active,snowDrawn,get lastTime(){return lastTime;},get lastSpill(){return lastSpill;},
++
++function waterDrawCache(backend){
++ const uploaded=new Set(),snowDrawn=new Set(),active=new Map(),packets=new Map();
++ let fresh=new Set(),view=new Map(),region=null,prevSight=()=>false;
++ let fixed=new Map(),marine=new Set(),seenView=null;
++ let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,lastTime=null,lastSpill=null;
++ const at=(map,x,y)=>map.get(cellKey(Math.floor(x/RELIEF_BATCH),Math.floor(y/RELIEF_BATCH)))?.covers(x,y)??false;
++ return {backend,stream(next,nextView){
++   const old=view;
++   view=new Map(nextView);region=next;
++   prevSight=(x,y)=>at(old,x,y);
++   const changed=(q,prior)=>{
++    if(!q.wet&&!prior?.wet)return;
++    if(q.wet===prior?.wet&&q.groundStamp===prior.groundStamp&&q.land===prior.land)return;
++    // A 4×4 section belongs to one 12×12 GPU fluid batch. The canonical
++    // simulation heads, not the loaded graphics neighbors, define corners.
++    fresh.add(waterBatch(q.x,q.y));
++   };
++   for(const [id,q] of old)if(!view.has(id))changed(q,null);
++   for(const [id,q] of view)if(old.get(id)!==q)changed(q,old.get(id));
++   // Native beds are streamed with their charted terrain; live volumes
++   // still come from the same, independent global water simulation.
++   fixed=new Map();marine=new Set();
++   for(const q of view.values())for(const {x,y,t,tidal} of q.scenery.native){
++    const b=waterBatch(x,y);
++    if(!fixed.has(b))fixed.set(b,new Map());
++    fixed.get(b).set(cellKey(x,y),t);
++    if(tidal)affectWaterBatches(marine,x,y);
++   }
++  },
+   clear(){
+    for(const b of uploaded){backend.setWater(b,null);backend.setFluid?.(b,null);}
+    for(const b of snowDrawn)backend.setWater(b+'/snow',null);
+   },update(s,p,time){
+   const tide=Math.round(tideLevel(s)*48),rev=s.waterRevision??0,motion=s.waterMotionRevision??0;
+   const nextVersion=tide+'/'+rev+'/'+motion;
+-  if(version!==nextVersion){
+-   const spill=s.waterSpillRevision??0,fast=lastSpill!==null&&lastSpill!==spill;
++  if(version!==nextVersion||fresh.size){
++   const packetChange=version!==nextVersion,spill=s.waterSpillRevision??0,fast=lastSpill!==null&&lastSpill!==spill;
+    const duration=fast?Math.min(.095,waterBlendDuration(time,lastTime)):waterBlendDuration(time,lastTime);
+-   version=nextVersion;lastTime=time;lastSpill=spill;
+-   const dirty=new Set();
+-   const seen=first?prior?.sight:sight;
+-   if(first){for(const b of fixed.keys())dirty.add(b);for(const b of uploaded)dirty.add(b);for(const b of snowDrawn)dirty.add(b);first=false;}
+-   if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
++   const dirty=fresh;fresh=new Set();
++   const seen=seenView===view?(x,y)=>at(view,x,y):prevSight;seenView=view;
++   if(packetChange){
++    version=nextVersion;lastTime=time;lastSpill=spill;
++    if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
++   }
+    const signatures=new Map(),motions=new Map();
+    const sampled=(id)=>{const [x,y]=id.split(',').map(Number);
+-    return Math.abs(x-region.x)<=region.r+1&&Math.abs(y-region.y)<=region.r+1&&fogShown(region.mist,x+.5,y+.5,11,true);};
++    return at(view,x,y);};
+    for(const bank of [s.voxelWater,s.waterFeeds,s.waters,s.snowWater]){
+     if(!bank)continue;
+     for(const [id,v] of Object.entries(bank))if(sampled(id)){
+@@ -644,7 +648,7 @@
+      if(snowDrawn.delete(b))backend.setWater(b+'/snow',null);
+      continue;
+     }
+-    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time);
++    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time,(x,y)=>at(view,x,y));
+     if(built.snow.values.length||snowDrawn.has(b)){
+      backend.setWater(b+'/snow',built.snow);
+      if(built.snow.values.length)snowDrawn.add(b);else snowDrawn.delete(b);
+@@ -662,7 +666,7 @@
+      active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
+     }
+    }
+-   prior=null;
++
+   }
+   // Software-only fallback: up to eight locally changing batches, sampled at
+   // ~16 Hz. GPU batches need only a single phase uniform at display refresh.
+@@ -694,7 +698,9 @@
+  const cache=new Map();
+  return (s,p,region,c)=>{
+   if(s!==world||p!==hero){cache.clear();world=s;hero=p;}
+-  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,s.geology,s.atlas,
++  const terrainGeo=g=>[g?.version,g?.drift,g?.revision];
++  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,terrainGeo(s.geology),
++   (s.atlas??[]).map(a=>[a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.west,a.east,a.north,a.south,terrainGeo(a.geology)]),
+    c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
+   const {x,y,r}=region,active=new Map();
+   let shade;
+@@ -723,12 +729,7 @@
+        for(let i=0;i<SIDE;i++)if(row&(1<<i))terrainCells.push({x:x0+i,y:y0+j});
+       }
+       shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
+-      const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
+-      const colors=vertices.map(([x,y])=>shade(x,y));
+-      model.layer=0;
+-      for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+-      model.values=new Float32Array(model.values);
+-      entry={env:environment,fog,data,model};
++      entry={env:environment,fog,data,model:buildGround(s,shade,terrainCells)};
+      }
+      entry.rev=s.mapRevision;
+     }
+@@ -751,7 +752,7 @@
+  };
+ }
+ // Draw only controlled, charted boundaries, not a grid or full-world mesh.
+-export function drawReliefClaimEdges(ctx,s,p,cam,region,heraldry){
++export function drawReliefClaimEdges(ctx,s,p,cam,region,heraldry,loaded=()=>true){
+  if(cam.fp||cam.scale>27)return;
+  const left=Math.floor((region.x-region.r)/SIDE),right=Math.floor((region.x+region.r)/SIDE);
+  const top=Math.floor((region.y-region.r)/SIDE),bottom=Math.floor((region.y+region.r)/SIDE);
+@@ -767,7 +768,7 @@
+    ctx.beginPath();let count=0;
+    for(let i=0;i<SIDE;i+=2){
+     const a=px+ix*i,b=py+iy*i,u=a+2*ix,v=b+2*iy,mx=(a+u)*.5-dx*.45,my=(b+v)*.5-dy*.45;
+-    if(!explored(p,mx,my)||!fogShown(cam.mist,mx,my,1))continue;
++    if(!explored(p,mx,my)||!fogShown(cam.mist,mx,my,1)||!loaded(Math.floor(mx),Math.floor(my)))continue;
+     const start=reliefProject(cam,a,b,reliefHeight(s,a,b)+.045),end=reliefProject(cam,u,v,reliefHeight(s,u,v)+.045);
+     ctx.moveTo(start.x,start.y);ctx.lineTo(end.x,end.y);count++;
+    }
+@@ -776,9 +777,118 @@
+  }
+  ctx.restore();
+ }
++// Read chart bits before doing any height, material, river, road, or flora
++// work. An empty bit never creates a mesh or a water packet. Ground keeps
++// the original chunk bounds; detail keeps its original clip and mist.
++function reliefPlan(p,region,cam,edits,environment,style){
++ const {x,y,r}=region,left=x-r,top=y-r,right=x+r,bottom=y+r,plan=[];
++ const maskLimit=(1<<RELIEF_BATCH)-1;
++ const pop=[0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4];
++ for(let cy=Math.floor(top/SIDE);cy<=Math.floor(bottom/SIDE);cy++)
++  for(let cx=Math.floor(left/SIDE);cx<=Math.floor(right/SIDE);cx++){
++   const rows=p.vision[cellKey(cx,cy)];
++   if(!rows?.some(Boolean))continue;
++   for(let row=0;row<SIDE;row+=RELIEF_BATCH)for(let col=0;col<SIDE;col+=RELIEF_BATCH){
++    const u=cx*SIDE+col,v=cy*SIDE+row;
++    const full=u>=left&&v>=top&&u+RELIEF_BATCH-1<=right&&v+RELIEF_BATCH-1<=bottom;
++    let ground=0,land=0,count=0,wet=0;
++    for(let j=0;j<RELIEF_BATCH;j++){
++     let bits=(rows[row+j]??0)>>>col&maskLimit;
++     const vbits=bits<<(j*RELIEF_BATCH);
++     ground|=vbits;count+=pop[bits];
++     if(full&&!cam.mist){land|=vbits;wet|=vbits;continue;}
++     while(bits){
++      const i=31-Math.clz32(bits&-bits),X=u+i,Y=v+j,bit=1<<(j*RELIEF_BATCH+i);
++      bits&=bits-1;
++      if(X<left||X>right||Y<top||Y>bottom)continue;
++      if(fogShown(cam.mist,X+.5,Y+.5,6,true))land|=bit;
++      if(fogShown(cam.mist,X+.5,Y+.5,11,true))wet|=bit;
++     }
++    }
++    if(!ground)continue;
++    const id=cellKey(Math.floor(u/RELIEF_BATCH),Math.floor(v/RELIEF_BATCH));
++    const cover=ground+'/'+land+'/'+wet,local=edits.get(id)??'';
++    const groundStamp=[environment,ground,local].join('/');
++    // A road or bridge can acquire a missing half-span when the chart
++    // opens its adjoining tile, even if this batch was already complete.
++    // Read the 1-tile sight halo via chart masks, not world generation.
++    let sightHalo=0,part=0;
++    if(land)for(let j=-1;j<=RELIEF_BATCH;j++){
++     const y=v+j,by=Math.floor(y/SIDE),r=y-by*SIDE;
++     const own=by===cy?rows:p.vision[cellKey(cx,by)];
++     let bits;
++     if(col===0)bits=((own?.[r]??0)<<1)|((p.vision[cellKey(cx-1,by)]?.[r]??0)>>(SIDE-1)&1);
++     else if(col===SIDE-RELIEF_BATCH)
++      bits=((own?.[r]??0)>>(col-1))|((p.vision[cellKey(cx+1,by)]?.[r]??0)&1)<<(RELIEF_BATCH+1);
++     else bits=(own?.[r]??0)>>(col-1);
++     sightHalo+=(bits&((1<<(RELIEF_BATCH+2))-1))*64**part++;
++    }
++    const stamp=[groundStamp,cover,sightHalo,style(u,v,land)].join('/');
++    const covers=(x,y)=>!!(wet&(1<<((y-v)*RELIEF_BATCH+x-u)));
++    plan.push({id,x:u,y:v,cover,stamp,groundStamp,ground,land,wet,covers,count,group:cellKey(cx,cy)});
++   }
++  }
++ return plan;
++}
++// The region or art anchor can move without changing an entire band of
++// scenery. A footprint crossing the band edge is rechecked locally.
++function reliefBand(x,y,ax,ay,r){
++ const d=Math.hypot(x+RELIEF_BATCH*.5-ax,y+RELIEF_BATCH*.5-ay),pad=3.6;
++ return d+pad<=r?'in':d-pad>r?'out':ax+','+ay;
++}
++function reliefCells(x,y,bits){
++ const list=[];
++ while(bits){
++  const i=31-Math.clz32(bits&-bits);
++  list.push({x:x+i%RELIEF_BATCH,y:y+Math.floor(i/RELIEF_BATCH)});bits&=bits-1;
++ }
++ return list;
++}
++function buildGround(s,shade,terrainCells){
++ const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
++ const colors=vertices.map(([x,y])=>shade(x,y));
++ model.layer=0;
++ for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
++ model.values=new Float32Array(model.values);
++ return model;
++}
++// Keep GPU draw calls at the old 16×16 chunk granularity. Only groups
++// with a changed member (or outer scenery detail selection) are repacked.
++function packRelief(models){
++ const mesh=new RealmMesh();
++ mesh.values=new Float32Array(models.reduce((n,m)=>n+m.values.length,0));
++ let start=0;
++ for(const m of models){
++  mesh.values.set(m.values,start);start+=m.values.length;
++  for(let i=0;i<m.layers.length;i++){mesh.layers.push(m.layers[i]);mesh.opacity.push(m.opacity[i]??1);}
++ }
++ return mesh;
++}
++function groupRelief(active,old,outer){
++ const groups=new Map(),patches=new Map();
++ for(const q of active.values()){
++  if(!groups.has(q.group))groups.set(q.group,[]);
++  groups.get(q.group).push(q);
++ }
++ for(const [id,members] of groups){
++  // Stable member order means unchanged buffers survive a zoom or pan.
++  members.sort((a,b)=>a.y-b.y||a.x-b.x);
++  const detail=members.flatMap(q=>(q.scenery.outer??[]).map(o=>outer.has(o.key)?o.rich:o.plain));
++  const last=old.get(id);
++  const same=(a,b)=>a.length===b.length&&a.every((q,i)=>q===b[i]);
++  if(!last||!same(members,last.members)||!same(detail,last.detail)){
++   const model=packRelief([...members.map(q=>q.mesh),...members.map(q=>q.scenery.model),...detail]);
++   old.set(id,{members,detail,model});
++  }
++  patches.set(id,old.get(id).model);
++ }
++ for(const id of old.keys())if(!groups.has(id))old.delete(id);
++ patches.resident=new Set(patches.keys());
++ return patches;
++}
+ export function createRealm3d(canvas){
+  let surface=null,backend=null,version=null,waterCache=null,falls=[];
+- const buildingModels=new Map(),regionStamp={},groundChunks=createGroundChunks();
++ const buildingModels=new Map(),schedule=createReliefSchedule(),groups=new Map(),blank=new RealmMesh();
+  const ready=()=>{
+   if(!backend){
+    try{
+@@ -801,22 +911,48 @@
+   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
+   const rx=Math.floor(cam.x/8)*8+4,ry=Math.floor(cam.y/8)*8+4;
+   const region={x:rx,y:ry,mist:cam.mist,r:cam.fp?(backend.kind==='webgl'?46:23):Math.min(92,Math.ceil((cam.w+cam.h/.72)*.36/cam.scale)+12)};
+-  const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[Math.floor(realmCalendarTime(s)/DAY*4),fogStamp(cam.mist),s.seed,rx,ry,region.r,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+-  if(version!==key){
+-   const patches=groundChunks(s,p,region,c);
+-   const land=paintLand(s,p,cam,c,region);backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
+-   canvas.dataset.terrainVertices=String((land.model.values.length+[...patches.values()].reduce((n,m)=>n+m.values.length,0))/6);
+-   const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-   const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+-   if(!prior)waterCache?.clear();
+-   waterCache=waterDrawCache(backend,land.native,region,sight,prior);
+-   waterCache.seed=s.seed;waterCache.hero=p.id;version=key;
++
++  const calendar=Math.floor(realmCalendarTime(s)/DAY*4);
++  const terrainGeo=g=>[g?.version,g?.drift,g?.revision];
++  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,terrainGeo(s.geology),
++   (s.atlas??[]).map(a=>[a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.west,a.east,a.north,a.south,terrainGeo(a.geology)]),
++   c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
++  const style=(x,y,land)=>land?calendar+'/'+reliefBand(x,y,rx,ry,34):'-';
++  const key=[environment,calendar,fogStamp(cam.mist),rx,ry,region.r,p.role,s.mapRevision,p.fogRevision].join('/');
++  let shade;
++  const frame=schedule(s,p,region,key,cam,reliefBudget(cam.mist?.mode==='low',backend.kind!=='webgl'),{
++   plan:edits=>reliefPlan(p,region,cam,edits,environment,style),
++   build:(q,old)=>{
++    let mesh=old?.groundStamp===q.groundStamp?old.mesh:null;
++    if(!mesh){
++     shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
++     mesh=buildGround(s,shade,reliefCells(q.x,q.y,q.ground));
++    }
++    return {mesh,
++     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land))};
++   }
++  });
++  canvas.dataset.reliefPending=String(frame.pending);canvas.dataset.reliefNear=String(frame.local);canvas.dataset.reliefFar=String(frame.far);
++  const oldWater=waterCache?.backend===backend&&waterCache.world===s&&waterCache.hero===p;
++  if(!oldWater){waterCache?.clear();waterCache=waterDrawCache(backend);waterCache.world=s;waterCache.hero=p;}
++  if(frame.changed||version!==key||!oldWater){
++   const outer=new Set();
++
++   const patches=groupRelief(frame.active,groups,outer);
++   backend.setTerrain(blank,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);
++   falls=[];
++   for(const q of frame.active.values()){
++    for(const item of q.scenery.falls)falls.push(item);
++    for(const item of q.scenery.outer??[]){const f=outer.has(item.key)?item.b:item.a;if(f)falls.push(f);}
++   }
++   canvas.dataset.terrainVertices=String([...patches.values()].reduce((n,m)=>n+m.values.length,0)/6);
++   waterCache.stream(region,frame.active);
++   version=key;
+   }
+   waterCache.update(s,p,t);
+   const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.fp?22:cam.scale;
+   const visible=o=>{
+-   if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y))return false;
++   if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y)||!frame.loaded(Math.floor(o.x),Math.floor(o.y)))return false;
+    if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
+    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
+   };
+@@ -894,7 +1030,7 @@
+   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
+ 
+   if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
+-  drawReliefClaimEdges(ctx,s,p,cam,region,heraldry);
++  drawReliefClaimEdges(ctx,s,p,cam,region,heraldry,frame.loaded);
+   drawSky(ctx,s,c,cam,t,!!eye.inside,true);
+   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
+   for(const {sign,h} of entranceLabels){
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -2797,6 +2797,7 @@
+ }
+ function enemyStyle(e){
+  const beast=wildType(e);if(beast)return wildWeapon(beast);
++ if(e.chieftain&&smartHostileKin(e)==='Orc')return WEAPONS.spellstaff;
+  const profile=WAR_KIN[smartHostileKin(e)];
+  return e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
+  :e.tier===2?{damage:profile?.ranged??13,time:profile?.bowRecovery??1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
+@@ -2974,6 +2975,7 @@
+  for(const e of Object.values(s.foes)){
+   if(e.dead||e.hp<=0)continue;
+   const kin=smartHostileKin(e),profile=WAR_KIN[kin];
++  if(e.chieftain&&kin==='Orc')equipOrcChieftain(e);
+   const oldTop=e.wild==='raptor'?33:profile?.formerHp;
+   if(oldTop&&e.maxHp===oldTop){
+    const top=e.wild==='raptor'?WILD_BEASTS.raptor.hp:profile.hp;
+@@ -2998,7 +3000,10 @@
+   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
+    foeDrivenAt.set(e,s.time);continue;
+   }
+-  if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
++  if(sustained&&(!danger||distance(e,danger)>1.5)){
++   if(!danger)shareBandRations(s,e);
++   if(hostileNeeds(s,e,dt,!danger)){foeDrivenAt.set(e,s.time);continue;}
++  }
+   const assist=kin?battleRallyGoal(s,e):null;
+   if(!danger&&assist){
+    foeDrivenAt.set(e,s.time);
+@@ -3010,7 +3015,6 @@
+    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
+   }
+   if(!danger){
+-   if(sustained)shareBandRations(s,e);
+    if(campStep(s,e,dt))continue;
+    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
+@@ -3567,20 +3571,26 @@
+  if(Object.values(s.players).some(p=>!p.offline&&distance(p,e)<18))log(s,e.creature+(e.water<=0?' died of thirst.':' starved.'));
+ }
+ function shareBandRations(s,e){
+- if(e.bandJob!=='forager'||!e.bandId||e.camp||e.event)return;
++ if(!e.bandId||e.camp||e.event)return;
+  const band=s.hostileBands?.[e.bandId];
++ if(e.bandJob!=='forager'&&!band?.foragers?.includes(e.id))return;
+  for(const id of band?.members??[]){
+   const peer=s.foes[id];
+-  if(peer===e||!peer?.hp||distance(e,peer)>1.7)continue;
+-  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<46)shift(e.pack,peer.pack,k,1);
+- }
+-}
+-function hostileNeeds(s,e,dt){
++  if(peer===e||!peer?.hp||peer.bandId!==e.bandId||distance(e,peer)>1.9)continue;
++  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<63&&!(peer.pack[k]>0))shift(e.pack,peer.pack,k,1);
++ }
++}
++function hostileNeeds(s,e,dt,collect=false){
+  const diet=hostileDiet(e);
+  if(diet==='contact')return false;
+  const hungry=e.food<46,thirsty=e.water<50;
+- if(!hungry&&!thirsty){e.frontierNeed=null;return false;}
++ const band=collect&&!e.camp&&!e.event?s.hostileBands?.[e.bandId]:null;
++ const forager=band&&!band.clash?band.foragers?.indexOf(e.id)??-1:-1;
++ const reserve=forager>=0&&!hungry&&!thirsty;
++ const wantFood=hungry||reserve&&(e.pack?.food??0)<2,wantWater=thirsty||reserve&&(e.pack?.water??0)<2;
++ if(!wantFood&&!wantWater){e.frontierNeed=null;return false;}
+  let goal=e.frontierNeed;
++ if(goal&&(goal.kind==='food'?!wantFood:!wantWater)){e.frontierNeed=null;goal=null;}
+  if(goal&&(s.time>=goal.until||goal.stock&&!(s.buildings[goal.stock]?.stock?.[goal.kind]>0)||goal.kind==='water'&&!goal.stock&&!drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))||
+   goal.pile&&!s.drops[goal.pile]?.pack?.food)){
+   e.frontierNeed=null;goal=null;
+@@ -3588,10 +3598,11 @@
+  if(!goal&&(e.nextNeedSearch??0)<=s.time){
+   const q={x:Math.floor(e.x)+.5,y:Math.floor(e.y)+.5};
+   e.nextNeedSearch=s.time+3+hash(s.seed,Math.floor(e.x),Math.floor(e.y),2291)*3;
+-  const order=thirsty&&(!hungry||e.water<=e.food+8)?['water','food']:['food','water'];
++  const waterFirst=reserve?forager===1:thirsty&&(!hungry||e.water<=e.food+8);
++  const order=waterFirst?['water','food']:['food','water'];
+   const access=e.warKind?(e.flag??'wild-hostile'):null;
+   for(const kind of order){
+-   if(kind==='water'&&!thirsty||kind==='food'&&!hungry)continue;
++   if(kind==='water'&&!wantWater||kind==='food'&&!wantFood)continue;
+    let source=null;
+    if(e.flag){
+     const depot=buildingsOf(s,'store',e.flag).find(b=>(b.stock[kind]??0)>0);
+@@ -3611,7 +3622,7 @@
+      const carcass=hostileCorpse(s,e,14);if(carcass)source={x:carcass.x,y:carcass.y,pile:carcass.id};
+     }else source=nearNode(s,q,diet==='minerals'?'stone':'bush',13,null,access,'food');
+    }
+-   if(source){goal=e.frontierNeed={...source,kind,until:s.time+25};break;}
++   if(source){goal=e.frontierNeed={...source,kind,until:s.time+(reserve?12:25),...(reserve?{provision:true}:{})};break;}
+   }
+ 
+  }
+@@ -3627,12 +3638,14 @@
+   const pile=s.drops[goal.pile];
+   if(pile?.pack?.food>0){shift(pile.pack,e.pack,'food',1);success=nibbleSupplies(s,e);if(!count(pile.pack))delete s.drops[pile.id];}
+  }else if(goal.kind==='water'){
+-  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop'))success=nibbleSupplies(s,e);
++  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop')){success=true;nibbleSupplies(s,e);}
+  }else if(diet==='minerals'){
+   const prior=e.pack.stone??0;if(!harvest(s,e,key,'stone')&&(e.pack.stone??0)>prior){
+    add(e.pack,'stone',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;success=true;
+   }
+- }else if(!harvest(s,e,key,'food'))success=nibbleSupplies(s,e);
++ }else if(!harvest(s,e,key,'food')){success=true;nibbleSupplies(s,e);}
++ if(success&&goal.provision)eventPoint(s,'gather',e.x,e.y,goal.x,goal.y,e,'gather',false,goal.kind==='water'?'water':'foliage');
++ if(success&&goal.provision)e.nextNeedSearch=Math.max(e.nextNeedSearch??0,s.time+2.8);
+  e.frontierNeed=null;
+  if(!success)e.nextNeedSearch=s.time+2;
+  return true;
+@@ -6261,6 +6274,7 @@
+    n.hp=n.maxHp=WAR_KIN[kind]?.hp??49;
+    if(role==='scout'){n.tier=2;n.weapon='bow';}
+    else n.weapon=kind==='Orc'?'greatclub':'axe';
++   if(n.chieftain)equipOrcChieftain(n);
+   }
+  }
+  else n.name=noms[s.serial%noms.length]+' the Pioneer';
+@@ -6274,7 +6288,11 @@
+  const names=hostile?['Bramblebank','Miretooth','Cinderbark','Thornhide','Hollowfern','Blackreeds']:['Fern Crossing','Copper Hollow','Rook’s Rest','Willowwatch','Briarford','Wren’s Gate'];
+  const roll=Math.floor(hash(s.seed,Math.floor(loc.x),Math.floor(loc.y),638)*names.length);
+  const name=names[roll]+(hostile?' camp':'');
+- const t={...loc,id,kind:hostile?'warcamp':'camp',faction:hostile?hostileClans[roll%hostileClans.length]:name,name,flag:null,
++ // New independent Orc holds come from existing bands that recruited their
++ // Goblin workforce, not from the generic background camp generator.
++ let faction=hostile?hostileClans[roll%hostileClans.length]:name;
++ if(faction==='Broken Tusk'&&realmWildHostiles(s))faction=roll<3?'Mossfang':'Red Briar';
++ const t={...loc,id,kind:hostile?'warcamp':'camp',faction,name,flag:null,
+   stage:'gathering',generated:true,roster:[],structures:[],streetPlan:2,count:0,basket:{},setupAt:s.time+5,started:s.time};
+  if(hostile&&realmWildHostiles(s))t.warKind=clanKin[t.faction];
+  if(t.warKind==='Orc'){t.faction='orc:'+id;t.orcSociety=1;}
+@@ -6442,38 +6460,73 @@
+  const n=t&&s.foes[t.leader];
+  return alive(n)&&!n.arriving&&n.chieftain&&n.camp===t.id?n:null;
+ }
++function travelingOrcs(s,band){
++ return [...new Set(band.members??[])].map(id=>s.foes[id]).filter(n=>
++  alive(n)&&n.bandId===band.id&&!n.camp&&!n.event&&smartHostileKin(n));
++}
++function mixedCampRole(n){
++ if(equipOrcChieftain(n)){n.campDuty=null;return;}
++ // Goblins are builders, haulers and gatherers; Orcs escort and defend.
++ n.militia=smartHostileKin(n)==='Orc';
++ n.orcJob=n.militia?n.bandJob==='scout'?'scout':'warrior':'laborer';
++ n.campDuty=n.militia?null:'labor';
++}
+ function orcFoundFromBand(s,d,camps){
+  if((d.nextOrcFounding??0)>s.time)return false;
+  d.nextOrcFounding=s.time+12;
+  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+- const chief=candidates[0];
+- if(!chief)return false;
+- chief.nextOrcFounding=s.time+39;
+- const band=s.hostileBands?.[chief.bandId],members=(band?.members??Object.keys(s.foes)).map(id=>s.foes[id])
+-  .filter(n=>alive(n)&&smartHostileKin(n)&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
+- if(members.filter(n=>n.warKind==='Orc').length<3)return false;
+- const loc=goblinLoc(s,d,chief,6,20);
+- if(!loc||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))return false;
+- const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
+- if(d.towns[id])return false;
+- const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
+-  flag:null,stage:'gathering',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,
+-  setupAt:s.time+5,started:s.time};
++  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
++ for(const chief of candidates.slice(0,6)){
++  const band=s.hostileBands?.[chief.bandId];
++  if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
++  const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
++  const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
++  if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
++  chief.nextOrcFounding=s.time+39;
++  const loc=goblinLoc(s,d,chief,8,26);
++  if(!loc||wetBuildingFootprint(s,loc.x,loc.y,townBody(s,'flag'))||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))continue;
++  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
++  if(record(d.towns,id))continue;
++  const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,goblinWorkforce:true,expeditionBand:chief.bandId,
++   faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
++   flag:null,stage:'scouting',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,started:s.time};
++  d.towns[id]=t;band.founding={town:id,...loc,until:s.time+180};
++  noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,goblins:needed,members:t.roster.slice(),x:t.x,y:t.y});
++  return true;
++ }
++ return false;
++}
++function mixedCampArrival(s,d,t){
++ const band=s.hostileBands?.[t.expeditionBand],trip=band?.founding;
++ const members=band?travelingOrcs(s,band):[];
++ const chief=members.find(n=>n.id===band?.leader&&n.chieftain)??members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc');
++ const builders=members.filter(n=>smartHostileKin(n)==='Goblin');
++ if(!trip||trip.town!==t.id||band.settled||band.mergedInto||!chief||builders.length<2||
++    trip.until<=s.time||sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||buildingAt(s,t.x,t.y,.8)){
++  if(trip?.town===t.id)delete band.founding;
++  // This is only a reservation: no structure, claim or deliveries exist yet.
++  delete d.towns[t.id];noteWorld(s,'orc.founders_turned_back',{town:t.id});
++  return false;
++ }
++ t.leader=chief.id;
++ if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
++ if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
++ if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
++ t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;
+  for(const n of members){
+-  n.advisor=!!n.chieftain;
+-  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
+-  n.leader=n===chief;
+-  Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,task:null,arriving:false});
+- }
+- d.towns[id]=t;if(band)band.settled=id;
+- noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
++  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
++  mixedCampRole(n);
++  if(n.arriving)n.campDuty='arriving';
++ }
++ delete t.expeditionBand;delete band.founding;band.settled=t.id;
++ noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
+  return true;
+ }
+ function rallyOrc(s,t,n){
+  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
+  n.advisor=!!n.chieftain;
+  Object.assign(n,{camp:t.id,flag:t.flag,arriving:true,arrivalLimit:s.time+110,campDuty:'arriving',militia:false,task:null});
++ if(t.goblinWorkforce){mixedCampRole(n);n.campDuty='arriving';}
+  t.roster=t.roster.filter(id=>id!==n.id);t.roster.push(n.id);
+  noteWorld(s,'orc.recruit_agreed',{town:t.id,recruit:n.id,job:n.orcJob});
+ }
+@@ -6500,8 +6553,12 @@
+  if(live.length>=capacity||live.some(n=>n.arriving)||(t.nextOrcRecruit??0)>s.time||!buildingsOf(s,'store',t.flag).length||
+    !buildingsOf(s,null,t.flag).some(b=>HOUSING.includes(b.type)))return;
+  t.nextOrcRecruit=s.time+26*strategicPace(s);
+- const free=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n));
++ const free=Object.values(s.foes).filter(n=>{
++  const band=s.hostileBands?.[n.bandId],kin=smartHostileKin(n);
++  return alive(n)&&!n.camp&&!n.event&&!n.frontierNeed&&(kin==='Orc'||t.goblinWorkforce&&kin==='Goblin')&&
++   !band?.clash&&!band?.founding&&!(t.goblinWorkforce&&band?.members.some(id=>alive(s.foes[id])&&s.foes[id].chieftain&&s.foes[id].bandId===n.bandId))&&
++   (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n);
++ });
+  const stray=nearest(free,t);if(!stray)return;
+  const depot=buildingsOf(s,'store',t.flag)[0];
+  if((depot.stock.food??0)<2||(depot.stock.water??0)<2)return;
+@@ -6546,6 +6603,7 @@
+ function livingFactionWork(s,d,dt){
+  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
+  for(const t of towns){
++  if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
+   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
+   if(!live.length&&hostile){
+    if(t.stage!=='cleared'){
+@@ -6567,7 +6625,7 @@
+    t.orcSociety=1;
+    const chief=s.foes[t.leader];
+    if(!t.parent&&alive(chief)&&chief.leader){
+-    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';
++    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';equipOrcChieftain(chief);
+    }
+    const parent=d.towns[t.parent];
+    t.faction=parent&&(parent.warKind==='Orc'||parent.faction==='Broken Tusk')?(parent.faction?.startsWith('orc:')?parent.faction:'orc:'+parent.id):'orc:'+t.id;
+@@ -6579,13 +6637,14 @@
+    // silently become a leader when the current chief is killed.
+    const chief=orcChief(s,t)??live.find(n=>n.chieftain&&!n.arriving);
+    t.leader=chief?.id??null;
+-   for(const n of live)n.leader=n.id===t.leader;
++   for(const n of live){n.leader=n.id===t.leader;if(n===chief)equipOrcChieftain(n);}
+   }else if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
+   // Arrivals walk in; neither founding nor reinforcement appears at the banner.
+   for(const n of live)if(n.arriving){
+    if(n.frontierNeed)continue;
+    if(distance(n,t)<1.6||walk(s,n,t,dt,2.6)){
+-    delete n.arriving;n.x0=n.x;n.y0=n.y;n.campDuty='labor';
++    delete n.arriving;n.x0=n.x;n.y0=n.y;
++    if(t.goblinWorkforce&&t.warKind==='Orc')mixedCampRole(n);else n.campDuty='labor';
+     noteWorld(s,'goblin.camp_recruited',{town:t.id,member:n.id});
+    }else if(s.time>n.arrivalLimit){delete n.arriving;delete n.campDuty;n.camp=null;n.flag=null;t.roster=t.roster.filter(id=>id!==n.id);}
+   }
+@@ -6595,7 +6654,7 @@
+    orcBoundary(s,t,dt);
+   }
+   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
+-   n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
++   (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+   t.basket??={};
+   const depot=flag&&buildingsOf(s,'store',t.flag)[0],stock=depot?.stock??t.basket;
+@@ -6654,7 +6713,7 @@
+    const plot=flag?findLot(s,t,type,t,true):t;
+    if(plot)t.project={id:'frontier:'+t.id,flag:t.flag,materials:{},x:plot.x,y:plot.y,facing:plot.facing,angle:plot.angle,type,started:s.time};
+   }
+-  const builder=t.project&&hands.find(n=>!n.task);
++  const builder=t.project&&hands.find(n=>!n.task&&(!t.goblinWorkforce||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time));
+   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
+    const b=t.project;b.materials??={};b.flag??=t.flag;
+    if(s.retribution&&!siteReady(b,costs)){
+@@ -6724,7 +6783,7 @@
+     }
+    }
+    const military=live.filter(n=>n.militia).length;
+-   if(hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
++   if(!t.goblinWorkforce&&hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
+      !hands[0].event&&!hands[0].task&&!hands[0].chieftain&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
+     const n=hands[0];n.militia=true;n.campDuty=null;
+     n.tier=t.warKind&&military%4===2?3:military%3===1?2:1;
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -409,3 +409,123 @@
+  }
+  return {vertices,faces};
+ }
++// Presentation only. A charted 16×16 simulation chunk is subdivided into
++// 4×4 mesh jobs; neighboring jobs still sample the same canonical heights.
++export const RELIEF_BATCH=4;
++export const reliefBudget=(low,software)=>low||software?{cells:32,near:4.5,ms:2}:{cells:64,near:6,ms:3};
++const batchKey=(x,y)=>cellKey(Math.floor(x/RELIEF_BATCH),Math.floor(y/RELIEF_BATCH));
++
++// Build an edit index once per map revision, rather than searching every
++// world dictionary separately for every queued tile. Halos cover corners,
++// normals, links, and resource placement checks across patch boundaries.
++export function reliefEditIndex(s,area){
++ const index=new Map();
++ const overlaps=(x,y,rx,ry)=>!area||rx>=area.x-area.r&&x<=area.x+area.r&&ry>=area.y-area.r&&y<=area.y+area.r;
++ const push=(x,y,text,pad=2,rx=x+1,ry=y+1)=>{
++  if(!overlaps(x-pad,y-pad,rx+pad,ry+pad))return;
++  for(let j=Math.floor((y-pad)/RELIEF_BATCH);j<=Math.floor((ry+pad)/RELIEF_BATCH);j++)
++   for(let i=Math.floor((x-pad)/RELIEF_BATCH);i<=Math.floor((rx+pad)/RELIEF_BATCH);i++){
++    const k=cellKey(i,j);index.set(k,(index.get(k)??'')+text);
++   }
++ };
++ const point=id=>id.split(',').map(Number);
++ for(const field of stampCellFields)for(const [id,value] of Object.entries(s[field]??{})){
++  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
++  const pad=field==='roadLines'?3:2;
++  if(overlaps(x-pad,y-pad,x+1+pad,y+1+pad))push(x,y,field+id+JSON.stringify(value)+';',pad);
++ }
++ for(const [id,value] of Object.entries(s.earth??{})){
++  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
++  push(x*SIDE,y*SIDE,'earth'+id+value+';',2,(x+1)*SIDE,(y+1)*SIDE);
++ }
++ for(const b of Object.values(s.buildings??{}))if(b.hp>0&&!b.buried){
++  const pad=(b.radius??1)+5;
++  push(b.x,b.y,'building'+JSON.stringify([b.id,b.x,b.y,b.type,b.radius,b.angle,b.facing])+';',pad);
++ }
++ return index;
++}
++
++export function createReliefSchedule(){
++ let active=new Map(),pending=[],wantedKey=null,world=null,hero=null,queuePlace=null,editIndex,indexArea,rev;
++ const cache=new Map();
++ return (s,p,region,key,focus,settings,callbacks)=>{
++  const start=callbacks.now??(()=>performance.now());
++  let changed=false,fresh=[];
++  if(world!==s||hero!==p){
++   active=new Map();pending=[];cache.clear();
++   wantedKey=queuePlace=null;rev=undefined;editIndex=indexArea=null;world=s;hero=p;changed=true;
++  }
++  if(wantedKey!==key){
++   wantedKey=key;queuePlace=null;
++   const {x,y,r}=region;
++   if(!editIndex||rev!==s.mapRevision||
++      Math.max(Math.abs(x-indexArea.x),Math.abs(y-indexArea.y))+r+SIDE+4>indexArea.r){
++    indexArea={x,y,r:r+SIDE*3};
++    editIndex=reliefEditIndex(s,indexArea);rev=s.mapRevision;
++   }
++   const list=callbacks.plan(editIndex);
++   const wanted=new Set(list.map(q=>q.id));
++   for(const id of active.keys())if(!wanted.has(id)){active.delete(id);changed=true;}
++   pending=[];
++   for(const q of list){
++    const old=cache.get(q.id);
++    // No former charted face or former fog-culled plant can be displayed
++    // after its visibility mask changes. A pure material edit may retain
++    // the last render until the replacement is ready.
++    const subset=(a,b)=>(a&b)===a;
++    const usable=old&&subset(old.ground,q.ground)&&subset(old.land,q.land)&&subset(old.wet,q.wet);
++    if(usable&&active.get(q.id)!==old){active.set(q.id,old);changed=true;}
++    if(!usable&&active.delete(q.id))changed=true;
++    if(old?.stamp!==q.stamp)pending.push(q);
++   }
++   const margin=2*SIDE,reach=r+margin;
++   const discard=[];
++   for(const [id,q] of cache)if(!wanted.has(id)){
++    if(q.x+RELIEF_BATCH<x-reach||q.x>x+reach||q.y+RELIEF_BATCH<y-reach||q.y>y+reach)cache.delete(id);
++    else discard.push(id);
++   }
++   const maxCached=Math.max(112*SIDE*SIDE/(RELIEF_BATCH*RELIEF_BATCH),wanted.size);
++   const arriving=list.filter(q=>!cache.has(q.id)).length;
++   for(const id of discard)if(cache.size+arriving>maxCached)cache.delete(id);
++  }
++  const {x,y,fp}=focus;
++  const near=settings.near;
++  const interval=(a,b)=>Math.max(0,b-a,a-b-RELIEF_BATCH);
++  const distance=q=>interval(x,q.x)**2+interval(y,q.y)**2;
++  const orderKey=cellKey(Math.floor(x/2),Math.floor(y/2))+'/'+(fp?Math.round(fp.yaw*4):'ortho')+'/'+near;
++  if(queuePlace!==orderKey&&pending.length){
++   queuePlace=orderKey;
++   const dx=Math.cos(fp?.yaw??0),dy=Math.sin(fp?.yaw??0);
++   const rank=q=>{
++    const d=distance(q);
++    if(d<=near*near||!fp)return d;
++    const front=(q.x+2-x)*dx+(q.y+2-y)*dy;
++    return near*near+(d-near*near)*(front>=0?1:3);
++   };
++   pending=pending.map(q=>[q,rank(q)]).sort((a,b)=>a[1]-b[1]).map(v=>v[0]);
++  }
++  let local=0,far=0;
++  const build=q=>{
++   const built={...q,...callbacks.build(q,cache.get(q.id))};
++   cache.delete(q.id);cache.set(q.id,built);active.set(q.id,built);
++   fresh.push(built);changed=true;
++  };
++  // Recheck the exact position every frame; even between sort steps a
++  // new nearby job jumps ahead of all distant work. The distant budget
++  // starts afterward and includes generation, not mere queue dispatch.
++  if(pending.length){
++   pending=pending.filter(q=>{
++    if(distance(q)>near*near)return true;
++    build(q);local+=q.count;return false;
++   });
++   const time=start();
++   let done=0;
++   for(const q of pending){
++    if(far+q.count>settings.cells||far>0&&start()-time>=settings.ms)break;
++    build(q);far+=q.count;done++;
++   }
++   if(done)pending.splice(0,done);
++  }
++  return {active,changed,fresh,local,far,pending:pending.length,loaded:(x,y)=>active.get(batchKey(x,y))?.covers(x,y)??false};
++ };
++}
+--- a/docs/realms/wildlife.mjs
++++ b/docs/realms/wildlife.mjs
+@@ -50,6 +50,13 @@
+  if(n?.warKind)return null;
+  return /^Orc\b/.test(n?.creature??'')?'Orc':/^(?:Briar )?Goblin\b/i.test(n?.creature??'')?'Goblin':null;
+ }
++// A chieftain commands and casts; the militia roster contains soldiers,
++ // never the band’s chief. Existing saves are normalized in the sim ticks.
++export function equipOrcChieftain(n){
++ if(!n?.chieftain||smartHostileKin(n)!=='Orc')return false;
++ n.tier=3;n.weapon='spellstaff';n.militia=false;
++ return true;
++}
+ const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
+ const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
+ export function seededHostileSize(seed,x,y,kind,salt=0){
+@@ -121,6 +128,7 @@
+     Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
+      hp:WAR_KIN[kin]?.hp??49,maxHp:WAR_KIN[kin]?.hp??49,
+      tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
++    if(chief)equipOrcChieftain(n);
+    }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
+    else configureOoze(s,n,h.species);
+    band.members.push(key);
+@@ -174,6 +182,7 @@
+ function crownBandOrc(band,n){
+  band.leader=n.id;band.kind='orc';
+  Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
++ equipOrcChieftain(n);
+ }
+ function takeBandSurvivors(s,winner,loser,chief){
+  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
+@@ -183,7 +192,7 @@
+  // reload and revisiting the old den can never respawn living members.
+  for(const n of incoming){
+   if(n!==chief&&n.chieftain){
+-   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
++   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
+   }
+   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
+   n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
+@@ -271,7 +280,13 @@
+   if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
+   const units=bandMembers(s,band);
+   if(!units.length){if(band.clash)endBandClash(s,band);continue;}
+-  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
++  const chief=bandChief(s,band,units);
++  if(chief){
++   const eligible=units.filter(n=>smartHostileKin(n)==='Goblin');
++   const ready=eligible.sort((a,b)=>Number(b.bandJob==='forager')-Number(a.bandJob==='forager')||a.id.localeCompare(b.id)).slice(0,2).map(n=>n.id);
++   if(ready.join('|')!==band.foragers?.join('|'))band.foragers=ready;
++  }else delete band.foragers;
++  views.set(band.id,{band,units,chief});
+  }
+  for(const {band,units,chief} of views.values()){
+   if(!band.clash||band.mergedInto)continue;
+@@ -316,7 +331,7 @@
+  }
+  const {units,lead}=memo;if(!lead)return false;
+  const roving=band.kind==='orc',period=roving?24:10;
+- if(!band.clash&&s.time>=band.moveAt){
++ if(!band.clash&&!band.founding&&s.time>=band.moveAt){
+   band.turn++;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+@@ -328,7 +343,7 @@
+    band.goal=spot;break;
+   }
+  }
+- const goal=band.clash??band.goal;
++ const goal=band.clash??band.founding??band.goal;
+  if(!goal)return false;
+  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,lead);
+--- a/host/public/realms/field-guide.mjs
++++ b/host/public/realms/field-guide.mjs
+@@ -182,7 +182,7 @@
+  }
+  if(sel==='enemy'){
+   const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
+-  const hints=[[/Chieftain/i,'Attracts nearby rival warbands and can take command of their survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
++  const hints=[[/Chieftain/i,'A spellcaster who leads foragers and can rally rival warband survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
+    [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
+   card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
+    ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
+--- a/host/public/realms/hover-card.mjs
++++ b/host/public/realms/hover-card.mjs
+@@ -1,4 +1,4 @@
+-export const REALM_HOVER_DELAY=2200;
++export const REALM_HOVER_DELAY=1000;
+ const pointerSlop=5;
+ const interactive='button,summary,a[href],select,output,[data-meter],[data-tip-id],[data-stat-tip],[data-rule-search],.loot-card,.rpg-balance,.rpg-entry,.rpg-detail,#phase,#climate,#region,#heroTitle,#heroLevel,#zoomLabel';
+ export function hoverCardPosition(point,size,viewport){
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -311,7 +311,7 @@
+ export function classicRichArt(scale,lowPower=false,drop=false){
+  return scale>=(drop?8:lowPower?11.5:7);
+ }
+-function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
++function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
+  const width=cam.w,height=cam.h,z=cam.scale;
+  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
+  const mist=cam.mist,roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
+@@ -319,7 +319,7 @@
+  const shade=makeGroundShading(s,c,snow,b);
+  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
+  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
+- const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
++ const {x0,x1,y0,y1}=bounds;
+  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
+  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
+  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
+@@ -402,46 +402,140 @@
+     }
+    }
+   }
+-  const q=sitesFor(s,cx,cy,s.settlementGen);
+-  if(q&&explored(p,q.x,q.y)){
+-   const x=X(q.x),y=Y(q.y), n={camp:1,farm:2,village:4,town:6,city:9}[q.kind];
+-   if(roadNames&&!s.director?.towns[q.id]){
+-    if(q.kind==='farm')for(let j=0;j<5;j++){
+-     const u=x-1.18*z+j*.47*z,v=y+.63*z;
+-     stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
++ }
++}
++const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
++export const CLASSIC_TILE_BUDGET=64;
++export function classicPaintPlan(vision,x0,y0,x1,y1,focusX,focusY,edge=SIDE){
++ const jobs=[];
++ // Start from the sparse explored chart; a strategic camera can encompass
++ // an enormous rectangle that contains almost no surveyed tiles.
++ for(const id in vision){
++  const rows=vision[id],split=id.indexOf(',');
++  if(!rows||split<1)continue;
++  const cx=Number(id.slice(0,split)),cy=Number(id.slice(split+1)),left=cx*edge,top=cy*edge;
++  if(left>x1||left+edge<=x0||top>y1||top+edge<=y0)continue;
++  for(let dy=0;dy<edge;dy+=CLASSIC_PATCH)for(let dx=0;dx<edge;dx+=CLASSIC_PATCH){
++   const a=left+dx,b=top+dy,c=Math.min(a+CLASSIC_PATCH,left+edge),d=Math.min(b+CLASSIC_PATCH,top+edge);
++   if(a>x1||c<=x0||b>y1||d<=y0)continue;
++   let any=false;
++   const bits=((1<<(c-a))-1)<<dx;
++   for(let j=dy;j<dy+d-b;j++)if(rows[j]&bits){any=true;break;}
++   if(!any)continue;
++   jobs.push({id:cellKey(a,b),chunk:id,cx,cy,a,b,c,d,rank:(a+(c-a)/2-focusX)**2+(b+(d-b)/2-focusY)**2});
++  }
++ }
++ return jobs.sort((a,b)=>a.rank-b.rank||a.b-b.b||a.a-b.a);
++}
++export function classicPaintFrame(queue,paint,{low=false,now=()=>performance.now()}={}){
++ const start=now(),budget=low?32:CLASSIC_TILE_BUDGET,deadline=low?2.2:3.4;
++ let work=0,tiles=0;
++ while(queue.length&&tiles<budget&&(work===0||now()-start<deadline)){
++  const q=queue.shift(),count=(q.c-q.a)*(q.d-q.b);
++  if(work&&tiles+count>budget){queue.unshift(q);break;}
++  paint(q);work++;tiles+=count;
++ }
++ return {work,tiles,pending:queue.length};
++}
++function mergeClassicQueue(atlas,jobs){
++ const previous=new Set(atlas.pending.map(q=>q.id));
++ // Missing art first, then old queued refreshes. Ordinary fog/revision
++ // changes can't keep restarting the nearest tile and starving the edge.
++ atlas.pending=jobs.filter(q=>!atlas.parts.has(q.id)).concat(
++  jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
++  jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
++}
++function drawClassicSites(ctx,s,p,cam,atlas){
++ const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
++ for(const site of atlas.sites.values()){
++  if(!site||!explored(p,site.x,site.y))continue;
++  const x=X(site.x),y=Y(site.y);
++  if(x< -80||y< -40||x>cam.w+80||y>cam.h+40)continue;
++  const n={camp:1,farm:2,village:4,town:6,city:9}[site.kind];
++  if(z>9&&!s.director?.towns[site.id]){
++   if(site.kind==='farm')for(let j=0;j<5;j++){
++    const u=x-1.18*z+j*.47*z,v=y+.63*z;
++    stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
++   }
++   for(let i=0;i<n;i++){
++    const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
++    building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
++   }
++  }
++  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
++ }
++}
++function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
++ const old=mapAtlases.get(canvas),z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6),ratio=Math.min(1.5,canvas.width/Math.max(1,w));
++ const scope=old&&old.world===s&&old.hero===p&&s.time+1e-6>=old.time&&(p.fogRevision??0)>=old.fog;
++ const keep=scope&&old.scale===z&&old.w===w&&old.h===h&&old.ratio===ratio&&Math.abs(old.x-cam.x)*z<=pad*.75&&Math.abs(old.y-cam.y)*z<=pad*.75;
++ const snap=v=>Math.round(v*z*ratio)/(z*ratio);
++ const cx=keep?old.x:snap(cam.x),cy=keep?old.y:snap(cam.y),pw=w+pad*2,ph=h+pad*2,rx=pw/2/z,ry=ph/2/z;
++ const x0=Math.floor(cx-rx)-1,x1=Math.ceil(cx+rx)+1,y0=Math.floor(cy-ry)-1,y1=Math.ceil(cy+ry)+1;
++ let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
++ const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
++ const theme=[heraldry.stamp,Math.floor(realmCalendarTime(s)/DAY*4),fogStamp(cam.mist),s.seed,s.settlementGen,
++  s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
++ const version=theme+'/'+stamp;
++ let atlas=old;
++ if(!keep){
++  const surface=canvas.ownerDocument.createElement('canvas');
++  surface.width=Math.ceil(pw*ratio);surface.height=Math.ceil(ph*ratio);
++  const layer=surface.getContext('2d',{alpha:false});layer.setTransform(ratio,0,0,ratio,0,0);
++  layer.fillStyle='#14242c';layer.fillRect(0,0,pw,ph);
++  const parts=new Map(),sites=new Map(),copied=new Set();
++  if(scope){
++   // Reproject the previous atlas while the new one is populated. It
++   // carries only this same hero's explored art, never another save's.
++   const scale=z/old.scale,dx=(old.x-cx)*z+pw/2-old.pw/2*scale,dy=(old.y-cy)*z+ph/2-old.ph/2*scale;
++   layer.drawImage(old.surface,dx,dy,old.pw*scale,old.ph*scale);
++   for(const [id,v] of old.parts){
++    const q=v.q;
++    if(q.a>=x0&&q.b>=y0&&q.c<=x1&&q.d<=y1&&q.a>=old.bounds[0]+1&&q.b>=old.bounds[1]+1&&q.c<=old.bounds[2]-1&&q.d<=old.bounds[3]-1){
++     copied.add(id);if(scale===1&&old.ratio===ratio)parts.set(id,v);
+     }
+-    for(let i=0;i<n;i++){
+-     const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
+-     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
+-    }
+-   }
+-   dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,q.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
+-  }
+- }
+-}
+-const mapRegionStamps=new WeakMap();
+-function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
+- let atlas=mapAtlases.get(canvas);
+- const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
+- let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
+- const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
+- const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
+- const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
+- const version=[heraldry.stamp,s.settlementGen>=3?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+- if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
+-    Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
+-  const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
+-  // Static map art only. Actors, projectiles, projections, and UI stay on the main display.
+-  const ratio=Math.min(1.5,canvas.width/Math.max(1,w));
+-  const pw=w+pad*2,ph=h+pad*2;
+-  const sw=Math.ceil(pw*ratio),sh=Math.ceil(ph*ratio);
+-  if(surface.width!==sw)surface.width=sw;
+-  if(surface.height!==sh)surface.height=sh;
+-  const layer=surface.getContext('2d',{alpha:false});
+-  layer.setTransform(ratio,0,0,ratio,0,0);
+-  const falls=[],bridges=[],mistMask=cam.mist?exploredPath(p,{...cam,x:cx,y:cy,w:pw,h:ph}):null;
+-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges,heraldry);
+-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges,mistMask};mapAtlases.set(canvas,atlas);
++   }
++   for(const [id,v] of old.sites)if(v&&v.x>=x0&&v.x<=x1&&v.y>=y0&&v.y<=y1)sites.set(id,v);
++  }
++  atlas={surface,layer,w,h,pw,ph,pad,x:cx,y:cy,scale:z,ratio,parts,sites,copied,pending:[],falls:[],bridges:[],world:s,hero:p,bounds:[x0,y0,x1,y1]};
++  atlas.falling=new Map();atlas.crossings=new Map();
++  for(const v of parts.values()){if(v.falls.length)atlas.falling.set(v.q.id,v.falls);if(v.bridges.length)atlas.crossings.set(v.q.id,v.bridges);}
++  mapAtlases.set(canvas,atlas);
++ }
++ const atlasCam={...cam,x:cx,y:cy,w:pw,h:ph};
++ if(atlas.version!==version){
++  const jobs=classicPaintPlan(p.vision,x0,y0,x1,y1,cam.x,cam.y);
++  mergeClassicQueue(atlas,jobs);
++  atlas.mistMask=cam.mist?exploredPath(p,atlasCam):null;
++  atlas.version=version;
++ }
++ atlas.time=s.time;atlas.fog=p.fogRevision??0;
++ let altered=false;
++ const stats=classicPaintFrame(atlas.pending,q=>{
++  const layers=atlas.parts.get(q.id),region=layers?.region??{};
++  const sig=regionMapStamp(region,s,p,q.a,q.b,q.c,q.d);
++  if(layers&&layers.sig===sig&&layers.theme===theme)return;
++  const px=x=>Math.round(((x-cx)*z+pw/2)*ratio)/ratio,py=y=>Math.round(((y-cy)*z+ph/2)*ratio)/ratio;
++  const {layer}=atlas,falls=[],bridges=[];
++  layer.save();layer.beginPath();
++  layer.rect(px(q.a),py(q.b),px(q.c)-px(q.a),py(q.d)-py(q.b));layer.clip();
++  // A one-tile halo supplies art that crosses the edge of its own tile.
++  // Only the core rectangle is committed to this atlas.
++  mapArt(layer,s,p,atlasCam,c,canvas.ownerDocument,falls,bridges,heraldry,{x0:q.a-1,y0:q.b-1,x1:q.c,y1:q.d});
++  layer.restore();
++  const core=o=>o.x>=q.a&&o.x<q.c&&o.y>=q.b&&o.y<q.d;
++  const newFalls=falls.filter(core),newBridges=bridges.filter(core);
++  atlas.parts.set(q.id,{q,region,sig,theme,falls:newFalls,bridges:newBridges});
++  if(newFalls.length){atlas.falling.set(q.id,newFalls);altered=true;}else if(atlas.falling.delete(q.id))altered=true;
++  if(newBridges.length){atlas.crossings.set(q.id,newBridges);altered=true;}else if(atlas.crossings.delete(q.id))altered=true;
++  atlas.sites.set(q.chunk,sitesFor(s,q.cx,q.cy,s.settlementGen)??null);
++ },{low:cam.mist?.mode==='low'});
++ if(altered||!keep){
++  atlas.falls=[...atlas.falling.values()].flat().filter(f=>f.node.fellAt+TREE_FALL_SECONDS>=s.time-.5);
++  atlas.bridges=[...atlas.crossings.values()].flat();
++ }
++ if(canvas.dataset){
++  canvas.dataset.classicTerrainTiles=String(stats.tiles);canvas.dataset.classicTerrainPending=String(stats.pending);
+  }
+  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
+  return atlas;
+@@ -449,13 +543,18 @@
+ function exploredPath(p,cam){
+  const path=new Path2D(),z=cam.scale;
+  const left=Math.floor(cam.x-cam.w/2/z)-1,right=Math.ceil(cam.x+cam.w/2/z)+1;
+- const bottom=Math.ceil(cam.y+cam.h/2/z)+1;
+- for(let y=Math.floor(cam.y-cam.h/2/z)-1;y<=bottom;y++){
+-  let run=null;
+-  for(let x=left;x<=right+1;x++){
+-   if(x<=right&&explored(p,x,y)){run??=x;continue;}
+-   if(run===null)continue;
+-   path.rect((run-cam.x)*z+cam.w/2,(y-cam.y)*z+cam.h/2,(x-run)*z,z);run=null;
++ const top=Math.floor(cam.y-cam.h/2/z)-1,bottom=Math.ceil(cam.y+cam.h/2/z)+1;
++ for(const id in p.vision){
++  const [cx,cy]=id.split(',').map(Number),sx=cx*SIDE,sy=cy*SIDE;
++  if(sx>right||sx+SIDE<=left||sy>bottom||sy+SIDE<=top)continue;
++  const rows=p.vision[id];
++  for(let j=Math.max(0,top-sy);j<=Math.min(SIDE-1,bottom-sy);j++){
++   const row=rows[j];if(!row)continue;
++   let first=null;
++   for(let i=Math.max(0,left-sx);i<=Math.min(SIDE,right-sx+1);i++){
++    if(i<SIDE&&sx+i<=right&&(row&(1<<i))){first??=i;continue;}
++    if(first!==null){path.rect((sx+first-cam.x)*z+cam.w/2,(sy+j-cam.y)*z+cam.h/2,(i-first)*z,z);first=null;}
++   }
+   }
+  }
+  return path;
+@@ -480,7 +579,7 @@
+  if(t===0||a===b)return a;if(t===1)return b;
+  return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+-function drawMovingWater(canvas,ctx,s,p,cam,time){
++function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+  const key=s.seed+'/'+p.id+'/'+p.role;
+  const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
+@@ -516,6 +615,10 @@
+   const phase=waterBlend(time,start,duration);
+   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
+   if(x<xmin||x>xmax||y<ymin||y>ymax||!fogShown(cam.mist,x+.5,y+.5,3)||!explored(p,x,y))continue;
++  // Draw water only over a completed/cached patch. The solver and the
++  // interpolation clock keep running while the artwork loads.
++  const key=cellKey(Math.floor(x/CLASSIC_PATCH)*CLASSIC_PATCH,Math.floor(y/CLASSIC_PATCH)*CLASSIC_PATCH);
++  if(!atlas.parts.has(key)&&!atlas.copied.has(key))continue;
+   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
+   const sample=waterStyle(from,to,phase);
+   if(sample.visible<=0)continue;
+@@ -673,7 +776,7 @@
+  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
+  const c=realmClimate(s);
+  const heraldry=factionVisuals(s),atlas=drawCachedMap(canvas,ctx,s,p,cam,c,heraldry);
+- drawMovingWater(canvas,ctx,s,p,cam,time);
++ drawMovingWater(canvas,ctx,s,p,cam,time,atlas);
+  for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1&&fogShown(cam.mist,bridge.x,bridge.y,2))
+   drawClassicBridge(ctx,bridge,X,Y,z);
+  if(atlas?.falls.length){
+@@ -684,6 +787,7 @@
+    return true;
+   });
+  }
++ drawClassicSites(ctx,s,p,cam,atlas);
+  const darkness=realmNightShade(s,combatTime);
+  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
+  // Pending projects are shown as surveyed stakes, not usable roads.
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -9,7 +9,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -459,23 +459,9 @@
+ export function sceneryOuterEligible(gap2,prior,outer){
+  return gap2<=(outer+(prior===3?SCENERY_LOD_MARGIN:0))**2;
+ }
+-function paintLand(s,p,cam,climate,region,art,priorLevels){
++function paintLand(s,p,cam,climate,region,cells,art,priorLevels){
+  const model=new RealmMesh(),native=[],falls=[],plants=[];
+- const left=region.x-region.r,right=region.x+region.r,top=region.y-region.r,bottom=region.y+region.r;
+- const cx0=Math.floor(left/SIDE),cx1=Math.floor(right/SIDE);
+- const charts=[];
+- for(let y=top;y<=bottom;y++){
+-  const cy=Math.floor(y/SIDE),row=y-cy*SIDE;
+-  if(y===top||row===0)for(let cx=cx0;cx<=cx1;cx++)charts[cx-cx0]=p.vision[cellKey(cx,cy)];
+-  for(let cx=cx0;cx<=cx1;cx++){
+-   let mask=charts[cx-cx0]?.[row]??0;
+-   if(!mask)continue;
+-   const offset=cx*SIDE;
+-   while(mask){
+-    const x=offset+31-Math.clz32(mask&-mask);mask&=mask-1;
+-    if(x<left||x>right)continue;
+-
+-  if(!fogShown(cam.mist,x+.5,y+.5,6,true))continue;
++ for(const {x,y} of cells){
+   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
+   const tidal=tidalCell(s,x,y,t);
+   if(t==='river'||tidal)native.push({x,y,t,tidal});
+@@ -512,32 +498,32 @@
+    }
+   }
+  }
+-  }
+- }
+  model.layer=2;
+  const levels=new Map(),outer=[];
++ const plant=(mesh,q,detail)=>{
++  const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry);
++  if(detail===2&&n!=='spring'&&n!=='grass')resourceGroundContact(mesh,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
++  const dry=n==='spring'&&s.directed&&!waterAt(s,x,y),kind=dry?(detail?'drySpring':'stone'):n;
++  if(n!=='sapling'||node.growth==null)addLandscapeModel(mesh,kind,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit,detail);
++  if((n==='stump'||n==='sapling')&&node.growth>0)addLandscapeModel(mesh,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,
++   resourceVisualScale(node)*(.055+.945*node.growth),REALM_FLORA[node.species],true,null,detail);
++  return n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5?{node,x:rx,y:ry,v,detail}:null;
++ };
+  for(const q of plants){
+-  const key=q.key=cellKey(q.x,q.y),gap2=(q.rx-art.x)**2+(q.ry-art.y)**2;
+-  const prior=priorLevels.get(key);
+-  const level=sceneryDetail(gap2,prior===3?0:prior,art.rich,art.detail);
+-  if(level)levels.set(key,level);
+-  // Only the farther band uses a budget. Nearby objects never compete
+-  // with a new cluster. Prefer to keep already detailed outer objects.
+-  else if(sceneryOuterEligible(gap2,prior,art.outer))outer.push({key,rank:gap2-(prior===3?art.outer*10:0)});
+- }
+- outer.sort((a,b)=>a.rank-b.rank);
+- for(const q of outer.slice(0,art.extra))levels.set(q.key,3); // outer rank, renders as tier 1
+- for(const q of plants){
+-  const {node,n,rx,ry,x,y,v}=q,h=reliefHeight(s,rx,ry),level=levels.get(q.key)??0,detail=level===3?1:level;
+-  if(detail===2&&n!=='spring'&&n!=='grass')resourceGroundContact(model,s,rx,ry,(n==='tree'?.29:n==='stone'?.27:n==='bush'?.19:.145)*resourceVisualScale(node));
+-  const dry=n==='spring'&&s.directed&&!waterAt(s,x,y),kind=dry?(detail?'drySpring':'stone'):n;
+-  if(n!=='sapling'||node.growth==null)addLandscapeModel(model,kind,rx,ry,h,v,climate,resourceVisualScale(node),REALM_FLORA[node.species],!node.species||node.food>0,node.deposit,detail);
+-  if((n==='stump'||n==='sapling')&&node.growth>0)addLandscapeModel(model,'tree',rx,ry,h+(n==='stump'?.24*(1-node.growth):0),v,climate,
+-   resourceVisualScale(node)*(.055+.945*node.growth),REALM_FLORA[node.species],true,null,detail);
+-  if(n==='stump'&&Number.isFinite(node.fellAt)&&node.fellAt+TREE_FALL_SECONDS>=s.time-.5)falls.push({node,x:rx,y:ry,v,detail});
+- }
+- return {model,native,falls,levels};
+-}
++  const key=cellKey(q.x,q.y),gap2=(q.rx-art.x)**2+(q.ry-art.y)**2;
++  const prior=priorLevels.get(key),detail=sceneryDetail(gap2,prior===3?0:prior,art.rich,art.detail);
++  if(detail)levels.set(key,detail);
++  if(!detail&&sceneryOuterEligible(gap2,prior,art.outer)){
++   const plain=new RealmMesh(),rich=new RealmMesh();
++   const a=plant(plain,q,0),b=plant(rich,q,1);
++   outer.push({key,rx:q.rx,ry:q.ry,plain,rich,a,b});
++  }else{
++   const fall=plant(model,q,detail);if(fall)falls.push(fall);
++  }
++ }
++ return {model,native,falls,levels,outer};
++}
++
+ const WATER_BATCH=12;
+ const waterBatch=(x,y)=>cellKey(Math.floor(x/WATER_BATCH),Math.floor(y/WATER_BATCH));
+ function affectWaterBatches(dirty,x,y){
+@@ -591,7 +577,7 @@
+  }
+  return mesh;
+ }
+-function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,time){
++function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,time,loaded){
+  const snow=new RealmMesh(),pairs=new Map();
+  let changed=false,wetNow=false;
+  snow.layer=1;
+@@ -611,7 +597,7 @@
+  const x1=Math.min(region.x+region.r,(bx+1)*WATER_BATCH-1),y1=Math.min(region.y+region.r,(by+1)*WATER_BATCH-1);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+   const id=cellKey(x,y),t=native?.get(id),n=s.snowWater?.[id]??0,old=prior?.pairs.get(id);
+-  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!explored(p,x,y))continue;
++  if((t===undefined&&!s.voxelWater?.[id]&&!n&&!old)||!loaded(x,y)||!explored(p,x,y))continue;
+   const shape=waterDiamond(s,x,y,head,corner);
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+@@ -642,34 +628,54 @@
+  }
+  return true;
+ }
+-function waterDrawCache(backend,native,region,sight,prior){
+- const fixed=new Map(),marine=new Set(),uploaded=new Set(prior?.packets.keys()),snowDrawn=new Set(prior?.snowDrawn),active=new Map(prior?.active);
+- let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,first=true,lastTime=prior?.lastTime??null,lastSpill=prior?.lastSpill??null;
+- const packets=new Map(prior?.packets);
+- for(const {x,y,t,tidal} of native){
+-  const b=waterBatch(x,y);
+-  if(!fixed.has(b))fixed.set(b,new Map());
+-  fixed.get(b).set(cellKey(x,y),t);
+-  if(tidal)affectWaterBatches(marine,x,y);
+- }
+- return {backend,sight,packets,active,snowDrawn,get lastTime(){return lastTime;},get lastSpill(){return lastSpill;},
++
++function waterDrawCache(backend){
++ const uploaded=new Set(),snowDrawn=new Set(),active=new Map(),packets=new Map();
++ let fresh=new Set(),view=new Map(),region=null,prevSight=()=>false;
++ let fixed=new Map(),marine=new Set(),seenView=null;
++ let prevPhysical=new Map(),prevMotion=new Map(),version=null,seenTide=null,lastTime=null,lastSpill=null;
++ const at=(map,x,y)=>map.get(cellKey(Math.floor(x/RELIEF_BATCH),Math.floor(y/RELIEF_BATCH)))?.covers(x,y)??false;
++ return {backend,stream(next,nextView){
++   const old=view;
++   view=new Map(nextView);region=next;
++   prevSight=(x,y)=>at(old,x,y);
++   const changed=(q,prior)=>{
++    if(!q.wet&&!prior?.wet)return;
++    if(q.wet===prior?.wet&&q.groundStamp===prior.groundStamp&&q.land===prior.land)return;
++    // A 4×4 section belongs to one 12×12 GPU fluid batch. The canonical
++    // simulation heads, not the loaded graphics neighbors, define corners.
++    fresh.add(waterBatch(q.x,q.y));
++   };
++   for(const [id,q] of old)if(!view.has(id))changed(q,null);
++   for(const [id,q] of view)if(old.get(id)!==q)changed(q,old.get(id));
++   // Native beds are streamed with their charted terrain; live volumes
++   // still come from the same, independent global water simulation.
++   fixed=new Map();marine=new Set();
++   for(const q of view.values())for(const {x,y,t,tidal} of q.scenery.native){
++    const b=waterBatch(x,y);
++    if(!fixed.has(b))fixed.set(b,new Map());
++    fixed.get(b).set(cellKey(x,y),t);
++    if(tidal)affectWaterBatches(marine,x,y);
++   }
++  },
+   clear(){
+    for(const b of uploaded){backend.setWater(b,null);backend.setFluid?.(b,null);}
+    for(const b of snowDrawn)backend.setWater(b+'/snow',null);
+   },update(s,p,time){
+   const tide=Math.round(tideLevel(s)*48),rev=s.waterRevision??0,motion=s.waterMotionRevision??0;
+   const nextVersion=tide+'/'+rev+'/'+motion;
+-  if(version!==nextVersion){
+-   const spill=s.waterSpillRevision??0,fast=lastSpill!==null&&lastSpill!==spill;
++  if(version!==nextVersion||fresh.size){
++   const packetChange=version!==nextVersion,spill=s.waterSpillRevision??0,fast=lastSpill!==null&&lastSpill!==spill;
+    const duration=fast?Math.min(.095,waterBlendDuration(time,lastTime)):waterBlendDuration(time,lastTime);
+-   version=nextVersion;lastTime=time;lastSpill=spill;
+-   const dirty=new Set();
+-   const seen=first?prior?.sight:sight;
+-   if(first){for(const b of fixed.keys())dirty.add(b);for(const b of uploaded)dirty.add(b);for(const b of snowDrawn)dirty.add(b);first=false;}
+-   if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
++   const dirty=fresh;fresh=new Set();
++   const seen=seenView===view?(x,y)=>at(view,x,y):prevSight;seenView=view;
++   if(packetChange){
++    version=nextVersion;lastTime=time;lastSpill=spill;
++    if(seenTide!==tide){for(const b of marine)dirty.add(b);seenTide=tide;}
++   }
+    const signatures=new Map(),motions=new Map();
+    const sampled=(id)=>{const [x,y]=id.split(',').map(Number);
+-    return Math.abs(x-region.x)<=region.r+1&&Math.abs(y-region.y)<=region.r+1&&fogShown(region.mist,x+.5,y+.5,11,true);};
++    return at(view,x,y);};
+    for(const bank of [s.voxelWater,s.waterFeeds,s.waters,s.snowWater]){
+     if(!bank)continue;
+     for(const [id,v] of Object.entries(bank))if(sampled(id)){
+@@ -704,7 +710,7 @@
+      if(snowDrawn.delete(b))backend.setWater(b+'/snow',null);
+      continue;
+     }
+-    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time);
++    const built=paintWaterEndpoints(s,p,region,b,fixed.get(b),heads,corners,existing,seen,time,(x,y)=>at(view,x,y));
+     if(built.snow.values.length||snowDrawn.has(b)){
+      backend.setWater(b+'/snow',built.snow);
+      if(built.snow.values.length)snowDrawn.add(b);else snowDrawn.delete(b);
+@@ -722,7 +728,7 @@
+      active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
+     }
+    }
+-   prior=null;
++
+   }
+   // Software-only fallback: up to eight locally changing batches, sampled at
+   // ~16 Hz. GPU batches need only a single phase uniform at display refresh.
+@@ -754,7 +760,9 @@
+  const cache=new Map();
+  return (s,p,region,c)=>{
+   if(s!==world||p!==hero){cache.clear();world=s;hero=p;}
+-  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,s.geology,s.atlas,
++  const terrainGeo=g=>[g?.version,g?.drift,g?.revision];
++  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,terrainGeo(s.geology),
++   (s.atlas??[]).map(a=>[a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.west,a.east,a.north,a.south,terrainGeo(a.geology)]),
+    c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
+   const {x,y,r}=region,active=new Map();
+   let shade;
+@@ -783,12 +791,7 @@
+        for(let i=0;i<SIDE;i++)if(row&(1<<i))terrainCells.push({x:x0+i,y:y0+j});
+       }
+       shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
+-      const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
+-      const colors=vertices.map(([x,y])=>shade(x,y));
+-      model.layer=0;
+-      for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
+-      model.values=new Float32Array(model.values);
+-      entry={env:environment,fog,data,model};
++      entry={env:environment,fog,data,model:buildGround(s,shade,terrainCells)};
+      }
+      entry.rev=s.mapRevision;
+     }
+@@ -811,7 +814,7 @@
+  };
+ }
+ // Draw only controlled, charted boundaries, not a grid or full-world mesh.
+-export function drawReliefClaimEdges(ctx,s,p,cam,region,heraldry){
++export function drawReliefClaimEdges(ctx,s,p,cam,region,heraldry,loaded=()=>true){
+  if(cam.fp||cam.scale>27)return;
+  const left=Math.floor((region.x-region.r)/SIDE),right=Math.floor((region.x+region.r)/SIDE);
+  const top=Math.floor((region.y-region.r)/SIDE),bottom=Math.floor((region.y+region.r)/SIDE);
+@@ -827,7 +830,7 @@
+    ctx.beginPath();let count=0;
+    for(let i=0;i<SIDE;i+=2){
+     const a=px+ix*i,b=py+iy*i,u=a+2*ix,v=b+2*iy,mx=(a+u)*.5-dx*.45,my=(b+v)*.5-dy*.45;
+-    if(!explored(p,mx,my)||!fogShown(cam.mist,mx,my,1))continue;
++    if(!explored(p,mx,my)||!fogShown(cam.mist,mx,my,1)||!loaded(Math.floor(mx),Math.floor(my)))continue;
+     const start=reliefProject(cam,a,b,reliefHeight(s,a,b)+.045),end=reliefProject(cam,u,v,reliefHeight(s,u,v)+.045);
+     ctx.moveTo(start.x,start.y);ctx.lineTo(end.x,end.y);count++;
+    }
+@@ -836,9 +839,118 @@
+  }
+  ctx.restore();
+ }
++// Read chart bits before doing any height, material, river, road, or flora
++// work. An empty bit never creates a mesh or a water packet. Ground keeps
++// the original chunk bounds; detail keeps its original clip and mist.
++function reliefPlan(p,region,cam,edits,environment,style){
++ const {x,y,r}=region,left=x-r,top=y-r,right=x+r,bottom=y+r,plan=[];
++ const maskLimit=(1<<RELIEF_BATCH)-1;
++ const pop=[0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4];
++ for(let cy=Math.floor(top/SIDE);cy<=Math.floor(bottom/SIDE);cy++)
++  for(let cx=Math.floor(left/SIDE);cx<=Math.floor(right/SIDE);cx++){
++   const rows=p.vision[cellKey(cx,cy)];
++   if(!rows?.some(Boolean))continue;
++   for(let row=0;row<SIDE;row+=RELIEF_BATCH)for(let col=0;col<SIDE;col+=RELIEF_BATCH){
++    const u=cx*SIDE+col,v=cy*SIDE+row;
++    const full=u>=left&&v>=top&&u+RELIEF_BATCH-1<=right&&v+RELIEF_BATCH-1<=bottom;
++    let ground=0,land=0,count=0,wet=0;
++    for(let j=0;j<RELIEF_BATCH;j++){
++     let bits=(rows[row+j]??0)>>>col&maskLimit;
++     const vbits=bits<<(j*RELIEF_BATCH);
++     ground|=vbits;count+=pop[bits];
++     if(full&&!cam.mist){land|=vbits;wet|=vbits;continue;}
++     while(bits){
++      const i=31-Math.clz32(bits&-bits),X=u+i,Y=v+j,bit=1<<(j*RELIEF_BATCH+i);
++      bits&=bits-1;
++      if(X<left||X>right||Y<top||Y>bottom)continue;
++      if(fogShown(cam.mist,X+.5,Y+.5,6,true))land|=bit;
++      if(fogShown(cam.mist,X+.5,Y+.5,11,true))wet|=bit;
++     }
++    }
++    if(!ground)continue;
++    const id=cellKey(Math.floor(u/RELIEF_BATCH),Math.floor(v/RELIEF_BATCH));
++    const cover=ground+'/'+land+'/'+wet,local=edits.get(id)??'';
++    const groundStamp=[environment,ground,local].join('/');
++    // A road or bridge can acquire a missing half-span when the chart
++    // opens its adjoining tile, even if this batch was already complete.
++    // Read the 1-tile sight halo via chart masks, not world generation.
++    let sightHalo=0,part=0;
++    if(land)for(let j=-1;j<=RELIEF_BATCH;j++){
++     const y=v+j,by=Math.floor(y/SIDE),r=y-by*SIDE;
++     const own=by===cy?rows:p.vision[cellKey(cx,by)];
++     let bits;
++     if(col===0)bits=((own?.[r]??0)<<1)|((p.vision[cellKey(cx-1,by)]?.[r]??0)>>(SIDE-1)&1);
++     else if(col===SIDE-RELIEF_BATCH)
++      bits=((own?.[r]??0)>>(col-1))|((p.vision[cellKey(cx+1,by)]?.[r]??0)&1)<<(RELIEF_BATCH+1);
++     else bits=(own?.[r]??0)>>(col-1);
++     sightHalo+=(bits&((1<<(RELIEF_BATCH+2))-1))*64**part++;
++    }
++    const stamp=[groundStamp,cover,sightHalo,style(u,v,land)].join('/');
++    const covers=(x,y)=>!!(wet&(1<<((y-v)*RELIEF_BATCH+x-u)));
++    plan.push({id,x:u,y:v,cover,stamp,groundStamp,ground,land,wet,covers,count,group:cellKey(cx,cy)});
++   }
++  }
++ return plan;
++}
++// The region or art anchor can move without changing an entire band of
++// scenery. A footprint crossing the band edge is rechecked locally.
++function reliefBand(x,y,ax,ay,r){
++ const d=Math.hypot(x+RELIEF_BATCH*.5-ax,y+RELIEF_BATCH*.5-ay),pad=3.6;
++ return d+pad<=r?'in':d-pad>r?'out':ax+','+ay;
++}
++function reliefCells(x,y,bits){
++ const list=[];
++ while(bits){
++  const i=31-Math.clz32(bits&-bits);
++  list.push({x:x+i%RELIEF_BATCH,y:y+Math.floor(i/RELIEF_BATCH)});bits&=bits-1;
++ }
++ return list;
++}
++function buildGround(s,shade,terrainCells){
++ const model=new RealmMesh(),{vertices,faces}=stitchedRelief(s,terrainCells);
++ const colors=vertices.map(([x,y])=>shade(x,y));
++ model.layer=0;
++ for(const {a,b,c} of faces)model.groundTri(vertices[a],vertices[b],vertices[c],colors[a],colors[b],colors[c]);
++ model.values=new Float32Array(model.values);
++ return model;
++}
++// Keep GPU draw calls at the old 16×16 chunk granularity. Only groups
++// with a changed member (or outer scenery detail selection) are repacked.
++function packRelief(models){
++ const mesh=new RealmMesh();
++ mesh.values=new Float32Array(models.reduce((n,m)=>n+m.values.length,0));
++ let start=0;
++ for(const m of models){
++  mesh.values.set(m.values,start);start+=m.values.length;
++  for(let i=0;i<m.layers.length;i++){mesh.layers.push(m.layers[i]);mesh.opacity.push(m.opacity[i]??1);}
++ }
++ return mesh;
++}
++function groupRelief(active,old,outer){
++ const groups=new Map(),patches=new Map();
++ for(const q of active.values()){
++  if(!groups.has(q.group))groups.set(q.group,[]);
++  groups.get(q.group).push(q);
++ }
++ for(const [id,members] of groups){
++  // Stable member order means unchanged buffers survive a zoom or pan.
++  members.sort((a,b)=>a.y-b.y||a.x-b.x);
++  const detail=members.flatMap(q=>(q.scenery.outer??[]).map(o=>outer.has(o.key)?o.rich:o.plain));
++  const last=old.get(id);
++  const same=(a,b)=>a.length===b.length&&a.every((q,i)=>q===b[i]);
++  if(!last||!same(members,last.members)||!same(detail,last.detail)){
++   const model=packRelief([...members.map(q=>q.mesh),...members.map(q=>q.scenery.model),...detail]);
++   old.set(id,{members,detail,model});
++  }
++  patches.set(id,old.get(id).model);
++ }
++ for(const id of old.keys())if(!groups.has(id))old.delete(id);
++ patches.resident=new Set(patches.keys());
++ return patches;
++}
+ export function createRealm3d(canvas){
+  let surface=null,backend=null,version=null,waterCache=null,falls=[];
+- const buildingModels=new Map(),regionStamp={},groundChunks=createGroundChunks();
++ const buildingModels=new Map(),schedule=createReliefSchedule(),groups=new Map(),blank=new RealmMesh();
+  let priorLevels=new Map(),dropLevels=new Set(),artRealm=null,ax,ay;
+  const ready=()=>{
+   if(!backend){
+@@ -867,22 +979,62 @@
+   if(artRealm!==realm){artRealm=realm;priorLevels.clear();dropLevels.clear();ax=ay=undefined;version=null;}
+   ax=sceneryAnchor(eye.x,ax);ay=sceneryAnchor(eye.y,ay);
+   const art={x:ax,y:ay,...sceneryRanges(lowPower,software,cam.fp||cam.scale>=24)};
+-  const stamp=regionMapStamp(regionStamp,s,p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-  const key=[s.settlementGen>=3?Math.floor(realmCalendarTime(s)/DAY*4):0,fogStamp(cam.mist),s.seed,rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,stamp,c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)].join('/');
+-  if(version!==key){
+-   const patches=groundChunks(s,p,region,c);
+-   const land=paintLand(s,p,cam,c,region,art,priorLevels);priorLevels=land.levels;backend.setTerrain(land.model,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);falls=land.falls;
+-   canvas.dataset.terrainVertices=String((land.model.values.length+[...patches.values()].reduce((n,m)=>n+m.values.length,0))/6);canvas.dataset.resourceDetails=String(land.levels.size);
+-   const sight=waterSightSnapshot(p,rx-region.r,ry-region.r,rx+region.r,ry+region.r);
+-   const prior=waterCache?.backend===backend&&waterCache.seed===s.seed&&waterCache.hero===p.id?waterCache:null;
+-   if(!prior)waterCache?.clear();
+-   waterCache=waterDrawCache(backend,land.native,region,sight,prior);
+-   waterCache.seed=s.seed;waterCache.hero=p.id;version=key;
++
++  const calendar=s.settlementGen>=3?Math.floor(realmCalendarTime(s)/DAY*4):0;
++  const terrainGeo=g=>[g?.version,g?.drift,g?.revision];
++  const environment=JSON.stringify([s.seed,s.settlementGen,s.basinRelief,s.biomeEcology,terrainGeo(s.geology),
++   (s.atlas??[]).map(a=>[a.seed,a.dx,a.dy,a.l,a.t,a.r,a.b,a.west,a.east,a.north,a.south,terrainGeo(a.geology)]),
++   c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
++  const style=(x,y,land)=>land?[calendar,art.rich,art.detail,art.outer,...[
++   ...(art.rich?[art.rich,art.rich+SCENERY_LOD_MARGIN]:[]),art.detail,art.detail+SCENERY_LOD_MARGIN,art.outer,art.outer+SCENERY_LOD_MARGIN
++  ].map(r=>reliefBand(x,y,ax,ay,r))].join('/'):'-';
++  const key=[environment,calendar,fogStamp(cam.mist),rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,s.mapRevision,p.fogRevision].join('/');
++  let shade;
++  const frame=schedule(s,p,region,key,cam,reliefBudget(cam.mist?.mode==='low',backend.kind!=='webgl'),{
++   plan:edits=>reliefPlan(p,region,cam,edits,environment,style),
++   build:(q,old)=>{
++    let mesh=old?.groundStamp===q.groundStamp?old.mesh:null;
++    if(!mesh){
++     shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10);
++     mesh=buildGround(s,shade,reliefCells(q.x,q.y,q.ground));
++    }
++    return {mesh,
++     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land),art,priorLevels)};
++   }
++  });
++  canvas.dataset.reliefPending=String(frame.pending);canvas.dataset.reliefNear=String(frame.local);canvas.dataset.reliefFar=String(frame.far);
++  const oldWater=waterCache?.backend===backend&&waterCache.world===s&&waterCache.hero===p;
++  if(!oldWater){waterCache?.clear();waterCache=waterDrawCache(backend);waterCache.world=s;waterCache.hero=p;}
++  if(frame.changed||version!==key||!oldWater){
++   const outer=new Set();
++
++   const levels=new Map(),candidates=[];
++   for(const q of frame.active.values()){
++    for(const [id,level] of q.scenery.levels)levels.set(id,level);
++    for(const item of q.scenery.outer){
++     const gap=(item.rx-art.x)**2+(item.ry-art.y)**2,prior=priorLevels.get(item.key);
++     if(sceneryOuterEligible(gap,prior,art.outer))candidates.push({key:item.key,rank:gap-(prior===3?art.outer*10:0)});
++    }
++   }
++   candidates.sort((a,b)=>a.rank-b.rank);
++   for(const item of candidates.slice(0,art.extra)){outer.add(item.key);levels.set(item.key,3);}
++   priorLevels=levels;canvas.dataset.resourceDetails=String(levels.size);
++
++   const patches=groupRelief(frame.active,groups,outer);
++   backend.setTerrain(blank,cam.mist?{...cam.mist,x:cam.mist.sx,y:cam.mist.sy}:null,patches);
++   falls=[];
++   for(const q of frame.active.values()){
++    for(const item of q.scenery.falls)falls.push(item);
++    for(const item of q.scenery.outer??[]){const f=outer.has(item.key)?item.b:item.a;if(f)falls.push(f);}
++   }
++   canvas.dataset.terrainVertices=String([...patches.values()].reduce((n,m)=>n+m.values.length,0)/6);
++   waterCache.stream(region,frame.active);
++   version=key;
+   }
+   waterCache.update(s,p,t);
+   const carriers=constructionCarriers(s),scene=new RealmMesh(),floors=new Map(),labels=[],advisors=[],wards=[],entranceLabels=[],z=cam.fp?22:cam.scale;
+   const visible=o=>{
+-   if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y))return false;
++   if(!fogShown(cam.mist,o.x,o.y,2)||!explored(p,o.x,o.y)||!frame.loaded(Math.floor(o.x),Math.floor(o.y)))return false;
+    if(cam.fp)return Math.hypot(o.x-cam.x,o.y-cam.y)<region.r-4;
+    const d=reliefProject(cam,o.x,o.y,realmVisualHeight(s,o));return d.x>-110&&d.x<cam.w+110&&d.y>-130&&d.y<cam.h+120;
+   };
+@@ -968,7 +1120,7 @@
+   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
+ 
+   if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
+-  drawReliefClaimEdges(ctx,s,p,cam,region,heraldry);
++  drawReliefClaimEdges(ctx,s,p,cam,region,heraldry,frame.loaded);
+   drawSky(ctx,s,c,cam,t,!!eye.inside,true);
+   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
+   for(const {sign,h} of entranceLabels){
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -2917,6 +2917,7 @@
+ }
+ function enemyStyle(e){
+  const beast=wildType(e);if(beast)return wildWeapon(beast);
++ if(e.chieftain&&smartHostileKin(e)==='Orc')return WEAPONS.spellstaff;
+  const profile=WAR_KIN[smartHostileKin(e)];
+  return e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
+  :e.tier===2?{damage:profile?.ranged??13,time:profile?.bowRecovery??1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
+@@ -3094,6 +3095,7 @@
+  for(const e of Object.values(s.foes)){
+   if(e.dead||e.hp<=0)continue;
+   const kin=smartHostileKin(e),profile=WAR_KIN[kin];
++  if(e.chieftain&&kin==='Orc')equipOrcChieftain(e);
+   const oldTop=e.wild==='raptor'?33:profile?.formerHp;
+   if(oldTop&&e.maxHp===oldTop){
+    const top=e.wild==='raptor'?WILD_BEASTS.raptor.hp:profile.hp;
+@@ -3118,7 +3120,10 @@
+   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
+    foeDrivenAt.set(e,s.time);continue;
+   }
+-  if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
++  if(sustained&&(!danger||distance(e,danger)>1.5)){
++   if(!danger)shareBandRations(s,e);
++   if(hostileNeeds(s,e,dt,!danger)){foeDrivenAt.set(e,s.time);continue;}
++  }
+   const assist=kin?battleRallyGoal(s,e):null;
+   if(!danger&&assist){
+    foeDrivenAt.set(e,s.time);
+@@ -3130,7 +3135,6 @@
+    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
+   }
+   if(!danger){
+-   if(sustained)shareBandRations(s,e);
+    if(campStep(s,e,dt))continue;
+    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
+@@ -3687,20 +3691,26 @@
+  if(Object.values(s.players).some(p=>!p.offline&&distance(p,e)<18))log(s,e.creature+(e.water<=0?' died of thirst.':' starved.'));
+ }
+ function shareBandRations(s,e){
+- if(e.bandJob!=='forager'||!e.bandId||e.camp||e.event)return;
++ if(!e.bandId||e.camp||e.event)return;
+  const band=s.hostileBands?.[e.bandId];
++ if(e.bandJob!=='forager'&&!band?.foragers?.includes(e.id))return;
+  for(const id of band?.members??[]){
+   const peer=s.foes[id];
+-  if(peer===e||!peer?.hp||distance(e,peer)>1.7)continue;
+-  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<46)shift(e.pack,peer.pack,k,1);
+- }
+-}
+-function hostileNeeds(s,e,dt){
++  if(peer===e||!peer?.hp||peer.bandId!==e.bandId||distance(e,peer)>1.9)continue;
++  for(const k of ['water','food'])if(e[k]>62&&(e.pack[k]??0)>0&&peer[k]<63&&!(peer.pack[k]>0))shift(e.pack,peer.pack,k,1);
++ }
++}
++function hostileNeeds(s,e,dt,collect=false){
+  const diet=hostileDiet(e);
+  if(diet==='contact')return false;
+  const hungry=e.food<46,thirsty=e.water<50;
+- if(!hungry&&!thirsty){e.frontierNeed=null;return false;}
++ const band=collect&&!e.camp&&!e.event?s.hostileBands?.[e.bandId]:null;
++ const forager=band&&!band.clash?band.foragers?.indexOf(e.id)??-1:-1;
++ const reserve=forager>=0&&!hungry&&!thirsty;
++ const wantFood=hungry||reserve&&(e.pack?.food??0)<2,wantWater=thirsty||reserve&&(e.pack?.water??0)<2;
++ if(!wantFood&&!wantWater){e.frontierNeed=null;return false;}
+  let goal=e.frontierNeed;
++ if(goal&&(goal.kind==='food'?!wantFood:!wantWater)){e.frontierNeed=null;goal=null;}
+  if(goal&&(s.time>=goal.until||goal.stock&&!(s.buildings[goal.stock]?.stock?.[goal.kind]>0)||goal.kind==='water'&&!goal.stock&&!drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))||
+   goal.pile&&!s.drops[goal.pile]?.pack?.food)){
+   e.frontierNeed=null;goal=null;
+@@ -3708,10 +3718,11 @@
+  if(!goal&&(e.nextNeedSearch??0)<=s.time){
+   const q={x:Math.floor(e.x)+.5,y:Math.floor(e.y)+.5};
+   e.nextNeedSearch=s.time+3+hash(s.seed,Math.floor(e.x),Math.floor(e.y),2291)*3;
+-  const order=thirsty&&(!hungry||e.water<=e.food+8)?['water','food']:['food','water'];
++  const waterFirst=reserve?forager===1:thirsty&&(!hungry||e.water<=e.food+8);
++  const order=waterFirst?['water','food']:['food','water'];
+   const access=e.warKind?(e.flag??'wild-hostile'):null;
+   for(const kind of order){
+-   if(kind==='water'&&!thirsty||kind==='food'&&!hungry)continue;
++   if(kind==='water'&&!wantWater||kind==='food'&&!wantFood)continue;
+    let source=null;
+    if(e.flag){
+     const depot=buildingsOf(s,'store',e.flag).find(b=>(b.stock[kind]??0)>0);
+@@ -3731,7 +3742,7 @@
+      const carcass=hostileCorpse(s,e,14);if(carcass)source={x:carcass.x,y:carcass.y,pile:carcass.id};
+     }else source=nearNode(s,q,diet==='minerals'?'stone':'bush',13,null,access,'food');
+    }
+-   if(source){goal=e.frontierNeed={...source,kind,until:s.time+25};break;}
++   if(source){goal=e.frontierNeed={...source,kind,until:s.time+(reserve?12:25),...(reserve?{provision:true}:{})};break;}
+   }
+ 
+  }
+@@ -3747,12 +3758,14 @@
+   const pile=s.drops[goal.pile];
+   if(pile?.pack?.food>0){shift(pile.pack,e.pack,'food',1);success=nibbleSupplies(s,e);if(!count(pile.pack))delete s.drops[pile.id];}
+  }else if(goal.kind==='water'){
+-  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop'))success=nibbleSupplies(s,e);
++  if(drinkablePool(s,Math.floor(goal.x),Math.floor(goal.y))&&!harvest(s,e,key,'scoop')){success=true;nibbleSupplies(s,e);}
+  }else if(diet==='minerals'){
+   const prior=e.pack.stone??0;if(!harvest(s,e,key,'stone')&&(e.pack.stone??0)>prior){
+    add(e.pack,'stone',-1);e.food=Math.min(100,e.food+32);e.nextMeal=s.time+1.5;success=true;
+   }
+- }else if(!harvest(s,e,key,'food'))success=nibbleSupplies(s,e);
++ }else if(!harvest(s,e,key,'food')){success=true;nibbleSupplies(s,e);}
++ if(success&&goal.provision)eventPoint(s,'gather',e.x,e.y,goal.x,goal.y,e,'gather',false,goal.kind==='water'?'water':'foliage');
++ if(success&&goal.provision)e.nextNeedSearch=Math.max(e.nextNeedSearch??0,s.time+2.8);
+  e.frontierNeed=null;
+  if(!success)e.nextNeedSearch=s.time+2;
+  return true;
+@@ -6390,6 +6403,7 @@
+    n.hp=n.maxHp=WAR_KIN[kind]?.hp??49;
+    if(role==='scout'){n.tier=2;n.weapon='bow';}
+    else n.weapon=kind==='Orc'?'greatclub':'axe';
++   if(n.chieftain)equipOrcChieftain(n);
+   }
+  }
+  else n.name=noms[s.serial%noms.length]+' the Pioneer';
+@@ -6403,7 +6417,11 @@
+  const names=hostile?['Bramblebank','Miretooth','Cinderbark','Thornhide','Hollowfern','Blackreeds']:['Fern Crossing','Copper Hollow','Rook’s Rest','Willowwatch','Briarford','Wren’s Gate'];
+  const roll=Math.floor(hash(s.seed,Math.floor(loc.x),Math.floor(loc.y),638)*names.length);
+  const name=names[roll]+(hostile?' camp':'');
+- const t={...loc,id,kind:hostile?'warcamp':'camp',faction:hostile?hostileClans[roll%hostileClans.length]:name,name,flag:null,
++ // New independent Orc holds come from existing bands that recruited their
++ // Goblin workforce, not from the generic background camp generator.
++ let faction=hostile?hostileClans[roll%hostileClans.length]:name;
++ if(faction==='Broken Tusk'&&realmWildHostiles(s))faction=roll<3?'Mossfang':'Red Briar';
++ const t={...loc,id,kind:hostile?'warcamp':'camp',faction,name,flag:null,
+   stage:'gathering',generated:true,roster:[],structures:[],streetPlan:2,count:0,basket:{},setupAt:s.time+5,started:s.time};
+  if(hostile&&realmWildHostiles(s))t.warKind=clanKin[t.faction];
+  if(t.warKind==='Orc'){t.faction='orc:'+id;t.orcSociety=1;}
+@@ -6571,38 +6589,73 @@
+  const n=t&&s.foes[t.leader];
+  return alive(n)&&!n.arriving&&n.chieftain&&n.camp===t.id?n:null;
+ }
++function travelingOrcs(s,band){
++ return [...new Set(band.members??[])].map(id=>s.foes[id]).filter(n=>
++  alive(n)&&n.bandId===band.id&&!n.camp&&!n.event&&smartHostileKin(n));
++}
++function mixedCampRole(n){
++ if(equipOrcChieftain(n)){n.campDuty=null;return;}
++ // Goblins are builders, haulers and gatherers; Orcs escort and defend.
++ n.militia=smartHostileKin(n)==='Orc';
++ n.orcJob=n.militia?n.bandJob==='scout'?'scout':'warrior':'laborer';
++ n.campDuty=n.militia?null:'labor';
++}
+ function orcFoundFromBand(s,d,camps){
+  if((d.nextOrcFounding??0)>s.time)return false;
+  d.nextOrcFounding=s.time+12;
+  const candidates=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&n.chieftain&&n.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (n.nextOrcFounding??0)<=s.time&&!s.hostileBands?.[n.bandId]?.clash&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
+- const chief=candidates[0];
+- if(!chief)return false;
+- chief.nextOrcFounding=s.time+39;
+- const band=s.hostileBands?.[chief.bandId],members=(band?.members??Object.keys(s.foes)).map(id=>s.foes[id])
+-  .filter(n=>alive(n)&&smartHostileKin(n)&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
+- if(members.filter(n=>n.warKind==='Orc').length<3)return false;
+- const loc=goblinLoc(s,d,chief,6,20);
+- if(!loc||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))return false;
+- const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
+- if(d.towns[id])return false;
+- const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
+-  flag:null,stage:'gathering',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,
+-  setupAt:s.time+5,started:s.time};
++  (n.nextOrcFounding??0)<=s.time&&!sector(s,n.x,n.y)&&!camps.some(t=>distance(n,t)<31));
++ for(const chief of candidates.slice(0,6)){
++  const band=s.hostileBands?.[chief.bandId];
++  if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
++  const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
++  const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
++  if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
++  chief.nextOrcFounding=s.time+39;
++  const loc=goblinLoc(s,d,chief,8,26);
++  if(!loc||wetBuildingFootprint(s,loc.x,loc.y,townBody(s,'flag'))||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))continue;
++  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
++  if(record(d.towns,id))continue;
++  const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,goblinWorkforce:true,expeditionBand:chief.bandId,
++   faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
++   flag:null,stage:'scouting',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,started:s.time};
++  d.towns[id]=t;band.founding={town:id,...loc,until:s.time+180};
++  noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,goblins:needed,members:t.roster.slice(),x:t.x,y:t.y});
++  return true;
++ }
++ return false;
++}
++function mixedCampArrival(s,d,t){
++ const band=s.hostileBands?.[t.expeditionBand],trip=band?.founding;
++ const members=band?travelingOrcs(s,band):[];
++ const chief=members.find(n=>n.id===band?.leader&&n.chieftain)??members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc');
++ const builders=members.filter(n=>smartHostileKin(n)==='Goblin');
++ if(!trip||trip.town!==t.id||band.settled||band.mergedInto||!chief||builders.length<2||
++    trip.until<=s.time||sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||buildingAt(s,t.x,t.y,.8)){
++  if(trip?.town===t.id)delete band.founding;
++  // This is only a reservation: no structure, claim or deliveries exist yet.
++  delete d.towns[t.id];noteWorld(s,'orc.founders_turned_back',{town:t.id});
++  return false;
++ }
++ t.leader=chief.id;
++ if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
++ if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
++ if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
++ t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;
+  for(const n of members){
+-  n.advisor=!!n.chieftain;
+-  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
+-  n.leader=n===chief;
+-  Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,task:null,arriving:false});
+- }
+- d.towns[id]=t;if(band)band.settled=id;
+- noteWorld(s,'orc.founders_departed',{town:id,faction:t.faction,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
++  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
++  mixedCampRole(n);
++  if(n.arriving)n.campDuty='arriving';
++ }
++ delete t.expeditionBand;delete band.founding;band.settled=t.id;
++ noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
+  return true;
+ }
+ function rallyOrc(s,t,n){
+  n.orcJob??=n.bandJob??(n.chieftain?'chieftain':'forager');
+  n.advisor=!!n.chieftain;
+  Object.assign(n,{camp:t.id,flag:t.flag,arriving:true,arrivalLimit:s.time+110,campDuty:'arriving',militia:false,task:null});
++ if(t.goblinWorkforce){mixedCampRole(n);n.campDuty='arriving';}
+  t.roster=t.roster.filter(id=>id!==n.id);t.roster.push(n.id);
+  noteWorld(s,'orc.recruit_agreed',{town:t.id,recruit:n.id,job:n.orcJob});
+ }
+@@ -6629,8 +6682,12 @@
+  if(live.length>=capacity||live.some(n=>n.arriving)||(t.nextOrcRecruit??0)>s.time||!buildingsOf(s,'store',t.flag).length||
+    !buildingsOf(s,null,t.flag).some(b=>HOUSING.includes(b.type)))return;
+  t.nextOrcRecruit=s.time+26*strategicPace(s);
+- const free=Object.values(s.foes).filter(n=>alive(n)&&n.warKind==='Orc'&&!n.camp&&!n.event&&!n.frontierNeed&&
+-  (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n));
++ const free=Object.values(s.foes).filter(n=>{
++  const band=s.hostileBands?.[n.bandId],kin=smartHostileKin(n);
++  return alive(n)&&!n.camp&&!n.event&&!n.frontierNeed&&(kin==='Orc'||t.goblinWorkforce&&kin==='Goblin')&&
++   !band?.clash&&!band?.founding&&!(t.goblinWorkforce&&band?.members.some(id=>alive(s.foes[id])&&s.foes[id].chieftain&&s.foes[id].bandId===n.bandId))&&
++   (!n.chieftain||!orcChief(s,t))&&(n.orcRecruitAt??0)<=s.time&&distance(n,t)<=120&&sameRealmLand(s,t,n);
++ });
+  const stray=nearest(free,t);if(!stray)return;
+  const depot=buildingsOf(s,'store',t.flag)[0];
+  if((depot.stock.food??0)<2||(depot.stock.water??0)<2)return;
+@@ -6675,6 +6732,7 @@
+ function livingFactionWork(s,d,dt){
+  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
+  for(const t of towns){
++  if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
+   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
+   if(!live.length&&hostile){
+    if(t.stage!=='cleared'){
+@@ -6696,7 +6754,7 @@
+    t.orcSociety=1;
+    const chief=s.foes[t.leader];
+    if(!t.parent&&alive(chief)&&chief.leader){
+-    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';
++    chief.chieftain=true;chief.advisor=true;chief.orcJob='chieftain';equipOrcChieftain(chief);
+    }
+    const parent=d.towns[t.parent];
+    t.faction=parent&&(parent.warKind==='Orc'||parent.faction==='Broken Tusk')?(parent.faction?.startsWith('orc:')?parent.faction:'orc:'+parent.id):'orc:'+t.id;
+@@ -6708,13 +6766,14 @@
+    // silently become a leader when the current chief is killed.
+    const chief=orcChief(s,t)??live.find(n=>n.chieftain&&!n.arriving);
+    t.leader=chief?.id??null;
+-   for(const n of live)n.leader=n.id===t.leader;
++   for(const n of live){n.leader=n.id===t.leader;if(n===chief)equipOrcChieftain(n);}
+   }else if(!alive(s.foes[t.leader]??s.people[t.leader])){t.leader=live[0].id;live[0].leader=true;}
+   // Arrivals walk in; neither founding nor reinforcement appears at the banner.
+   for(const n of live)if(n.arriving){
+    if(n.frontierNeed)continue;
+    if(distance(n,t)<1.6||walk(s,n,t,dt,2.6)){
+-    delete n.arriving;n.x0=n.x;n.y0=n.y;n.campDuty='labor';
++    delete n.arriving;n.x0=n.x;n.y0=n.y;
++    if(t.goblinWorkforce&&t.warKind==='Orc')mixedCampRole(n);else n.campDuty='labor';
+     noteWorld(s,'goblin.camp_recruited',{town:t.id,member:n.id});
+    }else if(s.time>n.arrivalLimit){delete n.arriving;delete n.campDuty;n.camp=null;n.flag=null;t.roster=t.roster.filter(id=>id!==n.id);}
+   }
+@@ -6724,7 +6783,7 @@
+    orcBoundary(s,t,dt);
+   }
+   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
+-   n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
++   (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+   t.basket??={};
+   const depot=flag&&buildingsOf(s,'store',t.flag)[0],stock=depot?.stock??t.basket;
+@@ -6783,7 +6842,7 @@
+    const plot=flag?findLot(s,t,type,t,true):t;
+    if(plot)t.project={id:'frontier:'+t.id,flag:t.flag,materials:{},x:plot.x,y:plot.y,facing:plot.facing,angle:plot.angle,type,started:s.time};
+   }
+-  const builder=t.project&&hands.find(n=>!n.task);
++  const builder=t.project&&hands.find(n=>!n.task&&(!t.goblinWorkforce||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time));
+   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
+    const b=t.project;b.materials??={};b.flag??=t.flag;
+    if(s.retribution&&!siteReady(b,costs)){
+@@ -6853,7 +6912,7 @@
+     }
+    }
+    const military=live.filter(n=>n.militia).length;
+-   if(hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
++   if(!t.goblinWorkforce&&hasType('barracks')&&live.length>=4&&military<Math.min(6,live.length-2)&&(t.trainAt??0)<s.time&&
+      !hands[0].event&&!hands[0].task&&!hands[0].chieftain&&hands[0]!==builder&&pay(stock,{wood:2,stone:1,food:2,water:2})){
+     const n=hands[0];n.militia=true;n.campDuty=null;
+     n.tier=t.warKind&&military%4===2?3:military%3===1?2:1;
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -413,3 +413,123 @@
+  }
+  return {vertices,faces};
+ }
++// Presentation only. A charted 16×16 simulation chunk is subdivided into
++// 4×4 mesh jobs; neighboring jobs still sample the same canonical heights.
++export const RELIEF_BATCH=4;
++export const reliefBudget=(low,software)=>low||software?{cells:32,near:4.5,ms:2}:{cells:64,near:6,ms:3};
++const batchKey=(x,y)=>cellKey(Math.floor(x/RELIEF_BATCH),Math.floor(y/RELIEF_BATCH));
++
++// Build an edit index once per map revision, rather than searching every
++// world dictionary separately for every queued tile. Halos cover corners,
++// normals, links, and resource placement checks across patch boundaries.
++export function reliefEditIndex(s,area){
++ const index=new Map();
++ const overlaps=(x,y,rx,ry)=>!area||rx>=area.x-area.r&&x<=area.x+area.r&&ry>=area.y-area.r&&y<=area.y+area.r;
++ const push=(x,y,text,pad=2,rx=x+1,ry=y+1)=>{
++  if(!overlaps(x-pad,y-pad,rx+pad,ry+pad))return;
++  for(let j=Math.floor((y-pad)/RELIEF_BATCH);j<=Math.floor((ry+pad)/RELIEF_BATCH);j++)
++   for(let i=Math.floor((x-pad)/RELIEF_BATCH);i<=Math.floor((rx+pad)/RELIEF_BATCH);i++){
++    const k=cellKey(i,j);index.set(k,(index.get(k)??'')+text);
++   }
++ };
++ const point=id=>id.split(',').map(Number);
++ for(const field of stampCellFields)for(const [id,value] of Object.entries(s[field]??{})){
++  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
++  const pad=field==='roadLines'?3:2;
++  if(overlaps(x-pad,y-pad,x+1+pad,y+1+pad))push(x,y,field+id+JSON.stringify(value)+';',pad);
++ }
++ for(const [id,value] of Object.entries(s.earth??{})){
++  const [x,y]=point(id);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
++  push(x*SIDE,y*SIDE,'earth'+id+value+';',2,(x+1)*SIDE,(y+1)*SIDE);
++ }
++ for(const b of Object.values(s.buildings??{}))if(b.hp>0&&!b.buried){
++  const pad=(b.radius??1)+5;
++  push(b.x,b.y,'building'+JSON.stringify([b.id,b.x,b.y,b.type,b.radius,b.angle,b.facing])+';',pad);
++ }
++ return index;
++}
++
++export function createReliefSchedule(){
++ let active=new Map(),pending=[],wantedKey=null,world=null,hero=null,queuePlace=null,editIndex,indexArea,rev;
++ const cache=new Map();
++ return (s,p,region,key,focus,settings,callbacks)=>{
++  const start=callbacks.now??(()=>performance.now());
++  let changed=false,fresh=[];
++  if(world!==s||hero!==p){
++   active=new Map();pending=[];cache.clear();
++   wantedKey=queuePlace=null;rev=undefined;editIndex=indexArea=null;world=s;hero=p;changed=true;
++  }
++  if(wantedKey!==key){
++   wantedKey=key;queuePlace=null;
++   const {x,y,r}=region;
++   if(!editIndex||rev!==s.mapRevision||
++      Math.max(Math.abs(x-indexArea.x),Math.abs(y-indexArea.y))+r+SIDE+4>indexArea.r){
++    indexArea={x,y,r:r+SIDE*3};
++    editIndex=reliefEditIndex(s,indexArea);rev=s.mapRevision;
++   }
++   const list=callbacks.plan(editIndex);
++   const wanted=new Set(list.map(q=>q.id));
++   for(const id of active.keys())if(!wanted.has(id)){active.delete(id);changed=true;}
++   pending=[];
++   for(const q of list){
++    const old=cache.get(q.id);
++    // No former charted face or former fog-culled plant can be displayed
++    // after its visibility mask changes. A pure material edit may retain
++    // the last render until the replacement is ready.
++    const subset=(a,b)=>(a&b)===a;
++    const usable=old&&subset(old.ground,q.ground)&&subset(old.land,q.land)&&subset(old.wet,q.wet);
++    if(usable&&active.get(q.id)!==old){active.set(q.id,old);changed=true;}
++    if(!usable&&active.delete(q.id))changed=true;
++    if(old?.stamp!==q.stamp)pending.push(q);
++   }
++   const margin=2*SIDE,reach=r+margin;
++   const discard=[];
++   for(const [id,q] of cache)if(!wanted.has(id)){
++    if(q.x+RELIEF_BATCH<x-reach||q.x>x+reach||q.y+RELIEF_BATCH<y-reach||q.y>y+reach)cache.delete(id);
++    else discard.push(id);
++   }
++   const maxCached=Math.max(112*SIDE*SIDE/(RELIEF_BATCH*RELIEF_BATCH),wanted.size);
++   const arriving=list.filter(q=>!cache.has(q.id)).length;
++   for(const id of discard)if(cache.size+arriving>maxCached)cache.delete(id);
++  }
++  const {x,y,fp}=focus;
++  const near=settings.near;
++  const interval=(a,b)=>Math.max(0,b-a,a-b-RELIEF_BATCH);
++  const distance=q=>interval(x,q.x)**2+interval(y,q.y)**2;
++  const orderKey=cellKey(Math.floor(x/2),Math.floor(y/2))+'/'+(fp?Math.round(fp.yaw*4):'ortho')+'/'+near;
++  if(queuePlace!==orderKey&&pending.length){
++   queuePlace=orderKey;
++   const dx=Math.cos(fp?.yaw??0),dy=Math.sin(fp?.yaw??0);
++   const rank=q=>{
++    const d=distance(q);
++    if(d<=near*near||!fp)return d;
++    const front=(q.x+2-x)*dx+(q.y+2-y)*dy;
++    return near*near+(d-near*near)*(front>=0?1:3);
++   };
++   pending=pending.map(q=>[q,rank(q)]).sort((a,b)=>a[1]-b[1]).map(v=>v[0]);
++  }
++  let local=0,far=0;
++  const build=q=>{
++   const built={...q,...callbacks.build(q,cache.get(q.id))};
++   cache.delete(q.id);cache.set(q.id,built);active.set(q.id,built);
++   fresh.push(built);changed=true;
++  };
++  // Recheck the exact position every frame; even between sort steps a
++  // new nearby job jumps ahead of all distant work. The distant budget
++  // starts afterward and includes generation, not mere queue dispatch.
++  if(pending.length){
++   pending=pending.filter(q=>{
++    if(distance(q)>near*near)return true;
++    build(q);local+=q.count;return false;
++   });
++   const time=start();
++   let done=0;
++   for(const q of pending){
++    if(far+q.count>settings.cells||far>0&&start()-time>=settings.ms)break;
++    build(q);far+=q.count;done++;
++   }
++   if(done)pending.splice(0,done);
++  }
++  return {active,changed,fresh,local,far,pending:pending.length,loaded:(x,y)=>active.get(batchKey(x,y))?.covers(x,y)??false};
++ };
++}
+--- a/host/public/realms/wildlife.mjs
++++ b/host/public/realms/wildlife.mjs
+@@ -50,6 +50,13 @@
+  if(n?.warKind)return null;
+  return /^Orc\b/.test(n?.creature??'')?'Orc':/^(?:Briar )?Goblin\b/i.test(n?.creature??'')?'Goblin':null;
+ }
++// A chieftain commands and casts; the militia roster contains soldiers,
++ // never the band’s chief. Existing saves are normalized in the sim ticks.
++export function equipOrcChieftain(n){
++ if(!n?.chieftain||smartHostileKin(n)!=='Orc')return false;
++ n.tier=3;n.weapon='spellstaff';n.militia=false;
++ return true;
++}
+ const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
+ const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
+ export function seededHostileSize(seed,x,y,kind,salt=0){
+@@ -121,6 +128,7 @@
+     Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
+      hp:WAR_KIN[kin]?.hp??49,maxHp:WAR_KIN[kin]?.hp??49,
+      tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
++    if(chief)equipOrcChieftain(n);
+    }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
+    else configureOoze(s,n,h.species);
+    band.members.push(key);
+@@ -174,6 +182,7 @@
+ function crownBandOrc(band,n){
+  band.leader=n.id;band.kind='orc';
+  Object.assign(n,{chieftain:true,advisor:true,bandJob:'chieftain',orcJob:'chieftain',creature:'Orc chieftain'});
++ equipOrcChieftain(n);
+ }
+ function takeBandSurvivors(s,winner,loser,chief){
+  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
+@@ -183,7 +192,7 @@
+  // reload and revisiting the old den can never respawn living members.
+  for(const n of incoming){
+   if(n!==chief&&n.chieftain){
+-   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior'});
++   Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
+   }
+   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
+   n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
+@@ -271,7 +280,13 @@
+   if(band.settled||band.mergedInto||!['orc','goblin'].includes(band.kind))continue;
+   const units=bandMembers(s,band);
+   if(!units.length){if(band.clash)endBandClash(s,band);continue;}
+-  views.set(band.id,{band,units,chief:bandChief(s,band,units)});
++  const chief=bandChief(s,band,units);
++  if(chief){
++   const eligible=units.filter(n=>smartHostileKin(n)==='Goblin');
++   const ready=eligible.sort((a,b)=>Number(b.bandJob==='forager')-Number(a.bandJob==='forager')||a.id.localeCompare(b.id)).slice(0,2).map(n=>n.id);
++   if(ready.join('|')!==band.foragers?.join('|'))band.foragers=ready;
++  }else delete band.foragers;
++  views.set(band.id,{band,units,chief});
+  }
+  for(const {band,units,chief} of views.values()){
+   if(!band.clash||band.mergedInto)continue;
+@@ -316,7 +331,7 @@
+  }
+  const {units,lead}=memo;if(!lead)return false;
+  const roving=band.kind==='orc',period=roving?24:10;
+- if(!band.clash&&s.time>=band.moveAt){
++ if(!band.clash&&!band.founding&&s.time>=band.moveAt){
+   band.turn++;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+@@ -328,7 +343,7 @@
+    band.goal=spot;break;
+   }
+  }
+- const goal=band.clash??band.goal;
++ const goal=band.clash??band.founding??band.goal;
+  if(!goal)return false;
+  const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,lead);

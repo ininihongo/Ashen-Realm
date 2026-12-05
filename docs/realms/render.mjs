@@ -295,7 +295,7 @@ function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
  return true;
 }
-function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
+function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const mist=cam.mist,roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
@@ -303,7 +303,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
  const shade=makeGroundShading(s,c,snow,b);
  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
- const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
+ const {x0,x1,y0,y1}=bounds;
  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
@@ -371,46 +371,140 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
     }
    }
   }
-  const q=sitesFor(s,cx,cy,s.settlementGen);
-  if(q&&explored(p,q.x,q.y)){
-   const x=X(q.x),y=Y(q.y), n={camp:1,farm:2,village:4,town:6,city:9}[q.kind];
-   if(roadNames&&!s.director?.towns[q.id]){
-    if(q.kind==='farm')for(let j=0;j<5;j++){
-     const u=x-1.18*z+j*.47*z,v=y+.63*z;
-     stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
-    }
-    for(let i=0;i<n;i++){
-     const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
-     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
-    }
-   }
-   dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,q.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
-  }
  }
 }
-const mapRegionStamps=new WeakMap();
+const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
+export const CLASSIC_TILE_BUDGET=64;
+export function classicPaintPlan(vision,x0,y0,x1,y1,focusX,focusY,edge=SIDE){
+ const jobs=[];
+ // Start from the sparse explored chart; a strategic camera can encompass
+ // an enormous rectangle that contains almost no surveyed tiles.
+ for(const id in vision){
+  const rows=vision[id],split=id.indexOf(',');
+  if(!rows||split<1)continue;
+  const cx=Number(id.slice(0,split)),cy=Number(id.slice(split+1)),left=cx*edge,top=cy*edge;
+  if(left>x1||left+edge<=x0||top>y1||top+edge<=y0)continue;
+  for(let dy=0;dy<edge;dy+=CLASSIC_PATCH)for(let dx=0;dx<edge;dx+=CLASSIC_PATCH){
+   const a=left+dx,b=top+dy,c=Math.min(a+CLASSIC_PATCH,left+edge),d=Math.min(b+CLASSIC_PATCH,top+edge);
+   if(a>x1||c<=x0||b>y1||d<=y0)continue;
+   let any=false;
+   const bits=((1<<(c-a))-1)<<dx;
+   for(let j=dy;j<dy+d-b;j++)if(rows[j]&bits){any=true;break;}
+   if(!any)continue;
+   jobs.push({id:cellKey(a,b),chunk:id,cx,cy,a,b,c,d,rank:(a+(c-a)/2-focusX)**2+(b+(d-b)/2-focusY)**2});
+  }
+ }
+ return jobs.sort((a,b)=>a.rank-b.rank||a.b-b.b||a.a-b.a);
+}
+export function classicPaintFrame(queue,paint,{low=false,now=()=>performance.now()}={}){
+ const start=now(),budget=low?32:CLASSIC_TILE_BUDGET,deadline=low?2.2:3.4;
+ let work=0,tiles=0;
+ while(queue.length&&tiles<budget&&(work===0||now()-start<deadline)){
+  const q=queue.shift(),count=(q.c-q.a)*(q.d-q.b);
+  if(work&&tiles+count>budget){queue.unshift(q);break;}
+  paint(q);work++;tiles+=count;
+ }
+ return {work,tiles,pending:queue.length};
+}
+function mergeClassicQueue(atlas,jobs){
+ const previous=new Set(atlas.pending.map(q=>q.id));
+ // Missing art first, then old queued refreshes. Ordinary fog/revision
+ // changes can't keep restarting the nearest tile and starving the edge.
+ atlas.pending=jobs.filter(q=>!atlas.parts.has(q.id)).concat(
+  jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
+  jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
+}
+function drawClassicSites(ctx,s,p,cam,atlas){
+ const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
+ for(const site of atlas.sites.values()){
+  if(!site||!explored(p,site.x,site.y))continue;
+  const x=X(site.x),y=Y(site.y);
+  if(x< -80||y< -40||x>cam.w+80||y>cam.h+40)continue;
+  const n={camp:1,farm:2,village:4,town:6,city:9}[site.kind];
+  if(z>9&&!s.director?.towns[site.id]){
+   if(site.kind==='farm')for(let j=0;j<5;j++){
+    const u=x-1.18*z+j*.47*z,v=y+.63*z;
+    stroke(ctx,u,v,u,v+1.12*z,j%2?'#819250':'#bbb272',Math.max(1,z*.12));
+   }
+   for(let i=0;i<n;i++){
+    const dx=(i%3-1)*1.04,dy=Math.floor(i/3)*.90-.5;
+    building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
+   }
+  }
+  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
+ }
+}
 function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
- let atlas=mapAtlases.get(canvas);
- const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
+ const old=mapAtlases.get(canvas),z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6),ratio=Math.min(1.5,canvas.width/Math.max(1,w));
+ const scope=old&&old.world===s&&old.hero===p&&s.time+1e-6>=old.time&&(p.fogRevision??0)>=old.fog;
+ const keep=scope&&old.scale===z&&old.w===w&&old.h===h&&old.ratio===ratio&&Math.abs(old.x-cam.x)*z<=pad*.75&&Math.abs(old.y-cam.y)*z<=pad*.75;
+ const snap=v=>Math.round(v*z*ratio)/(z*ratio);
+ const cx=keep?old.x:snap(cam.x),cy=keep?old.y:snap(cam.y),pw=w+pad*2,ph=h+pad*2,rx=pw/2/z,ry=ph/2/z;
+ const x0=Math.floor(cx-rx)-1,x1=Math.ceil(cx+rx)+1,y0=Math.floor(cy-ry)-1,y1=Math.ceil(cy+ry)+1;
  let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
- const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
- const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
- const version=[Math.floor(realmCalendarTime(s)/DAY*4),heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
- if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
-    Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
-  const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
-  // Static map art only. Actors, projectiles, projections, and UI stay on the main display.
-  const ratio=Math.min(1.5,canvas.width/Math.max(1,w));
-  const pw=w+pad*2,ph=h+pad*2;
-  const sw=Math.ceil(pw*ratio),sh=Math.ceil(ph*ratio);
-  if(surface.width!==sw)surface.width=sw;
-  if(surface.height!==sh)surface.height=sh;
-  const layer=surface.getContext('2d',{alpha:false});
-  layer.setTransform(ratio,0,0,ratio,0,0);
-  const falls=[],bridges=[],mistMask=cam.mist?exploredPath(p,{...cam,x:cx,y:cy,w:pw,h:ph}):null;
-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges,heraldry);
-  atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges,mistMask};mapAtlases.set(canvas,atlas);
+ const theme=[heraldry.stamp,Math.floor(realmCalendarTime(s)/DAY*4),fogStamp(cam.mist),s.seed,s.settlementGen,
+  s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=theme+'/'+stamp;
+ let atlas=old;
+ if(!keep){
+  const surface=canvas.ownerDocument.createElement('canvas');
+  surface.width=Math.ceil(pw*ratio);surface.height=Math.ceil(ph*ratio);
+  const layer=surface.getContext('2d',{alpha:false});layer.setTransform(ratio,0,0,ratio,0,0);
+  layer.fillStyle='#14242c';layer.fillRect(0,0,pw,ph);
+  const parts=new Map(),sites=new Map(),copied=new Set();
+  if(scope){
+   // Reproject the previous atlas while the new one is populated. It
+   // carries only this same hero's explored art, never another save's.
+   const scale=z/old.scale,dx=(old.x-cx)*z+pw/2-old.pw/2*scale,dy=(old.y-cy)*z+ph/2-old.ph/2*scale;
+   layer.drawImage(old.surface,dx,dy,old.pw*scale,old.ph*scale);
+   for(const [id,v] of old.parts){
+    const q=v.q;
+    if(q.a>=x0&&q.b>=y0&&q.c<=x1&&q.d<=y1&&q.a>=old.bounds[0]+1&&q.b>=old.bounds[1]+1&&q.c<=old.bounds[2]-1&&q.d<=old.bounds[3]-1){
+     copied.add(id);if(scale===1&&old.ratio===ratio)parts.set(id,v);
+    }
+   }
+   for(const [id,v] of old.sites)if(v&&v.x>=x0&&v.x<=x1&&v.y>=y0&&v.y<=y1)sites.set(id,v);
+  }
+  atlas={surface,layer,w,h,pw,ph,pad,x:cx,y:cy,scale:z,ratio,parts,sites,copied,pending:[],falls:[],bridges:[],world:s,hero:p,bounds:[x0,y0,x1,y1]};
+  atlas.falling=new Map();atlas.crossings=new Map();
+  for(const v of parts.values()){if(v.falls.length)atlas.falling.set(v.q.id,v.falls);if(v.bridges.length)atlas.crossings.set(v.q.id,v.bridges);}
+  mapAtlases.set(canvas,atlas);
+ }
+ const atlasCam={...cam,x:cx,y:cy,w:pw,h:ph};
+ if(atlas.version!==version){
+  const jobs=classicPaintPlan(p.vision,x0,y0,x1,y1,cam.x,cam.y);
+  mergeClassicQueue(atlas,jobs);
+  atlas.mistMask=cam.mist?exploredPath(p,atlasCam):null;
+  atlas.version=version;
+ }
+ atlas.time=s.time;atlas.fog=p.fogRevision??0;
+ let altered=false;
+ const stats=classicPaintFrame(atlas.pending,q=>{
+  const layers=atlas.parts.get(q.id),region=layers?.region??{};
+  const sig=regionMapStamp(region,s,p,q.a,q.b,q.c,q.d);
+  if(layers&&layers.sig===sig&&layers.theme===theme)return;
+  const px=x=>Math.round(((x-cx)*z+pw/2)*ratio)/ratio,py=y=>Math.round(((y-cy)*z+ph/2)*ratio)/ratio;
+  const {layer}=atlas,falls=[],bridges=[];
+  layer.save();layer.beginPath();
+  layer.rect(px(q.a),py(q.b),px(q.c)-px(q.a),py(q.d)-py(q.b));layer.clip();
+  // A one-tile halo supplies art that crosses the edge of its own tile.
+  // Only the core rectangle is committed to this atlas.
+  mapArt(layer,s,p,atlasCam,c,canvas.ownerDocument,falls,bridges,heraldry,{x0:q.a-1,y0:q.b-1,x1:q.c,y1:q.d});
+  layer.restore();
+  const core=o=>o.x>=q.a&&o.x<q.c&&o.y>=q.b&&o.y<q.d;
+  const newFalls=falls.filter(core),newBridges=bridges.filter(core);
+  atlas.parts.set(q.id,{q,region,sig,theme,falls:newFalls,bridges:newBridges});
+  if(newFalls.length){atlas.falling.set(q.id,newFalls);altered=true;}else if(atlas.falling.delete(q.id))altered=true;
+  if(newBridges.length){atlas.crossings.set(q.id,newBridges);altered=true;}else if(atlas.crossings.delete(q.id))altered=true;
+  atlas.sites.set(q.chunk,sitesFor(s,q.cx,q.cy,s.settlementGen)??null);
+ },{low:cam.mist?.mode==='low'});
+ if(altered||!keep){
+  atlas.falls=[...atlas.falling.values()].flat().filter(f=>f.node.fellAt+TREE_FALL_SECONDS>=s.time-.5);
+  atlas.bridges=[...atlas.crossings.values()].flat();
+ }
+ if(canvas.dataset){
+  canvas.dataset.classicTerrainTiles=String(stats.tiles);canvas.dataset.classicTerrainPending=String(stats.pending);
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
  return atlas;
@@ -418,13 +512,18 @@ function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
 function exploredPath(p,cam){
  const path=new Path2D(),z=cam.scale;
  const left=Math.floor(cam.x-cam.w/2/z)-1,right=Math.ceil(cam.x+cam.w/2/z)+1;
- const bottom=Math.ceil(cam.y+cam.h/2/z)+1;
- for(let y=Math.floor(cam.y-cam.h/2/z)-1;y<=bottom;y++){
-  let run=null;
-  for(let x=left;x<=right+1;x++){
-   if(x<=right&&explored(p,x,y)){run??=x;continue;}
-   if(run===null)continue;
-   path.rect((run-cam.x)*z+cam.w/2,(y-cam.y)*z+cam.h/2,(x-run)*z,z);run=null;
+ const top=Math.floor(cam.y-cam.h/2/z)-1,bottom=Math.ceil(cam.y+cam.h/2/z)+1;
+ for(const id in p.vision){
+  const [cx,cy]=id.split(',').map(Number),sx=cx*SIDE,sy=cy*SIDE;
+  if(sx>right||sx+SIDE<=left||sy>bottom||sy+SIDE<=top)continue;
+  const rows=p.vision[id];
+  for(let j=Math.max(0,top-sy);j<=Math.min(SIDE-1,bottom-sy);j++){
+   const row=rows[j];if(!row)continue;
+   let first=null;
+   for(let i=Math.max(0,left-sx);i<=Math.min(SIDE,right-sx+1);i++){
+    if(i<SIDE&&sx+i<=right&&(row&(1<<i))){first??=i;continue;}
+    if(first!==null){path.rect((sx+first-cam.x)*z+cam.w/2,(sy+j-cam.y)*z+cam.h/2,(i-first)*z,z);first=null;}
+   }
   }
  }
  return path;
@@ -449,7 +548,7 @@ function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
  return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
 }
-function drawMovingWater(canvas,ctx,s,p,cam,time){
+function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
  const z=cam.scale,w=cam.w,h=cam.h;
  const key=s.seed+'/'+p.id+'/'+p.role;
  const rx=Math.floor(cam.x/12)*12+6,ry=Math.floor(cam.y/12)*12+6,rw=Math.ceil(w/(2*z)/12)*12+12,rh=Math.ceil(h/(2*z)/12)*12+12;
@@ -485,6 +584,10 @@ function drawMovingWater(canvas,ctx,s,p,cam,time){
   const phase=waterBlend(time,start,duration);
   if(phase===1&&!to.visible){previous.cells.delete(id);continue;}
   if(x<xmin||x>xmax||y<ymin||y>ymax||!fogShown(cam.mist,x+.5,y+.5,3)||!explored(p,x,y))continue;
+  // Draw water only over a completed/cached patch. The solver and the
+  // interpolation clock keep running while the artwork loads.
+  const key=cellKey(Math.floor(x/CLASSIC_PATCH)*CLASSIC_PATCH,Math.floor(y/CLASSIC_PATCH)*CLASSIC_PATCH);
+  if(!atlas.parts.has(key)&&!atlas.copied.has(key))continue;
   const tx=(x-cam.x)*z+w/2,ty=(y-cam.y)*z+h/2;
   const sample=waterStyle(from,to,phase);
   if(sample.visible<=0)continue;
@@ -642,7 +745,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
  const heraldry=factionVisuals(s),atlas=drawCachedMap(canvas,ctx,s,p,cam,c,heraldry);
- drawMovingWater(canvas,ctx,s,p,cam,time);
+ drawMovingWater(canvas,ctx,s,p,cam,time,atlas);
  for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1&&fogShown(cam.mist,bridge.x,bridge.y,2))
   drawClassicBridge(ctx,bridge,X,Y,z);
  if(atlas?.falls.length){
@@ -653,6 +756,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    return true;
   });
  }
+ drawClassicSites(ctx,s,p,cam,atlas);
  const darkness=realmNightShade(s,combatTime);
  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.

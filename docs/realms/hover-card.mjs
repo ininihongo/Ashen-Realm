@@ -1,4 +1,4 @@
-export const REALM_HOVER_DELAY=2200;
+export const REALM_HOVER_DELAY=1000;
 const pointerSlop=5;
 const interactive='button,summary,a[href],select,output,[data-meter],[data-tip-id],[data-stat-tip],[data-rule-search],.loot-card,.rpg-balance,.rpg-entry,.rpg-detail,#phase,#climate,#region,#heroTitle,#heroLevel,#zoomLabel';
 export function hoverCardPosition(point,size,viewport){

@@ -72,8 +72,10 @@ const ctx=new Proxy({createLinearGradient:()=>({addColorStop(){}}),createRadialG
 for(const fp of [null,{yaw:0,pitch:0,fov:1.1}]){
  const cam={x:p.x,y:p.y,w:1600,h:1000,scale:25,fp};
  pings.length=0;
- const view=createRealm3d({...canvas,dataset:{}});
+ const target={...canvas,dataset:{}};
+ const view=createRealm3d(target);
  assert(view.draw(ctx,s,p,cam,null,new Map(),1,s.time));
+ while(Number(target.dataset.reliefPending))assert(view.draw(ctx,s,p,cam,null,new Map(),1,s.time));
  const get=(x)=>pings.find(q=>q.kind==='stone'&&q.x===x&&q.y===4);
  assert.equal(get(16)?.detail,2,'rich scenery at a distance beyond the previous rich limit');
  assert.equal(get(31)?.detail,1,'normal scenery detail extends beyond the previous outer limit');

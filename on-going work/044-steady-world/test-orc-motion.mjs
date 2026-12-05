@@ -53,7 +53,7 @@ function march(s,n,frames){
  claim();
  const hero=s.players[2];Object.assign(hero,{offline:false,x:chief.x-5,y:chief.y});
  const movement=march(s,chief,180);
- assert(chief.x<start-1.4,'immediate enemy pursuit overrides the charter route');
+ assert(chief.combatCue?.kind==='magic'&&chief.x<=start+.05,'the caster holds off the charter route and casts within staff range');
  assert(!movement.some(q=>q.dx>.001),'a slower charter pass must not pull the chief back during pursuit');
  // Combat ends; the same chief resumes the original plan smoothly.
  hero.offline=true;const paused=chief.x;

@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {verifyEnvelope} from './host-launch.mjs';
 const [mode,workspace,temp]=process.argv.slice(2);
 const root=resolve(workspace);
@@ -159,6 +160,15 @@ if(mode==='test'){
   const test=join(app,'test-double-lod.mjs');
   writeFileSync(test,readFileSync(join(tests,'test-double-lod.mjs')));
   execFileSync(process.execPath,[test],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=52){
+  const tests=join(root,'on-going work','052-roaming-founders');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')]){
+   for(const fixture of ['test-classic-streaming.mjs','test-orc-expedition.mjs'])
+    execFileSync(process.execPath,[join(tests,fixture),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+   execFileSync(process.execPath,[join(tests,'test-relief-stream.mjs')],{cwd:app,stdio:'inherit',timeout:45000,
+    env:{...process.env,RELIEF_EDITION:pathToFileURL(rooms).href}});
+  }
  }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
