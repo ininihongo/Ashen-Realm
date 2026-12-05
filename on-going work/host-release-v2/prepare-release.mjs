@@ -264,6 +264,11 @@ if(mode==='test'){
     execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[join(tests,'test-hosted-dynasty.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=71){
+  const test=join(root,'on-going work','071-river-bank-overflow','test-river-overflow.mjs');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

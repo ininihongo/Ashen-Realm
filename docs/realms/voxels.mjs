@@ -19,6 +19,10 @@ export function riverPacketRate(depth,slope,diagonal=false){
  return Math.min(3,vsStep*2.2*Math.pow(Math.min(1.25,depth),2/3)*Math.sqrt(Math.min(.9,slope))/rough);
 }
 const riverGrade=(a,b)=>a.kind==='river'&&(b.kind==='river'||b.sea)&&a.bed-b.bed>=VS_RIVER_SLOPE;
+// One packet clears an ordinary raised sill. The wet channel adds a
+// second tenth of slack on its rising banks, so a single packet does not
+// slosh onto dry land and immediately fall back into the same reach.
+const bankHead=(a,b,rim)=>rim+VOXEL_HEIGHT*(a.kind==='river'&&b.bed>a.bed+.006?2:1);
 const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
 const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
 const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
@@ -241,13 +245,15 @@ function waterEdgeRim(s,a,b,column){
 }
 function spillColumn(s,x,y){
  const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
- return {x,y,id:cellKey(x,y),bed,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
+ return {x,y,id:cellKey(x,y),bed,kind,sea,head:waterSurfaceLevel(s,x,y,bed,kind,sea)};
 }
 function spillEdge(s,a,b){
  if(a.head===null||!voxelBorder(s,a.x,a.y,b.x,b.y,false)||!b.sea&&looseWaterAt(s,b.x,b.y)>=MOBILE_WATER_LIMIT)return null;
  const sill=vsSill(s,a,b),rim=Math.max(sill,b.bed),drop=a.head-(b.head??b.bed);
- const clears=a.head>rim+VOXEL_HEIGHT+vsEps,raised=clears&&rim>a.bed+.035;
- if(drop<=VOXEL_HEIGHT+vsEps||a.head<=sill+vsEps||b.bed>a.bed+vsEps)return null;
+ const clears=a.head>bankHead(a,b,rim)+vsEps,raised=clears&&rim>a.bed+.035;
+ // A rising bed is not an uphill flow when the donor surface already
+ // stands higher than the neighboring ground and water behind the rim.
+ if(drop<=VOXEL_HEIGHT+vsEps||a.head<=sill+vsEps||b.bed>a.bed+.006&&!clears)return null;
  return {b,drop,raised,rim};
 }
 // Once a real lip overtops the released packet traverses an open descending
@@ -268,13 +274,14 @@ function cascadeVoxelSpill(s,a,b,stock,budget){
   const from=spillColumn(s,b.x,b.y);let best=null;
   for(const [dx,dy] of vsCardinal){
    const to=spillColumn(s,from.x+dx,from.y+dy);
-   if(seen.has(to.id)||to.bed>from.bed+vsEps)continue;
+   if(seen.has(to.id))continue;
    const e=spillEdge(s,from,to);
    if(e&&(!best||e.drop>best.drop+vsEps))best=e;
   }
   if(!best)return;
+  const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim)-vsEps)/VOXEL_HEIGHT));
   const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
-   Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
+   best.rim>from.bed+.035?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
   budget.left-=n;stock=n;a=from;b=best.b;
  }
@@ -334,8 +341,9 @@ export function noticeVoxelSources(s,active){
    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
-    if(b.bed>a.bed+vsEps||head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
-    return head>waterEdgeRim(s,a,b,column)+vsEps;
+    if(head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
+    const sill=waterEdgeRim(s,a,b,column);
+    return head>sill+vsEps&&(b.bed<=a.bed+.006||head>bankHead(a,b,Math.max(sill,b.bed))+vsEps);
    })){wakeVoxel(s,u,v);woke++;}
   }
  }
@@ -393,9 +401,9 @@ function vsWaterPass(s,cells,budget){
   const candidates=[];
   for(const [dx,dy] of voxelOffsets){
    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
-   if(b.bed>bed+vsEps||b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
+   if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
    const sill=waterEdgeRim(s,a,b,water);
-   if(head<=sill+vsEps)continue;
+   if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed))+vsEps)continue;
    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
    const downhill=riverGrade(a,b);
    if(head-target<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)continue;
@@ -403,11 +411,14 @@ function vsWaterPass(s,cells,budget){
    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
    candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy)});
   }
-  // Follow a real open channel instead of skating sideways over a bank
-  // on marginal head. A lower bank can still flood once actually overtopped.
-  candidates.sort((u,v)=>Number(v.downhill)-Number(u.downhill)||u.target-v.target||u.b.bed-v.b.bed||
+  // Low flow follows the channel. A backed-up stack also needs routes
+  // to lower *surfaces* on its sides. Keep those routes independent of
+  // the friction budget of the downstream face, but only under real head.
+  const relief=a.kind==='river'&&loose>=3&&candidates.some(z=>!z.downhill&&
+   head-Math.max(z.target,z.sill,z.b.bed)>2*VOXEL_HEIGHT+vsEps);
+  candidates.sort((u,v)=>(relief?0:Number(v.downhill)-Number(u.downhill))||u.target-v.target||u.b.bed-v.b.bed||
    v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
-  const preferred=candidates[0],metered=a.kind==='river'&&!!preferred?.downhill;
+  const preferred=candidates.find(z=>z.downhill),metered=a.kind==='river'&&!!preferred;
   let quota=Infinity,credit=0;
   if(metered){
    const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
@@ -418,27 +429,28 @@ function vsWaterPass(s,cells,budget){
    // minting volume. Credit is pruned with the bounded terrain front.
    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
   }
-  let sent=0;
+  let sent=0,channelSent=0;
   const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
   const send=(z)=>{
    const {b,sill,diagonal,downhill}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
    const drop=from-target,rim=Math.max(sill,b.bed);
    // Flood overflow must still clear the bank and one whole packet. It
    // does not become an artificial side entrance at low-flow heights.
+   const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*VOXEL_HEIGHT+vsEps;
    if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
-   if(sent>=stock||sent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
+   if(sent>=stock||!decompress&&channelSent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
-   const clears=from>rim+VOXEL_HEIGHT+vsEps;
+   const clears=from>bankHead(a,b,rim)+vsEps;
    if(b.bed>bed+.006&&!clears)return false;
    reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035);
-   sent++;
+   sent++;if(!decompress)channelSent++;
    return true;
   };
   let lowest=null;
   for(const z of candidates){
    // A low outlet catches the bulk of a drop. Do not spread over a
    // nearly level shoulder while the lower routes still have room.
-   if(lowest&&z.target>lowest.target+.20+vsEps){
+   if(!relief&&lowest&&z.target>lowest.target+.20+vsEps){
     for(let i=0;i<2;i++){
      const t=(lowest.b.head??lowest.b.bed)+(incoming.get(lowest.b.id)??0)*VOXEL_HEIGHT;
      if(z.target<=t+.20+vsEps||!send(lowest))break;
@@ -451,7 +463,7 @@ function vsWaterPass(s,cells,budget){
   if(metered){
    if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
     if(!riverCredits[id])riverCreditCount++;
-    riverCredits[id]={credit:Math.min(.999,Math.max(0,credit-sent)),tick:flow.tick};
+    riverCredits[id]={credit:Math.min(.999,Math.max(0,credit-channelSent)),tick:flow.tick};
    }
   }else{
    if(riverCredits[id]){delete riverCredits[id];riverCreditCount--;}
