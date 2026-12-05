@@ -2365,15 +2365,18 @@ function finishDuelAttacks(s,actors){
    continue;
   }
   if(a.w.line==='melee'){
+   // Use the live player heading at the one scheduled contact. NPC attack
+   // tells and projectile trajectories still use their committed direction.
+   const dir=n.role?aimVector(n):a.dir;
    const end=a.contactEnd??a.impact+MELEE_CONTACT, hitIds=(a.contacts??=[]);
    if(s.time>end+1e-7){
-    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
+    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+dir.x*a.w.range*.69,n.y+dir.y*a.w.range*.69,n);
     n.combat=null;continue;
    }
    const door=a.door?record(s.buildings,a.door):null;
    if(door?.door?.hp>0&&!hitIds.includes(door.id)){
     const d=doorPoint(door),dist=distance(n,d);
-    if(dist<=a.w.range+.45&&!houseLevel(n)&&(dist<.1||((d.x-n.x)*a.dir.x+(d.y-n.y)*a.dir.y)/dist>.5)){
+    if(dist<=a.w.range+.45&&!houseLevel(n)&&(dist<.1||((d.x-n.x)*dir.x+(d.y-n.y)*dir.y)/dist>.5)){
      hitIds.push(door.id);
      door.door.hp=Math.max(0,door.door.hp-Math.max(7,a.w.damage)*damageScale(s,a.w));
      if(!door.door.hp){door.door.open=true;door.door.locked=false;noteWorld(s,'door.broken',{building:door.id,town:door.flag});}
@@ -2382,7 +2385,7 @@ function finishDuelAttacks(s,actors){
    }
    // Check positions, cover and guarding at the middle of the displayed swing.
    for(const target of nearCombat(s,n.x,n.y,a.w.range+1)){
-    if(target===n||(!n.role||wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,a.dir,a.w.range,a.wide?.30:.55))continue;
+    if(target===n||(!n.role||wildType(n)||n.warKind)&&!isEnemyOf(s,n,target)||hitIds.includes(target.id)||!inSameSpace(s,n,target)||!closeInArc(s,n,target,dir,a.w.range,a.wide?.30:.55))continue;
     hitIds.push(target.id);
     const tower=s.buildings[target.inside];
     if(tower?.type==='tower'&&tower.hp>0&&n.inside!==target.inside){
@@ -2391,7 +2394,7 @@ function finishDuelAttacks(s,actors){
    }
    // Older in-flight swings can finish under their old rules.
    if(a.hitAt!=null){
-    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+a.dir.x*a.w.range*.69,n.y+a.dir.y*a.w.range*.69,n);
+    if(!hitIds.length&&n.role)eventPoint(s,'whiff',n.x,n.y,n.x+dir.x*a.w.range*.69,n.y+dir.y*a.w.range*.69,n);
     n.combat=null;
    }
    continue;

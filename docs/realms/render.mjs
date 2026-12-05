@@ -2,7 +2,7 @@ import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {attackAnimationClock,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
@@ -150,7 +150,7 @@ function person(ctx,o,x,y,z,color,combatTime){
   stroke(ctx,px-r*.70*uy,py+r*.70*ux,px+r*.70*uy,py-r*.70*ux,'#e9f4db',r*.11);
  }
  if(animated&&cue.kind==='melee'){
-  const aim=Math.atan2(cue.y,cue.x),end=cue.contactEnd??cue.impact+.125;
+  const aim=meleeVisualHeading(o,cue),end=cue.contactEnd??cue.impact+.125;
   const stretch=(now,a,b)=>Math.max(0,Math.min(1,(now-a)/Math.max(.001,b-a)));
   const prepared=stretch(combatTime,cue.start,cue.impact),cut=stretch(combatTime,cue.impact,end),recovered=stretch(combatTime,end,cue.end);
   const phase=combatTime<cue.impact?-.32-.73*prepared:combatTime<=end?-1.05+2.10*cut:1.05-.70*recovered;

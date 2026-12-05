@@ -2014,7 +2014,10 @@ function frame(t){
  }
  if(!document.hidden&&real>1&&real<400)fps+=.045*(1000/real-fps);
  if(mode==='solo'&&!document.hidden){
-  if(!movingInput())predictRealmGoal(s,me(),dt);
+  // Aim is input to the contact step, not only a renderer update afterwards.
+  const hero=me();
+  setRealmFacing(hero,aimHero(interpolated.get(hero.id)??hero));
+  if(!movingInput())predictRealmGoal(s,hero,dt);
   spill=Math.min(.6,spill+Math.min(.25,real*.001));
   if(spill>=.075){
    const started=performance.now(),slice=Math.min(.13,spill);

@@ -153,6 +153,8 @@ function idNumber(v){
  return n>>>0;
 }
 function actorForward(o){if(Number.isFinite(o.aimX)&&Number.isFinite(o.aimY)&&(o.aimX||o.aimY))return Math.atan2(o.aimY,o.aimX);return o.face<0?Math.PI:0;}
+// A player swing is authored in body space. NPC tells retain their aim.
+export function meleeVisualHeading(o,cue){return o.role?actorForward(o):Math.atan2(cue.y,cue.x);}
 // Sample the sweep and recovery at 2x speed, anchored to the server's
 // impact/release time. No hitboxes, missiles, cooldowns or world time move.
 export function attackAnimationClock(cue,time){
@@ -263,7 +265,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const active=cue&&clock>=cue.start-.03&&clock<cue.end;
  const guard=o.guardHeld||(o.guardUntil??0)>combatTime;
  const swing=active&&cue.kind==='melee';
- const direction=swing?Math.atan2(cue.y,cue.x)-yaw:0;
+ const direction=swing?meleeVisualHeading(o,cue)-yaw:0;
  const strikeEnd=swing?(cue.contactEnd??cue.impact+.125):0;
  const prepare=swing?minmax((clock-cue.start)/Math.max(.001,cue.impact-cue.start),0,1):0;
  const contact=swing?minmax((clock-cue.impact)/Math.max(.001,strikeEnd-cue.impact),0,1):0;
