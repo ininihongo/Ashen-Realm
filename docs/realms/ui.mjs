@@ -1,3 +1,4 @@
+import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
 import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
 import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
 import {distanceFog,fogShown} from './distance-fog.mjs';
@@ -849,7 +850,7 @@ function mapRelease(e){
   }
   if(['road','wall'].includes(plan.type)&&!plan.start){plan.start=pt;placementPreview=null;hint('Choose the '+plan.type+' endpoint.');hud();return;}
   plan.pending=true;
-  const order=['road','wall'].includes(plan.type)?{action:plan.type,...roadChoice(plan,pt)}:{action:'build',type:plan.type,x,y};
+  const order=['road','wall'].includes(plan.type)?{action:plan.type,...roadChoice(plan,pt)}:{action:'build',type:plan.type,x,y,...(plan.factionName?{factionName:plan.factionName,factionColor:plan.factionColor}:{})};
   action(order).then(ok=>{
    plan.pending=false;
    if(!ok||placing!==plan)return;
@@ -1137,6 +1138,8 @@ function buildingPane(b){
  const n=Object.values(s.people).filter(n=>n.job===b.id||n.home===b.id||n.unit?.base===b.id);
  let top='<p class="dim">Health '+Math.ceil(b.hp)+' · '+n.length+' assigned or resident</p>';
  if(b.type==='flag'){
+  const style=factionVisuals(s).banner(b.id);
+  if(style)top+='<p><span style="color:'+style.color+'">&#9670;</span> <b>'+esc(style.name)+'</b></p>';
   const camp=Object.values(s.director?.towns??{}).find(t=>t.kind==='warcamp'&&t.flag===b.id);
   if(camp){
    const guards=Object.values(s.foes).filter(n=>n.hp>0&&!n.dead&&
@@ -1224,7 +1227,7 @@ function worldLedger(){
  return '<hr><h3>World chronicle</h3>'+
   places.map(t=>'<p><b>'+esc(t.name)+'</b> · '+esc(t.kind==='warcamp'?(t.warKind??'Goblin')+' camp · '+t.faction+' · '+display(t.stage):display(t.stage??t.kind))+
    (t.kind==='warcamp'?' · '+t.roster.filter(id=>s.foes[id]?.hp>0).length+' members':
-   (t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
+   (t.captain&&s.people[t.captain]?' · Captain '+esc(s.people[t.captain].name??'of the Watch'):'')+(t.army?.size?' · '+t.army.size+' armed residents':'')+(t.wallLayers?.length?' · '+t.wallLayers.length+' wall belts':''))+'</p>').join('')+
   missions.map(e=>'<p>'+esc(s.director.towns[e.plan.origin].name+' · '+e.plan.title+' · '+(e.roadContact?'Fighting on the road':({assemble:'Preparing',load:'Loading supplies',outbound:'On the road',resolve:'At destination',return:'Returning',unload:'Reporting back'}[e.stage]??display(e.stage))))+'</p>').join('')+
   orcCampaigns.map(coalitionLine).join('')+
   pacts.map(w=>{const a=s.director.towns[w.a],b=s.director.towns[w.b];return known(a)||known(b)?'<p>'+esc(a.name+' / '+b.name)+' · Allied</p>':'';}).join('')+
@@ -1357,7 +1360,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=which==='pack'?'Inventory':title;
  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
@@ -1431,12 +1434,20 @@ function body(){
    out=q?'<p><b>'+esc(q.label)+'</b> · '+Math.floor(q.work/q.labor*100)+'% labor · '+esc(q.state)+'</p>'+
     (q.kind==='road'?'<p>Segment '+(q.index+1)+' of '+q.total+'</p>':'')+
     '<p>Required: '+esc(showQty(q.required??q.materials))+'<br>Delivered: '+esc(showQty(q.materials))+'</p>'+
-    '<p>Unload only from your pack. When the site is supplied, stay beside it to work, or let a Builder do it.</p>'+
+    (q.autonomous?'<p>The town crew brings these supplies and builds on site.'+(q.need?' '+esc(q.need)+'.':'')+'</p>':
+     '<p>Unload only from your pack. When the site is supplied, stay beside it to work, or let a Builder do it.</p>')+
     (owner===role?(Object.keys(q.required??q.materials).length?button('Unload from my pack',{act:'deliverConstruction',id:context})+' ':'')+
      button(q.kind==='road'?'Cancel remaining segments':'Cancel site',{act:q.kind==='road'?'cancelRoad':'cancelConstruction',id:context}):''):
     '<p>No pending work remains at this site.</p>';
   }else out=q?'<p><b>'+esc(display(q.type))+'</b> · '+Math.floor(q.work/q.labor*100)+'% · '+esc(q.state)+'</p><p>Materials on site: '+esc(showQty(q.materials))+'. Stand within reach to work, or leave the site to an available resident.</p>'+
    (q.role===role?button('Cancel and drop materials',{act:'cancelConstruction',id:q.id}):''):'<p>No pending work remains at this site.</p>';
+ }
+ if(which==='foundFaction'){
+  const mark=factionVisuals(s),color=mark.color(playerFactionKey(role));
+  out='<form id="factionFoundingForm" class="connection-form"><p class="dim">Your faction’s banner, uniforms and territory share this color. Your identity is saved when the first flag is built.</p>'+
+   '<label>Faction name <input name="factionName" type="text" maxlength="36" required placeholder="e.g. The Lantern Pact"></label>'+
+   '<label>Faction color <input name="factionColor" type="color" value="'+color+'"></label>'+
+   '<button type="submit" class="primary">Choose flag site</button></form>';
  }
  if(which==='build'){
   const groups={settlement:'Settlement',housing:'Housing',workshops:'Workshops',defense:'Defense'};
@@ -1648,6 +1659,7 @@ $('body').addEventListener('click',async e=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
   const download=document.createElement('a');download.href=url;download.download='ashen-realm-campaign.json';download.click();setTimeout(()=>URL.revokeObjectURL(url),5000);return;
  }
+ if(act==='placement'&&a.type==='flag'&&!playerFactionStyle(s,role))return open('foundFaction');
  if(['placement','roadmode','wallmode','zoning'].includes(act)){
   cursor=null;placementPreview=null;
   if(act==='zoning')blockInput('mouse',false);
@@ -1696,6 +1708,13 @@ $('body').addEventListener('change',e=>{
 });
 $('body').addEventListener('submit',async e=>{
  e.preventDefault();
+ if(e.target.id==='factionFoundingForm'){
+  const f=new FormData(e.target),factionName=cleanFactionName(f.get('factionName')),factionColor=cleanFactionColor(f.get('factionColor'));
+  if(!factionName||!factionColor){dialogContext.line='Choose a faction name and color.';dialogContext.error=true;body();return;}
+  cursor=null;placementPreview=null;placing={type:'flag',factionName,factionColor};
+  $('dialog').close();hint('Click a green site for your banner.');return;
+ }
+
  if(e.target.id==='githubBackupForm'){
   if(connectionBusy||!e.target.reportValidity())return;
   const f=new FormData(e.target);e.target.elements.token.value='';

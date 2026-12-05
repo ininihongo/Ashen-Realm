@@ -1,6 +1,6 @@
 import {createRoadAlignment} from './road-alignment.mjs';
 import {weatherFrontForSlot} from './weather.mjs';
-export const SIDE=16, DAY=180, CURRENT_REALM_GEN=5;
+export const SIDE=16, DAY=180, CURRENT_REALM_GEN=6;
 // Local definitions are also rendered by the controller. All updates are
 // validated atomically by the simulation, never trusted from a guest.
 const sandboxRule=(label,group,min,max,step,initial,description)=>Object.freeze({label,group,min,max,step,default:initial,description});
@@ -431,25 +431,33 @@ function floraFor(s,x,y,kind,saved){
 export const waterTile=k=>k==='ocean'||k==='river';
 const noun=['Cross','Hollow','Bridge','Stead','Reach','Ford','Watch','Haven'];
 const adj=['Ash','Willow','Briar','Fox','Iron','Moon','Thorn','Alder'];
-const REGIONAL_CHUNKS=14, continentalSpan=96, regionalCache=new Map(), regionalRoadCache=new Map(), regionalStrokeCache=new Map();
-const regionFor=(v,g)=>g>=3?Math.floor((v+continentalSpan/2)/continentalSpan):Math.floor(v/REGIONAL_CHUNKS);
+const REGIONAL_CHUNKS=14, regionalCache=new Map(), regionalRoadCache=new Map(), regionalStrokeCache=new Map();
+// New realms use a wider settlement chart, without changing terrain scale
+// or moving any settlement already identified by an older generator.
+export const realmSettlementSpacing=g=>g>=6?3:1;
+const continentalSpan=g=>96*realmSettlementSpacing(g);
+const regionFor=(v,g)=>g>=3?Math.floor((v+continentalSpan(g)/2)/continentalSpan(g)):Math.floor(v/REGIONAL_CHUNKS);
 function continentSites(seed,rx,ry,gen){
  const key=gen+'/'+seed+'/'+cellKey(rx,ry);if(regionalCache.has(key))return regionalCache.get(key);
- const out=[],m=continentalSpan/2;
+ const out=[],spacing=realmSettlementSpacing(gen),span=continentalSpan(gen),m=span/2;
  const pick=(salt,index=0)=>hash(seed,rx+Math.imul(index+1,7417),ry,salt);
  const valid=(cx,cy)=>{
-  if(Math.abs(cx-rx*continentalSpan)>m-5||Math.abs(cy-ry*continentalSpan)>m-5)return null;
+  if(Math.abs(cx-rx*span)>m-5*spacing||Math.abs(cy-ry*span)>m-5*spacing)return null;
   const x=cx*SIDE+8.5,y=cy*SIDE+8.5;
-  if(Math.hypot(x,y)<62||out.some(q=>distance(q,{x,y})<72))return null;
+  if(Math.hypot(x,y)<62*spacing||out.some(q=>distance(q,{x,y})<72*spacing))return null;
   const dry=[[0,0],[5,0],[-5,0],[0,5],[0,-5]].filter(([a,b])=>['grass','forest','sand','hill'].includes(terrain(seed,x+a,y+b,gen))).length;
   if(dry<4||waterTile(terrain(seed,x,y,gen)))return null;
   return {cx,cy,x,y};
  };
- const add=(markX,markY,role,order)=>{
+ const add=(markX,markY,role,order,hub=null)=>{
   for(let i=0;i<85;i++){
-   const r=i?Math.min(44,Math.sqrt(i)*4.8):0,a=i*2.399963+pick(409,order)*Math.PI*2;
+   const r=i?spacing*Math.min(44,Math.sqrt(i)*4.8):0,a=i*2.399963+pick(409,order)*Math.PI*2;
    const q=valid(markX+Math.round(Math.cos(a)*r),markY+Math.round(Math.sin(a)*r));
    if(!q)continue;
+   // Do not seed a dependent settlement across a wide sea from its hub.
+   // Keep the exact road search lazy; the inexpensive marine screen only
+   // fires while creating regions, not when a renderer asks for a tile.
+   if(hub&&spacing>1&&!regionalLandScreen((x,y)=>terrain(seed,x,y,gen),hub,q))continue;
    const {cx,cy}=q;
    const roll=gen>=4?Math.min(.999,Math.max(0,.52+(perlinField(seed,q.x,q.y,380,392)-.5)*2.1+(hash(seed,cx,cy,392)-.5)*.26)):hash(seed,cx,cy,392);
    const stage=role==='hub'?(roll>.54?'flourishing':roll>.22?'established':'growing'):
@@ -460,17 +468,17 @@ function continentSites(seed,rx,ry,gen){
    return q;
   }
  };
- const ox=rx*continentalSpan,oy=ry*continentalSpan;
+ const ox=rx*span,oy=ry*span;
  // A rumoured local stopping point keeps the starting frontier playable.
  if(!rx&&!ry){
-  const a=pick(415)*Math.PI*2,r=5+Math.floor(pick(416)*6);
+  const a=pick(415)*Math.PI*2,r=spacing*(5+Math.floor(pick(416)*6));
   add(Math.round(Math.cos(a)*r),Math.round(Math.sin(a)*r),'satellite',0);
  }
- const core=add(ox+Math.floor((pick(394)-.5)*69),oy+Math.floor((pick(395)-.5)*69),'hub',1);
+ const core=add(ox+spacing*Math.floor((pick(394)-.5)*69),oy+spacing*Math.floor((pick(395)-.5)*69),'hub',1);
  if(core)for(let i=2;i<4;i++){
   if(i===3&&pick(417,i)<.23)continue;
-  const a=pick(418,i)*Math.PI*2,r=5+Math.floor(Math.pow(pick(419,i),.84)*52);
-  add(core.cx+Math.round(Math.cos(a)*r),core.cy+Math.round(Math.sin(a)*r),'satellite',i);
+  const a=pick(418,i)*Math.PI*2,r=spacing*(5+Math.floor(Math.pow(pick(419,i),.84)*52));
+  add(core.cx+Math.round(Math.cos(a)*r),core.cy+Math.round(Math.sin(a)*r),'satellite',i,core);
  }
  if(regionalCache.size>=1024)regionalCache.delete(regionalCache.keys().next().value);
  regionalCache.set(key,out);return out;
@@ -795,15 +803,87 @@ export function curvingTrail(points){
  }
  return out.filter((cell,i)=>i===0||i+1>=out.length||out[i-1].x!==out[i+1].x||out[i-1].y!==out[i+1].y);
 }
+function regionalLandScreen(surface,a,b){
+ const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);if(!d)return true;
+ for(const bow of [0,1,-1,2,-2]){
+  let water=0,pass=true;
+  const count=Math.ceil(d/18),swing=Math.min(245,d*.23)*bow*.6;
+  for(let i=0;i<=count;i++){
+   const t=i/count,shift=Math.sin(Math.PI*t)*swing;
+   const k=surface(Math.floor(a.x+dx*t-dy/d*shift),Math.floor(a.y+dy*t+dx/d*shift));
+   water=k==='ocean'?water+1:0;
+   if(k==='peak'||water>1){pass=false;break;}
+  }
+  if(pass)return true;
+ }
+ return false;
+}
+// A corridor is tested tile-by-tile after cheap sparse screening. The
+// fallback searches a bounded coarse grid and only accepts an adjacent,
+// continuous traced road with no peaks or long open-sea bridges.
+function surveyWideRoad(surface,start,end,limit=520,sea=8){
+ const n=Math.hypot(end.x-start.x,end.y-start.y);
+ if(n<.65||n>8500)return [];
+ const a={x:Math.floor(start.x),y:Math.floor(start.y)},b={x:Math.floor(end.x),y:Math.floor(end.y)};
+ const x=b.x-a.x,y=b.y-a.y,d=Math.hypot(x,y)||1,take=(f,bow)=>({x:a.x+x*f-y/d*bow,y:a.y+y*f+x/d*bow});
+ const check=points=>{
+  let wet=0,crossing=0;
+  for(const t of points){
+   const k=surface(t.x,t.y);
+   wet=k==='ocean'?wet+1:0;crossing=waterTile(k)?crossing+1:0;
+   if(k==='peak'||wet>sea||crossing>24)return false;
+  }
+  return true;
+ };
+ const bends=[0,Math.min(42,d*.05),Math.min(110,d*.16),Math.min(210,d*.24)];
+ for(const offset of bends.flatMap(q=>q?[q,-q]:[0])){
+  const mid1=take(.3,offset),mid2=take(.68,offset*.75);
+  // For long corridors, test far-apart samples before rasterizing thousands
+  // of cells. The full polyline is still validated at one-tile precision.
+  if(n>180&&(!regionalLandScreen(surface,a,mid1)||!regionalLandScreen(surface,mid1,mid2)||!regionalLandScreen(surface,mid2,b)))continue;
+  const path=offset?[...trail(a,mid1),...trail(mid1,mid2).slice(1),...trail(mid2,b).slice(1)]:trail(a,b);
+  if(check(path))return path;
+ }
+ const stride=24,pad=320,minX=Math.min(a.x,b.x)-pad,maxX=Math.max(a.x,b.x)+pad,minY=Math.min(a.y,b.y)-pad,maxY=Math.max(a.y,b.y)+pad;
+ const dist=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y),cost=new Map([[cellKey(a.x,a.y),0]]),queue=[{...a,g:0,f:dist(a,b),prev:null}];
+ const directions=[[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[-1,-1],[1,-1]];
+ const water=int=>surface(int.x,int.y)==='ocean';
+ for(let i=0;i<limit&&queue.length;i++){
+  // Insertion order breaks ties consistently; the frontier stays bounded.
+  let best=0;for(let j=1;j<queue.length;j++)if(queue[j].f<queue[best].f)best=j;
+  const q=queue.splice(best,1)[0];if(q.g!==cost.get(cellKey(q.x,q.y)))continue;
+  if(dist(q,b)<stride*1.75&&check(trail(q,b))){
+   const legs=[b];for(let at=q;at;at=at.prev)legs.push(at);legs.reverse();
+   const path=legs.flatMap((v,j)=>j?trail(legs[j-1],v).slice(1):[a]);
+   // Ensure a bridge's longest section cannot accidentally straddle two legs.
+   if(check(path))return path;
+  }
+  for(const [dx,dy] of directions){
+   const p={x:q.x+dx*stride,y:q.y+dy*stride};
+   if(p.x<minX||p.x>maxX||p.y<minY||p.y>maxY||water(p))continue;
+   const k=cellKey(p.x,p.y),g=q.g+dist(q,p);
+   if(g>=(cost.get(k)??Infinity)||!check(trail(q,p)))continue;
+   cost.set(k,g);queue.push({...p,g,f:g+1.16*dist(p,b),prev:q});
+  }
+ }
+ return [];
+}
+// Real diplomacy roads are surveyed against the current map. Construction
+// must lay new dry tiles; the survey can use a bridge that's already built.
+export function surveySettlementConnector(s,a,b,open){
+ if(distance(a,b)>620||!sameRealmLand(s,a,b))return [];
+ const path=surveyWideRoad((x,y)=>open(x,y)?'grass':'peak',a,b,180,0);
+ return path.length<=780?path:[];
+}
 function regionalLine(seed,a,b,gen=2){
  const key=gen+'/'+seed+'/'+[a.id,b.id].sort().join(';');
  if(regionalStrokeCache.has(key))return regionalStrokeCache.get(key);
  const [first,last]=[a,b].sort((i,j)=>i.id.localeCompare(j.id));
  const dx=last.x-first.x,dy=last.y-first.y,n=Math.hypot(dx,dy),side=(gen>=4?perlinField(seed,(first.x+last.x)/2,(first.y+last.y)/2,180,411):hash(seed,a.cx,b.cy,411))>.5?1:-1;
  const way=(f,h)=>({x:first.x+dx*f-dy/n*h,y:first.y+dy*f+dx/n*h});
- let out=[];
+ let out=gen>=6?surveyWideRoad((x,y)=>terrain(seed,x,y,gen),first,last):[];
  const bow=gen>=3?Math.min(n*.045,36):8;
- for(const w of [side*bow,-side*bow,0,19,-19,34,-34,47,-47,...(gen>=3?[64,-64,82,-82]:[])]){
+ for(const w of gen>=6?[]:[side*bow,-side*bow,0,19,-19,34,-34,47,-47,...(gen>=3?[64,-64,82,-82]:[])]){
   const mid1=way(.27,w),mid2=way(.66,w*.65);
   const line=gen>=3?curvingTrail([first,mid1,mid2,last]):[...trail(first,mid1),...trail(mid1,mid2).slice(1),...trail(mid2,last).slice(1)];
   let wet=0,longest=0;
@@ -822,7 +902,7 @@ function regionalLine(seed,a,b,gen=2){
 function regionalRoads(seed,cx,cy,gen=2){
  const id=gen+'/'+seed+'/'+cellKey(cx,cy);if(regionalRoadCache.has(id))return regionalRoadCache.get(id);
  const points=new Map(),tiers=new Map(),links=new Map(),rx=regionFor(cx,gen),ry=regionFor(cy,gen);
- const padding=gen>=3?6:3;
+ const padding=gen>=6?20:gen>=3?6:3;
  const seen=new Set();
  const add=(a,b,isHighway)=>{
   if(!a||!b||a.id===b.id||cx<Math.min(a.cx,b.cx)-padding||cx>Math.max(a.cx,b.cx)+padding||
@@ -839,13 +919,13 @@ function regionalRoads(seed,cx,cy,gen=2){
   if(hub){
    for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]]){
     const peer=regionSites(seed,x+dx,y+dy,gen).find(q=>q.role==='hub');
-    if(peer&&Math.hypot(peer.cx-hub.cx,peer.cy-hub.cy)<=(gen>=3?145:24))add(hub,peer,true);
+    if(peer&&Math.hypot(peer.cx-hub.cx,peer.cy-hub.cy)<=(gen>=3?145*realmSettlementSpacing(gen):24))add(hub,peer,true);
    }
   }
   for(const q of here.filter(a=>a!==hub)){
    if(hub)add(q,hub,false);
    else{
-    const peer=nearSites(seed,q.x,q.y,gen>=3?135:19,gen).find(a=>a.id!==q.id&&a.role==='hub');
+    const peer=nearSites(seed,q.x,q.y,gen>=3?135*realmSettlementSpacing(gen):19,gen).find(a=>a.id!==q.id&&a.role==='hub');
     if(peer)add(q,peer,false);
    }
   }
@@ -1731,7 +1811,7 @@ export function annexWorld(host,source){
     if(Number.isFinite(v.x0)&&Number.isFinite(v.y0)){v.x0+=dx;v.y0+=dy;}
     clock(v,['mealUntil','workAt','socialAt','nextHit','lastVisit','nextRefresh','guardUntil','wardUntil']);
     if(v.buffs)clock(v.buffs,Object.keys(v.buffs));
-    delete v.nav;delete v.tread;delete v.combat;delete v.combatCue;delete v.construction;
+    delete v.nav;delete v.tread;delete v.combat;delete v.combatCue;delete v.construction;delete v.watchRecruit;
     const roadTask=v.task?.kind==='road'?name(v.task.road??v.task.id):null;
     if(roadTask){if(v.task.road)v.task.road=roadTask;else v.task.id=roadTask;}
     else v.task=null;
@@ -1758,7 +1838,7 @@ export function annexWorld(host,source){
  for(const [k,raw] of mapRows(source.director??{},'towns')){
    const v=at(structuredClone(raw));v.id=name(k);if(Object.hasOwn(host.director?.towns??{},v.id))throw Error('This town would overlap an existing town.');
    if(atlasCoords.test(k))[v.cx,v.cy]=chunkAt(v.x,v.y);
-   idFields(v,['flag','leader','origin','target','parent']);v.structures=idList(v.structures);v.roster=idList(v.roster);
+   idFields(v,['flag','leader','captain','origin','target','parent']);delete v.security;v.structures=idList(v.structures);v.roster=idList(v.roster);
    if(Array.isArray(v.scoutStops))for(const point of v.scoutStops)at(point);
    if(v.project){
     move(v,'project');idFields(v.project,['flag','source']);

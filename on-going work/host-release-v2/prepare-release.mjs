@@ -135,6 +135,12 @@ if(mode==='test'){
   execFileSync(process.execPath,[join(tests,'test-pages-bountiful-resources.mjs'),join(root,'docs','realms')],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[join(tests,'test-hosted-bountiful-resources.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=48){
+  const tests=join(root,'on-going work','048-watch-and-banners');
+  for(const test of ['test-heraldry.mjs','test-town-growth.mjs','test-wider-settlements.mjs','test-settlement-security.mjs'])
+   for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+    execFileSync(process.execPath,[join(tests,test),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

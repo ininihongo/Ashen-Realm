@@ -1,3 +1,4 @@
+import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
 import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
@@ -749,6 +750,32 @@ export function createGroundChunks(limit=112){
   return active;
  };
 }
+// Draw only controlled, charted boundaries, not a grid or full-world mesh.
+export function drawReliefClaimEdges(ctx,s,p,cam,region,heraldry){
+ if(cam.fp||cam.scale>27)return;
+ const left=Math.floor((region.x-region.r)/SIDE),right=Math.floor((region.x+region.r)/SIDE);
+ const top=Math.floor((region.y-region.r)/SIDE),bottom=Math.floor((region.y+region.r)/SIDE);
+ ctx.save();ctx.lineWidth=1.25;
+ for(let cy=top;cy<=bottom;cy++)for(let cx=left;cx<=right;cx++){
+  const key=cellKey(cx,cy),owner=s.claims[key],style=owner&&p.vision[key]&&heraldry.banner(owner);
+  if(!style)continue;
+  const x=cx*SIDE,y=cy*SIDE;
+  ctx.strokeStyle=style.color+'b2';
+  for(const [dx,dy,px,py,ix,iy] of [[-1,0,x,y,0,1],[1,0,x+SIDE,y,0,1],[0,-1,x,y,1,0],[0,1,x,y+SIDE,1,0]]){
+   const other=s.claims[cellKey(cx+dx,cy+dy)];
+   if(other===owner||other&&heraldry.banner(other)?.id===style.id)continue;
+   ctx.beginPath();let count=0;
+   for(let i=0;i<SIDE;i+=2){
+    const a=px+ix*i,b=py+iy*i,u=a+2*ix,v=b+2*iy,mx=(a+u)*.5-dx*.45,my=(b+v)*.5-dy*.45;
+    if(!explored(p,mx,my)||!fogShown(cam.mist,mx,my,1))continue;
+    const start=reliefProject(cam,a,b,reliefHeight(s,a,b)+.045),end=reliefProject(cam,u,v,reliefHeight(s,u,v)+.045);
+    ctx.moveTo(start.x,start.y);ctx.lineTo(end.x,end.y);count++;
+   }
+   if(count)ctx.stroke();
+  }
+ }
+ ctx.restore();
+}
 export function createRealm3d(canvas){
  let surface=null,backend=null,version=null,waterCache=null,falls=[];
  const buildingModels=new Map(),regionStamp={},groundChunks=createGroundChunks();
@@ -768,7 +795,7 @@ export function createRealm3d(canvas){
  };
  return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
   if(!ready())return false;
-  const eye={...p,...units.get(p.id)},c=realmClimate(s);
+  const eye={...p,...units.get(p.id)},c=realmClimate(s),heraldry=factionVisuals(s);
   cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
   const width=canvas.width,height=canvas.height;
   if(backend.kind==='webgl'){if(surface.width!==width)surface.width=width;if(surface.height!==height)surface.height=height;}
@@ -803,11 +830,11 @@ export function createRealm3d(canvas){
    const spec=houseSpec(s,b),story=cam.fp?(eye.inside===b.id?houseLevel(eye):null):
     spec?houseView(b,eye,z):eye.inside===b.id||b.door?.open&&distance(eye,b)<4?0:null;
    floors.set(b.id,story);
-   const h=reliefHeight(s,b.x,b.y),snow=Math.round(c.snowCover*10)/10;
-   const stamp=[s.seed,b.id,b.type,b.x,b.y,b.hp===0,b.radius,b.angle,b.facing,h,story,spec?.variant,spec?.stories,b.door?.open,b.door?.hp===0,snow].join('/');
+   const h=reliefHeight(s,b.x,b.y),snow=Math.round(c.snowCover*10)/10,factionColor=b.type==='flag'?heraldry.banner(b.id)?.color:null;
+   const stamp=[s.seed,b.id,b.type,b.x,b.y,b.hp===0,b.radius,b.angle,b.facing,h,story,spec?.variant,spec?.stories,b.door?.open,b.door?.hp===0,snow,factionColor].join('/');
    let prior=buildingModels.get(b.id);
    if(prior?.stamp!==stamp){
-    const model=new RealmMesh();addBuildingModel(model,b,h,story,spec,snow);prior={stamp,model};
+    const model=new RealmMesh();addBuildingModel(model,factionColor?{...b,factionColor}:b,h,story,spec,snow);prior={stamp,model};
     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
    }
    scene.append(prior.model);
@@ -846,7 +873,7 @@ export function createRealm3d(canvas){
    const o={...item,...units.get(item.id)};
    if(cam.fp&&o.id===eye.id)continue;
    if(!o.dead&&!o.bed&&visible(o)&&(same(o)||o.id===eye.id)){
-    const h=realmVisualHeight(s,o);addActorModel(scene,o,h,t,combatTime);
+    const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
     if(o.wardHP>0)wards.push({o,h});
     if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
@@ -867,6 +894,7 @@ export function createRealm3d(canvas){
   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
 
   if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
+  drawReliefClaimEdges(ctx,s,p,cam,region,heraldry);
   drawSky(ctx,s,c,cam,t,!!eye.inside,true);
   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
   for(const {sign,h} of entranceLabels){
@@ -924,7 +952,7 @@ export function createRealm3d(canvas){
     }
     continue;
    }
-   if(f.k==='rally'){
+   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
     const age=(combatTime-f.t)/.68;
     if(age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
      const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));

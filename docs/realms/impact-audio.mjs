@@ -5,6 +5,7 @@ const level=o=>o.inside?Math.max(0,Math.round(o.houseHeight??0)):0;
 export const impactSpace=(a,b)=>(a.inside??null)===(b.inside??null)&&level(a)===level(b);
 export const impactKind=f=>{
  if(f.sound===false||!f.impactId)return null;
+ if(f.k==='townAlarm'||f.k==='watchMuster')return 'watchAlarm';
  if(f.k==='rally')return f.contact==='orc'?'orcRally':'goblinRally';
  if(f.contact==='guard'||f.contact==='shield')return f.k==='break'?'break':'block';
  if(f.contact==='door'||f.contact==='cover')return 'wood';
@@ -40,7 +41,7 @@ const palette={
  stone:[310,130,980,.12,'triangle',.66],foliage:[151,53,1390,.15,'sine',.78],water:[520,180,760,.17,'sine',.33],
  block:[770,370,1550,.20,'triangle',.42],break:[335,123,670,.18,'sawtooth',.40],
  magic:[230,64,820,.31,'sine',.63],ward:[540,880,680,.24,'sine',.20],
- orcRally:[138,107,490,.34,'sawtooth',.60],goblinRally:[324,229,970,.25,'sawtooth',.46]
+ orcRally:[138,107,490,.34,'sawtooth',.60],goblinRally:[324,229,970,.25,'sawtooth',.46],watchAlarm:[282,182,840,.28,'triangle',.48]
 };
 export function impactSettings(raw){
  return {muted:raw?.muted===true,volume:Number.isFinite(raw?.volume)?clamp(raw.volume,0,100):45};
@@ -71,7 +72,7 @@ export function createImpactAudio(Audio=globalThis.AudioContext??globalThis.webk
    const at=ctx.currentTime;
    if(at-budgetAt>.12){budgetAt=at;budget=0;}
    if(budget++>=6)return false;
-   const [pitch,tail,cut,life,type,mix]=preset,call=kind==='orcRally'||kind==='goblinRally';
+   const [pitch,tail,cut,life,type,mix]=preset,call=kind==='orcRally'||kind==='goblinRally'||kind==='watchAlarm';
    const output=ctx.createGain(),stereo=ctx.createStereoPanner?.();
    if(stereo){stereo.pan.value=clamp(pan,-.78,.78);output.connect(stereo);stereo.connect(master);}else output.connect(master);
    output.gain.value=clamp(strength,0,1)*.7;

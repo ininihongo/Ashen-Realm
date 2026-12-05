@@ -1,3 +1,4 @@
+import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
 import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
@@ -141,6 +142,7 @@ function person(ctx,o,x,y,z,color,combatTime){
  stroke(ctx,x-r*.38,y+r*.28,x-r*.56+stride,y+r*.74-stride*.65,'#1e2630',r*.29);
  stroke(ctx,x+r*.35,y+r*.27,x+r*.52-stride,y+r*.74+stride*.65,'#1e2630',r*.29);
  shape(ctx,[[x-r*.65,y-r*.21],[x+r*.65,y-r*.21],[x+r*.49,y+r*.47],[x-r*.49,y+r*.47]],o.armor==='armor'?'#98abb1':o.armor==='robes'?'#584b8e':color);
+ if((o.armor==='armor'||o.armor==='robes')&&o.factionColor)stroke(ctx,x-r*.27,y-r*.09,x+r*.28,y+r*.33,o.factionColor,Math.max(1,r*.24));
  dot(ctx,x,y-r*.62,r*.41,'#d4ae84');
  ellipse(ctx,x,y-r*.76,r*.39,r*.19,o.armor==='armor'?'#9cafb4':'#3c2824');
  if(o.role&&Number.isFinite(o.aimX)&&z>=11)dot(ctx,x+Math.cos(forward)*r*.31,y-r*.62+Math.sin(forward)*r*.31,r*.095,'#302923');
@@ -230,7 +232,7 @@ function building(ctx,b,x,y,z){
  const r=z*b.radius;
  if(!b.hp){shape(ctx,[[x-r*.7,y],[x-r*.3,y-r*.38],[x+r*.65,y-r*.1],[x+r*.52,y+r*.3]],'#666461');return;}
  if(b.type==='flag'){
-  stroke(ctx,x,y+r*.46,x,y-r*.75,'#e3c68d',Math.max(1,r*.12));shape(ctx,[[x,y-r*.74],[x+r*.8,y-r*.61],[x+r*.55,y-r*.36],[x,y-r*.38]],'#eb9966');return;
+  stroke(ctx,x,y+r*.46,x,y-r*.75,'#e3c68d',Math.max(1,r*.12));shape(ctx,[[x,y-r*.74],[x+r*.8,y-r*.61],[x+r*.55,y-r*.36],[x,y-r*.38]],b.factionColor??'#eb9966');return;
  }
  ellipse(ctx,x,y+r*.42,r,r*.44,'#14221db7');
  if(b.type==='tent'){
@@ -287,7 +289,7 @@ function classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1){
  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
  return true;
 }
-function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
+function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
  const width=cam.w,height=cam.h,z=cam.scale;
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const mist=cam.mist,roadNames=z>9,snow=Math.round(c.snowCover*14)/14,b=Math.round(c.blend*16)/16;
@@ -300,7 +302,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
   const mask=p.vision[cellKey(cx,cy)],sx=cx*SIDE,sy=cy*SIDE;if(!mask)continue;
-  const claim=s.claims[cellKey(cx,cy)];
+  const claim=s.claims[cellKey(cx,cy)],ink=claim?(heraldry.banner(claim)?.color??'#e6b350'):null;
   for(let yy=0;yy<SIDE;yy++){
    const row=mask[yy];if(!row)continue;
    for(let xx=0;xx<SIDE;xx++){
@@ -326,8 +328,8 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
     if(!fogShown(mist,x+.5,y+.5,6,true))continue;
     if(z>5&&t==='peak')shape(ctx,[[tx+z*.18,ty+z*.83],[tx+z*.54,ty+z*.19],[tx+z*.81,ty+z*.84]],'#b2b4aa7f');
     if(claim){
-     ctx.fillStyle='#e6b35028';ctx.fillRect(tx,ty,z,z);
-     if(z>6&&(!xx||!yy||xx===15||yy===15))stroke(ctx,tx,ty,tx+z,ty,'#e3bb6a4a',.7);
+     ctx.fillStyle=ink+'35';ctx.fillRect(tx,ty,z,z);
+     if(z>6&&(!xx||!yy||xx===15||yy===15))stroke(ctx,tx,ty,tx+z,ty,ink+'87',.8);
     }
     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
@@ -381,14 +383,14 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges){
  }
 }
 const mapRegionStamps=new WeakMap();
-function drawCachedMap(canvas,ctx,s,p,cam,c){
+function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
  let atlas=mapAtlases.get(canvas);
  const z=cam.scale,w=cam.w,h=cam.h,pad=Math.max(112,z*2.6);
  let track=mapRegionStamps.get(canvas);if(!track){track={};mapRegionStamps.set(canvas,track);}
  const keep=atlas&&atlas.scale===z&&atlas.w===w&&atlas.h===h&&Math.abs(atlas.x-cam.x)*z<=pad*.75&&Math.abs(atlas.y-cam.y)*z<=pad*.75;
  const cx=keep?atlas.x:cam.x,cy=keep?atlas.y:cam.y,rx=(w/2+pad)/z,ry=(h/2+pad)/z;
  const stamp=regionMapStamp(track,s,p,cx-rx,cy-ry,cx+rx,cy+ry);
- const version=[fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
+ const version=[heraldry.stamp,fogStamp(cam.mist),s.seed,s.settlementGen,canvas.width,canvas.height,p.role,stamp,s.waterFeeds?0:s.waterRevision??0,c.index,c.blendTo,Math.round(c.blend*16),Math.round(c.snowCover*14),s.directed?Math.round(tideLevel(s)*6):0].join('/');
  if(!atlas||atlas.version!==version||atlas.scale!==z||atlas.w!==w||atlas.h!==h||
     Math.abs(atlas.x-cam.x)*z>pad*.75||Math.abs(atlas.y-cam.y)*z>pad*.75){
   const surface=atlas?.surface??canvas.ownerDocument.createElement('canvas');
@@ -401,7 +403,7 @@ function drawCachedMap(canvas,ctx,s,p,cam,c){
   const layer=surface.getContext('2d',{alpha:false});
   layer.setTransform(ratio,0,0,ratio,0,0);
   const falls=[],bridges=[],mistMask=cam.mist?exploredPath(p,{...cam,x:cx,y:cy,w:pw,h:ph}):null;
-  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges);
+  mapArt(layer,s,p,{...cam,x:cx,y:cy,w:pw,h:ph},c,canvas.ownerDocument,falls,bridges,heraldry);
   atlas={surface,version,w,h,pw,ph,pad,x:cx,y:cy,scale:z,falls,bridges,mistMask};mapAtlases.set(canvas,atlas);
  }
  ctx.drawImage(atlas.surface,(atlas.x-cam.x)*z-atlas.pad,(atlas.y-cam.y)*z-atlas.pad,atlas.pw,atlas.ph);
@@ -616,7 +618,7 @@ export function drawRallyCall(ctx,x,y,scale,age,kind){
  ctx.font='700 '+size+'px system-ui,sans-serif';ctx.lineWidth=3;
  ctx.strokeStyle='#241811';
  ctx.fillStyle=kind==='orc'?'#ffc18b':'#ffdfa0';
- const line=kind==='orc'?'To arms!':'Over here!';
+ const line=kind==='orc'?'To arms!':kind==='muster'?'Muster at the banner!':kind==='watch'?'Watch, to me!':kind==='resident'?'Guards!':'Over here!';
  const rise=Math.min(14,scale*.36)*age;
  ctx.strokeText(line,x,y-rise);ctx.fillText(line,x,y-rise);ctx.restore();
 }
@@ -633,7 +635,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  const X=x=>(x-cam.x)*z+width/2,Y=y=>(y-cam.y)*z+height/2;
  const x0=Math.floor(cam.x-width/z/2)-1,x1=Math.ceil(cam.x+width/z/2)+1,y0=Math.floor(cam.y-height/z/2)-1,y1=Math.ceil(cam.y+height/z/2)+1;
  const c=realmClimate(s);
- const atlas=drawCachedMap(canvas,ctx,s,p,cam,c);
+ const heraldry=factionVisuals(s),atlas=drawCachedMap(canvas,ctx,s,p,cam,c,heraldry);
  drawMovingWater(canvas,ctx,s,p,cam,time);
  for(const bridge of atlas?.bridges??[])if(bridge.x>x0&&bridge.x<x1&&bridge.y>y0&&bridge.y<y1&&fogShown(cam.mist,bridge.x,bridge.y,2))
   drawClassicBridge(ctx,bridge,X,Y,z);
@@ -708,10 +710,10 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    const story=houseView(b,eye,z);stories.set(b.id,story);
    if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
    else floorPlan(ctx,b,x,y,z,time,spec,story);
-  }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),roofs[b.type]??architectureStyle(b).tiles);
+  }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),(b.type==='flag'?heraldry.banner(b.id)?.color:null)??roofs[b.type]??architectureStyle(b).tiles);
   else if(s.directed&&b.type!=='flag'&&b.hp>0){
    if(show)floorPlan(ctx,b,x,y,z,time);else houseRoof(ctx,b,x,y,z,c.snowCover,null);
-  }else building(ctx,b,x,y,z);
+  }else building(ctx,b.type==='flag'?{...b,factionColor:heraldry.banner(b.id)?.color}:b,x,y,z);
  }
  for(const sign of entranceLabels)drawEntrancePlaque(ctx,sign,X(sign.x),Y(sign.y),z,-z*.20);
  if(z>=7){
@@ -738,7 +740,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
  for(const o of ents){
   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
   if(o.ghost)ctx.globalAlpha=.42;
-  if(z>=10)person(ctx,o,x,y,z,color,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),color);
+  const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
   if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
@@ -782,7 +784,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    }
    continue;
   }
-  if(f.k==='rally'){
+  if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
    const age=(combatTime-f.t)/.68;
    if(z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
    continue;

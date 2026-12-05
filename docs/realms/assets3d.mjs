@@ -238,7 +238,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
  const ogre=monster&&(orc||!o.warKind&&(o.tier>=3||/ogre/i.test(o.creature??''))),wight=monster&&!ogre&&!o.warKind&&(o.tier===2||/wight/i.test(o.creature??''));
  const goblin=monster&&!ogre&&!wight,scale=orc?1.16:ogre?1.37:hob?1.04:goblin?.79:1;
  const build=ogre?1.23:hob?1.08:goblin?.94:.89+(num%7)*.035;
- const hue=o.ghost?'#91c2cf':monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length],hairColor=hair[(num>>>5)%hair.length];
+ const hue=o.ghost?'#91c2cf':o.factionColor??(monster?(orc?'#783e38':hob?'#76604f':ogre?'#786751':wight?'#565889':'#806845'):role===2?'#bd713f':role?'#428878':watch?'#49647c':cloth[num%cloth.length]),hairColor=hair[(num>>>5)%hair.length];
  const sx=(a,b)=>x+sideX*a*build+faceX*b,sy=(a,b)=>y+sideY*a*build+faceY*b;
  const p=(a,b,z)=>[sx(a,b),sy(a,b),h+z*scale];
  const box=(a,b,z,w,d,t,color,turn=0)=>mesh.box(sx(a,b),sy(a,b),h+z*scale,d,w*build,t*scale,color,yaw+turn);
@@ -319,6 +319,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   joint(0,0+lean,.874,.110,.115,.111,.117,.061,'#83949f',8);
   joint(0,0+lean,.935,.111,.117,.081,.084,.065,'#9caab1',8);
   box(0,.118+lean,.829,.145,.036,.041,'#526674');
+  if(o.factionColor)box(0,.156+lean*.85,.511,.104,.025,.153,o.factionColor);
  }else if(o.weapon==='wand'||o.weapon==='spellstaff'||wight){
   joint(0,0+lean,.885,.135,.152,.089,.105,.071,shade(hue,-.16),8);
   joint(0,0+lean,.956,.089,.105,.038,.043,.044,wight?'#797c9b':shade(hue,.08),8);
@@ -334,7 +335,7 @@ export function addActorModel(mesh,o,h,time=0,combatTime=time){
   if(ogre)for(const a of [-1,1])joint(a*.063,.115+lean,.777,.014,.013,.008,.008,.068,'#e6d6a8',5);
  }
  if(role||o.party){
-  const cape=role===2?'#a94139':role?'#377e75':'#6e8277';
+  const cape=o.factionColor??(role===2?'#a94139':role?'#377e75':'#6e8277');
   mesh.quad(p(-.14,-.112,.665),p(.14,-.112,.665),p(.175,-.171,.31),p(-.175,-.171,.31),cape);
   mesh.quad(p(-.175,-.171,.31),p(.175,-.171,.31),p(.14,-.112,.665),p(-.14,-.112,.665),shade(cape,-.07));
  }else if(!monster&&!watch){
@@ -610,7 +611,7 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
  if(type==='flag'){
   box(0,0,0,.12,.12,1.47,'#7f5b3f');
   box(0,0,1.45,.18,.18,.10,'#c9a260');
-  const c='#d08257';
+  const c=b.factionColor??'#d08257';
   mesh.quad([b.x,b.y+.032,h+1.39],[b.x+.55,b.y+.04,h+1.34],[b.x+.51,b.y+.055,h+1.02],[b.x,b.y+.032,h+1.00],c);
   mesh.quad([b.x,b.y+.032,h+1.00],[b.x+.51,b.y+.055,h+1.02],[b.x+.55,b.y+.04,h+1.34],[b.x,b.y+.032,h+1.39],shade(c,-.09));
   return;
