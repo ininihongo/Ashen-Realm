@@ -489,7 +489,7 @@ if(!OFFLINE)setInterval(fetchCatalog,180000);
 function begin(){
  impacts.reset(s.impactSerial??0);contactUntil=0;
  enableDirector(s,{combat:true});
- if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+ if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');

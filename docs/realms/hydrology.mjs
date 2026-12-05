@@ -1,4 +1,4 @@
-import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,riverShoulderWidth,roadAt} from './world.mjs';
+import {cellKey,hash,terrain,groundHeight,marineWaterAt,oceanWaterAvailable,drawOceanWater,returnOceanWater,realmOption,markWaterChanged,looseWaterAt,wallBlocks,chunkAt,SIDE,MOBILE_WATER_LIMIT,sameRealmLand,riverCrossSection,nearbyBuildings,riverShoulderWidth,roadAt,naturalRealmTerrain,waterUnitHeight} from './world.mjs';
 import {placeLooseWater,wakeVoxel,VOXEL_EDIT_MAX} from './voxels.mjs';
 
 const HYDRO_SIDE=16,HYDRO_MAX_REGIONS=24,HYDRO_MAX_SNOW=4096,HYDRO_STEP=2.8;
@@ -76,13 +76,14 @@ function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  if(pending.length)markWaterChanged(s);
  return true;
 }
+const riverChartTarget=s=>s.waterPacking===80?6:s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
 function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
- const compact=s.deepRiverVersion===2,wide=s.waterPacking===40,goal=wide?5:compact?4:3;
- const surveyUnit=wide?.025:compact?.05:.1,sites=wide?Object.values(s.construction??{}):[];
+ const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal===6;
+ const surveyUnit=waterUnitHeight(s),sites=wide?Object.values(s.construction??{}):[];
  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
  let need=0,channel=false,extraFeeds=0,extraBeds=0;
- const rawKind=(x,y)=>atlas?terrain(s,x,y):terrain(s.seed,x,y,s.settlementGen);
+ const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
  const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
    s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
    wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
@@ -95,7 +96,9 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   // Do not carve through player earthwork, roads, bridge supports, walls,
   // building footprints, or a place deliberately drained in an old save.
   const oldBed=beds[k]??0;
-  if(oldBed&&!compact||protectedTile(x,y,k)||opening&&(s.nodes?.[k]||pools[k]))continue;
+  // Old widened charts keep the exact wet footprint and the stock they
+  // actually have. After halving the column, only regrade untouched beds.
+  if(fine&&existing===5&&!oldBed||oldBed&&!compact||protectedTile(x,y,k)||opening&&!oldBed&&(s.nodes?.[k]||pools[k]))continue;
   if(opening&&!riverSteps.some(([dx,dy])=>{
    const u=x+dx,v=y+dy,key=cellKey(u,v);
    return sameRealmLand(s,{x:x+.5,y:y+.5},{x:u+.5,y:v+.5})&&rawKind(u,v)==='river'&&feeds[key]!==0&&
@@ -108,8 +111,9 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   // becoming a second trough. The coastal taper meets the same estuary.
   const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
-  const target=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
-  const precision=wide?4:compact?2:1,fullDepth=nominal*surveyUnit;
+  const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+  const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
+  const precision=fine?8:wide?4:compact?2:1,fullDepth=nominal*surveyUnit;
   const cut=Math.max(1/precision,Math.min(100,Math.round((prior-target+fullDepth)*10*precision)/precision));
   // A previously charted bed keeps precisely the water it really holds:
   // no refills of partially harvested channels and no ocean debit twice.
@@ -134,7 +138,7 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
 export function prepareRiverChunk(s,cx,cy){
  if(!riverStreaming(s))return;
  const id=cellKey(cx,cy),chart=s.riverChart??={};
- const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:deep?3:2;
+ const connected=s.waterFlowPace===2,deep=s.deepRiverVersion>=1,goal=riverChartTarget(s);
  if(chart[id]&&(!connected||chart[id]>=goal))return false;
  const atlas=s.atlas?.length?s.atlas:null;
  let known=atlas?riverSurveyAt.get(s):null;
@@ -170,7 +174,7 @@ function hydroStockRivers(s,state,active){
  if(!riverStreaming(s)||s.time<(state.riverAt??0))return;
  state.riverAt=s.time+.62;
  if(s.waterFlowPace===2){
-  const goal=s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+  const goal=riverChartTarget(s);
   // Repair existing saves near the player first, then visit older charted
   // chunks with the same bounded budget whether or not they are rendered.
   const chart=s.riverChart??={};

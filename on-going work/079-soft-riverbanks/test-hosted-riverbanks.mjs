@@ -6,7 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const hostRoot=resolve(process.argv[2]??'host'),importHost=f=>import(pathToFileURL(resolve(hostRoot,f)));
-const release=Number(process.argv[3]??79),packed=release>=80;
+const release=Number(process.argv[3]??79),packed=release>=80,fine=release>=82,packing=fine?80:40;
 const {unwrapLocalState}=await importHost('worker/local-transfer.mjs');
 const {setRealmOptions,cellKey,groundHeight,waterSurfaceLevel,waterUnitHeight}=await importHost('public/realms/world.mjs');
 const {createRealm,enableDirector}=await importHost('public/realms/sim.mjs');
@@ -43,12 +43,12 @@ try{
  s.waterCycle.taken=0;s.waterCycle.returned=0;
  assert(setRealmOptions(s,{weatherIntensity:0,voxelDynamics:0,tideStrength:0,hazards:0}).ok);
  const X=57,Y=-128,sx=57,sy=-130,key=cellKey(X,Y),shore=cellKey(sx,sy);
- s.riverChart={};s.riverBeds={};s.deepRiverVersion=packed?2:1;delete s.waterPacking;
+ s.riverChart={};s.riverBeds={};s.deepRiverVersion=packed?2:1;if(fine)s.waterPacking=40;else delete s.waterPacking;
  const zones=[[3,-9],[3,-8],[4,-9],[4,-8]];
  for(const at of zones)prepareRiverChunk(s,...at);
  const previousHead=waterSurfaceLevel(s,X,Y),previousBed=groundHeight(s,X+.5,Y+.5);
  const oldCore=s.riverBeds[key],oldShore=s.riverBeds[shore],oldStored=s.waterFeeds[key];
- assert(oldCore>0&&oldShore>0&&oldStored>=30&&previousHead-previousBed>(packed?1.5:3),JSON.stringify({oldCore,oldShore,oldStored,previousHead}));
+ assert(oldCore>0&&oldShore>0&&oldStored>=30&&previousHead-previousBed>(fine?.75:packed?1.5:3),JSON.stringify({oldCore,oldShore,oldStored,previousHead}));
  const widened='57,-131',edited='55,-128';const editedBefore=s.riverBeds[edited];
  (s.tileEarth??={})[edited]=3;
  for(const p of Object.values(s.players)){
@@ -61,11 +61,11 @@ try{
  let one,two;
  for(let i=0;i<24;i++){
   await sleep(650);one=await owner({action:'status'});two=await guest({action:'status'});
-  if(packed ? one.world?.waterPacking===40&&two.world?.waterPacking===40&&one.world.riverBeds?.[widened]&&two.world.riverBeds?.[widened] : one.world?.deepRiverVersion===2&&two.world?.deepRiverVersion===2&&one.world.riverBeds?.[key]<oldCore&&two.world.riverBeds?.[key]<oldCore)break;
+  if(packed ? one.world?.waterPacking===packing&&two.world?.waterPacking===packing&&one.world.riverBeds?.[widened]&&two.world.riverBeds?.[widened]&&(!fine||unwrapLocalState(db.prepare('SELECT state FROM rooms WHERE id=?').get(room).state).world.riverChart['3,-9']===6) : one.world?.deepRiverVersion===2&&two.world?.deepRiverVersion===2&&one.world.riverBeds?.[key]<oldCore&&two.world.riverBeds?.[key]<oldCore)break;
  }
  assert(one.ok&&two.ok);
  for(const {world:w} of [one,two]){
-  assert.equal(w.deepRiverVersion,2);assert.equal(waterUnitHeight(w),packed?.025:.05);
+  assert.equal(w.deepRiverVersion,2);assert.equal(waterUnitHeight(w),fine?.0125:packed?.025:.05);
   if(packed){assert(w.riverBeds[widened]>0,JSON.stringify({oldCore,core:w.riverBeds[key],widened:w.riverBeds[widened]}));assert(w.waterFeeds[widened]>=3);assert.equal(w.waterFeeds[key],oldStored);}
   else assert(w.riverBeds[shore]<oldCore/3);
   assert.equal(w.riverBeds[edited],editedBefore);
@@ -81,7 +81,7 @@ try{
  const saved=unwrapLocalState(db.prepare('SELECT state FROM rooms WHERE id=?').get(room).state).world;
  const mass=s=>[s.voxelWater,s.waterFeeds,s.snowWater].reduce((n,row)=>n+Object.values(row??{}).reduce((a,b)=>a+b,0),0)-(s.waterCycle.taken-s.waterCycle.returned);
  assert.equal(mass(saved),0);
- if(packed){assert.equal(saved.waterPacking,40);assert.equal(saved.riverChart['3,-9'],5);}
+ if(packed){assert.equal(saved.waterPacking,packing);assert.equal(saved.riverChart['3,-9'],fine?6:5);}
  for(const file of ['feedback.mjs','hydrology.mjs']){
   const res=await fetch(url+'/realms/'+file);assert(res.ok);
   assert((await res.text()).includes(file==='feedback.mjs'?'feedbackDraft':'prepareDeepRiverChunk'));

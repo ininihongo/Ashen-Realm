@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const load=f=>import(pathToFileURL(resolve(process.argv[2],f)));
+const {createRealm,enableDirector,enableSteadyWater,takeSurfaceWater}=await load('sim.mjs');
+const {enableOceanCycle,prepareRiverChunk}=await load('hydrology.mjs');
+const {advanceLiquidWindow,noticeVoxelSources,placeLooseWater,wakeVoxel}=await load('voxels.mjs');
+const {groundHeight,cellKey,terrain,waterUnitHeight,waterSurfaceLevel,waterHarvestInfo,setRealmOptions,drawOceanWater,returnOceanWater,VOXEL_HEIGHT}=await load('world.mjs');
+const {waterRenderHead,smoothWaterOpacity}=await load('terrain3d.mjs');
+const close=(a,b)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+const center=[57,-128],coast=[57,-130],shelf=[57,-131],pool=[0,0],outlet=[1,0];
+const area=[[3,-9],[3,-8],[4,-9],[4,-8]],calm={wind:0,temperature:10,rain:0,snow:0,hail:0};
+const bed=(s,[x,y])=>groundHeight(s,x+.5,y+.5),surface=(s,p)=>waterSurfaceLevel(s,...p),depth=(s,p)=>surface(s,p)-bed(s,p);
+const sum=s=>Object.values(s??{}).reduce((a,b)=>a+b,0);
+const mass=s=>sum(s.voxelWater)+sum(s.waterFeeds)+sum(s.snowWater)+s.waterCycle.returned-s.waterCycle.taken;
+function make(fine=false){
+ const s=createRealm(123,3);enableDirector(s);enableOceanCycle(s);s.localDialogue=true;
+ enableSteadyWater(s,true,true,true,true,fine);
+ assert(setRealmOptions(s,{voxelDynamics:1,tideStrength:0,hazards:0,weatherIntensity:0}).ok);
+ for(const at of area)prepareRiverChunk(s,...at);
+ return s;
+}
+const old=make(),newRealm=make(true),s=JSON.parse(JSON.stringify(old));
+assert.equal(terrain(old,...shelf),'river');
+const ocean=(()=>{for(let y=-144;y<-112;y++)for(let x=40;x<78;x++)if(terrain(old,x,y)==='ocean')return [x,y]})();
+assert(ocean);
+const protectedIDs=['56,-128','57,-129','58,-127'];
+const protectedPlaces=protectedIDs.map(id=>id.split(',').map(Number));
+(s.tileEarth??={})[protectedIDs[0]]=2;
+s.roads[protectedIDs[1]]=1;
+const dried=s.waterFeeds[protectedIDs[2]];
+assert(dried>0);assert(returnOceanWater(s,dried));s.waterFeeds[protectedIDs[2]]=0;
+const cuts=protectedPlaces.map(p=>bed(s,p)),ledger=s.waterCycle.taken,stock=structuredClone(s.waterFeeds);
+assert(enableSteadyWater(s,true,true,true,true,true));assert(!enableSteadyWater(s,true,true,true,true,true));
+assert(!enableSteadyWater(s,true,true,true,true),'older initialization cannot downgrade the density');
+assert.equal(waterUnitHeight(s),.0125);assert.equal(VOXEL_HEIGHT,.1);
+for(const at of area)prepareRiverChunk(s,...at);
+assert.equal(s.riverChart['3,-8'],6);
+assert.deepEqual(Object.keys(s.riverBeds).sort(),Object.keys(old.riverBeds).sort(),'existing channel is equally wide');
+assert.deepEqual(s.waterFeeds,stock,'survey cannot refill or drain existing channel stock');
+assert.equal(s.waterCycle.taken,ledger);assert.equal(mass(s),0);
+assert.equal(terrain(s,...shelf),'river');assert.equal(terrain(newRealm,...shelf),'river');
+for(const [i,p] of protectedPlaces.entries())close(bed(s,p),cuts[i]);
+for(const p of [center,coast,shelf]){
+ close(depth(s,p),depth(old,p)*.5);close(depth(newRealm,p),depth(old,p)*.5);
+ close(waterRenderHead(s,...p),surface(s,p));assert(smoothWaterOpacity(depth(s,p))>0);
+}
+close(depth(s,center),.4);
+assert(surface(s,center)<surface(old,center));
+assert(Math.abs(surface(s,center)-surface(s,shelf))<.045,'a wide graded surface, not a center trench');
+close(surface(s,ocean),surface(old,ocean));
+assert(drawOceanWater(s,80));assert(placeLooseWater(s,...pool,80,false));close(depth(s,pool),1);
+assert.deepEqual(waterHarvestInfo(s,...pool),{type:'pool',draws:80,amount:8,drawSize:.1});
+assert(takeSurfaceWater(s,...pool));close(depth(s,pool),.9875);
+const saved=JSON.parse(JSON.stringify(s));assert(!enableSteadyWater(saved,true,true,true,true,true));
+close(depth(saved,center),.4);
+saved.tileEarth[cellKey(...outlet)]=-4;wakeVoxel(saved,...pool);
+const before=mass(saved);
+for(let i=0;i<55;i++){const time=saved.time;saved.time+=.2;noticeVoxelSources(saved,[]);advanceLiquidWindow(saved,time,[],()=>calm);}
+assert(saved.voxelWater[cellKey(...outlet)]>0,'compact water still flows downhill');
+assert.equal(mass(saved),before);
+console.log('PASS 082: 80 packets per height, half-depth water on retained wide riverbeds, shared shallows, protected edits and drains, exact finite stock, unchanged tide and bucket yield, persistent moving water.');
