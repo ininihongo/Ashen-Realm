@@ -283,6 +283,20 @@ function viableSubmission(s,loserBand,loser,winner,chief){
  const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
  return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
 }
+function impressedByWarband(s,chief,retinue,peer){
+ // Only unled wilderness parties volunteer. A rival chief never abandons
+ // command, and settlement/campaign membership isn't admitted to this system.
+ if(peer.chief||peer.units.some(n=>n.combat||n.battleRally?.until>s.time))return false;
+ const size=retinue.length,small=peer.units.length;
+ if(size<6||size<2*small||size-small<4)return false;
+ const advantage=bandVitality(retinue)/bandVitality(peer.units);
+ if(advantage<1.6)return false;
+ const kind=peer.band.kind;
+ const chance=Math.min(.9,(kind==='goblin'?.55:.40)+(advantage-1.6)*.16);
+ // Once per pairing, not a new roll each simulation tick or after a reload.
+ const {seed}=realmLocalCoordinates(s,chief.x,chief.y);
+ return hash(seed,wildNameSeed(chief.id),wildNameSeed(peer.band.id),17394)<chance;
+}
 export function advanceWildWarbands(s,nearby,log=()=>{}){
  const bands=s.hostileBands,d=s.director;
  if(!bands||!d||s.time<(d.wildBandAuditAt??0))return;
@@ -327,6 +341,13 @@ export function advanceWildWarbands(s,nearby,log=()=>{}){
    .find(n=>{const peer=views.get(n.bandId);return peer&&!peer.band.mergedInto&&!peer.band.clash&&(peer.band.parleyUntil??0)<=s.time;});
   if(!pick)continue;
   const peer=views.get(pick.bandId);
+  if(impressedByWarband(s,chief,units,peer)){
+   takeBandSurvivors(s,band,peer.band,chief);
+   // Even a resting party has a meeting point; the recruits walk there.
+   band.goal??={x:chief.x,y:chief.y};
+   bannerWords(s,chief,`A roaming ${peer.band.kind==='goblin'?'Goblin':'Orc'} band joined the chieftain without a fight.`,log);
+   continue;
+  }
   band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
   peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
   bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
