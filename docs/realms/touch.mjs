@@ -26,7 +26,7 @@ export function createMapTapGesture({single,double,clock=()=>performance.now(),s
   }
  };
 }
-export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap}){
+export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
  const root=canvas.parentElement,layer=document.createElement('div');
  layer.className='touch-controls';layer.hidden=true;
  layer.innerHTML='<div class="touch-pad" hidden aria-hidden="true"><i></i></div>';
@@ -34,13 +34,36 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
  const gestures=createMapTapGesture({single:e=>{if(canPlay())tap(e);},
   double:e=>{if(canPlay()&&canDouble())doubleTap(e);}});
  root.append(layer);
- let finger=null;const secondary=new Map();
+ let finger=null,touchSeen=false,sprintFinger=null,lastSprintTap=-Infinity;
+ const secondary=new Map(),coarse=matchMedia('(any-pointer: coarse)');
+ const refreshSprint=()=>{if(sprintButton)sprintButton.hidden=!(touchSeen||coarse.matches||navigator.maxTouchPoints>0)||!canSprint();};
+ if(sprintButton){
+  sprintButton.addEventListener('pointerdown',e=>{
+   if(e.pointerType!=='touch'||sprintFinger!==null||!canSprint())return;
+   e.preventDefault();sprintFinger=e.pointerId;
+   sprintButton.setPointerCapture(e.pointerId);
+  });
+  sprintButton.addEventListener('pointerup',e=>{
+   if(e.pointerId!==sprintFinger)return;
+   sprintFinger=null;e.preventDefault();lastSprintTap=performance.now();
+   const r=sprintButton.getBoundingClientRect();
+   if(canSprint()&&e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom)toggleSprint();
+  });
+  for(const kind of ['pointercancel','lostpointercapture'])sprintButton.addEventListener(kind,e=>{if(e.pointerId===sprintFinger)sprintFinger=null;});
+  sprintButton.addEventListener('click',e=>{
+   // Direct pointer taps also work as a second finger beside the joystick.
+   // Suppress their compatibility click, but retain mouse and keyboard use.
+   if(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents||e.detail>0&&performance.now()-lastSprintTap<500)return;
+   if(canSprint())toggleSprint();
+  });
+  coarse.addEventListener?.('change',refreshSprint);
+ }
  function clearStick(){finger=null;pad.hidden=true;move(0,0);}
  function reset(){clearStick();secondary.clear();gestures.clear();}
  function start(event){
   if(event.pointerType!=='touch'||!canPlay())return;
   event.preventDefault();
-  layer.hidden=false;
+  touchSeen=true;layer.hidden=false;refreshSprint();
   const id=event.pointerId;
   if(finger||secondary.size){
    if(secondary.size>=3)return;
@@ -83,9 +106,9 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
  canvas.addEventListener('pointerdown',start,{passive:false});
  canvas.addEventListener('pointermove',onMove);
  for(const name of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(name,end);
- const refresh=()=>{layer.hidden=!canPlay()||(!matchMedia('(any-pointer: coarse)').matches&&navigator.maxTouchPoints===0);if(layer.hidden)reset();};
+ const refresh=()=>{layer.hidden=!canPlay()||(!touchSeen&&!coarse.matches&&navigator.maxTouchPoints===0);if(layer.hidden)reset();refreshSprint();};
  window.addEventListener('blur',reset);
  new MutationObserver(refresh).observe(document.getElementById('lobby'),{attributes:true,attributeFilter:['hidden']});
  refresh();
- return {reset};
+ return {reset,refreshSprint};
 }

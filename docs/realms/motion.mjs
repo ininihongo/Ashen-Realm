@@ -15,9 +15,9 @@ export function motionBuffer(){
   [dx,dy]=dir;
   const n=Math.min(ms,REALM_MOTION_MS*3-spent);
   if(n<.001)return 0;
-  const last=pending.at(-1);sprint=sprint===true;
-  if(last&&last[0]===dx&&last[1]===dy&&(last[3]===true)===sprint)last[2]+=n;
-  else if(pending.length<144)pending.push(sprint?[dx,dy,n,true]:[dx,dy,n]);
+  const last=pending.at(-1);sprint=sprint==='auto'?'auto':sprint===true;
+  if(last&&last[0]===dx&&last[1]===dy&&(last[3]??false)===sprint)last[2]+=n;
+  else if(pending.length<144)pending.push(sprint?[dx,dy,n,sprint]:[dx,dy,n]);
   else return 0;
   active=true;spent+=n;
   return n;
@@ -32,7 +32,7 @@ export function motionBuffer(){
    const path=[];let limit=REALM_MOTION_MS;
    while(path.length<32&&limit>.001&&pending.length){
     const [dx,dy,ms,sprint]=pending[0],n=Math.min(limit,ms);
-    path.push(sprint?[dx,dy,n,true]:[dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
+    path.push(sprint?[dx,dy,n,sprint]:[dx,dy,n]);limit-=n;spent=Math.max(0,spent-n);
     if(ms-n<=.001)pending.shift();else pending[0][2]-=n;
    }
    packet={id:session+'-'+(++seq),path,active:active||pending.length>0};

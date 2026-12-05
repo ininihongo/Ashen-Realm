@@ -533,8 +533,8 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  return distance(p,d)<.18;
 }
 export const REALM_MOTION_MS=4000;
-const SPRINT_DRAIN=26,SPRINT_READY=20,REALM_STEP_LEASE=.12;
-export function stopRealmStride(p){delete p.strideLease;delete p.sprinting;}
+const SPRINT_DRAIN=26,SPRINT_READY=20,AUTO_SPRINT_READY=25,REALM_STEP_LEASE=.12;
+export function stopRealmStride(p){delete p.strideLease;delete p.sprinting;delete p.autoSprintActive;}
 function noteRealmStride(s,p,sprinting){
  p.strideLease=s.time+REALM_STEP_LEASE;
  if(sprinting)p.sprinting=true;else delete p.sprinting;
@@ -559,7 +559,12 @@ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  const rate=5.2*pace*((s.directed?roadPace(s,x,y):0)||(road?({stone:1.38,wood:1.22,dirt:1.12}[road]??1):1/costTile(s,x,y)))*(p.stats?.agility>=4?1.10:1)*(haste?1.35:1);
  const guarding=usesDuels(s)&&p.guardHeld;
  const stamina=Number.isFinite(p.stamina)?p.stamina:100;
- const running=sprint===true&&!guarding&&!p.ghost&&!p.sprintExhausted?Math.min(dt,Math.max(0,stamina)/SPRINT_DRAIN):0;
+ // A touch request is a persistent intent, not permission to bypass the
+ // stamina gate. Both host and client replay this same start/finish rule.
+ const auto=sprint==='auto',canRun=!guarding&&!p.ghost;
+ if(!auto||!canRun||stamina<=0)delete p.autoSprintActive;
+ const ready=auto?(p.autoSprintActive||stamina>=AUTO_SPRINT_READY):sprint===true&&!p.sprintExhausted;
+ const running=ready&&canRun?Math.min(dt,Math.max(0,stamina)/SPRINT_DRAIN):0;
  const stride=dt*rate*(guarding?.62:1);
  let remaining=(pace===1?Math.min(.22,stride):stride)*(1+(dt>0?running/dt:0));
  while(remaining>1e-6){
@@ -583,9 +588,10 @@ export function predictRealmStep(s,p,dx,dy,dt,sprint=false){
  if(Math.hypot(p.x-oldX,p.y-oldY)>1e-7){
   if(running>0){
    p.stamina=Math.max(0,stamina-running*SPRINT_DRAIN);
-   if(p.stamina<1e-8){p.stamina=0;p.sprintExhausted=true;}
+   if(p.stamina<1e-8){p.stamina=0;p.sprintExhausted=true;delete p.autoSprintActive;}
+   else if(auto)p.autoSprintActive=true;
   }else if(sprint===true&&stamina<=0)p.sprintExhausted=true;
-  noteRealmStride(s,p,running>0&&!p.sprintExhausted);
+  noteRealmStride(s,p,running>0&&p.stamina>0);
  }
  rememberMarchBearing(p,p.x-oldX,p.y-oldY);
  if(!p.mouseFacing){if(usesDuels(s))aimToward(p,dx,dy);else if(dx)p.face=Math.sign(dx);}
@@ -595,7 +601,7 @@ export function replayRealmMotion(s,p,path,budget=Infinity){
  for(const [dx,dy,ms,sprint] of path){
   let rest=Math.min(ms,budget-used);if(rest<=0)break;
   used+=rest;
-  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000,sprint===true);rest-=step;}
+  while(rest>1e-5){const step=Math.min(rest,20);predictRealmStep(s,p,dx,dy,step*REALM_PLAY_RATE/1000,sprint);rest-=step;}
  }
  return used;
 }

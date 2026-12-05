@@ -14,3 +14,7 @@
 }
 
 .touch-menu p{font-size:.78rem;margin:5px 0 9px;line-height:1.35;color:#ebdfc3}
+
+.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 2 * var(--safe-right))}
+.minimal-shell .combat-tools .touch-sprint{min-height:44px;min-width:60px;touch-action:manipulation}
+.minimal-shell .combat-tools .touch-sprint[aria-pressed=true]{background:#38543a;color:#e4f5c8;border-color:#adc884}

@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=resolve(process.argv[2]),load=p=>import(pathToFileURL(resolve(root,p)));
+const {createRealm,enableDirector,replayRealmMotion,advanceRealm,advanceRealmCombatMotion,stopRealmStride}=await load('sim.mjs');
+const {motionBuffer}=await load('motion.mjs');
+function model(stamina){
+ const s=createRealm(202174,5);enableDirector(s,{combat:true});const p=s.players[2];
+ Object.assign(p,{x:.35,y:.5,stamina});
+ for(let i=-1;i<6;i++)s.nodes[i+',0']={kind:'clear'};
+ return {s,p};
+}
+const step=({s,p},mode='auto',ms=100)=>replayRealmMotion(s,p,[[1,0,ms,mode]]);
+const close=(a,b)=>assert(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+const foot=model(24.9),wait=model(24.9),runner=model(25);
+step(foot,false);step(wait);step(runner);
+close(wait.p.x,foot.p.x);close(wait.p.stamina,24.9);assert(!wait.p.autoSprintActive);
+close(runner.p.x-.35,(foot.p.x-.35)*2);assert(runner.p.stamina<25&&runner.p.autoSprintActive);
+const x=runner.p.x;step(runner);close(runner.p.x-x,(foot.p.x-.35)*2);
+runner.p.stamina=.15;step(runner);close(runner.p.stamina,0);assert(!runner.p.autoSprintActive);
+const last=runner.p.x;step(runner);close(runner.p.x-last,foot.p.x-.35);
+advanceRealm(runner.s,1,[2]);runner.p.stamina=24;
+const under=runner.p.x;step(runner);close(runner.p.x-under,foot.p.x-.35);
+runner.p.stamina=25;step(runner);assert(runner.p.autoSprintActive);
+stopRealmStride(runner.p);step(runner);assert(!runner.p.autoSprintActive&&runner.p.stamina<25);
+const keyboard=model(20);step(keyboard,true);assert(keyboard.p.sprinting,'Shift keeps its own threshold');
+const combat=model(25);
+advanceRealmCombatMotion(combat.s,.1,[2],2,[[1,0,100,'auto']],100);
+assert(combat.p.autoSprintActive&&combat.p.stamina<25);
+const q=motionBuffer();
+q.buffer(1,0,10,'auto');q.buffer(1,0,20,'auto');q.buffer(1,0,30,true);q.buffer(1,0,40);
+assert.deepEqual(q.take().path,[[1,0,30,'auto'],[1,0,30,true],[1,0,40]]);
+console.log('PASS: touch sprint waits below 25, starts at 25, continues to empty, recovers and restarts at 25; desktop and mixed paths are unchanged.');
