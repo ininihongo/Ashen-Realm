@@ -227,6 +227,10 @@ if(mode==='test'){
   const test=join(root,'on-going work','064-release-notices','test-release-notices.mjs');
   execFileSync(process.execPath,[test,join(root,'docs'),join(app,'public'),String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=65){
+  const test=join(root,'on-going work','065-mobile-controls','test-mobile-controls.mjs');
+  execFileSync(process.execPath,[test,join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

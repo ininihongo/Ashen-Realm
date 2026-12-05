@@ -15,6 +15,29 @@
 
 .touch-menu p{font-size:.78rem;margin:5px 0 9px;line-height:1.35;color:#ebdfc3}
 
-.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 2 * var(--safe-right))}
+.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:var(--touch-combat-max,calc(100% - 2 * var(--safe-right)))}
 .minimal-shell .combat-tools .touch-sprint{min-height:44px;min-width:60px;touch-action:manipulation}
 .minimal-shell .combat-tools .touch-sprint[aria-pressed=true]{background:#38543a;color:#e4f5c8;border-color:#adc884}
+
+/* Keep the thumb controls clear of phone browser and system gestures.
+   Only mobile fullscreen uses the raised dock. */
+.minimal-shell .play-bottom{display:contents}
+@media (pointer:coarse) and (hover:none){
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom{
+  --touch-combat-max:none;
+  position:absolute;z-index:5;left:var(--safe-left);right:var(--safe-right);
+  bottom:calc(var(--safe-bottom) + clamp(18px,3.5dvh,28px));
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;
+  gap:6px 8px;pointer-events:none;
+ }
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools,.action-wrap){
+  position:static;transform:none;min-width:0;max-width:none;pointer-events:none;
+ }
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .zoom-tools{grid-area:2/1}
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools{grid-area:2/2;justify-content:flex-end;flex-wrap:wrap}
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .action-wrap{grid-area:1/1/2/-1}
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools) button{
+  pointer-events:auto;touch-action:manipulation;min-width:44px;min-height:44px;
+ }
+ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools button{padding-inline:7px}
+}

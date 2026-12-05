@@ -7,6 +7,7 @@
  <div id="meters"></div>
 </section>
 <div class="world-readout" data-in-play><div><strong id="region">Wilderness</strong><span id="phase">Day 1</span></div><small id="climate">Spring</small></div>
+<div class="play-bottom" data-in-play>
 <div class="zoom-tools" aria-label="Map zoom" data-in-play><button id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLabel">Travel</output><button id="zoomIn" aria-label="Zoom in">+</button></div>
 <div class="action-wrap" data-in-play><div id="focus"></div><div id="abilityBar" aria-label="Unlocked SPECIAL moves" class="ability-bar" hidden></div></div>
 <div class="combat-tools" aria-label="Nearby actions" data-in-play>
@@ -14,6 +15,7 @@
  <button id="interact" title="Use the selected object or interact nearby">Interact</button>
  <button id="block" aria-pressed="false">Block</button>
  <button id="touchSprint" type="button" class="touch-sprint" aria-pressed="false" title="Automatically sprint while moving at 25 stamina or above" hidden>Sprint</button>
+</div>
 </div>
 <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
 <div id="notice" role="status"></div>
@@ -23,7 +25,9 @@
 <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
 <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
 <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
+<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 065">065</span><span>Mobile Control Clearance</span></summary>
+<ul><li>Sprint, Block, Use Target, and zoom sit higher in mobile fullscreen to give edge gestures more room.</li><li>The fullscreen buttons have full-size tap targets. The combat and zoom groups stay separate even when extra actions appear.</li></ul></details>
+<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
 <ul><li>The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.</li><li>Open Recent changes from the Field Menu any time without leaving your realm.</li></ul></details>
 <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
 <ul><li>Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.</li><li>Pinch or spread to zoom. Start walking to bring the camera back to your hero.</li></ul></details>

@@ -1,0 +1,124 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -7,6 +7,7 @@
+  <div id="meters"></div>
+ </section>
+ <div class="world-readout" data-in-play><div><strong id="region">Wilderness</strong><span id="phase">Day 1</span></div><small id="climate">Spring</small></div>
++<div class="play-bottom" data-in-play>
+ <div class="zoom-tools" aria-label="Map zoom" data-in-play><button id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLabel">Travel</output><button id="zoomIn" aria-label="Zoom in">+</button></div>
+ <div class="action-wrap" data-in-play><div id="focus"></div><div id="abilityBar" aria-label="Unlocked SPECIAL moves" class="ability-bar" hidden></div></div>
+ <div class="combat-tools" aria-label="Nearby actions" data-in-play>
+@@ -14,6 +15,7 @@
+  <button id="interact" title="Use the selected object or interact nearby">Interact</button>
+  <button id="block" aria-pressed="false">Block</button>
+  <button id="touchSprint" type="button" class="touch-sprint" aria-pressed="false" title="Automatically sprint while moving at 25 stamina or above" hidden>Sprint</button>
++</div>
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
+@@ -23,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 065">065</span><span>Mobile Control Clearance</span></summary>
++<ul><li>Sprint, Block, Use Target, and zoom sit higher in mobile fullscreen to give edge gestures more room.</li><li>The fullscreen buttons have full-size tap targets. The combat and zoom groups stay separate even when extra actions appear.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
+ <ul><li>The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.</li><li>Open Recent changes from the Field Menu any time without leaving your realm.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
+ <ul><li>Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.</li><li>Pinch or spread to zoom. Start walking to bring the camera back to your hero.</li></ul></details>
+--- a/docs/touch.css
++++ b/docs/touch.css
+@@ -15,6 +15,29 @@
+ 
+ .touch-menu p{font-size:.78rem;margin:5px 0 9px;line-height:1.35;color:#ebdfc3}
+ 
+-.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 2 * var(--safe-right))}
++.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:var(--touch-combat-max,calc(100% - 2 * var(--safe-right)))}
+ .minimal-shell .combat-tools .touch-sprint{min-height:44px;min-width:60px;touch-action:manipulation}
+ .minimal-shell .combat-tools .touch-sprint[aria-pressed=true]{background:#38543a;color:#e4f5c8;border-color:#adc884}
++
++/* Keep the thumb controls clear of phone browser and system gestures.
++   Only mobile fullscreen uses the raised dock. */
++.minimal-shell .play-bottom{display:contents}
++@media (pointer:coarse) and (hover:none){
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom{
++  --touch-combat-max:none;
++  position:absolute;z-index:5;left:var(--safe-left);right:var(--safe-right);
++  bottom:calc(var(--safe-bottom) + clamp(18px,3.5dvh,28px));
++  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;
++  gap:6px 8px;pointer-events:none;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools,.action-wrap){
++  position:static;transform:none;min-width:0;max-width:none;pointer-events:none;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .zoom-tools{grid-area:2/1}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools{grid-area:2/2;justify-content:flex-end;flex-wrap:wrap}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .action-wrap{grid-area:1/1/2/-1}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools) button{
++  pointer-events:auto;touch-action:manipulation;min-width:44px;min-height:44px;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools button{padding-inline:7px}
++}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -7,6 +7,7 @@
+  <div id="meters"></div>
+ </section>
+ <div class="world-readout" data-in-play><div><strong id="region">Wilderness</strong><span id="phase">Day 1</span></div><small id="climate">Spring</small></div>
++<div class="play-bottom" data-in-play>
+ <div class="zoom-tools" aria-label="Map zoom" data-in-play><button id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLabel">Travel</output><button id="zoomIn" aria-label="Zoom in">+</button></div>
+ <div class="action-wrap" data-in-play><div id="focus"></div><div id="abilityBar" aria-label="Unlocked SPECIAL moves" class="ability-bar" hidden></div></div>
+ <div class="combat-tools" aria-label="Nearby actions" data-in-play>
+@@ -14,6 +15,7 @@
+  <button id="interact" title="Use the selected object or interact nearby">Interact</button>
+  <button id="block" aria-pressed="false">Block</button>
+  <button id="touchSprint" type="button" class="touch-sprint" aria-pressed="false" title="Automatically sprint while moving at 25 stamina or above" hidden>Sprint</button>
++</div>
+ </div>
+ <div id="speechLayer" class="speech-layer" aria-label="Nearby player speech"></div>
+ <div id="notice" role="status"></div>
+@@ -23,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 065">065</span><span>Mobile Control Clearance</span></summary>
++<ul><li>Sprint, Block, Use Target, and zoom sit higher in mobile fullscreen to give edge gestures more room.</li><li>The fullscreen buttons have full-size tap targets. The combat and zoom groups stay separate even when extra actions appear.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 064">064</span><span>Release Notices</span></summary>
+ <ul><li>The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.</li><li>Open Recent changes from the Field Menu any time without leaving your realm.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 063">063</span><span>Two-Finger Camera Drag</span></summary>
+ <ul><li>Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.</li><li>Pinch or spread to zoom. Start walking to bring the camera back to your hero.</li></ul></details>
+--- a/host/public/realms/touch.css
++++ b/host/public/realms/touch.css
+@@ -15,6 +15,29 @@
+ 
+ .touch-menu p{font-size:.78rem;margin:5px 0 9px;line-height:1.35;color:#ebdfc3}
+ 
+-.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 2 * var(--safe-right))}
++.minimal-shell .combat-tools:has(.touch-sprint:not([hidden])){flex-wrap:wrap;justify-content:flex-end;max-width:var(--touch-combat-max,calc(100% - 2 * var(--safe-right)))}
+ .minimal-shell .combat-tools .touch-sprint{min-height:44px;min-width:60px;touch-action:manipulation}
+ .minimal-shell .combat-tools .touch-sprint[aria-pressed=true]{background:#38543a;color:#e4f5c8;border-color:#adc884}
++
++/* Keep the thumb controls clear of phone browser and system gestures.
++   Only mobile fullscreen uses the raised dock. */
++.minimal-shell .play-bottom{display:contents}
++@media (pointer:coarse) and (hover:none){
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom{
++  --touch-combat-max:none;
++  position:absolute;z-index:5;left:var(--safe-left);right:var(--safe-right);
++  bottom:calc(var(--safe-bottom) + clamp(18px,3.5dvh,28px));
++  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;
++  gap:6px 8px;pointer-events:none;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools,.action-wrap){
++  position:static;transform:none;min-width:0;max-width:none;pointer-events:none;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .zoom-tools{grid-area:2/1}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools{grid-area:2/2;justify-content:flex-end;flex-wrap:wrap}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .action-wrap{grid-area:1/1/2/-1}
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom :is(.zoom-tools,.combat-tools) button{
++  pointer-events:auto;touch-action:manipulation;min-width:44px;min-height:44px;
++ }
++ html:is([data-display=fullscreen],[data-viewport-fit=true]) .minimal-shell .play-bottom .combat-tools button{padding-inline:7px}
++}
