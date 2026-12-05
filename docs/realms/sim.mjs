@@ -414,6 +414,23 @@ function depositDrop(s,p,pack,flag,offset=0){
 function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d){d.qualities={...p.quality};p.pack={};p.quality={};}return d;}
 const wagonWaterBarrier=(s,x,y)=>(waterTile(terrain(s,x,y))||looseWaterAt(s,x,y)>=4)&&!roadBridgeAt(s,x,y)?.deck;
 const waypointCache=new WeakMap();
+// Town/camp decisions run at an intentionally coarse rate. Hostile
+// footsteps don't: carry the planned leg into ordinary simulation ticks.
+// Scratch movement ownership must never be serialized into a realm save.
+const campWalkPlans=new WeakMap(),foeDrivenAt=new WeakMap(),campaignWalkPass=new WeakSet();
+function campDecisionPass(s,d,dt){
+ const plan={planning:usesDuels(s),legs:new WeakMap()};
+ campWalkPlans.set(s,plan);
+ try{advanceOrcRivalries(s,d,dt);livingFactionWork(s,d,dt);}
+ finally{plan.planning=false;}
+}
+function campStep(s,n,dt){
+ const plan=campWalkPlans.get(s),leg=plan?.legs.get(n);
+ if(!leg||n.event||!n.camp)return false;
+ if(walk(s,n,leg.to,dt,leg.speed,leg.wagon,leg.jamb))plan.legs.delete(n);
+ return true;
+}
+
 class PathQueue {
  constructor(){this.a=[];}
  add(x){const a=this.a;let i=a.length;a.push(x);while(i){const p=(i-1)>>1;if(a[p].score<=x.score)break;a[i]=a[p];i=p;}a[i]=x;}
@@ -465,6 +482,18 @@ function legPath(s,start,target,wagon){
 }
 function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(!d)return false;
+ if(p.creature){
+  const plan=campWalkPlans.get(s);
+  const reached=()=>distance(p,d)<.18&&(!s.directed||roomAt(s,p.x,p.y)?.id===roomAt(s,d.x,d.y)?.id);
+  if(plan?.planning){
+   if(reached())return true;
+   // A worker cannot run a second errand before reaching the first.
+   if(!plan.legs.has(p))plan.legs.set(p,{to:{x:d.x,y:d.y},speed,wagon,jamb});
+   return false;
+  }
+  // Combat/needs have already driven this particular actor this step.
+  if(campaignWalkPass.has(s)&&foeDrivenAt.get(p)===s.time)return reached();
+ }
  if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed');
  if(s.directed&&!jamb){
   const x=p.x,y=p.y,r=indoorWalk(s,p,d,dt,speed);if(r!==null){if(p.role)rememberMarchBearing(p,p.x-x,p.y-y);return r;}
@@ -2644,30 +2673,34 @@ function oozeTick(s,e,dt){
 function duelFoes(s,dt){
  for(const e of Object.values(s.foes)){
   if(e.dead||e.hp<=0)continue;
+  const recovering=attackInProgress(e,s.time)||(e.guardUntil??0)>s.time;
   if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve'){
-   if(realmWildHostiles(s))hostileNeeds(s,e,dt);
+   if(recovering||realmWildHostiles(s)&&hostileNeeds(s,e,dt))foeDrivenAt.set(e,s.time);
    continue;
   }
   if(oozeType(e)){oozeTick(s,e,dt);continue;}
   e.mana=Math.min(100,(e.mana??100)+2.7*dt*option(s,'manaRegen'));
+  if(recovering){foeDrivenAt.set(e,s.time);continue;}
   const beast=wildType(e),w=enemyStyle(e),sustained=realmWildHostiles(s);
   const desperate=sustained&&Math.min(e.food??100,e.water??100)<24;
   const sight=beast?.sight??(e.event?10:7.4),reach=desperate?Math.min(sight,3.4):sight;
   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
-  if(sustained&&(!danger||distance(e,danger)>1.5)&&!attackInProgress(e,s.time)&&hostileNeeds(s,e,dt))continue;
+  if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
   if(sustained&&hostileDiet(e)==='meat'&&e.food<46&&(e.water??100)>20){
    const prey=nearest(nearby.filter(p=>p!==e&&hostilePrey.has(p.wild)&&p.wild!==e.wild&&distance(e,p)<sight&&inSameSpace(s,e,p)),e);
    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
   }
   if(!danger){
    if(sustained)shareBandRations(s,e);
+   if(campStep(s,e,dt))continue;
    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
    if(!e.bandId&&distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);
    continue;
   }
-  if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||!beast&&perhapsGuard(s,e,w))continue;
+  foeDrivenAt.set(e,s.time);
+  if(!beast&&perhapsGuard(s,e,w))continue;
   const tower=s.buildings[danger.inside];
   const stage=tower?.type==='tower'&&tower.hp>0?tower:danger;
   if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,beast?.speed??2.65);continue;}
@@ -4762,7 +4795,9 @@ function directedTick(s,dt,active=[2]){
  }
  if(s.frontier||s.settlementGen>=3)evolutionTick(s,d,dt);
  if(option(s,'worldEvents')&&s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+rate(s,(70+hash(s.seed,d.serial,0,47)*80)*strategicPace(s),'worldEvents');chooseCampaignEvent(s,d);}
- for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
+ campaignWalkPass.add(s);
+ try{for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);}
+ finally{campaignWalkPass.delete(s);}
  if((d.weatherCheck??0)<=s.time||d.weatherFront&&option(s,'weatherIntensity')===0){
   d.weatherCheck=s.time+1;
   const w=advanceWeatherEvents(s,d,realmClimate(s),noteWorld)?.started;
@@ -6397,7 +6432,7 @@ function orcCoalition(s,d,camps,towns){
 }
 function evolutionTick(s,d,dt){
  const hero=s.players[2];
- if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));advanceOrcRivalries(s,d,elapsed);livingFactionWork(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
+ if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));campDecisionPass(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
  if((d.nextEvolution??0)>s.time)return;
  d.nextEvolution=s.time+6;
  const all=Object.values(d.towns),towns=all.filter(t=>t.flag&&t.stage!=='cleared'&&t.kind!=='warcamp'&&s.buildings[t.flag]?.hp>0);

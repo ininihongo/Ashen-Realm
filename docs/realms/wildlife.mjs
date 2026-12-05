@@ -116,6 +116,7 @@ export function scoutWildPacks(s,p,blocked,spawn){
   live+=spots.length;if(++found>=wildPacksPerSurvey)return;
  }
 }
+const bandRejoin=new WeakMap();
 export function hostileBandWalk(s,n,dt,blocked,walk){
  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
  let memo=bandCircles.get(band);
@@ -139,8 +140,11 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
   }
  }
  if(!band.goal)return false;
- const i=units.indexOf(n),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
- const center=i&&distance(n,lead)>8?lead:band.goal;
+ const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+ const prior=bandRejoin.get(n),gap=distance(n,lead);
+ const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
+ bandRejoin.set(n,{leader:lead,catching:catchUp});
+ const center=catchUp?lead:band.goal;
  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
  if(distance(n,at)>.24)walk(s,n,at,dt,roving?2.45:1.65);

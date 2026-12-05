@@ -1,0 +1,752 @@
+--- a/public/realms/motion.mjs
++++ b/public/realms/motion.mjs
+@@ -100,6 +100,31 @@
+ // The world clock advances on accepted snapshots, not on every poll.
+ // A quiet server may return the prior timestamp, especially for two clients
+ // polling against one authoritative world. Buffer the *accepted* intervals.
++// A newly loaded actor may not exist in the delayed pair yet. Use their
++// earliest buffered position, never the newer authority position and then
++// an older one when their first sample finally reaches the display clock.
++export function realmActorAtPair(id,a,b,history,w,fallback){
++ const left=a?.actors.get(id),right=b?.actors.get(id);
++ if(!left||!right){
++  if(left||right)return left??right;
++  for(const frame of history){const first=frame.actors.get(id);if(first)return first;}
++  return fallback;
++ }
++ return {x:left.x+(right.x-left.x)*w,y:left.y+(right.y-left.y)*w,
++  inside:w<.5?left.inside:right.inside,houseHeight:left.inside===right.inside?
++   left.houseHeight+(right.houseHeight-left.houseHeight)*w:w<.5?left.houseHeight:right.houseHeight};
++}
++export function realmActorSamples(s,cam,hero){
++ const canvasSpan=Math.min(500,(cam.w+cam.h)*.55/Math.max(.65,cam.scale)+24);
++ const r=Math.max(88,canvasSpan),samples=new Map();
++ for(const bank of [s.players,s.foes,s.people])for(const o of Object.values(bank??{})){
++  // The player may snap the camera back from a free pan on the next input.
++  if(o!==hero&&(Math.abs(o.x-cam.x)>r||Math.abs(o.y-cam.y)>r)&&
++   !(hero&&Math.abs(o.x-hero.x)<32&&Math.abs(o.y-hero.y)<32))continue;
++  samples.set(o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0});
++ }
++ return samples;
++}
+ export function createRealmPlayback(pace=1){
+  let latest=null,position=null,readAt=null,buffer=.028,rate=pace;
+  const gaps=[];
+@@ -117,7 +142,7 @@
+      this.reset();
+     }else{
+      gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
+-     buffer=(Math.max(...gaps)+28)/1000;
++     buffer=(Math.max(...gaps)+82)/1000;
+      rate=speed>pace*2?Math.min(speed,pace*12):pace; // Sleep is deliberately accelerated.
+     }
+    }
+@@ -130,7 +155,10 @@
+    if(position===null)position=latest.time;
+    if(readAt!==null){
+     const dt=Math.min(.1,Math.max(0,now-readAt)/1000);
+-    const correction=Math.max(.6,Math.min(1.38,1+(wanted-position)*3/Math.max(1,rate)));
++    // Correct against time-to-target, not a fixed one-second denominator.
++    // At .3 realm speed the old formula barely reacted to a shrinking
++    // buffer and frequently caught the latest snapshot and stood still.
++    const correction=Math.max(.12,Math.min(1.30,1+(wanted-position)*2.7/Math.max(.1,rate)));
+     position=Math.min(latest.time,position+dt*rate*correction);
+    }
+    readAt=now;
+--- a/public/realms/precipitation.mjs
++++ b/public/realms/precipitation.mjs
+@@ -0,0 +1,125 @@
++import {hash,terrain,tideLevel} from './world.mjs';
++import {perspectiveBasis,perspectiveSpace,projectedAxes,QUAD_TILT,reliefVertical,tileElevation,VIEW_NEAR} from './terrain3d.mjs';
++
++const tau=2*Math.PI,saturate=n=>Math.max(0,Math.min(1,n));
++const settings={
++ rain:{salt:241,limit:125,rate:.83,height:9,speed:21,variation:13,drift:1.55},
++ snow:{salt:171,limit:140,rate:.90,height:8,speed:2.7,variation:2.6,drift:4.9},
++ hail:{salt:513,limit:55,rate:.41,height:8,speed:23,variation:10,drift:1.65},
++ gust:{salt:763,limit:36,rate:.42,height:1.8,speed:0,variation:0,drift:4.2},
++};
++function particleGrid(cam,relief){
++ // Select a bounded lattice using the view's size, never its position or
++ // the hero/chunk. Retained cells keep the same seed across density levels.
++ let spanX,spanY,ideal,offsetY=0;
++ if(cam.fp){spanX=26;spanY=26;ideal=2;}
++ else{
++  const u=cam.w/(cam.scale*2),v=cam.h/(cam.scale*2);
++  // The off-screen spawn band should not thin out precipitation when
++  // zoomed close, especially on narrow mobile screens.
++  ideal=Math.sqrt(4*u*v/((relief?QUAD_TILT:1)*176));
++  if(relief){spanX=spanY=(u+v/QUAD_TILT)*Math.SQRT1_2+18;}
++  else{spanX=u+8;spanY=v+14;offsetY=5;}
++ }
++ const step=Math.max(1,2**Math.ceil(Math.log2(ideal)));
++ return {step,l:Math.floor((cam.x-spanX)/step),r:Math.ceil((cam.x+spanX)/step),
++  t:Math.floor((cam.y+offsetY-spanY)/step),b:Math.ceil((cam.y+offsetY+spanY)/step)};
++}
++function worldProjection(cam,relief){
++ const {w,h,scale}=cam;
++ if(cam.fp){
++  const b=perspectiveBasis(cam);
++  return (x,y,z)=>{
++   const q=perspectiveSpace(cam,x,y,z,b);
++   if(q.z<Math.max(.48,VIEW_NEAR)||q.z>24)return null;
++   const px=h*.5*b.lens/q.z;
++   return {x:w*.5+q.x*px,y:h*.5-q.y*px,px,fade:saturate((q.z-.48)*2)*saturate((24-q.z)*.29)};
++  };
++ }
++ if(relief){
++  const [xx,xy,yx,yy,yz]=projectedAxes;
++  return (x,y,z)=>{
++   const a=x-cam.x,b=y-cam.y;
++   return {x:w*.5+(xx*a+xy*b)*scale,y:h*.5+(yx*a+yy*b+yz*(z-(cam.h3??0)))*scale,px:scale,fade:1};
++  };
++ }
++ return (x,y,z)=>({x:w*.5+(x-cam.x)*scale,y:h*.5+(y-cam.y-z*.67)*scale,px:scale,fade:1});
++}
++export function paintWorldPrecipitation(ctx,s,c,cam,time,relief=false){
++ const storm={
++  rain:c.rain>.025?c.rain:0,
++  snow:c.snow>.025&&c.kind!=='hail'?c.snow:0,
++  hail:c.kind==='hail'?1:0,
++  gust:c.wind>.40&&c.rain<.06&&c.snow<.06?c.wind:0,
++ };
++ if(!storm.rain&&!storm.snow&&!storm.hail&&!storm.gust)return;
++ const grid=particleGrid(cam,relief),project=worldProjection(cam,relief);
++ const wind=c.front?.wind??{x:.74,y:.67},force=Math.min(1.6,Math.max(0,c.wind));
++ const vertical=reliefVertical(s),sea=tideLevel(s),{w,h}=cam;
++ const visible=p=>p&&p.x>=-29&&p.x<=w+29&&p.y>=-29&&p.y<=h+29;
++ for(const kind of Object.keys(storm)){
++  const amount=storm[kind];
++  if(!amount)continue;
++  const type=settings[kind],{salt}=type,falling=kind!=='gust',flaky=kind==='snow',streak=kind==='rain'||!falling;
++  const alpha=kind==='rain'?Math.min(.65,.22+amount*.19):flaky?Math.min(.88,.48+amount*.25):kind==='hail'?.75:.20;
++  const tint=kind==='rain'?'166,206,224':flaky?'236,245,251':kind==='hail'?'224,239,240':'230,233,210';
++  // Four alpha bands keep fades smooth enough without a canvas draw per drop.
++  const bands=[[],[],[],[]];
++  const samples=[];
++  for(let j=grid.t;j<=grid.b;j++)for(let i=grid.l;i<=grid.r;i++){
++   const ax=i*grid.step,ay=j*grid.step,v=hash(s.seed,ax,ay,salt);
++   if(v>Math.min(.96,amount*type.rate))continue;
++   const x=ax+hash(s.seed,ax,ay,salt+1)*.93,y=ay+hash(s.seed,ax,ay,salt+2)*.93;
++   if(cam.fp&&((x-cam.x)**2+(y-cam.y)**2>26**2))continue;
++   const n=hash(s.seed,ax,ay,salt+3),height=type.height*(.72+n*.54),speed=type.speed+n*type.variation,air=type.drift*force*(falling?speed/height:1);
++   const phase=time*(falling?speed/height:.58+n*.26)+hash(s.seed,ax,ay,salt+4);
++   const age=phase-Math.floor(phase);
++   // Position is a function of world cell and time, not camera, frame count,
++   // movement input, or network state. Cycling particles fade at both ends.
++   const dt=falling?age*height/speed:age*1.8,hf=falling?height*(1-age):.35+n*height;
++   const sway=flaky?Math.sin(age*tau+n*18)*.24:0;
++   const px=x+wind.x*air*dt-wind.y*sway,py=y+wind.y*air*dt+wind.x*sway;
++   let grade=0;
++   if(relief){
++    if(!cam.fp&&Math.abs((px-cam.x)-(py-cam.y))*Math.SQRT1_2>(w*.5+29)/cam.scale)continue;
++    const bed=tileElevation(s,ax,ay);
++    grade=(bed<sea&&terrain(s,ax,ay)==='ocean'?sea:bed)*vertical;
++   }
++   const p=project(px,py,hf+grade);
++   if(!visible(p))continue;
++   const opacity=p.fade*Math.min(saturate(age*16),saturate((1-age)*15));
++   if(opacity<.085)continue;
++   const band=Math.min(3,Math.floor(opacity*4));
++   const rank=hash(s.seed,ax,ay,salt+5);
++   if(streak){
++    const tail=kind==='rain'?Math.min(.035,dt):.12;
++    const q=project(px-wind.x*air*tail,py-wind.y*air*tail,hf+grade+speed*tail);
++    if(!q)continue;
++    // Clip exceptionally near perspective streaks to avoid long lines
++    // across the view when an individual drop passes the camera.
++    const span=Math.hypot(q.x-p.x,q.y-p.y),length=span>30?30/span:1;
++    samples.push([rank,band,p.x,p.y,p.x+(q.x-p.x)*length,p.y+(q.y-p.y)*length]);
++   }else{
++    samples.push([rank,band,p.x,p.y,Math.max(.42,Math.min(2.6,p.px*(flaky?.040+n*.046:.032+n*.028)))]);
++   }
++  }
++  if(!samples.length)continue;
++  // If the budget fills, thin the whole view with stable world priorities;
++  // cutting the traversal short would make rain disappear in screen strips.
++  if(samples.length>type.limit)samples.sort((a,b)=>a[0]-b[0]).length=type.limit;
++  for(const [rank,band,x,y,a,b] of samples)bands[band].push([x,y,a,b]);
++  ctx.lineWidth=kind==='rain'?1:1.1;
++  for(let i=0;i<4;i++){
++   if(!bands[i].length)continue;
++   const color='rgba('+tint+','+alpha*(i===3?1:(i+.8)/4)+')';
++   if(streak)ctx.strokeStyle=color;else ctx.fillStyle=color;
++   ctx.beginPath();
++   for(const [x,y,a,b] of bands[i]){
++    if(streak){ctx.moveTo(x,y);ctx.lineTo(a,b);}
++    else if(flaky){ctx.moveTo(x+a,y);ctx.arc(x,y,a,0,tau);}
++    else ctx.rect(x-a,y-a,a*2,a*2);
++   }
++   if(streak)ctx.stroke();else ctx.fill();
++  }
++ }
++}
+--- a/public/realms/render.mjs
++++ b/public/realms/render.mjs
+@@ -1,3 +1,4 @@
++import {paintWorldPrecipitation} from './precipitation.mjs';
+ import {drawResourceSprite,resourceBundle} from './resource-art.mjs';
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+@@ -610,9 +611,9 @@
+  }else if(groundFloor)stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
+  ctx.restore();
+ }
+-export function drawSky(ctx,s,c,cam,time,sheltered){
++export function drawSky(ctx,s,c,cam,time,sheltered,relief=false){
+  const w=cam.w,h=cam.h,z=cam.scale;
+- if(sheltered&&z>9)return;
++ if(sheltered&&(cam.fp||z>9))return;
+  const alpha=Math.min(.20,c.cloud*.115),fog=Math.min(.32,c.fog*.36),q=Math.floor(time*.69);
+  if(alpha>0){ctx.fillStyle='rgba(35,48,73,'+alpha+')';ctx.fillRect(0,0,w,h);}
+  if(fog>0){
+@@ -620,53 +621,15 @@
+   g.addColorStop(0,'rgba(194,217,219,'+fog*.92+')');g.addColorStop(.62,'rgba(152,179,186,'+fog*.50+')');g.addColorStop(1,'rgba(194,217,219,'+fog+')');
+   ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
+  }
+- if(z<8)return; // Leave the continental chart legible.
++ if(!cam.fp&&z<8)return; // Leave the continental chart legible.
+  if(c.lightning>.08&&hash(s.seed,c.slot,q,537)>.83){
+   const age=time*.69-q;
+   if(age<.075){ctx.fillStyle='rgba(220,231,255,'+Math.min(.10,c.lightning*.07)*(1-age/.075)+')';ctx.fillRect(0,0,w,h);}
+  }
+- const density=Math.min(1.4,Math.sqrt(w*h/(1050*680))),wrap=(n,r)=>((n%r)+r)%r;
+- if(c.rain>.025){
+-  const n=Math.min(125,Math.ceil(c.rain*78*density)),slant=.23+c.wind*.66;
+-  ctx.beginPath();ctx.lineWidth=1;
+-  ctx.strokeStyle='rgba(166,206,224,'+Math.min(.65,.22+c.rain*.19)+')';
+-  for(let i=0;i<n;i++){
+-   const speed=460+hash(s.seed,i,6,241)*390,y=wrap(hash(s.seed,i,5,241)*h+time*speed,h+50)-30;
+-   const x=wrap(hash(s.seed,i,4,241)*w+time*speed*slant,w+80)-35,length=8+speed*.019;
+-   ctx.moveTo(x,y);ctx.lineTo(x-length*slant,y-length);
+-  }
+-  ctx.stroke();
+- }
+  if(c.kind==='heatwave'){
+   ctx.fillStyle='rgba(211,157,77,.045)';ctx.fillRect(0,0,w,h);
+  }
+- if(c.snow>.025&&c.kind!=='hail'){
+-  const n=Math.min(140,Math.ceil(c.snow*72*density));ctx.beginPath();
+-  ctx.fillStyle='rgba(236,245,251,'+Math.min(.88,.48+c.snow*.25)+')';
+-  for(let i=0;i<n;i++){
+-   const v=hash(s.seed,i,7,171),speed=24+v*55+c.wind*95;
+-   const x=wrap(hash(s.seed,i,8,171)*w+Math.sin(time*.71+i)*12+time*c.wind*123,w+40)-20;
+-   const y=wrap(hash(s.seed,i,9,171)*h+time*speed,h+30)-15,r=.6+v*1.55;
+-   ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,Math.PI*2);
+-  }
+-  ctx.fill();
+- }
+- if(c.kind==='hail'){
+-  ctx.fillStyle='rgba(224,239,240,.75)';
+-  for(let i=0;i<44;i++){
+-   const v=hash(s.seed,i,91,513),x=wrap(hash(s.seed,i,92,513)*w+time*184,w+22),y=wrap(v*h+time*(410+v*230),h+18)-12;
+-   ctx.fillRect(x,y,1.2+v*1.8,1.2+v*1.8);
+-  }
+- }
+- if(c.wind>.40&&c.rain<.06&&c.snow<.06){
+-  ctx.beginPath();ctx.strokeStyle='rgba(230,233,210,.20)';ctx.lineWidth=1;
+-  const n=Math.min(36,Math.ceil(32*c.wind*density));
+-  for(let i=0;i<n;i++){
+-   const a=hash(s.seed,i,2,763),x=wrap(a*w+time*(127+a*86),w+60)-30,y=hash(s.seed,i,3,763)*h+Math.sin(time+i)*7;
+-   ctx.moveTo(x,y);ctx.quadraticCurveTo(x+13,y-3,x+24,y-1);
+-  }
+-  ctx.stroke();
+- }
++ paintWorldPrecipitation(ctx,s,c,cam,time,relief);
+ }
+ export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
+  const cx=X(x),cy=Y(y),color=hue??roads[kind];
+--- a/public/realms/render3d.mjs
++++ b/public/realms/render3d.mjs
+@@ -178,7 +178,10 @@
+     }
+     groundBuffers.delete(id);groundBuffers.set(id,q);activeGround.push(q);
+    }
+-   const bound=Math.max(192,patches.size);
++   for(const [id,v] of groundBuffers)if(!patches.resident.has(id)){
++    gl.deleteBuffer(v.buffer);groundBuffers.delete(id);
++   }
++   const bound=Math.max(112,patches.size);
+    while(groundBuffers.size>bound){
+     const id=groundBuffers.keys().next().value;
+     gl.deleteBuffer(groundBuffers.get(id).buffer);groundBuffers.delete(id);
+@@ -738,7 +741,7 @@
+ // Neighboring ground patches share the same corner and color samplers.
+ // Only explored faces are compiled. New sight or earthwork replaces the
+ // affected patch, not every landscape buffer in the viewport.
+-export function createGroundChunks(limit=192){
++export function createGroundChunks(limit=112){
+  let world=null,hero=null;
+  const cache=new Map();
+  return (s,p,region,c)=>{
+@@ -784,10 +787,18 @@
+     cache.delete(id);cache.set(id,entry);
+     active.set(id,entry.model);
+    }
++  // Keep a short two-chunk return buffer, then forget off-screen meshes.
++  // Neither this cache nor GPU buffer eviction can touch the realm itself.
++  const margin=2*SIDE;
++  for(const id of cache.keys())if(!active.has(id)){
++   const [cx,cy]=id.split(',').map(Number),u=cx*SIDE,v=cy*SIDE;
++   if(u+SIDE<x-r-margin||v+SIDE<y-r-margin||u>x+r+margin||v>y+r+margin)cache.delete(id);
++  }
+   // One full visible set always fits; recent off-screen patches occupy
+   // only the remainder and are evicted least-recently-used.
+   const bound=Math.max(limit,active.size);
+   while(cache.size>bound)cache.delete(cache.keys().next().value);
++  active.resident=new Set(cache.keys());
+   return active;
+  };
+ }
+@@ -879,6 +890,10 @@
+    const d=Math.hypot(o.b.x-o.a.x,o.b.y-o.a.y),x=(o.a.x+o.b.x)*.5,y=(o.a.y+o.b.y)*.5;
+    if(visible({x,y}))addWorldProp(scene,'wall',o,reliefHeight(s,x,y));
+   }
++  for(const id of buildingModels.keys()){
++   const b=s.buildings[id];
++   if(!b||Math.max(Math.abs(b.x-region.x),Math.abs(b.y-region.y))>region.r+2*SIDE)buildingModels.delete(id);
++  }
+   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
+   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
+    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
+@@ -919,7 +934,7 @@
+   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
+ 
+   if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
+-  drawSky(ctx,s,c,cam,t,!!eye.inside);
++  drawSky(ctx,s,c,cam,t,!!eye.inside,true);
+   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
+   for(const {sign,h} of entranceLabels){
+    const a=reliefProject(cam,sign.x,sign.y,h+sign.z);if(a.behind||cam.fp&&a.forward>9)continue;
+--- a/public/realms/sim.mjs
++++ b/public/realms/sim.mjs
+@@ -429,6 +429,23 @@
+ function dropBag(s,p){const d=depositDrop(s,p,p.pack,p.flag);if(d){d.qualities={...p.quality};p.pack={};p.quality={};}return d;}
+ const wagonWaterBarrier=(s,x,y)=>(waterTile(terrain(s,x,y))||looseWaterAt(s,x,y)>=4)&&!roadBridgeAt(s,x,y)?.deck;
+ const waypointCache=new WeakMap();
++// Town/camp decisions run at an intentionally coarse rate. Hostile
++// footsteps don't: carry the planned leg into ordinary simulation ticks.
++// Scratch movement ownership must never be serialized into a realm save.
++const campWalkPlans=new WeakMap(),foeDrivenAt=new WeakMap(),campaignWalkPass=new WeakSet();
++function campDecisionPass(s,d,dt){
++ const plan={planning:usesDuels(s),legs:new WeakMap()};
++ campWalkPlans.set(s,plan);
++ try{advanceOrcRivalries(s,d,dt);livingFactionWork(s,d,dt);}
++ finally{plan.planning=false;}
++}
++function campStep(s,n,dt){
++ const plan=campWalkPlans.get(s),leg=plan?.legs.get(n);
++ if(!leg||n.event||!n.camp)return false;
++ if(walk(s,n,leg.to,dt,leg.speed,leg.wagon,leg.jamb))plan.legs.delete(n);
++ return true;
++}
++
+ class PathQueue {
+  constructor(){this.a=[];}
+  add(x){const a=this.a;let i=a.length;a.push(x);while(i){const p=(i-1)>>1;if(a[p].score<=x.score)break;a[i]=a[p];i=p;}a[i]=x;}
+@@ -480,6 +497,18 @@
+ }
+ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
+  if(!d)return false;
++ if(p.creature){
++  const plan=campWalkPlans.get(s);
++  const reached=()=>distance(p,d)<.18&&(!s.directed||roomAt(s,p.x,p.y)?.id===roomAt(s,d.x,d.y)?.id);
++  if(plan?.planning){
++   if(reached())return true;
++   // A worker cannot run a second errand before reaching the first.
++   if(!plan.legs.has(p))plan.legs.set(p,{to:{x:d.x,y:d.y},speed,wagon,jamb});
++   return false;
++  }
++  // Combat/needs have already driven this particular actor this step.
++  if(campaignWalkPass.has(s)&&foeDrivenAt.get(p)===s.time)return reached();
++ }
+  if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed');
+  if(s.directed&&!jamb){
+   const x=p.x,y=p.y,r=indoorWalk(s,p,d,dt,speed);if(r!==null){if(p.role)rememberMarchBearing(p,p.x-x,p.y-y);return r;}
+@@ -2765,30 +2794,34 @@
+ function duelFoes(s,dt){
+  for(const e of Object.values(s.foes)){
+   if(e.dead||e.hp<=0)continue;
++  const recovering=attackInProgress(e,s.time)||(e.guardUntil??0)>s.time;
+   if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve'){
+-   if(realmWildHostiles(s))hostileNeeds(s,e,dt);
++   if(recovering||realmWildHostiles(s)&&hostileNeeds(s,e,dt))foeDrivenAt.set(e,s.time);
+    continue;
+   }
+   if(oozeType(e)){oozeTick(s,e,dt);continue;}
+   e.mana=Math.min(100,(e.mana??100)+2.7*dt*option(s,'manaRegen'));
++  if(recovering){foeDrivenAt.set(e,s.time);continue;}
+   const beast=wildType(e),w=enemyStyle(e),sustained=realmWildHostiles(s);
+   const desperate=sustained&&Math.min(e.food??100,e.water??100)<24;
+   const sight=beast?.sight??(e.event?10:7.4),reach=desperate?Math.min(sight,3.4):sight;
+   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
+   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+-  if(sustained&&(!danger||distance(e,danger)>1.5)&&!attackInProgress(e,s.time)&&hostileNeeds(s,e,dt))continue;
++  if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
+   if(sustained&&hostileDiet(e)==='meat'&&e.food<46&&(e.water??100)>20){
+    const prey=nearest(nearby.filter(p=>p!==e&&hostilePrey.has(p.wild)&&p.wild!==e.wild&&distance(e,p)<sight&&inSameSpace(s,e,p)),e);
+    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
+   }
+   if(!danger){
+    if(sustained)shareBandRations(s,e);
++   if(campStep(s,e,dt))continue;
+    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
+    if(beast){wildIdle(s,e,dt,blocked,walk);continue;}
+    if(!e.bandId&&distance(e,{x:e.x0,y:e.y0})>.6&&!e.event&&!e.campDuty)walk(s,e,{x:e.x0,y:e.y0},dt,2.1);
+    continue;
+   }
+-  if(attackInProgress(e,s.time)||(e.guardUntil??0)>s.time||!beast&&perhapsGuard(s,e,w))continue;
++  foeDrivenAt.set(e,s.time);
++  if(!beast&&perhapsGuard(s,e,w))continue;
+   const tower=s.buildings[danger.inside];
+   const stage=tower?.type==='tower'&&tower.hp>0?tower:danger;
+   if(distance(e,stage)>(stage.radius??0)+w.range*.85){walk(s,e,stage,dt,beast?.speed??2.65);continue;}
+@@ -4889,7 +4922,9 @@
+  }
+  if(s.frontier||s.settlementGen>=3)evolutionTick(s,d,dt);
+  if(option(s,'worldEvents')&&s.time>=d.nextEvent&&!isNight(s)){d.nextEvent=s.time+rate(s,(70+hash(s.seed,d.serial,0,47)*80)*strategicPace(s),'worldEvents');chooseCampaignEvent(s,d);}
+- for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);
++ campaignWalkPass.add(s);
++ try{for(const e of Object.values(d.events))if(!e.finished)runCampaignEvent(s,d,e,dt);}
++ finally{campaignWalkPass.delete(s);}
+  if((d.weatherCheck??0)<=s.time||d.weatherFront&&option(s,'weatherIntensity')===0){
+   d.weatherCheck=s.time+1;
+   const w=advanceWeatherEvents(s,d,realmClimate(s),noteWorld)?.started;
+@@ -6527,7 +6562,7 @@
+ }
+ function evolutionTick(s,d,dt){
+  const hero=s.players[2];
+- if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));advanceOrcRivalries(s,d,elapsed);livingFactionWork(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
++ if((d.nextCampLabor??0)<=s.time){const elapsed=Math.min(.65,s.time-(d.lastCampLabor??s.time-.5));campDecisionPass(s,d,elapsed);d.lastCampLabor=s.time;d.nextCampLabor=s.time+.5;}
+  if((d.nextEvolution??0)>s.time)return;
+  d.nextEvolution=s.time+6;
+  const all=Object.values(d.towns),towns=all.filter(t=>t.flag&&t.stage!=='cleared'&&t.kind!=='warcamp'&&s.buildings[t.flag]?.hp>0);
+--- a/public/realms/ui.mjs
++++ b/public/realms/ui.mjs
+@@ -20,7 +20,7 @@
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
++import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+@@ -61,6 +61,7 @@
+ const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-'+k+'="'+esc(v)+'"').join(' ')+'>'+esc(text)+'</button>';
+ const nice=n=>Number(n.toFixed(1));
+ let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
++let serverWork={},replyTransfer=0,replyDecode=0;
+ let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
+ const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback(REALM_PLAY_RATE);
+ let catalogBusy=false,catalogLine='Rules bundled with the game';
+@@ -183,7 +184,14 @@
+  const sent=performance.now();
+  const r=await fetch('/api/realms',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(revision!==null&&(a.key||a.room)?{...a,revision}:a),signal:AbortSignal.timeout(gameplay?5000:4600)});
+  if(!r.ok&&a.action!=='partyJoin')throw Error('Realm connection interrupted.');
+- const v=await r.json();rtt=performance.now()-sent;
++ const headersAt=performance.now(),raw=await r.text(),bodyAt=performance.now();
++ const v=JSON.parse(raw),done=performance.now();
++ rtt=done-sent;replyTransfer=bodyAt-headersAt;replyDecode=done-bodyAt;
++ serverWork={};
++ for(const row of (r.headers.get('Server-Timing')??'').split(',')){
++  const m=/^\s*(realm|save|frame)\s*;\s*dur=(\d+(?:\.\d+)?)/.exec(row);
++  if(m)serverWork[m[1]]=Number(m[2]);
++ }
+  return v;
+ }
+ function receive(v,a={}){
+@@ -211,7 +219,7 @@
+   if(changed.some(o=>o.id===me().id))presentNewLife();
+   if(!history.length||history.at(-1).time<s.time){
+    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
+-   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
++   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
+    if(history.length>12)history.shift();
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+@@ -2028,7 +2036,10 @@
+  return from*Math.pow(to/from,cam.f);
+ }
+ function updatePerformanceReadout(){
+- const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
++ const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms game reply (not network ping) · '+Math.round(replyTransfer)+' ms reading body · '+replyDecode.toFixed(1)+' ms parsing'+
++  (Number.isFinite(serverWork.realm)?' · '+Math.round(serverWork.realm)+' ms host work'+
++   (Number.isFinite(serverWork.save)?', including '+Math.round(serverWork.save)+' ms saving':'')+
++   (Number.isFinite(serverWork.frame)?' and '+Math.round(serverWork.frame)+' ms preparing state':''):''):'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
+ }
+ let prev=performance.now(),spill=0;
+ const previewPalette={ok:['#54ce7024','#7fe99591'],bad:['#e8535625','#f37a7a94'],okHover:['#57ed7050','#b6f9b0'],badHover:['#ed4b4f50','#ffb0a3']};
+@@ -2218,8 +2229,7 @@
+    if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
+    seen.add(o.id);
+    const prev=interpolated.get(o.id);
+-   const a=prevSample?.actors.get(o.id),b=nextSample?.actors.get(o.id);
+-   let target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'&&a&&b?{x:a.x+(b.x-a.x)*w,y:a.y+(b.y-a.y)*w,inside:w<.5?a.inside:b.inside,houseHeight:a.inside===b.inside?a.houseHeight+(b.houseHeight-a.houseHeight)*w:w<.5?a.houseHeight:b.houseHeight}:o;
++   const target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'?realmActorAtPair(o.id,prevSample,nextSample,history,w,o):o;
+    if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
+    else{
+     const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:o.role?(SELF?39:29):16));
+--- a/public/realms/wildlife.mjs
++++ b/public/realms/wildlife.mjs
+@@ -116,6 +116,7 @@
+   live+=spots.length;if(++found>=wildPacksPerSurvey)return;
+  }
+ }
++const bandRejoin=new WeakMap();
+ export function hostileBandWalk(s,n,dt,blocked,walk){
+  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+  let memo=bandCircles.get(band);
+@@ -139,8 +140,11 @@
+   }
+  }
+  if(!band.goal)return false;
+- const i=units.indexOf(n),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+- const center=i&&distance(n,lead)>8?lead:band.goal;
++ const slot=units.indexOf(n),i=n===lead?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
++ const prior=bandRejoin.get(n),gap=distance(n,lead);
++ const catchUp=n!==lead&&gap>(prior?.leader===lead&&prior.catching?4.4:8.4);
++ bandRejoin.set(n,{leader:lead,catching:catchUp});
++ const center=catchUp?lead:band.goal;
+  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
+  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
+  if(distance(n,at)>.24)walk(s,n,at,dt,roving?2.45:1.65);
+--- a/worker/build.mjs
++++ b/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+--- a/worker/realm-server.mjs
++++ b/worker/realm-server.mjs
+@@ -54,30 +54,42 @@
+  for(const k of ['people','foes'])view[k]=omitNpcState(k,s[k]);
+  return view;
+ }
+-const asText=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,JSON.stringify(v)]));
+-function comparableWorld(w,role){
+- return Object.fromEntries(Object.entries(w).map(([k,v])=>[k,k==='players'?{hero:asText(v[role]),vision:asText(v[role].vision),peers:asText(Object.fromEntries(Object.entries(v).filter(([k])=>Number(k)!==role)))}:
+-  k==='director'||realmMapFields.has(k)?asText(v):JSON.stringify(v)]));
+-}
+-function diffRecord(before,now,omit=null){
+- const put={},del=Object.keys(before).filter(id=>!Object.hasOwn(now,id));
+- for(const [id,o] of Object.entries(now))if(id!==omit&&before[id]!==JSON.stringify(o))put[id]=o;
+- return {put,del};
+-}
+-function worldPatch(before,w,role){
+- const patch={set:{},maps:{}};
+- const unset=Object.keys(before).filter(k=>!Object.hasOwn(w,k));if(unset.length)patch.unset=unset;
+- const players=w.players[role];patch.hero=diffRecord(before.players.hero,players,'vision');
+- patch.vision=diffRecord(before.players.vision,players.vision);
+- const peers=diffRecord(before.players.peers??{},Object.fromEntries(Object.entries(w.players).filter(([k])=>Number(k)!==role)));
+- if(peers.del.length||Object.keys(peers.put).length)patch.peers=peers;
++// Capture a seat's current comparison strings while building its delta.
++// The before and after text are immutable even where the simulation shares rows.
++function compareWorld(w,role,before=null){
++ let bytes=0;
++ const comparable={},patch=before?{set:{},maps:{}}:null,players=w.players[role];
++ function record(now,prior,omit=null){
++  const values=Object.create(null),put=Object.create(null);
++  for(const id in now)if(id!==omit&&Object.hasOwn(now,id)){
++   const value=now[id],line=JSON.stringify(value);
++   values[id]=line;bytes+=id.length+(line?.length??0)+20;
++   if(prior&&prior[id]!==line)put[id]=value;
++  }
++  const del=prior?Object.keys(prior).filter(id=>!Object.hasOwn(values,id)):[];
++  return {values,changes:{put,del}};
++ }
++ const hero=record(players,before?.players.hero,'vision'),vision=record(players.vision,before?.players.vision);
++ const peers=record(w.players,before?.players.peers??(before?{}:null),String(role));
++ comparable.players={hero:hero.values,vision:vision.values,peers:peers.values};
++ const changed=o=>o.del.length||Object.keys(o.put).length;
++ if(patch){
++  const unset=Object.keys(before).filter(k=>!Object.hasOwn(w,k));if(unset.length)patch.unset=unset;
++  patch.hero=hero.changes;patch.vision=vision.changes;
++  if(changed(peers.changes))patch.peers=peers.changes;
++ }
+  for(const [k,v] of Object.entries(w)){
+   if(k==='players')continue;
+-  if(k!=='director'&&!realmMapFields.has(k)){if(before[k]!==JSON.stringify(v))patch.set[k]=v;continue;}
+-  const changes=diffRecord(before[k]??{},v);
+-  if(changes.del.length||Object.keys(changes.put).length)patch.maps[k]=changes;
++  if(k!=='director'&&!realmMapFields.has(k)){
++   const line=JSON.stringify(v);comparable[k]=line;bytes+=line?.length??0;
++   if(patch&&before[k]!==line)patch.set[k]=v;
++   continue;
++  }
++  const {values,changes}=record(v,patch?(before[k]??{}):null);
++  comparable[k]=values;
++  if(patch&&(!Object.hasOwn(before,k)||changed(changes)))patch.maps[k]=changes;
+  }
+- return patch;
++ return {comparable,patch,bytes};
+ }
+ // Cache only the exact view already sent to this seat, never an unfiltered
+ // world. A different host isolate or a lost packet falls back to a snapshot.
+@@ -88,20 +100,15 @@
+  const previous=realmFrames.get(id+':'+role);
+  return previous?.rev===revision?previous:null;
+ }
+-function rememberRealmFrame(id,role,rev,view){
++function rememberRealmFrame(id,role,rev,{comparable,bytes}){
+  if(!id||role===1)return;
+  const k=id+':'+role,previous=realmFrames.get(k);
+  if(previous?.rev===rev)return;
+  if(previous){realmFrameBytes-=previous.bytes;realmFrames.delete(k);}
+- const comparable=comparableWorld(view,role);
+- let bytes=0;
+- for(const [field,obj] of Object.entries(comparable)){
+-  if(typeof obj==='string')bytes+=obj.length;
+-  else if(field==='players'){
+-   for(const record of Object.values(obj))for(const [id,v] of Object.entries(record))bytes+=id.length+(v?.length??0)+20;
+-  }else for(const [id,v] of Object.entries(obj))bytes+=id.length+(v?.length??0)+20;
+- }
+- if(bytes>650_000)return;
++ // One explored seat can exceed 650 KB long before the supported save
++ // limit. Retain two large seats within the existing global budget; never
++ // let one seat consume more than half of it.
++ if(bytes>realmFrameLimit/2)return;
+  while(realmFrames.size>=32||realmFrameBytes+bytes>realmFrameLimit){
+   const first=realmFrames.keys().next().value;
+   realmFrameBytes-=realmFrames.get(first).bytes;realmFrames.delete(first);
+@@ -114,8 +121,11 @@
+  if(baseline?.rev===revision)state={patch:{set:{},maps:{},hero:{put:{},del:[]},vision:{put:{},del:[]}},from:revision};
+  else{
+   const view=role===1?g.world:worldView(g.world,g,role);
+-  state=baseline?{patch:worldPatch(baseline.view,view,role),from:baseline.rev}:{world:view};
+-  rememberRealmFrame(id,role,revision,view);
++  // A delta and its next baseline share one pass over the serializable
++  // view. The captured text remains independent of subsequent simulation.
++  const captured=(baseline||id&&role>=2)?compareWorld(view,role,baseline?.view):null;
++  state=baseline?{patch:captured.patch,from:baseline.rev}:{world:view};
++  if(captured)rememberRealmFrame(id,role,revision,captured);
+  }
+  return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...(id&&role>=2&&g.party?{speech:realmSpeechView(g,role,now,id)}:{}),...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
+ }
+@@ -167,6 +177,9 @@
+ }
+ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){
+  const codec=env?.ASHEN_SELF_HOSTED?env.ASHEN_LOCAL_CODEC:null;
++ const clock=env?.ASHEN_REALM_TIMING?()=>performance.now():()=>0;
++ const timing=(key,start)=>{if(env?.ASHEN_REALM_TIMING)env.ASHEN_REALM_TIMING[key]=(env.ASHEN_REALM_TIMING[key]??0)+clock()-start;};
++ const view=(...args)=>{const start=clock(),value=realmView(...args);timing('frame',start);return value;};
+  if(a.action==='create'&&!requiredRole){
+   const now=Date.now(),id='r'+random(),p1=random(),p2=random();
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+@@ -182,18 +195,19 @@
+   if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[2]);
+   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
+   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
+-  return realmView(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity,id);
++  return view(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity,id);
+  }
+  const guest=!requiredRole&&PARTY_ROOM.test(a.room??'')&&!a.key;
+  if(typeof a.action!=='string'||!guest&&(typeof a.key!=='string'||!SECRET.test(a.key)))return {ok:false,error:'Use a valid realm invite.'};
+  if(guest&&!identity)return {ok:false,error:'Sign in to use this party invite.'};
+  for(let n=0;n<5;n++){
+   const now=Date.now();
++  const loading=clock();
+   const row=guest?await partyRead(db,a.room):await db.prepare("SELECT id,p1,p2,revision,updated,state FROM rooms WHERE (p1=? OR p2=?) AND substr(id,1,1)='r'").bind(a.key,a.key).first();
+   if(!row||!env?.ASHEN_SELF_HOSTED&&now-row.updated>realmLifetime)return {ok:false,error:'This realm is missing or expired.'};
+   let role=row.p1===a.key?1:2;
+   if(requiredRole&&role!==1)return {ok:false,error:'Use the DM radio code.'};
+-  const g=await loadRealmState(row.state,codec);
++  const g=await loadRealmState(row.state,codec);timing('load',loading);
+   if(g.localTransfer)return {ok:false,error:'Use this transfer code with the matching invite, not Continue.'};
+   Realms.enableDirector(g.world,{combat:true});
+   const pacePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSlowerClock(g.world);
+@@ -214,7 +228,7 @@
+     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
+     const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
+     if(!updated.meta.changes)continue;
+-    return realmView(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity,row.id);
++    return view(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity,row.id);
+    }
+    role=Number(partyRole(g,identity));
+    if(role<3||!g.party?.members[role])return {ok:false,error:'This account has not joined this realm.'};
+@@ -226,21 +240,23 @@
+   if(role===1){
+    if(!requiredRole)return {ok:false,error:'This is a DM radio code, not a player resume code.'};
+    const result=a.action==='dmResolvePrompt'?resolvePartyEvent(g,a):Realms.applyDirector(g.world,a);
+-   if(['status','dmExport'].includes(a.action)||!result.ok)return realmView(g,role,now,{result,developerRequests:(g.party?.prompts??[]).filter(v=>v.state==='pending'&&v.until>now&&eventAuthorized(g,v.role)).map(({id,text,town,rival})=>({id,text,town,rival}))});
++   if(['status','dmExport'].includes(a.action)||!result.ok)return view(g,role,now,{result,developerRequests:(g.party?.prompts??[]).filter(v=>v.state==='pending'&&v.until>now&&eventAuthorized(g,v.role)).map(({id,text,town,rival})=>({id,text,town,rival}))});
+    // A DM authoring write never advances the sim, updates presence, or changes either avatar.
+    const update=await db.prepare('UPDATE rooms SET revision=revision+1, state=? WHERE id=? AND revision=?').bind(await saveRealmState(g,codec),row.id,row.revision).run();
+-   if(update.meta.changes)return realmView(g,role,now,{result});else continue;
++   if(update.meta.changes)return view(g,role,now,{result});else continue;
+   }
+   const needsRiverSight=!!env?.ASHEN_SELF_HOSTED&&g.world.settlementGen>=3&&g.world.players[role].riverSight!==1;
+   const patched=basePatched||needsRiverSight;
++  const framing=clock();
+   const cached=!patched&&frameBaseline(row.id,role,a.revision);
+-  const baseline=cached||( !patched&&a.revision===row.revision?{rev:row.revision,view:comparableWorld(worldView(g.world,g,role),role)}:null);
++  const baseline=cached||( !patched&&a.revision===row.revision?{rev:row.revision,view:compareWorld(worldView(g.world,g,role),role).comparable}:null);
++  timing('frame',framing);
+   if(a.action==='realmSay'&&env?.ASHEN_SELF_HOSTED&&identity&&g.party&&g.world.players[role]){
+    const actor=g.world.players[role];
+    const result=actor.ghost?{ok:false,message:'Leave ghost mode before speaking.'}:realmSpeech.say(row.id,actor.id,a.text,now,a.nonce);
+    // No text, receipt, chat rate, or timestamp is written to SQLite.
+    // Any bundled movement remains unacknowledged and is retried normally.
+-   return realmView(g,role,now,{result},row.revision,baseline,identity,row.id);
++   return view(g,role,now,{result},row.revision,baseline,identity,row.id);
+   }
+   const motion=readRealmMotion(a);
+   // Keep validation and the elapsed-time budget unchanged. Signal a
+@@ -249,9 +265,10 @@
+   g.receipts??={1:[],2:[]};g.receipts[role]??=[];
+   const nonce=typeof a.nonce==='string'&&a.nonce.length<=48?a.nonce:null;
+   const hit=nonce&&g.receipts[role].find(x=>x.nonce===nonce);
+-  if(hit)return realmView(g,role,now,{...hit.result,...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
++  if(hit)return view(g,role,now,{...hit.result,...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
++  const stepping=clock();
+   const hot=partyMembers(g,now).some(i=>Realms.combatIsHot(g.world,i));
+-  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return realmView(g,role,now,{...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
++  if(!patched&&!motion&&!a.aim&&a.action==='status'&&now-g.at<(hot?96:300)&&now-g.seen[role]<2200)return view(g,role,now,{...motionFeedback,modelReady:false},row.revision,baseline,identity,row.id);
+   Realms.setRealmFacing(g.world.players[role],a.aim);
+   const active=partyMembers(g,now);
+   if(g.world.players[role].rest&&(motion?.path.length||['wake','leave'].includes(a.action)))delete g.world.players[role].rest;
+@@ -294,11 +311,13 @@
+    if(g.receipts[role].length>16)g.receipts[role].shift();
+   }
+   // D1 caps a serialized row at 2 MB. Keep spare headroom rather than corrupting a save.
+-  const save=await saveRealmState(g,codec);
++  timing('sim',stepping);
++  const saving=clock(),save=await saveRealmState(g,codec);
+   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
+   const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
++  timing('save',saving);
+   if(res.meta.changes){
+-   return realmView(g,role,now,{...result,...motionFeedback,modelReady:false},row.revision+1,baseline,identity,row.id);
++   return view(g,role,now,{...result,...motionFeedback,modelReady:false},row.revision+1,baseline,identity,row.id);
+   }
+  }
+  return {ok:false,error:'Realm busy. Retry the action.'};
+--- a/worker/server.mjs
++++ b/worker/server.mjs
+@@ -208,12 +208,21 @@
+     if(!request.headers.get('Content-Type')?.toLowerCase().includes('application/json'))return json({ok:false,error:'Expected JSON.'},415);
+     if(Number(request.headers.get('Content-Length'))>4096)return json({ok:false,error:'Request too large.'},413);
+     if(path==='/mcp')return await mcp(request,env,ctx);
++    const realmStarted=path===realmAPI&&env.ASHEN_SELF_HOSTED?performance.now():null;
+     const raw=await request.text();if(raw.length>4096)return json({ok:false,error:'Request too large.'},413);
+     const args=JSON.parse(raw);
+     if(!args||typeof args!=='object'||Array.isArray(args))return json({ok:false,error:'Invalid body.'},400);
+     if(path===localHubAPI)return env.ASHEN_SELF_HOSTED&&args.optIn===true&&request.headers.get('oai-authenticated-user-id')?
+      json(await pullPublicHub()):json({ok:false,error:'Use the local game’s opt-in controls.'},403);
+     if(!env.DB)return json({ok:false,error:'Live rooms are temporarily unavailable.'},503);
++    if(realmStarted!==null){
++     const timing={},value=await routeRealm(env.DB,args,false,{...env,ASHEN_REALM_TIMING:timing},ctx,request.headers.get('oai-authenticated-user-id'));
++     const encoding=performance.now(),response=json(value);
++     timing.json=performance.now()-encoding;
++     timing.realm=performance.now()-realmStarted;
++     response.headers.set('Server-Timing',Object.entries(timing).map(([key,ms])=>key+';dur='+ms.toFixed(2)).join(', '));
++     return response;
++    }
+     return json(await (path===campaignAPI?campaignSource(env.DB,args,request.headers.get('oai-authenticated-user-id'),!!env.ASHEN_SELF_HOSTED):path===realmAPI?routeRealm(env.DB,args,false,env,ctx,request.headers.get('oai-authenticated-user-id')):dispatch(env.DB,args)));
+    }
+    const a=Object.hasOwn(ASSETS,path)?ASSETS[path]:null;if(a&&['GET','HEAD'].includes(request.method))return new Response(request.method==='HEAD'?null:a.content,{headers:{'Content-Type':a.type,'Cache-Control':'no-cache','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'}});

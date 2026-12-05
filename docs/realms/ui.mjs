@@ -20,7 +20,7 @@ import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
-import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
@@ -61,6 +61,7 @@ const grade=n=>['','Plain','Fine','Superior','Masterwork','Legendary'][n??1]??'P
 const button=(text,data={})=>'<button '+Object.entries(data).map(([k,v])=>'data-'+k+'="'+esc(v)+'"').join(' ')+'>'+esc(text)+'</button>';
 const nice=n=>Number(n.toFixed(1));
 let s=createRealm(seed(),CURRENT_REALM_GEN),role=2,mode=null,key=null,invite=null,active=[],busy=false,renderAt=-Infinity,lastHud=0,lastSave=0;
+let serverWork={},replyTransfer=0,replyDecode=0;
 let fps=60,frameMs=0,maxFrameMs=0,simMs=0,maxSimMs=0,rtt=0,walkFrames=0,walkMoved=0,walkPeak=0;
 const travel=motionBuffer(),combatPresentation=createCombatPresentation(),worldPlayback=createRealmPlayback(REALM_PLAY_RATE);
 let catalogBusy=false,catalogLine='Rules bundled with the game';
@@ -114,7 +115,14 @@ async function request(a,gameplay=false){
  const sent=performance.now();
  const r=await fetch('/api/realms',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(revision!==null&&(a.key||a.room)?{...a,revision}:a),signal:AbortSignal.timeout(gameplay?5000:4600)});
  if(!r.ok)throw Error('Realm connection interrupted.');
- const v=await r.json();rtt=performance.now()-sent;
+ const headersAt=performance.now(),raw=await r.text(),bodyAt=performance.now();
+ const v=JSON.parse(raw),done=performance.now();
+ rtt=done-sent;replyTransfer=bodyAt-headersAt;replyDecode=done-bodyAt;
+ serverWork={};
+ for(const row of (r.headers.get('Server-Timing')??'').split(',')){
+  const m=/^\s*(realm|save|frame)\s*;\s*dur=(\d+(?:\.\d+)?)/.exec(row);
+  if(m)serverWork[m[1]]=Number(m[2]);
+ }
  return v;
 }
 function receive(v,a={}){
@@ -142,7 +150,7 @@ function receive(v,a={}){
   if(changed.some(o=>o.id===me().id))presentNewLife();
   if(!history.length||history.at(-1).time<s.time){
    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
-   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:new Map([...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)].map(o=>[o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0}]))});
+   arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
    if(history.length>12)history.shift();
   }
   if(localPose&&mode==='live'&&!clickPrediction){
@@ -1882,7 +1890,10 @@ function zoomScale(){
  return from*Math.pow(to/from,cam.f);
 }
 function updatePerformanceReadout(){
- const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms last server reply':'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
+ const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms game reply (not network ping) · '+Math.round(replyTransfer)+' ms reading body · '+replyDecode.toFixed(1)+' ms parsing'+
+  (Number.isFinite(serverWork.realm)?' · '+Math.round(serverWork.realm)+' ms host work'+
+   (Number.isFinite(serverWork.save)?', including '+Math.round(serverWork.save)+' ms saving':'')+
+   (Number.isFinite(serverWork.frame)?' and '+Math.round(serverWork.frame)+' ms preparing state':''):''):'')+(walkFrames?' · last walk '+walkMoved+'/'+walkFrames+' frames moved, largest step '+walkPeak.toFixed(2)+' tiles':'');
 }
 let prev=performance.now(),spill=0;
 const previewPalette={ok:['#54ce7024','#7fe99591'],bad:['#e8535625','#f37a7a94'],okHover:['#57ed7050','#b6f9b0'],badHover:['#ed4b4f50','#ffb0a3']};
@@ -2055,8 +2066,7 @@ function frame(t){
    if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
    seen.add(o.id);
    const prev=interpolated.get(o.id);
-   const a=prevSample?.actors.get(o.id),b=nextSample?.actors.get(o.id);
-   let target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'&&a&&b?{x:a.x+(b.x-a.x)*w,y:a.y+(b.y-a.y)*w,inside:w<.5?a.inside:b.inside,houseHeight:a.inside===b.inside?a.houseHeight+(b.houseHeight-a.houseHeight)*w:w<.5?a.houseHeight:b.houseHeight}:o;
+   const target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'?realmActorAtPair(o.id,prevSample,nextSample,history,w,o):o;
    if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
    else{
     const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:o.role?(SELF?39:29):16));

@@ -26,7 +26,10 @@ try {
  const visitor=a=>request({...a,room},guest);
  await visitor({action:'status'});await owner({action:'status'});
  const expected=Number(process.argv[2]??.6);
- const start=Date.now(),base=await owner({action:'status'});
+ // Sample committed steps at both ends; quiet status replies may reuse
+ // an earlier revision for 300 ms and misalign wall and simulation clocks.
+ const base=await owner({action:'status',motion:{id:'pace-anchor-first',active:false,path:[]}});
+ const start=Date.now();
  let last=base;
  for(let i=0;i<10;i++){
   await pause(115);
@@ -35,6 +38,7 @@ try {
   last=await owner({action:'status'});assert(last.ok,last.error);
   assert(last.world.time>=g.world.time);
  }
+ last=await owner({action:'status',motion:{id:'pace-anchor-last',active:false,path:[]}});
  const wall=(Date.now()-start)/1000,elapsed=last.world.time-base.world.time;
  assert(elapsed/wall>expected*.76 && elapsed/wall<expected*1.21, JSON.stringify({elapsed,wall,expected}));
  const p=last.world.players[2],path=[[1,0,100]];

@@ -174,7 +174,10 @@ function makeGPU(canvas){
     }
     groundBuffers.delete(id);groundBuffers.set(id,q);activeGround.push(q);
    }
-   const bound=Math.max(192,patches.size);
+   for(const [id,v] of groundBuffers)if(!patches.resident.has(id)){
+    gl.deleteBuffer(v.buffer);groundBuffers.delete(id);
+   }
+   const bound=Math.max(112,patches.size);
    while(groundBuffers.size>bound){
     const id=groundBuffers.keys().next().value;
     gl.deleteBuffer(groundBuffers.get(id).buffer);groundBuffers.delete(id);
@@ -684,7 +687,7 @@ function ring(ctx,q,r,color){
 // Neighboring ground patches share the same corner and color samplers.
 // Only explored faces are compiled. New sight or earthwork replaces the
 // affected patch, not every landscape buffer in the viewport.
-export function createGroundChunks(limit=192){
+export function createGroundChunks(limit=112){
  let world=null,hero=null;
  const cache=new Map();
  return (s,p,region,c)=>{
@@ -730,10 +733,18 @@ export function createGroundChunks(limit=192){
     cache.delete(id);cache.set(id,entry);
     active.set(id,entry.model);
    }
+  // Keep a short two-chunk return buffer, then forget off-screen meshes.
+  // Neither this cache nor GPU buffer eviction can touch the realm itself.
+  const margin=2*SIDE;
+  for(const id of cache.keys())if(!active.has(id)){
+   const [cx,cy]=id.split(',').map(Number),u=cx*SIDE,v=cy*SIDE;
+   if(u+SIDE<x-r-margin||v+SIDE<y-r-margin||u>x+r+margin||v>y+r+margin)cache.delete(id);
+  }
   // One full visible set always fits; recent off-screen patches occupy
   // only the remainder and are evicted least-recently-used.
   const bound=Math.max(limit,active.size);
   while(cache.size>bound)cache.delete(cache.keys().next().value);
+  active.resident=new Set(cache.keys());
   return active;
  };
 }
@@ -817,6 +828,10 @@ export function createRealm3d(canvas){
    const d=Math.hypot(o.b.x-o.a.x,o.b.y-o.a.y),x=(o.a.x+o.b.x)*.5,y=(o.a.y+o.b.y)*.5;
    if(visible({x,y}))addWorldProp(scene,'wall',o,reliefHeight(s,x,y));
   }
+  for(const id of buildingModels.keys()){
+   const b=s.buildings[id];
+   if(!b||Math.max(Math.abs(b.x-region.x),Math.abs(b.y-region.y))>region.r+2*SIDE)buildingModels.delete(id);
+  }
   const same=o=>!o.inside||floors.get(o.inside)===houseLevel(o)&&matchingHouseFloor(eye,o);
   for(const n of Object.values(s.people))if(n.hp>0&&n.civicStall?.phase==='open'&&!n.civicStall.counter&&visible(n.civicStall)){
    const a=n.civicStall,h=reliefHeight(s,a.x,a.y);
@@ -851,7 +866,7 @@ export function createRealm3d(canvas){
   if(backend.kind==='webgl')ctx.drawImage(surface,0,0,cam.w,cam.h);
 
   if(!cam.fp&&backend.kind!=='webgl'&&darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.30)+')';ctx.fillRect(0,0,cam.w,cam.h);}
-  drawSky(ctx,s,c,cam,t,!!eye.inside);
+  drawSky(ctx,s,c,cam,t,!!eye.inside,true);
   ctx.textAlign='center';ctx.font='700 '+Math.min(13,Math.max(10,z*.30))+'px system-ui';
   for(const {sign,h} of entranceLabels){
    const a=reliefProject(cam,sign.x,sign.y,h+sign.z);if(a.behind||cam.fp&&a.forward>9)continue;

@@ -100,6 +100,31 @@ export function realmPeerDelay(average,local,fight){
 // The world clock advances on accepted snapshots, not on every poll.
 // A quiet server may return the prior timestamp, especially for two clients
 // polling against one authoritative world. Buffer the *accepted* intervals.
+// A newly loaded actor may not exist in the delayed pair yet. Use their
+// earliest buffered position, never the newer authority position and then
+// an older one when their first sample finally reaches the display clock.
+export function realmActorAtPair(id,a,b,history,w,fallback){
+ const left=a?.actors.get(id),right=b?.actors.get(id);
+ if(!left||!right){
+  if(left||right)return left??right;
+  for(const frame of history){const first=frame.actors.get(id);if(first)return first;}
+  return fallback;
+ }
+ return {x:left.x+(right.x-left.x)*w,y:left.y+(right.y-left.y)*w,
+  inside:w<.5?left.inside:right.inside,houseHeight:left.inside===right.inside?
+   left.houseHeight+(right.houseHeight-left.houseHeight)*w:w<.5?left.houseHeight:right.houseHeight};
+}
+export function realmActorSamples(s,cam,hero){
+ const canvasSpan=Math.min(500,(cam.w+cam.h)*.55/Math.max(.65,cam.scale)+24);
+ const r=Math.max(88,canvasSpan),samples=new Map();
+ for(const bank of [s.players,s.foes,s.people])for(const o of Object.values(bank??{})){
+  // The player may snap the camera back from a free pan on the next input.
+  if(o!==hero&&(Math.abs(o.x-cam.x)>r||Math.abs(o.y-cam.y)>r)&&
+   !(hero&&Math.abs(o.x-hero.x)<32&&Math.abs(o.y-hero.y)<32))continue;
+  samples.set(o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0});
+ }
+ return samples;
+}
 export function createRealmPlayback(pace=1){
  let latest=null,position=null,readAt=null,buffer=.028,rate=pace;
  const gaps=[];
@@ -117,7 +142,7 @@ export function createRealmPlayback(pace=1){
      this.reset();
     }else{
      gaps.push(Math.min(750,wall));if(gaps.length>8)gaps.shift();
-     buffer=(Math.max(...gaps)+28)/1000;
+     buffer=(Math.max(...gaps)+82)/1000;
      rate=speed>pace*2?Math.min(speed,pace*12):pace; // Sleep is deliberately accelerated.
     }
    }
@@ -130,7 +155,10 @@ export function createRealmPlayback(pace=1){
    if(position===null)position=latest.time;
    if(readAt!==null){
     const dt=Math.min(.1,Math.max(0,now-readAt)/1000);
-    const correction=Math.max(.6,Math.min(1.38,1+(wanted-position)*3/Math.max(1,rate)));
+    // Correct against time-to-target, not a fixed one-second denominator.
+    // At .3 realm speed the old formula barely reacted to a shrinking
+    // buffer and frequently caught the latest snapshot and stood still.
+    const correction=Math.max(.12,Math.min(1.30,1+(wanted-position)*2.7/Math.max(.1,rate)));
     position=Math.min(latest.time,position+dt*rate*correction);
    }
    readAt=now;

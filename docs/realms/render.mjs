@@ -1,3 +1,4 @@
+import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
@@ -585,9 +586,9 @@ function floorPlan(ctx,b,x,y,z,tm,spec=null,story=0){
  }else if(groundFloor)stroke(ctx,r,dy,r+z*.37,dy-z*.19,'#8d6550',Math.max(2,z*.09));
  ctx.restore();
 }
-export function drawSky(ctx,s,c,cam,time,sheltered){
+export function drawSky(ctx,s,c,cam,time,sheltered,relief=false){
  const w=cam.w,h=cam.h,z=cam.scale;
- if(sheltered&&z>9)return;
+ if(sheltered&&(cam.fp||z>9))return;
  const alpha=Math.min(.20,c.cloud*.115),fog=Math.min(.32,c.fog*.36),q=Math.floor(time*.69);
  if(alpha>0){ctx.fillStyle='rgba(35,48,73,'+alpha+')';ctx.fillRect(0,0,w,h);}
  if(fog>0){
@@ -595,53 +596,15 @@ export function drawSky(ctx,s,c,cam,time,sheltered){
   g.addColorStop(0,'rgba(194,217,219,'+fog*.92+')');g.addColorStop(.62,'rgba(152,179,186,'+fog*.50+')');g.addColorStop(1,'rgba(194,217,219,'+fog+')');
   ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
  }
- if(z<8)return; // Leave the continental chart legible.
+ if(!cam.fp&&z<8)return; // Leave the continental chart legible.
  if(c.lightning>.08&&hash(s.seed,c.slot,q,537)>.83){
   const age=time*.69-q;
   if(age<.075){ctx.fillStyle='rgba(220,231,255,'+Math.min(.10,c.lightning*.07)*(1-age/.075)+')';ctx.fillRect(0,0,w,h);}
  }
- const density=Math.min(1.4,Math.sqrt(w*h/(1050*680))),wrap=(n,r)=>((n%r)+r)%r;
- if(c.rain>.025){
-  const n=Math.min(125,Math.ceil(c.rain*78*density)),slant=.23+c.wind*.66;
-  ctx.beginPath();ctx.lineWidth=1;
-  ctx.strokeStyle='rgba(166,206,224,'+Math.min(.65,.22+c.rain*.19)+')';
-  for(let i=0;i<n;i++){
-   const speed=460+hash(s.seed,i,6,241)*390,y=wrap(hash(s.seed,i,5,241)*h+time*speed,h+50)-30;
-   const x=wrap(hash(s.seed,i,4,241)*w+time*speed*slant,w+80)-35,length=8+speed*.019;
-   ctx.moveTo(x,y);ctx.lineTo(x-length*slant,y-length);
-  }
-  ctx.stroke();
- }
  if(c.kind==='heatwave'){
   ctx.fillStyle='rgba(211,157,77,.045)';ctx.fillRect(0,0,w,h);
  }
- if(c.snow>.025&&c.kind!=='hail'){
-  const n=Math.min(140,Math.ceil(c.snow*72*density));ctx.beginPath();
-  ctx.fillStyle='rgba(236,245,251,'+Math.min(.88,.48+c.snow*.25)+')';
-  for(let i=0;i<n;i++){
-   const v=hash(s.seed,i,7,171),speed=24+v*55+c.wind*95;
-   const x=wrap(hash(s.seed,i,8,171)*w+Math.sin(time*.71+i)*12+time*c.wind*123,w+40)-20;
-   const y=wrap(hash(s.seed,i,9,171)*h+time*speed,h+30)-15,r=.6+v*1.55;
-   ctx.moveTo(x+r,y);ctx.arc(x,y,r,0,Math.PI*2);
-  }
-  ctx.fill();
- }
- if(c.kind==='hail'){
-  ctx.fillStyle='rgba(224,239,240,.75)';
-  for(let i=0;i<44;i++){
-   const v=hash(s.seed,i,91,513),x=wrap(hash(s.seed,i,92,513)*w+time*184,w+22),y=wrap(v*h+time*(410+v*230),h+18)-12;
-   ctx.fillRect(x,y,1.2+v*1.8,1.2+v*1.8);
-  }
- }
- if(c.wind>.40&&c.rain<.06&&c.snow<.06){
-  ctx.beginPath();ctx.strokeStyle='rgba(230,233,210,.20)';ctx.lineWidth=1;
-  const n=Math.min(36,Math.ceil(32*c.wind*density));
-  for(let i=0;i<n;i++){
-   const a=hash(s.seed,i,2,763),x=wrap(a*w+time*(127+a*86),w+60)-30,y=hash(s.seed,i,3,763)*h+Math.sin(time+i)*7;
-   ctx.moveTo(x,y);ctx.quadraticCurveTo(x+13,y-3,x+24,y-1);
-  }
-  ctx.stroke();
- }
+ paintWorldPrecipitation(ctx,s,c,cam,time,relief);
 }
 export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
  const cx=X(x),cy=Y(y),color=hue??roads[kind];
