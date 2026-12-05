@@ -785,6 +785,11 @@ canvas.addEventListener('pointerdown',e=>{if(e.pointerType==='pen'){e.preventDef
 canvas.addEventListener('pointermove',e=>{
  updateMouseAim(e);if(placing)cursor=screen(e);
 });
+function panByScreen(dx,dy,cx=cam.x,cy=cam.y){
+ const b=canvas.getBoundingClientRect(),x=dx*cam.w/Math.max(1,b.width),y=dy*cam.h/Math.max(1,b.height);
+ const v=drawingRelief?screenShift3d(cam,x,y):{x:x/cam.scale,y:y/cam.scale};
+ pan=true;cam.x=cx-v.x;cam.y=cy-v.y;
+}
 window.addEventListener('pointermove',e=>{
  if(cam.fp||!drag)return;
  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
@@ -792,10 +797,8 @@ window.addEventListener('pointermove',e=>{
  // A primary mouse drag never pulls the camera. Touch still pans since it
  // has no middle button; the window listener allows drags outside the map.
  if(drag.travel&&(drag.button===1||drag.touch)){
-  updateMouseAim(e);pan=true;
-  const b=canvas.getBoundingClientRect(),x=dx*cam.w/Math.max(1,b.width),y=dy*cam.h/Math.max(1,b.height);
-  const v=drawingRelief?screenShift3d(cam,x,y):{x:x/cam.scale,y:y/cam.scale};
-  cam.x=drag.cx-v.x;cam.y=drag.cy-v.y;
+  updateMouseAim(e);
+  panByScreen(dx,dy,drag.cx,drag.cy);
  }
 });
 canvas.addEventListener('auxclick',e=>{if(e.button===1&&mode)e.preventDefault();});
@@ -1920,6 +1923,7 @@ const touchControls=attachTouchControls({
   const range=zoomRange();
   if(range>0)cam.f=Math.max(0,Math.min(1,cam.f+logRatio/range));
  },
+ panCamera:panByScreen,
  sprintButton:$('touchSprint'),
  canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},

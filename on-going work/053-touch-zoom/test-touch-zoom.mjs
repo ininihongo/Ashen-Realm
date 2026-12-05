@@ -10,8 +10,10 @@ class Element extends EventTarget {
  append(){}
 }
 const root=new Element(),canvas=new Element();
+let frame=0;const pending=new Map();
+const paint=()=>{const tasks=[...pending.values()];pending.clear();for(const fn of tasks)fn();};
 canvas.parentElement=root;
-Object.assign(globalThis,{window:new Element(),matchMedia:()=>({matches:true}),MutationObserver:class {observe(){}},
+Object.assign(globalThis,{requestAnimationFrame:fn=>{pending.set(++frame,fn);return frame;},cancelAnimationFrame:id=>pending.delete(id),window:new Element(),matchMedia:()=>({matches:true}),MutationObserver:class {observe(){}},
  document:{getElementById:()=>new Element(),createElement:()=>Object.assign(new Element(),{firstElementChild:{style:{setProperty(){}}}})}});
 const moves=[],zooms=[],actions=[];
 let playable=true;
@@ -22,10 +24,10 @@ const dispatch=(type,pointerId,clientX,clientY=100,pointerType='touch')=>{
 };
 const down=(id,x)=>dispatch('down',id,x),up=(id,x)=>dispatch('up',id,x),move=(id,x)=>dispatch('move',id,x);
 down(9,80);up(9,80); // A fresh pinch must clear this waiting tap.
-down(1,100);down(2,200);move(1,96);move(2,204);
+down(1,100);down(2,200);move(1,96);move(2,204);paint();
 assert.equal(zooms.length,0,'small jitter does not zoom');
-move(2,238);assert(zooms.at(-1)>0 && Math.abs(zooms[0]-Math.log(142/110))<1e-10);
-move(2,211);assert(zooms.at(-1)<0,'pinching in zooms out immediately');
+move(2,238);paint();assert(zooms.at(-1)>0 && Math.abs(zooms[0]-Math.log(142/110))<1e-10);
+move(2,211);paint();assert(zooms.at(-1)<0,'pinching in zooms out immediately');
 assert(moves.every(([x,y])=>x===0&&y===0),'pinch does not move');
 up(1,96);move(2,280);down(3,250);move(3,340);up(2,280);up(3,340);
 assert.equal(zooms.length,2,'lifting one contact consumes all pinch remnants');
@@ -34,7 +36,7 @@ down(4,120);move(4,160);assert(moves.at(-1)[0]>0);
 down(5,230);move(4,164);up(5,230);
 await sleep(300);assert.deepEqual(actions,['tap'],'second finger can interact while moving');
 assert(moves.at(-1)[0]>0);
-down(6,230);move(6,264);assert(zooms.at(-1)>0);
+down(6,230);move(6,264);paint();assert(zooms.at(-1)>0);
 assert.deepEqual(moves.at(-1),[0,0],'taking over from an active stick stops movement');
 dispatch('cancel',4,164);dispatch('cancel',6,264);
 down(7,130);up(7,130);down(8,130);up(8,130);

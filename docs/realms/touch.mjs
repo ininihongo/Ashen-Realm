@@ -1,5 +1,42 @@
 export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
 const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
+export const TOUCH_PAN_HOLD_MS=180;
+const PAN_SLOP_PX=8,PAN_ZOOM_SLOP_PX=5;
+
+export function createTouchCameraGesture(a,b,now){
+ const span=(a,b)=>Math.max(MIN_PINCH_SPAN_PX,Math.hypot(a.x-b.x,a.y-b.y));
+ const center=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+ let first={...a},second={...b},lastCenter=center(a,b),lastSpan=span(a,b),anchorSpan=lastSpan,heldAt=now;
+ let zooming=false,panning=false;
+ return {
+  rebase(a,b,now){
+   first={...a};second={...b};lastCenter=center(a,b);lastSpan=span(a,b);anchorSpan=lastSpan;heldAt=now;
+  },
+  step(a,b,now){
+   const c=center(a,b),d=span(a,b),gap=d-lastSpan;
+   const dx=c.x-lastCenter.x,dy=c.y-lastCenter.y;
+   const drift=Math.hypot(dx,dy);
+   let panX=0,panY=0,zoom=0;
+   if(!panning&&now-heldAt>=TOUCH_PAN_HOLD_MS&&drift>=PAN_SLOP_PX){
+    const along=(p,ref)=>((p.x-ref.x)*dx+(p.y-ref.y)*dy)/drift;
+    if(along(a,first)>=PAN_SLOP_PX/2&&along(b,second)>=PAN_SLOP_PX/2){
+     panning=true;
+     panX=dx*(1-PAN_SLOP_PX/drift);panY=dy*(1-PAN_SLOP_PX/drift);
+    }
+   }else if(panning){panX=dx;panY=dy;}
+   const slop=panning?PAN_ZOOM_SLOP_PX:zooming?0:PINCH_SLOP_PX;
+   if(gap&&Math.abs(gap)>=slop){
+    zoom=Math.log(d/(lastSpan+(zooming||panning?0:Math.sign(gap)*slop)));
+    lastSpan=d;zooming=true;
+   }
+   if(panning)lastCenter=c;
+   else if(now-heldAt<TOUCH_PAN_HOLD_MS||Math.abs(d-anchorSpan)>=PAN_SLOP_PX){
+    first={...a};second={...b};lastCenter=c;anchorSpan=d;
+   }
+   return {locked:panning||zooming,panX,panY,zoom};
+  }
+ };
+}
 // A touch attack temporarily owns facing; joystick steering continues to
 // update the travel bearing underneath it without redirecting the strike.
 export function touchFacingBearing(heading,pending,cue,time,fallback=null){
@@ -40,7 +77,7 @@ export function createMapTapGesture({single,double,clock=()=>performance.now(),s
   }
  };
 }
-export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,pinchZoom=()=>{},sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
+export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,pinchZoom=()=>{},panCamera=()=>{},sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
  const root=canvas.parentElement,layer=document.createElement('div');
  layer.className='touch-controls';layer.hidden=true;
  layer.innerHTML='<div class="touch-pad" hidden aria-hidden="true"><i></i></div>';
@@ -50,7 +87,7 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
  root.append(layer);
  let finger=null,touchSeen=false,sprintFinger=null,lastSprintTap=-Infinity;
  const secondary=new Map(),contacts=new Map();
- let pinch=null,pinchLocked=false;
+ let pinch=null,pinchLocked=false,pinchFrame=0;
  const coarse=matchMedia('(any-pointer: coarse)');
  const refreshSprint=()=>{if(sprintButton)sprintButton.hidden=!(touchSeen||coarse.matches||navigator.maxTouchPoints>0)||!canSprint();};
  if(sprintButton){
@@ -75,31 +112,38 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
   coarse.addEventListener?.('change',refreshSprint);
  }
  function clearStick(){finger=null;pad.hidden=true;move(0,0);}
- function reset(){clearStick();secondary.clear();contacts.clear();pinch=null;pinchLocked=false;gestures.clear();}
- function span(){
+ function reset(){
+  if(pinchFrame)cancelAnimationFrame(pinchFrame);
+  pinchFrame=0;clearStick();secondary.clear();contacts.clear();pinch=null;pinchLocked=false;gestures.clear();
+ }
+ function flushPinch(){
+  if(pinchFrame)cancelAnimationFrame(pinchFrame);
+  pinchFrame=0;
+  if(!pinch||!canPlay())return;
   const a=contacts.get(pinch.first),b=contacts.get(pinch.second);
-  return a&&b?Math.hypot(a.x-b.x,a.y-b.y):null;
+  if(!a||!b)return;
+  const {locked,panX,panY,zoom}=pinch.camera.step(a,b,performance.now());
+  if(!locked)return;
+  if(!pinchLocked){
+   pinchLocked=true;
+   // Camera gestures cannot turn into character movement, taps, or
+   // attacks when the first finger is lifted.
+   gestures.clear();clearStick();secondary.clear();
+  }
+  if(zoom)pinchZoom(zoom);
+  if(panX||panY)panCamera(panX,panY);
  }
  function steerPinch(id){
   if(!pinch||id!==pinch.first&&id!==pinch.second)return pinchLocked;
-  const distance=span();
-  if(distance==null)return pinchLocked;
   // A moving joystick plus a stationary/offhand tap still moves and acts.
-  // A deliberate drag with the other finger can take over as a pinch.
+  // A deliberate drag with the other finger can take over the camera.
   if(!pinchLocked&&finger?.dragged&&!secondary.get(pinch.second)?.dragged){
-   pinch.last=Math.max(distance,MIN_PINCH_SPAN_PX);return false;
+   pinch.camera.rebase(contacts.get(pinch.first),contacts.get(pinch.second),performance.now());
+   return false;
   }
-  const safe=Math.max(distance,MIN_PINCH_SPAN_PX);
-  if(!pinchLocked){
-   if(Math.abs(safe-pinch.last)<PINCH_SLOP_PX)return !finger?.dragged;
-   pinchLocked=true;
-   // Never dispatch the pending tap, even if one of these fingers lifts first.
-   gestures.clear();clearStick();secondary.clear();
-   pinch.last+=Math.sign(safe-pinch.last)*PINCH_SLOP_PX;
-  }
-  const delta=Math.log(safe/pinch.last);
-  pinch.last=safe;
-  if(delta!==0)pinchZoom(delta);
+  // Pair the two pointer updates before interpreting their centroid and
+  // separation, so a parallel drag isn't a series of tiny zooms.
+  if(!pinchFrame)pinchFrame=requestAnimationFrame(flushPinch);
   return true;
  }
  function start(event){
@@ -115,8 +159,8 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
    if(finger)finger.usedForChord=true;
    secondary.set(id,{x:event.clientX,y:event.clientY,dragged:false});
    if(finger&&!pinch){
-    pinch={first:finger.id,second:id,last:0};
-    pinch.last=Math.max(span(),MIN_PINCH_SPAN_PX);
+    const started=performance.now();
+    pinch={first:finger.id,second:id,started,camera:createTouchCameraGesture(contacts.get(finger.id),contacts.get(id),started)};
    }
    return;
   }
@@ -142,8 +186,17 @@ export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,
   move(d<6?0:dx/scale,d<6?0:dy/scale);
  }
  function end(event){
-  if(!contacts.delete(event.pointerId))return;
-  if(pinch&&(event.pointerId===pinch.first||event.pointerId===pinch.second))pinch=null;
+  if(!contacts.has(event.pointerId))return;
+  if(pinch&&(event.pointerId===pinch.first||event.pointerId===pinch.second)){
+   if(pinchFrame&&event.type==='pointerup')flushPinch();
+   if(pinchFrame)cancelAnimationFrame(pinchFrame);
+   pinchFrame=0;
+   if(!pinchLocked&&!finger?.dragged&&performance.now()-pinch.started>=TOUCH_PAN_HOLD_MS){
+    pinchLocked=true;gestures.clear();clearStick();secondary.clear();
+   }
+   pinch=null;
+  }
+  contacts.delete(event.pointerId);
   if(pinchLocked){
    if(!contacts.size)pinchLocked=false;
    return;

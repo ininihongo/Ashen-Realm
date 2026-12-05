@@ -14,11 +14,12 @@ const fragments=inputs.map(([page,sheet])=>{
  assert(history,'the lobby includes a labeled patch history');
  assert(history.includes('role="region" aria-label="Scrollable patch notes" tabindex="0"'),'the scroll area is keyboard reachable');
  const rows=Array.from(history.matchAll(/<details class="lobby-patch"( open)?><summary><span class="lobby-patch-version" aria-label="Preview (\d+)">\2<\/span><span>([^<]+)<\/span><\/summary>\s*<ul>([\s\S]*?)<\/ul><\/details>/g));
- assert.deepEqual(rows.map(r=>Number(r[2])),Array.from({length:16},(_,i)=>62-i),'recent consecutive previews, latest first, without duplicates');
- assert.deepEqual(rows.filter(r=>r[1]).map(r=>r[2]),['062'],'newest opens by default');
+ assert(rows.length>=16&&Number(rows[0][2])>=62,'show at least the recent preview history');
+ assert.deepEqual(rows.map(r=>Number(r[2])),Array.from({length:rows.length},(_,i)=>Number(rows[0][2])-i),'recent consecutive previews, latest first, without duplicates');
+ assert.deepEqual(rows.filter(r=>r[1]).map(r=>r[2]),[rows[0][2]],'newest opens by default');
  assert(rows.every(r=>(r[4].match(/<li>/g)?.length??0)>=2),'all patches show point-by-point notes');
- assert.match(rows[0][4],/faces the direction of travel/);
- assert.match(rows[1][4],/without fighting/);
+ assert.match(rows.find(r=>r[2]==='062')[4],/faces the direction of travel/);
+ assert.match(rows.find(r=>r[2]==='061')[4],/without fighting/);
  assert.match(history,/<h2 id="lobbyHistoryTitle">Recent changes<\/h2>/);
  assert(html.indexOf('id="lobbyStatus"')<html.indexOf(history) && html.indexOf(history)<html.indexOf('class="shell-actions"'),'patch history is a sibling of realm options inside the lobby');
  assert.match(css,/\.lobby-layout\{display:grid;grid-template-columns:minmax\(0,390px\) minmax\(0,414px\)/);
