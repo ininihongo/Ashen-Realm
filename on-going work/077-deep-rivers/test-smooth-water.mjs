@@ -4,9 +4,11 @@ import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 const folder=resolve(process.argv[2]);
 const {waterFacets,smoothWaterRGB,smoothWaterOpacity,regionMapStamp}=await import(pathToFileURL(resolve(folder,'terrain3d.mjs')));
+const opaqueDepth=+(process.argv[3]??0)>=83;
 for(const z of [.1,.3,1,3,6,10]){
  const a=smoothWaterOpacity(z);
- assert(a>0&&a<1,'even a deep river must not be painted as opaque');
+ if(opaqueDepth&&z>=5)assert.equal(a,1,'deepest water is opaque');
+ else assert(a>0&&a<1,'shallower water must not be painted as opaque');
 }
 assert.equal(smoothWaterOpacity(0),0);
 assert(smoothWaterOpacity(.3)<smoothWaterOpacity(3));

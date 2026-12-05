@@ -302,7 +302,7 @@ if(mode==='test'){
  if(c.sequence>=77){
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')]){
    for(const name of ['test-smooth-water.mjs','test-deep-rivers.mjs'])
-    execFileSync(process.execPath,[join(root,'on-going work','077-deep-rivers',name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+    execFileSync(process.execPath,[join(root,'on-going work','077-deep-rivers',name),rooms,String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
    for(const name of ['test-feedback.mjs','test-connected-river-mouth.mjs'])
     execFileSync(process.execPath,[join(root,'on-going work','076-smooth-fast-water',name),rooms],{cwd:app,stdio:'inherit',timeout:20000});
   }
