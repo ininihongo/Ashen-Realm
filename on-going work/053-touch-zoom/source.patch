@@ -1,0 +1,272 @@
+--- a/docs/realms/touch.mjs
++++ b/docs/realms/touch.mjs
+@@ -1,4 +1,5 @@
+ export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
++const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
+ // Recognize two taps in roughly the same direction without issuing a
+ // gather/talk/door action on the first half of an intended attack.
+ export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){
+@@ -26,7 +27,7 @@
+   }
+  };
+ }
+-export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
++export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,pinchZoom=()=>{},sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
+  const root=canvas.parentElement,layer=document.createElement('div');
+  layer.className='touch-controls';layer.hidden=true;
+  layer.innerHTML='<div class="touch-pad" hidden aria-hidden="true"><i></i></div>';
+@@ -35,7 +36,9 @@
+   double:e=>{if(canPlay()&&canDouble())doubleTap(e);}});
+  root.append(layer);
+  let finger=null,touchSeen=false,sprintFinger=null,lastSprintTap=-Infinity;
+- const secondary=new Map(),coarse=matchMedia('(any-pointer: coarse)');
++ const secondary=new Map(),contacts=new Map();
++ let pinch=null,pinchLocked=false;
++ const coarse=matchMedia('(any-pointer: coarse)');
+  const refreshSprint=()=>{if(sprintButton)sprintButton.hidden=!(touchSeen||coarse.matches||navigator.maxTouchPoints>0)||!canSprint();};
+  if(sprintButton){
+   sprintButton.addEventListener('pointerdown',e=>{
+@@ -59,27 +62,62 @@
+   coarse.addEventListener?.('change',refreshSprint);
+  }
+  function clearStick(){finger=null;pad.hidden=true;move(0,0);}
+- function reset(){clearStick();secondary.clear();gestures.clear();}
++ function reset(){clearStick();secondary.clear();contacts.clear();pinch=null;pinchLocked=false;gestures.clear();}
++ function span(){
++  const a=contacts.get(pinch.first),b=contacts.get(pinch.second);
++  return a&&b?Math.hypot(a.x-b.x,a.y-b.y):null;
++ }
++ function steerPinch(id){
++  if(!pinch||id!==pinch.first&&id!==pinch.second)return pinchLocked;
++  const distance=span();
++  if(distance==null)return pinchLocked;
++  // A moving joystick plus a stationary/offhand tap still moves and acts.
++  // A deliberate drag with the other finger can take over as a pinch.
++  if(!pinchLocked&&finger?.dragged&&!secondary.get(pinch.second)?.dragged){
++   pinch.last=Math.max(distance,MIN_PINCH_SPAN_PX);return false;
++  }
++  const safe=Math.max(distance,MIN_PINCH_SPAN_PX);
++  if(!pinchLocked){
++   if(Math.abs(safe-pinch.last)<PINCH_SLOP_PX)return !finger?.dragged;
++   pinchLocked=true;
++   // Never dispatch the pending tap, even if one of these fingers lifts first.
++   gestures.clear();clearStick();secondary.clear();
++   pinch.last+=Math.sign(safe-pinch.last)*PINCH_SLOP_PX;
++  }
++  const delta=Math.log(safe/pinch.last);
++  pinch.last=safe;
++  if(delta!==0)pinchZoom(delta);
++  return true;
++ }
+  function start(event){
+   if(event.pointerType!=='touch'||!canPlay())return;
+   event.preventDefault();
+   touchSeen=true;layer.hidden=false;refreshSprint();
+   const id=event.pointerId;
++  if(contacts.size>=4||contacts.has(id))return;
++  contacts.set(id,{x:event.clientX,y:event.clientY});
++  canvas.setPointerCapture(id);
++  if(pinchLocked)return;
+   if(finger||secondary.size){
+-   if(secondary.size>=3)return;
+    if(finger)finger.usedForChord=true;
+    secondary.set(id,{x:event.clientX,y:event.clientY,dragged:false});
+-   canvas.setPointerCapture(id);
++   if(finger&&!pinch){
++    pinch={first:finger.id,second:id,last:0};
++    pinch.last=Math.max(span(),MIN_PINCH_SPAN_PX);
++   }
+    return;
+   }
+   const rect=root.getBoundingClientRect();
+   finger={id,x:event.clientX,y:event.clientY,dragged:false,usedForChord:false};
+   pad.style.left=(finger.x-rect.left)+'px';pad.style.top=(finger.y-rect.top)+'px';
+-  canvas.setPointerCapture(id);
+  }
+  function onMove(event){
++  const point=contacts.get(event.pointerId);
++  if(!point||!canPlay())return;
++  point.x=event.clientX;point.y=event.clientY;
+   const other=secondary.get(event.pointerId);
+-  if(other){if(Math.hypot(event.clientX-other.x,event.clientY-other.y)>=9)other.dragged=true;return;}
++  if(other&&Math.hypot(point.x-other.x,point.y-other.y)>=9)other.dragged=true;
++  if(steerPinch(event.pointerId)||other)return;
+   if(!finger||event.pointerId!==finger.id||!canPlay())return;
+   const dx=event.clientX-finger.x,dy=event.clientY-finger.y,d=Math.hypot(dx,dy);
+   if(d<9&&!finger.dragged)return;
+@@ -91,6 +129,12 @@
+   move(d<6?0:dx/scale,d<6?0:dy/scale);
+  }
+  function end(event){
++  if(!contacts.delete(event.pointerId))return;
++  if(pinch&&(event.pointerId===pinch.first||event.pointerId===pinch.second))pinch=null;
++  if(pinchLocked){
++   if(!contacts.size)pinchLocked=false;
++   return;
++  }
+   const other=secondary.get(event.pointerId);
+   if(event.type!=='pointerup'&&(other||finger?.id===event.pointerId))gestures.clear();
+   if(other){
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1873,6 +1873,11 @@
+ const touchControls=attachTouchControls({
+  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+  canDouble:()=>!placing&&!touchInspect,
++ pinchZoom(logRatio){
++  // cam.f is logarithmic: match the scale change to the distance between fingers.
++  const range=zoomRange();
++  if(range>0)cam.f=Math.max(0,Math.min(1,cam.f+logRatio/range));
++ },
+  sprintButton:$('touchSprint'),
+  canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
+  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
+@@ -1921,9 +1926,9 @@
+ window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
+ window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
+-function zoomScale(){
+- const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
+- return from*Math.pow(to/from,cam.f);
++function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
++function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
++function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
+ }
+ function updatePerformanceReadout(){
+  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms game reply (not network ping) · '+Math.round(replyTransfer)+' ms reading body · '+replyDecode.toFixed(1)+' ms parsing'+
+--- a/host/public/realms/touch.mjs
++++ b/host/public/realms/touch.mjs
+@@ -1,4 +1,5 @@
+ export const TAP_WINDOW_MS=270,TAP_SLOP_PX=30;
++const PINCH_SLOP_PX=10,MIN_PINCH_SPAN_PX=20;
+ // Recognize two taps in roughly the same direction without issuing a
+ // gather/talk/door action on the first half of an intended attack.
+ export function createMapTapGesture({single,double,clock=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}){
+@@ -26,7 +27,7 @@
+   }
+  };
+ }
+-export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
++export function attachTouchControls({canvas,canPlay,canDouble=()=>true,move,tap,doubleTap,pinchZoom=()=>{},sprintButton=null,canSprint=canPlay,toggleSprint=()=>{}}){
+  const root=canvas.parentElement,layer=document.createElement('div');
+  layer.className='touch-controls';layer.hidden=true;
+  layer.innerHTML='<div class="touch-pad" hidden aria-hidden="true"><i></i></div>';
+@@ -35,7 +36,9 @@
+   double:e=>{if(canPlay()&&canDouble())doubleTap(e);}});
+  root.append(layer);
+  let finger=null,touchSeen=false,sprintFinger=null,lastSprintTap=-Infinity;
+- const secondary=new Map(),coarse=matchMedia('(any-pointer: coarse)');
++ const secondary=new Map(),contacts=new Map();
++ let pinch=null,pinchLocked=false;
++ const coarse=matchMedia('(any-pointer: coarse)');
+  const refreshSprint=()=>{if(sprintButton)sprintButton.hidden=!(touchSeen||coarse.matches||navigator.maxTouchPoints>0)||!canSprint();};
+  if(sprintButton){
+   sprintButton.addEventListener('pointerdown',e=>{
+@@ -59,27 +62,62 @@
+   coarse.addEventListener?.('change',refreshSprint);
+  }
+  function clearStick(){finger=null;pad.hidden=true;move(0,0);}
+- function reset(){clearStick();secondary.clear();gestures.clear();}
++ function reset(){clearStick();secondary.clear();contacts.clear();pinch=null;pinchLocked=false;gestures.clear();}
++ function span(){
++  const a=contacts.get(pinch.first),b=contacts.get(pinch.second);
++  return a&&b?Math.hypot(a.x-b.x,a.y-b.y):null;
++ }
++ function steerPinch(id){
++  if(!pinch||id!==pinch.first&&id!==pinch.second)return pinchLocked;
++  const distance=span();
++  if(distance==null)return pinchLocked;
++  // A moving joystick plus a stationary/offhand tap still moves and acts.
++  // A deliberate drag with the other finger can take over as a pinch.
++  if(!pinchLocked&&finger?.dragged&&!secondary.get(pinch.second)?.dragged){
++   pinch.last=Math.max(distance,MIN_PINCH_SPAN_PX);return false;
++  }
++  const safe=Math.max(distance,MIN_PINCH_SPAN_PX);
++  if(!pinchLocked){
++   if(Math.abs(safe-pinch.last)<PINCH_SLOP_PX)return !finger?.dragged;
++   pinchLocked=true;
++   // Never dispatch the pending tap, even if one of these fingers lifts first.
++   gestures.clear();clearStick();secondary.clear();
++   pinch.last+=Math.sign(safe-pinch.last)*PINCH_SLOP_PX;
++  }
++  const delta=Math.log(safe/pinch.last);
++  pinch.last=safe;
++  if(delta!==0)pinchZoom(delta);
++  return true;
++ }
+  function start(event){
+   if(event.pointerType!=='touch'||!canPlay())return;
+   event.preventDefault();
+   touchSeen=true;layer.hidden=false;refreshSprint();
+   const id=event.pointerId;
++  if(contacts.size>=4||contacts.has(id))return;
++  contacts.set(id,{x:event.clientX,y:event.clientY});
++  canvas.setPointerCapture(id);
++  if(pinchLocked)return;
+   if(finger||secondary.size){
+-   if(secondary.size>=3)return;
+    if(finger)finger.usedForChord=true;
+    secondary.set(id,{x:event.clientX,y:event.clientY,dragged:false});
+-   canvas.setPointerCapture(id);
++   if(finger&&!pinch){
++    pinch={first:finger.id,second:id,last:0};
++    pinch.last=Math.max(span(),MIN_PINCH_SPAN_PX);
++   }
+    return;
+   }
+   const rect=root.getBoundingClientRect();
+   finger={id,x:event.clientX,y:event.clientY,dragged:false,usedForChord:false};
+   pad.style.left=(finger.x-rect.left)+'px';pad.style.top=(finger.y-rect.top)+'px';
+-  canvas.setPointerCapture(id);
+  }
+  function onMove(event){
++  const point=contacts.get(event.pointerId);
++  if(!point||!canPlay())return;
++  point.x=event.clientX;point.y=event.clientY;
+   const other=secondary.get(event.pointerId);
+-  if(other){if(Math.hypot(event.clientX-other.x,event.clientY-other.y)>=9)other.dragged=true;return;}
++  if(other&&Math.hypot(point.x-other.x,point.y-other.y)>=9)other.dragged=true;
++  if(steerPinch(event.pointerId)||other)return;
+   if(!finger||event.pointerId!==finger.id||!canPlay())return;
+   const dx=event.clientX-finger.x,dy=event.clientY-finger.y,d=Math.hypot(dx,dy);
+   if(d<9&&!finger.dragged)return;
+@@ -91,6 +129,12 @@
+   move(d<6?0:dx/scale,d<6?0:dy/scale);
+  }
+  function end(event){
++  if(!contacts.delete(event.pointerId))return;
++  if(pinch&&(event.pointerId===pinch.first||event.pointerId===pinch.second))pinch=null;
++  if(pinchLocked){
++   if(!contacts.size)pinchLocked=false;
++   return;
++  }
+   const other=secondary.get(event.pointerId);
+   if(event.type!=='pointerup'&&(other||finger?.id===event.pointerId))gestures.clear();
+   if(other){
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -2019,6 +2019,11 @@
+ const touchControls=attachTouchControls({
+  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
+  canDouble:()=>!placing&&!touchInspect,
++ pinchZoom(logRatio){
++  // cam.f is logarithmic: match the scale change to the distance between fingers.
++  const range=zoomRange();
++  if(range>0)cam.f=Math.max(0,Math.min(1,cam.f+logRatio/range));
++ },
+  sprintButton:$('touchSprint'),
+  canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
+  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
+@@ -2067,9 +2072,9 @@
+ window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
+ window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
+-function zoomScale(){
+- const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
+- return from*Math.pow(to/from,cam.f);
++function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
++function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
++function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
+ }
+ function updatePerformanceReadout(){
+  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms game reply (not network ping) · '+Math.round(replyTransfer)+' ms reading body · '+replyDecode.toFixed(1)+' ms parsing'+

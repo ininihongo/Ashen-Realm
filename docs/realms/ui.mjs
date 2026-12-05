@@ -1873,6 +1873,11 @@ function keydown(e){
 const touchControls=attachTouchControls({
  canvas,canPlay:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0,
  canDouble:()=>!placing&&!touchInspect,
+ pinchZoom(logRatio){
+  // cam.f is logarithmic: match the scale change to the distance between fingers.
+  const range=zoomRange();
+  if(range>0)cam.f=Math.max(0,Math.min(1,cam.f+logRatio/range));
+ },
  sprintButton:$('touchSprint'),
  canSprint:()=>!!mode&&$('gameMenu').hidden&&!$('dialog').open&&!cam.fp&&me().hp>0&&(mode==='solo'||s.autoSprintVersion===1),
  toggleSprint(){sample(performance.now());setTouchSprint(!touchSprint);},
@@ -1921,9 +1926,9 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
-function zoomScale(){
- const from=s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270),to=Math.max(36,Math.min(cam.w/5.3,cam.h/3.5));
- return from*Math.pow(to/from,cam.f);
+function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
+function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
+function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
 }
 function updatePerformanceReadout(){
  const el=$('performanceReadout');if(el)el.textContent='This browser: '+Math.round(fps)+' FPS · '+frameMs.toFixed(1)+' ms drawing · peak '+maxFrameMs.toFixed(0)+' ms'+(mode==='solo'?' · '+simMs.toFixed(1)+' ms world step (peak '+maxSimMs.toFixed(0)+' ms)':'')+(mode==='live'?' · '+Math.round(rtt)+' ms game reply (not network ping) · '+Math.round(replyTransfer)+' ms reading body · '+replyDecode.toFixed(1)+' ms parsing'+
