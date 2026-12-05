@@ -1,13 +1,14 @@
+import {roadFinish,classicRoadStroke,classicRoadJoint} from './road-surfaces.mjs';
 import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
 import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
 import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
+import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
-import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
+import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
 import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
@@ -303,7 +304,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
  const shade=makeGroundShading(s,c,snow,b);
  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
- const {x0,x1,y0,y1}=bounds;
+ const {x0,x1,y0,y1}=bounds,landRoads=[];
  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
@@ -340,30 +341,7 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
     if(bridge)bridges.push({...bridge,hue:tier==='home'?(bridge.kind==='stone'?'#d6c6a4':'#c0a275'):roadPalette[bridge.kind]});
-    else if(tier){
-     const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
-     const neighbors=[];
-     for(const edge of shape.edges){
-      const u=x+edge.dx,v=y+edge.dy;
-      if(!explored(p,u,v))continue;
-      const nt=roadTier(s,u,v);if(!nt)continue;
-      neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
-     }
-     const draw=(c,f)=>{
-      if(neighbors.length===2){
-       // These half-spans share the continuous centerline with their neighbors.
-       const [[ax,ay,aw],[bx,by,bw]]=neighbors;
-       ctx.strokeStyle=c;ctx.lineWidth=Math.max(.7,(Math.min(aw,bw)+f)*z);
-       ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(px,py);ctx.lineTo(bx,by);ctx.stroke();ctx.lineCap='butt';
-      }else{
-       dot(ctx,px,py,Math.max(.45,(w+f)*z*.5),c);
-       for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));
-      }
-     };
-     if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
-     draw(hue,0);
-     if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
-    }
+    else if(tier)landRoads.push({x,y,r,tier});
     if(z>=8){
      const node=resourceNodeAt(s,x,y),n=node?.kind;
      nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0);
@@ -371,6 +349,37 @@ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry,bounds){
     }
    }
   }
+ }
+ // Roads are a separate atlas layer so the next ground tile cannot paint
+ // over the softer verge of a diagonal route or an off-center link.
+ for(const {x,y,r,tier} of landRoads){
+  const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],finish=roadFinish(r,tier,snow);
+  const neighbors=[];
+  for(const edge of shape.edges){
+   const u=x+edge.dx,v=y+edge.dy;
+   if(!explored(p,u,v))continue;
+   const nt=roadTier(s,u,v);if(!nt)continue;
+   neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
+  }
+  let mask=false;
+  for(let j=y-1;j<=y+1&&!mask;j++)for(let i=x-1;i<=x+1;i++)if(!explored(p,i,j)){mask=true;break;}
+  if(mask){
+   ctx.save();ctx.beginPath();
+   for(let j=y-1;j<=y+1;j++)for(let i=x-1;i<=x+1;i++)if(explored(p,i,j))ctx.rect(X(i),Y(j),z,z);
+   ctx.clip();
+  }
+  const draw=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,false);
+  const detail=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,true);
+  {
+   if(neighbors.length===2&&Math.abs((neighbors[0][0]-px)*(neighbors[1][1]-py)-(neighbors[0][1]-py)*(neighbors[1][0]-px))<1e-5){
+    const [[a,b,aw],[u,v,bw]]=neighbors,k=Math.min(aw,bw);
+    draw(a,b,u,v,k);detail(a,b,u,v,k);
+   }else{
+    classicRoadJoint(ctx,px,py,neighbors.length?Math.min(...neighbors.map(r=>r[2])):w,finish,z);
+    for(const [u,v,k] of neighbors){draw(px,py,u,v,k);detail(px,py,u,v,k);}
+   }
+  }
+  if(mask)ctx.restore();
  }
 }
 const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
@@ -735,7 +744,10 @@ export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
  const cx=X(x),cy=Y(y),color=hue??roads[kind];
  // Water is animated separately; redraw the flat crossing above it.
  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
- for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
+ for(const e of edges){
+  stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
+  classicRoadStroke(ctx,cx,cy,X(e.x),Y(e.y),e.width,roadFinish(kind,'town'),z,true);
+ }
 }
 export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
@@ -803,6 +815,9 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   stroke(ctx,x,y,u,v,m.kind==='stone'?'#555756':'#553a27',width+z*.10);
   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
+ }
+ if(z>=8)for(const b of Object.values(s.buildings))if(b.hp>0&&!b.buried&&b.yardClutter){
+  const p=yardPropAt(b);if(visible(p)&&distance(eye,p)<105&&!roadAt(s,Math.floor(p.x),Math.floor(p.y)))drawYardProp(ctx,p,X(p.x),Y(p.y),z);
  }
  const entranceLabels=[];
  for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){

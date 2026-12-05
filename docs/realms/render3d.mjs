@@ -1,12 +1,13 @@
+import {createTerrainRoadPainter,roadFinish} from './road-surfaces.mjs';
 import {factionVisuals} from './factions.mjs';
 import {impactSpace} from "./impact-audio.mjs";
 import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
-import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
+import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
 import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
+import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
@@ -421,12 +422,7 @@ function makeSoftware(owner){
   return true;
  }};
 }
-function ribbon(mesh,s,x,y,u,v,width,color){
- const d=Math.hypot(u-x,v-y)||1,a=-(v-y)*width/d*.5,b=(u-x)*width/d*.5;
- const q=(x,y)=>[x,y,reliefHeight(s,x,y)+.073];
- mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
-}
-function paintLand(s,p,cam,climate,region,cells){
+function paintLand(s,p,cam,climate,region,cells,roadPainter){
  const model=new RealmMesh(),native=[],falls=[];
  for(const {x,y} of cells){
   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
@@ -440,11 +436,10 @@ function paintLand(s,p,cam,climate,region,cells){
    for(const [a,b,c] of bridgeSurfaceFaces(bridge))model.tri(a,b,c,roadColors[bridge.kind]);
   }
   else if(tier){
-   const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
-   const shape=roadGeometryAt(s,x,y);
+   const finish=roadFinish(roadAt(s,x,y),tier,Math.round(climate.snowCover*10)/10),shape=roadGeometryAt(s,x,y);
    for(const edge of shape.edges){
     const u=x+edge.dx,v=y+edge.dy,nt=roadTier(s,u,v);
-    if(nt&&explored(p,u,v))ribbon(model,s,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
+    if(nt&&explored(p,u,v))roadPainter()(model,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),finish);
    }
   }
   model.layer=2;
@@ -919,7 +914,11 @@ export function createRealm3d(canvas){
    c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
   const style=(x,y,land)=>land?calendar+'/'+reliefBand(x,y,rx,ry,34):'-';
   const key=[environment,calendar,fogStamp(cam.mist),rx,ry,region.r,p.role,s.mapRevision,p.fogRevision].join('/');
-  let shade;
+  let shade,roads;
+  const roadPainter=()=>roads??=createTerrainRoadPainter({
+   see:(x,y)=>explored(p,x,y),diamond:(x,y)=>reliefDiamond(s,x,y),
+   shade:shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10)
+  });
   const frame=schedule(s,p,region,key,cam,reliefBudget(cam.mist?.mode==='low',backend.kind!=='webgl'),{
    plan:edits=>reliefPlan(p,region,cam,edits,environment,style),
    build:(q,old)=>{
@@ -929,7 +928,7 @@ export function createRealm3d(canvas){
      mesh=buildGround(s,shade,reliefCells(q.x,q.y,q.ground));
     }
     return {mesh,
-     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land))};
+     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land),roadPainter)};
    }
   });
   canvas.dataset.reliefPending=String(frame.pending);canvas.dataset.reliefNear=String(frame.local);canvas.dataset.reliefFar=String(frame.far);
@@ -974,6 +973,12 @@ export function createRealm3d(canvas){
     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
    }
    scene.append(prior.model);
+   const yard=b.hp>0&&b.yardClutter&&yardPropAt(b);
+   if(yard&&(z>=8||cam.fp)&&visible(yard)&&distance(eye,yard)<105&&!roadAt(s,Math.floor(yard.x),Math.floor(yard.y))){
+    const ground=reliefHeight(s,yard.x,yard.y),mark=[yard.x,yard.y,yard.angle,yard.kind,yard.variant,ground].join('/');
+    if(prior.yardStamp!==mark){prior.yardStamp=mark;prior.yardModel=new RealmMesh();addYardProp(prior.yardModel,yard,ground);}
+    scene.append(prior.yardModel);
+   }
    if(cam.fp&&story!==null&&b.type!=='tent'){
     // The orthographic cutaway removes the ceiling. Restore it above the
     // occupied floor in first person, leaving the actual stairwell open.

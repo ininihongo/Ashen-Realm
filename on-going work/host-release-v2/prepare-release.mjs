@@ -196,6 +196,12 @@ if(mode==='test'){
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=59){
+  const tests=join(root,'on-going work','059-lived-in-roads');
+  execFileSync(process.execPath,[join(tests,'test-road-surfaces.mjs'),join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:45000});
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[join(tests,'test-yard-clutter.mjs'),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

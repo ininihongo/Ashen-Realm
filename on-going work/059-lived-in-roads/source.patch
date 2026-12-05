@@ -1,0 +1,1264 @@
+--- a/docs/realms/assets3d.mjs
++++ b/docs/realms/assets3d.mjs
+@@ -697,6 +697,114 @@
+  }
+  if(level===0)addSignHardware(box,b);
+ }
++// Outdoor furnishing kits. These meshes are independent of a building's
++// roof/cutaway and use the same ground anchor as the Classic 2D silhouettes.
++export function addYardProp(mesh,o,h){
++ const {x,y,kind}=o,a=o.angle??0,c=Math.cos(a),s=Math.sin(a),v=o.variant??.5;
++ const xy=(u,w)=>[x+u*c-w*s,y+u*s+w*c];
++ const point=(u,w,z)=>[...xy(u,w),h+z];
++ const box=localBoxes(mesh,x,y,h,a),wood=['#674b34','#80603e','#98754b'][Math.min(2,Math.floor(v*3))],iron='#55514c';
++ const vessel=(u,w,z,r,col,pot=true)=>{
++  const [i,j]=xy(u,w),rim=shade(col,.17);
++  prism(mesh,i,j,h+z,r*.64,r*.64,r,r,r*(pot?.71:.23),col,8,a,shade(col,-.41));
++  prism(mesh,i,j,h+z+r*(pot?.71:.23),r,r,r,r,r*.08,rim,8,a,shade(col,-.39));
++ };
++ const rack=(u=0,w=0)=>{
++  for(const i of [-1,1])for(const j of [-1,1])box(u+i*.36,w+j*.14,0,.07,.068,.76,wood);
++  for(const z of [.18,.44,.68])box(u,w,z,.85,.38,.048,shade(wood,.16));
++ };
++ if(kind==='handcart'){
++  // A low planked body astride a single axle, a pair of large spoked
++  // wheels and hand-pulled twin shafts (not a four-wheel horse wagon).
++  for(const w of [-.20,-.07,.07,.20])box(-.09,w,.30,.84,.126,.047,shade(wood,w<0?.15:.07));
++  for(const w of [-.267,.267]){
++   box(-.09,w,.33,.88,.041,.105,shade(wood,.02));
++   box(-.09,w,.44,.88,.043,.098,shade(wood,.16));
++   box(.43,w*.83,.285,.98,.061,.065,shade(wood,.04));
++   box(.83,w*.83,.287,.16,.072,.066,shade(wood,.21));
++   box(-.42,w*.78,.012,.062,.064,.30,wood);
++  }
++  box(0,0,.266,.102,.82,.058,iron);
++  for(const u of [-.53,.34])box(u,0,.345,.040,.56,.178,shade(wood,.12));
++  for(const w of [-.338,.338]){
++   const rim=(i,r,offset=0)=>{const t=i*Math.PI/6;return point(Math.cos(t)*r,w+offset,.298+Math.sin(t)*r);};
++   for(let i=0;i<12;i++){
++    mesh.quad(rim(i,.295),rim(i+1,.295),rim(i+1,.251),rim(i,.251),i%3?wood:shade(wood,.20));
++    mesh.quad(rim(i,.300,.026),rim(i+1,.300,.026),rim(i+1,.300,-.023),rim(i,.300,-.023),iron);
++    if(i%2===0){
++     const t=i*Math.PI/6,si=Math.sin(t)*.018,co=Math.cos(t)*.018;
++     mesh.quad(point(-si,w,.298+co),point(.257*Math.cos(t)-si,w,.298+.257*Math.sin(t)+co),
++      point(.257*Math.cos(t)+si,w,.298+.257*Math.sin(t)-co),point(si,w,.298-co),shade(wood,.25));
++    }
++   }
++   box(0,w,.252,.097,.079,.093,wood);
++  }
++  if(v>.37){vessel(-.18,0,.348,.133,'#aa7f54');box(.09,.06,.351,.21,.20,.15,'#86613b');}
++  return;
++ }
++ if(kind==='timber'||kind==='firewood'){
++  const count=kind==='timber'?5:3,L=kind==='timber'?1.04:.61;
++  box(0,0,.025,L*1.1,.58,.072,wood);
++  for(let i=0;i<count;i++){
++   const u=(i%3-1)*.161,w=i>2?.19:.04,z=i>2?.234:.096;
++   box((i%2)*.07-.03,u,z,L-i*.036,.141,.127,shade(wood,i%2?.10:-.04),i%2?.08:-.05);
++   box((L-i*.036)*.5+(i%2)*.07-.026,u,w+.055,.021,.116,.101,'#b48b5a');
++  }
++  return;
++ }
++ if(kind==='baskets'){
++  vessel(-.23,-.14,0,.215,'#aa8453');vessel(.24,.08,0,.164,'#a07747');vessel(.05,.27,0,.143,'#bd9a64');
++  box(.24,.08,.129,.23,.034,.025,'#987347');return;
++ }
++ if(kind==='cookware'){
++  for(const u of [-.29,.29])for(const w of [-.12,.12])box(u,w,0,.073,.070,.36,wood);
++  box(0,0,.343,.79,.41,.058,shade(wood,.15));
++  vessel(-.22,0,.401,.155,'#9f7052');vessel(.15,.01,.401,.134,iron,false);box(.30,.015,.429,.22,.045,.023,iron);
++  vessel(.23,-.26,0,.155,'#765847');return;
++ }
++ rack();
++ if(kind==='toolrack'){
++  for(const u of [-.25,0,.23]){box(u,.03,.489,.028,.04,.259,wood,.1);box(u,.03,.708,.11,.054,.065,iron,.16);}
++  box(-.18,0,.228,.32,.27,.147,'#715643');vessel(.24,.07,.487,.105,iron,false);return;
++ }
++ const glaze=kind==='ceramics'?'#ac6650':'#9b7f54';
++ for(const [u,w,z,r,q] of [[-.22,0,.228,.127,glaze],[.20,.02,.228,.113,'#bd9673'],[-.25,.03,.488,.107,'#825d4c'],[.025,.0,.488,.092,'#8b8b72'],[.26,.02,.488,.104,glaze],[-.14,.02,.728,.12,glaze]]){
++  vessel(u,w,z,r,q);
++ }
++}
++export function drawYardProp(ctx,o,x,y,z){
++ const v=o.variant??.5,wood=['#77593e','#8d6846','#a17c52'][Math.min(2,Math.floor(v*3))],iron='#4a4642';
++ ctx.save();ctx.translate(x,y);ctx.rotate(o.angle??0);ctx.scale(z,z);
++ const rect=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x-w/2,y-h/2,w,h);};
++ const disc=(x,y,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();};
++ const pot=(x,y,r,color)=>{disc(x,y,r,'#42372e');disc(x,y,r*.85,color);disc(x,y,r*.61,'#5d4b3a');};
++ ctx.fillStyle='#302b2837';ctx.beginPath();ctx.ellipse(.03,.059,.64,.314,0,0,Math.PI*2);ctx.fill();
++ if(o.kind==='handcart'){
++  for(const w of [-.35,.35]){
++   rect(0,w,.56,.094,iron);for(const u of [-.22,0,.22])rect(u,w,.023,.098,'#be9a60');
++   rect(.46,w*.67,.93,.068,wood);
++  }
++  for(const w of [-.198,-.065,.065,.198])rect(-.09,w,.86,.122,wood);
++  for(const w of [-.267,.267])rect(-.09,w,.88,.056,'#ba9666');
++  for(const u of [-.52,.34])rect(u,0,.065,.58,'#b48e5d');
++  if(v>.37){pot(-.19,0,.126,'#ba8e5e');rect(.10,.065,.19,.18,'#a17a4a');}
++ }else if(o.kind==='firewood'||o.kind==='timber'){
++  const l=o.kind==='timber'?1:.60;
++  for(const w of [-.15,0,.15]){
++   rect(0,w,l,.128,wood);rect(l/2-.025,w,.078,.11,'#c29a67');rect(0,w-.038,l*.84,.018,'#594333');
++  }
++ }else if(o.kind==='baskets'){
++  pot(-.23,-.11,.19,'#b68a57');pot(.22,.08,.158,'#bd9565');pot(.06,.24,.111,'#c6a474');
++ }else{
++  rect(0,0,.86,.39,wood);
++  for(const w of [-.183,.183])rect(0,w,.86,.035,'#b18a5d');
++  if(o.kind==='cookware'){pot(-.25,0,.144,'#ac6e4c');disc(.12,0,.13,iron);rect(.30,0,.19,.043,iron);pot(.25,-.27,.127,'#915e4c');}
++  else if(o.kind==='toolrack'){for(const u of [-.26,0,.23]){rect(u,.025,.037,.25,'#ac8255');rect(u,-.09,.13,.067,iron);}}
++  else for(const [u,w,q] of [[-.26,-.034,'#c48361'],[-.013,.035,'#bd9a6c'],[.24,-.01,'#ad7356']])pot(u,w,.106,q);
++ }
++ ctx.restore();
++}
++
+ export function addWorldProp(mesh,kind,o,h){
+  if(kind==='wall'||kind==='roadWall'){
+   const a=o.a,b=o.b;if(!a||!b)return;
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -1,13 +1,14 @@
++import {roadFinish,classicRoadStroke,classicRoadJoint} from './road-surfaces.mjs';
+ import {factionVisuals} from './factions.mjs';
+ import {impactSpace} from "./impact-audio.mjs";
+ import {paintWorldPrecipitation} from './precipitation.mjs';
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
++import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+-import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
++import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+@@ -303,7 +304,7 @@
+  const shade=makeGroundShading(s,c,snow,b);
+  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
+  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
+- const {x0,x1,y0,y1}=bounds;
++ const {x0,x1,y0,y1}=bounds,landRoads=[];
+  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
+  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
+  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
+@@ -340,30 +341,7 @@
+     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
+     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
+     if(bridge)bridges.push({...bridge,hue:tier==='home'?(bridge.kind==='stone'?'#d6c6a4':'#c0a275'):roadPalette[bridge.kind]});
+-    else if(tier){
+-     const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
+-     const neighbors=[];
+-     for(const edge of shape.edges){
+-      const u=x+edge.dx,v=y+edge.dy;
+-      if(!explored(p,u,v))continue;
+-      const nt=roadTier(s,u,v);if(!nt)continue;
+-      neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
+-     }
+-     const draw=(c,f)=>{
+-      if(neighbors.length===2){
+-       // These half-spans share the continuous centerline with their neighbors.
+-       const [[ax,ay,aw],[bx,by,bw]]=neighbors;
+-       ctx.strokeStyle=c;ctx.lineWidth=Math.max(.7,(Math.min(aw,bw)+f)*z);
+-       ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(px,py);ctx.lineTo(bx,by);ctx.stroke();ctx.lineCap='butt';
+-      }else{
+-       dot(ctx,px,py,Math.max(.45,(w+f)*z*.5),c);
+-       for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));
+-      }
+-     };
+-     if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
+-     draw(hue,0);
+-     if(z>17&&tier==='major'&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+-    }
++    else if(tier)landRoads.push({x,y,r,tier});
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind;
+      nodeDraw(ctx,n==='spring'&&s.directed&&!waterAt(s,x,y)?'stone':n,tx+z*.5,ty+z*.5,z*resourceVisualScale(node),t,plants,snow,REALM_FLORA[node?.species],!node?.species||node.food>0);
+@@ -371,6 +349,37 @@
+     }
+    }
+   }
++ }
++ // Roads are a separate atlas layer so the next ground tile cannot paint
++ // over the softer verge of a diagonal route or an off-center link.
++ for(const {x,y,r,tier} of landRoads){
++  const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],finish=roadFinish(r,tier,snow);
++  const neighbors=[];
++  for(const edge of shape.edges){
++   const u=x+edge.dx,v=y+edge.dy;
++   if(!explored(p,u,v))continue;
++   const nt=roadTier(s,u,v);if(!nt)continue;
++   neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
++  }
++  let mask=false;
++  for(let j=y-1;j<=y+1&&!mask;j++)for(let i=x-1;i<=x+1;i++)if(!explored(p,i,j)){mask=true;break;}
++  if(mask){
++   ctx.save();ctx.beginPath();
++   for(let j=y-1;j<=y+1;j++)for(let i=x-1;i<=x+1;i++)if(explored(p,i,j))ctx.rect(X(i),Y(j),z,z);
++   ctx.clip();
++  }
++  const draw=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,false);
++  const detail=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,true);
++  {
++   if(neighbors.length===2&&Math.abs((neighbors[0][0]-px)*(neighbors[1][1]-py)-(neighbors[0][1]-py)*(neighbors[1][0]-px))<1e-5){
++    const [[a,b,aw],[u,v,bw]]=neighbors,k=Math.min(aw,bw);
++    draw(a,b,u,v,k);detail(a,b,u,v,k);
++   }else{
++    classicRoadJoint(ctx,px,py,neighbors.length?Math.min(...neighbors.map(r=>r[2])):w,finish,z);
++    for(const [u,v,k] of neighbors){draw(px,py,u,v,k);detail(px,py,u,v,k);}
++   }
++  }
++  if(mask)ctx.restore();
+  }
+ }
+ const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
+@@ -735,7 +744,10 @@
+  const cx=X(x),cy=Y(y),color=hue??roads[kind];
+  // Water is animated separately; redraw the flat crossing above it.
+  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
+- for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
++ for(const e of edges){
++  stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
++  classicRoadStroke(ctx,cx,cy,X(e.x),Y(e.y),e.width,roadFinish(kind,'town'),z,true);
++ }
+ }
+ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
+  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
+@@ -804,6 +816,9 @@
+   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
+   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
+  }
++ if(z>=8)for(const b of Object.values(s.buildings))if(b.hp>0&&!b.buried&&b.yardClutter){
++  const p=yardPropAt(b);if(visible(p)&&distance(eye,p)<105&&!roadAt(s,Math.floor(p.x),Math.floor(p.y)))drawYardProp(ctx,p,X(p.x),Y(p.y),z);
++ }
+  const entranceLabels=[];
+  for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){
+   const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -1,12 +1,13 @@
++import {createTerrainRoadPainter,roadFinish} from './road-surfaces.mjs';
+ import {factionVisuals} from './factions.mjs';
+ import {impactSpace} from "./impact-audio.mjs";
+ import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
+ import {entranceSign} from './architecture.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
+-import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
++import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
++import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+@@ -421,12 +422,7 @@
+   return true;
+  }};
+ }
+-function ribbon(mesh,s,x,y,u,v,width,color){
+- const d=Math.hypot(u-x,v-y)||1,a=-(v-y)*width/d*.5,b=(u-x)*width/d*.5;
+- const q=(x,y)=>[x,y,reliefHeight(s,x,y)+.073];
+- mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
+-}
+-function paintLand(s,p,cam,climate,region,cells){
++function paintLand(s,p,cam,climate,region,cells,roadPainter){
+  const model=new RealmMesh(),native=[],falls=[];
+  for(const {x,y} of cells){
+   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
+@@ -440,11 +436,10 @@
+    for(const [a,b,c] of bridgeSurfaceFaces(bridge))model.tri(a,b,c,roadColors[bridge.kind]);
+   }
+   else if(tier){
+-   const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
+-   const shape=roadGeometryAt(s,x,y);
++   const finish=roadFinish(roadAt(s,x,y),tier,Math.round(climate.snowCover*10)/10),shape=roadGeometryAt(s,x,y);
+    for(const edge of shape.edges){
+     const u=x+edge.dx,v=y+edge.dy,nt=roadTier(s,u,v);
+-    if(nt&&explored(p,u,v))ribbon(model,s,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
++    if(nt&&explored(p,u,v))roadPainter()(model,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),finish);
+    }
+   }
+   model.layer=2;
+@@ -919,7 +914,11 @@
+    c.index,c.blendTo,Math.round(c.blend*12),Math.round(c.snowCover*10)]);
+   const style=(x,y,land)=>land?calendar+'/'+reliefBand(x,y,rx,ry,34):'-';
+   const key=[environment,calendar,fogStamp(cam.mist),rx,ry,region.r,p.role,s.mapRevision,p.fogRevision].join('/');
+-  let shade;
++  let shade,roads;
++  const roadPainter=()=>roads??=createTerrainRoadPainter({
++   see:(x,y)=>explored(p,x,y),diamond:(x,y)=>reliefDiamond(s,x,y),
++   shade:shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10)
++  });
+   const frame=schedule(s,p,region,key,cam,reliefBudget(cam.mist?.mode==='low',backend.kind!=='webgl'),{
+    plan:edits=>reliefPlan(p,region,cam,edits,environment,style),
+    build:(q,old)=>{
+@@ -929,7 +928,7 @@
+      mesh=buildGround(s,shade,reliefCells(q.x,q.y,q.ground));
+     }
+     return {mesh,
+-     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land))};
++     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land),roadPainter)};
+    }
+   });
+   canvas.dataset.reliefPending=String(frame.pending);canvas.dataset.reliefNear=String(frame.local);canvas.dataset.reliefFar=String(frame.far);
+@@ -974,6 +973,12 @@
+     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
+    }
+    scene.append(prior.model);
++   const yard=b.hp>0&&b.yardClutter&&yardPropAt(b);
++   if(yard&&(z>=8||cam.fp)&&visible(yard)&&distance(eye,yard)<105&&!roadAt(s,Math.floor(yard.x),Math.floor(yard.y))){
++    const ground=reliefHeight(s,yard.x,yard.y),mark=[yard.x,yard.y,yard.angle,yard.kind,yard.variant,ground].join('/');
++    if(prior.yardStamp!==mark){prior.yardStamp=mark;prior.yardModel=new RealmMesh();addYardProp(prior.yardModel,yard,ground);}
++    scene.append(prior.yardModel);
++   }
+    if(cam.fp&&story!==null&&b.type!=='tent'){
+     // The orthographic cutaway removes the ceiling. Restore it above the
+     // occupied floor in first person, leaving the actual stairwell open.
+--- /dev/null
++++ b/docs/realms/road-surfaces.mjs
+@@ -0,0 +1,137 @@
++// Presentation only. Road ownership, width, links, and grades stay in the world.
++const clamp=v=>Math.min(1,Math.max(0,v));
++const mix=(a,b,n)=>a+(b-a)*n;
++const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
++const tones=Object.freeze({
++ dirt:rgb('#9c8058'), wood:rgb('#927254'), stone:rgb('#a8a393'), foot:rgb('#8e7e55')
++});
++const frost=rgb('#d6d9d0');
++const rgbCSS=(rgb,a)=>'rgba('+rgb.map(v=>Math.round(clamp(v)*255)).join(',')+','+a+')';
++export function roadFinish(kind,tier,snow=0){
++ const type=tier==='foot'?'foot':Object.hasOwn(tones,kind)?kind:'dirt';
++ const shade=tones[type],wintry=clamp(snow)*(type==='foot'?.42:.24);
++ const color=shade.map((v,i)=>mix(v,frost[i],wintry));
++ const weight=type==='foot'?.52:type==='dirt'?.82:.91;
++ return {type,color,weight};
++}
++export function roadVerge(width,type){
++ const half=width*.5;
++ return {outside:half+Math.min(.145,width*(type==='foot'?.82:.22)),core:half*(type==='foot'?.45:type==='dirt'?.66:.86)};
++}
++// The long axes are always straight. Feather only the surface perpendicular
++// to the centerline; never jitter the path, move a bridge, or change collision.
++export function classicRoadStroke(ctx,x,y,u,v,width,finish,scale,fill){
++ const length=Math.hypot(u-x,v-y);
++ if(!(length>1e-6))return;
++ if(scale<6||!ctx.createLinearGradient){
++  if(!fill){ctx.strokeStyle=rgbCSS(finish.color,finish.weight);ctx.lineWidth=Math.max(.55,width*scale);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();}
++  return;
++ }
++ const {outside,core}=roadVerge(width,finish.type),half=Math.max(.36,outside*scale),a=-(v-y)/length*half,b=(u-x)/length*half;
++ if(!fill){
++  const g=ctx.createLinearGradient(x+a,y+b,x-a,y-b),c=finish.color,k=finish.weight;
++  const t=Math.min(.47,core*scale/(half*2));
++  g.addColorStop(0,rgbCSS(c,0));g.addColorStop((.5-t)*.60,rgbCSS(c,k*.43));
++  g.addColorStop(.5-t,rgbCSS(c,k));g.addColorStop(.5+t,rgbCSS(c,k));
++  g.addColorStop(1-(.5-t)*.60,rgbCSS(c,k*.43));g.addColorStop(1,rgbCSS(c,0));
++  ctx.strokeStyle=g;ctx.lineWidth=half*2;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
++  return;
++ }
++ // Tiny surface marks are optional close-up detail. Worn dirt has two
++ // wheel traces; timber has narrow seams; stone has irregular pale flecks.
++ if(scale<18)return;
++ const nx=-(v-y)/length,ny=(u-x)/length,span=core*scale;
++ if(finish.type==='dirt'&&width>=.65){
++  ctx.strokeStyle=rgbCSS(finish.color.map(c=>c*.53),.19);ctx.lineWidth=Math.max(.48,scale*.023);
++  ctx.beginPath();
++  for(const k of [-.49,.49]){
++   ctx.moveTo(x+nx*span*k,y+ny*span*k);ctx.lineTo(u+nx*span*k,v+ny*span*k);
++  }
++  ctx.stroke();
++ }else if(finish.type==='wood'||finish.type==='stone'){
++  const count=Math.min(5,Math.floor(length/(scale*(finish.type==='wood'?.18:.23))));
++  if(!count)return;
++  ctx.strokeStyle=finish.type==='wood'?'#4937254a':'#e3ddc047';ctx.lineWidth=Math.max(.5,scale*.019);ctx.beginPath();
++  for(let i=1;i<=count;i++){
++   const t=i/(count+1),cx=mix(x,u,t),cy=mix(y,v,t),side=finish.type==='wood'?span*.99:span*(.17+(i%3)*.10);
++   const bump=finish.type==='stone'?span*((i%2)*.74-.37):0;
++   ctx.moveTo(cx+nx*(bump-side),cy+ny*(bump-side));ctx.lineTo(cx+nx*(bump+side),cy+ny*(bump+side));
++  }
++  ctx.stroke();
++ }
++}
++export function classicRoadJoint(ctx,x,y,width,finish,scale){
++ const {outside,core}=roadVerge(width,finish.type),r=Math.max(.38,outside*scale);
++ let brush=rgbCSS(finish.color,finish.weight);
++ if(ctx.createRadialGradient&&scale>=6){
++  brush=ctx.createRadialGradient(x,y,0,x,y,r);
++  brush.addColorStop(0,rgbCSS(finish.color,finish.weight));brush.addColorStop(Math.min(.98,core*scale/r),rgbCSS(finish.color,finish.weight));
++  brush.addColorStop(1,rgbCSS(finish.color,0));
++ }
++ ctx.fillStyle=brush;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
++}
++const corners=(x,y)=>[[x,y],[x+1,y],[x+1,y+1],[x,y+1],[x+.5,y+.5]];
++const lineSide=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
++function clipped(poly,a,b){
++ if(!poly.length)return poly;
++ const out=[];let v=poly.at(-1),d=lineSide(a,b,v[0],v[1]);
++ for(const q of poly){
++  const e=lineSide(a,b,q[0],q[1]);
++  if((e>=-1e-9)!==(d>=-1e-9)){
++   const t=d/(d-e);
++   out.push([mix(v[0],q[0],t),mix(v[1],q[1],t),mix(v[2],q[2],t)]);
++  }
++  if(e>=-1e-9)out.push(q);
++  v=q;d=e;
++ }
++ return out;
++}
++// Split the material into polygons on the same diamond triangles as the
++// terrain itself: no hanging ribbon or black holes on steep banks. A hard
++// chart mask also stops the wider soft verge showing across undiscovered land.
++export function createTerrainRoadPainter({see,diamond,shade}){
++ const cache=new Map();
++ const tile=(x,y)=>{
++  const key=x+','+y;
++  if(cache.has(key))return cache.get(key);
++  if(!see(x,y)){cache.set(key,null);return null;}
++  const pts=diamond(x,y),cs=corners(x,y).map(([u,v])=>shade(u,v));
++  const q={pts,cs};cache.set(key,q);return q;
++ };
++ return function terrainRoad(mesh,x,y,u,v,width,finish){
++  const length=Math.hypot(u-x,v-y);
++  if(!(length>1e-6))return 0;
++  const dx=(u-x)/length,dy=(v-y)/length,nx=-dy,ny=dx;
++  const {outside,core}=roadVerge(width,finish.type),steps=[-outside,-core,core,outside],strength=[0,finish.weight,finish.weight,0];
++  let count=0;
++  for(let b=0;b<steps.length-1;b++){
++   const l=steps[b],r=steps[b+1],w0=strength[b],w1=strength[b+1];
++   const polygon=[[x+nx*l,y+ny*l,w0],[x+nx*r,y+ny*r,w1],[u+nx*r,v+ny*r,w1],[u+nx*l,v+ny*l,w0]];
++   const minX=Math.floor(Math.min(...polygon.map(p=>p[0]))),maxX=Math.floor(Math.max(...polygon.map(p=>p[0])));
++   const minY=Math.floor(Math.min(...polygon.map(p=>p[1]))),maxY=Math.floor(Math.max(...polygon.map(p=>p[1])));
++   for(let j=minY;j<=maxY;j++)for(let i=minX;i<=maxX;i++){
++    const entry=tile(i,j);if(!entry)continue;
++    const {pts,cs}=entry;
++    for(let face=0;face<4;face++){
++     const next=(face+1)%4,A=pts[face],B=pts[next],C=pts[4];
++     const cut=clipped(clipped(clipped(polygon,A,B),B,C),C,A);
++     if(cut.length<3)continue;
++     const area=lineSide(A,B,C[0],C[1]);
++     const values=cut.map(([px,py,f])=>{
++      const ca=lineSide(B,C,px,py)/area,cb=lineSide(C,A,px,py)/area,cc=lineSide(A,B,px,py)/area;
++      const z=ca*A[2]+cb*B[2]+cc*C[2]+.025;
++      const grain=finish.type==='dirt'||finish.type==='foot'?1+.043*Math.sin(px*11.8+py*8.4):1+.051*Math.sin(px*18.1+py*13.7);
++      const c=finish.color.map((v,k)=>clamp(mix(cs[face][k]*ca+cs[next][k]*cb+cs[4][k]*cc,v*grain,f)));
++      return [[px,py,z],c];
++     });
++     for(let k=1;k+1<values.length;k++){
++      const [a0,a1]=values[0],[b0,b1]=values[k],[c0,c1]=values[k+1];
++      if(Math.abs(lineSide(a0,b0,c0[0],c0[1]))<1e-9)continue;
++      mesh.groundTri(a0,b0,c0,a1,b1,c1);count++;
++     }
++    }
++   }
++  }
++  return count;
++ };
++}
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1336,8 +1336,120 @@
+  if(count(bag))j.haul={courier:n.id,bag};
+  j.source=null;return count(bag)?'Hauling materials to the site':'Awaiting storehouse supplies';
+ }
++// Pocket-sized outdoor work orders. A building never conjures props: a
++// resident carries real stock from this claim and spends time assembling it.
++const YARD_PLANS={
++ store:['handcart',{wood:3,fiber:1}],lumber:['timber',{wood:2}],builder:['handcart',{wood:3,fiber:1}],
++ gatherer:['baskets',{wood:1,fiber:1}],farmstead:['handcart',{wood:3,fiber:1}],mine:['handcart',{wood:3,fiber:1}],
++ tavern:['cookware',{wood:1,stone:1}],bakehouse:['cookware',{wood:1,stone:1}],smith:['toolrack',{wood:2,ore:1}],
++ market:['wares',{wood:2,fiber:1}],pottery:['ceramics',{wood:1,stone:2}],joinery:['timber',{wood:2}],
++ tannery:['wares',{wood:2,fiber:1}],loomhouse:['wares',{wood:2,fiber:1}],dyehouse:['ceramics',{wood:1,stone:2}],
++ hovel:['firewood',{wood:1}],house:['firewood',{wood:1}],home:['firewood',{wood:1}]
++};
++const yardRoad=(s,x,y)=>roadAt(s,Math.floor(x),Math.floor(y))||s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))];
++function yardAllowed(s,b,p){
++ if(buildingAt(s,p.x,p.y,.64,b.id)||inRoom(b,p.x,p.y)||yardRoad(s,p.x,p.y)||wetPlacementFootprint(s,p.x,p.y,.28)||
++    wallBlocks(s,p.x,p.y,.64)||blocked(s,p.x,p.y,b.id))return false;
++ const h=groundHeight(s,p.x,p.y);
++ return Math.abs(h-groundHeight(s,p.x+.28,p.y+.24))<.35&&Math.abs(h-groundHeight(s,p.x-.28,p.y-.24))<.35&&
++  !['tree','stump','stone','bush'].includes(nodeAt(s,Math.floor(p.x),Math.floor(p.y)));
++}
++export function yardPropAt(b,p=b.yardClutter){
++ if(!p)return null;
++ return {...roomWorld(b,p.u,p.v),kind:p.kind,variant:p.variant,angle:buildingAngle(b)+p.turn};
++}
++function surveyYard(s,b,kind,clear){
++ const variant=hash(s.seed,b.x,b.y,1721),sign=variant<.5?-1:1,r=b.radius;
++ // Start at side/back so the threshold and building access remain free.
++ for(const [u,v,turn] of [[-.3,sign*(r+.68),.09],[-.8,-sign*(r+.65),-.19],[-r-.72,.3,Math.PI*.44],[.4,sign*(r+.78),.11]]){
++  const plan={u,v,turn,kind,variant},p=yardPropAt(b,plan);
++  if(yardAllowed(s,b,p)&&clear(p))return plan;
++ }
++ return null;
++}
++function yardHand(s,n,j){
++ if(!(alive(n)&&n.settled&&!n.bed&&!n.event&&!n.messenger&&!n.unit&&!n.watch&&!n.party&&!n.advisor&&!n.campDuty&&!n.watchRecruit&&n.flag===j.flag&&!citizenTalking(s,n)))return false;
++ if(n.construction||n.roadJob||n.answerDoor||n.civicStall?.phase==='open'||n.civicErrand)return false;
++ const order=s.markets?.[n.job];
++ return !order||!(order.runner===n.id||Object.hasOwn(order.errands??{},n.id));
++}
++function returnYardCargo(s,j,p){
++ if(!pendingHaul(s,j,p))return false;
++ if(count(j.materials)&&!depositDrop(s,p,j.materials,j.flag))return false;
++ return true;
++}
++function yardClutterTick(s,dt){
++ if(!s.directed||!s.retribution)return;
++ const jobs=s.yardWorks??={},night=isNight(s);
++ for(const [id,j] of Object.entries(jobs)){
++  const b=s.buildings[id],p=b?yardPropAt(b,j.plan):j.point;
++  j.point=p;if(!night)j.elapsed=(j.elapsed??0)+dt;
++  if(j.elapsed>90||!(b?.hp>0)||b.buried||b.flag!==j.flag||!s.buildings[j.flag]?.hp||b.yardClutter||
++     (!(j.checkAt>s.time)&&!yardAllowed(s,b,p))){
++   if(returnYardCargo(s,j,p)){if(b)b.yardAfter=s.time+30;delete jobs[id];}continue;
++  }
++  if(!(j.checkAt>s.time))j.checkAt=s.time+2.5;
++  if(night)continue;
++  const n=s.people[j.worker];
++  if(!yardHand(s,n,j)){
++   if((!alive(n)||n?.flag!==j.flag||n.party||n.unit||n.event||n.advisor)&&returnYardCargo(s,j,p))delete jobs[id];
++   continue;
++  }
++  if(!siteReady(j,j.required)){deliverWork(s,n,j,j.required,j.materials,p,dt);continue;}
++  if(!moveWorkHand(s,n,j,p,dt))continue;
++  j.work+=dt*option(s,'workSpeed');
++  if(j.work+1e-8>=j.labor){b.yardClutter=j.plan;delete jobs[id];}
++ }
++ if((s.yardSurveyAt??0)>s.time)return;
++ s.yardSurveyAt=s.time+4.25;
++ if(night||Object.keys(jobs).length>=8)return;
++ const eligible=Object.values(s.people).filter(n=>alive(n)&&n.settled&&!n.unit&&!n.party&&!n.event);
++ if(!eligible.length)return;
++ const buildings=Object.values(s.buildings).filter(b=>b.hp>0&&!b.buried);
++ const active=new Set(Object.values(jobs).map(j=>j.flag));
++ const primary=new Set(),assigned=new Set(Object.values(jobs).map(j=>j.worker));
++ for(const j of Object.values(s.construction??{})){if(!j.autonomous)primary.add(j.flag);if(j.worker)assigned.add(j.worker);}
++ for(const j of Object.values(s.roadJobs??{}))if(j.phase!=='complete'&&j.worker)assigned.add(j.worker);
++ const spots=new Map(),register=p=>{
++  const key=cellKey(Math.floor(p.x/2),Math.floor(p.y/2));
++  if(!spots.has(key))spots.set(key,[]);
++  spots.get(key).push(p);
++ };
++ for(const b of buildings)if(b.yardClutter)register(yardPropAt(b));
++ for(const j of Object.values(jobs))register(j.point);
++ const clear=p=>{
++  const x=Math.floor(p.x/2),y=Math.floor(p.y/2);
++  for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++)
++   if(spots.get(cellKey(u,v))?.some(q=>distance(p,q)<=1.46))return false;
++  return true;
++ };
++ const supplies=new Map(),crew=new Map(),props=new Map();
++ for(const b of buildings){
++  if(b.type==='store'&&b.stock){if(!supplies.has(b.flag))supplies.set(b.flag,[]);supplies.get(b.flag).push(b);}
++  if(b.yardClutter)props.set(b.flag,(props.get(b.flag)??0)+1);
++ }
++ for(const n of eligible){if(!crew.has(n.flag))crew.set(n.flag,[]);crew.get(n.flag).push(n);}
++ for(const b of buildings){
++  if(!b.flag||!s.buildings[b.flag]?.hp||b.yardClutter||jobs[b.id]||b.yardAfter>s.time||active.has(b.flag)||primary.has(b.flag)||(props.get(b.flag)??0)>=16)continue;
++  const def=YARD_PLANS[b.type],stores=supplies.get(b.flag);
++  if(!def||!stores?.length||!crew.has(b.flag))continue;
++  const [kind,cost]=def;
++  if(things(cost).some(([item,qty])=>stores.reduce((total,store)=>total+freeAt(s,store,item),0)<qty))continue;
++  const plan=surveyYard(s,b,kind,clear);if(!plan)continue;
++  const p=yardPropAt(b,plan),id='yard:'+b.id;
++  const workers=crew.get(b.flag).filter(n=>!assigned.has(n.id)&&yardHand(s,n,{flag:b.flag}));
++  const n=nearest(workers.filter(n=>s.buildings[n.job]?.type==='builder'),p)??
++    nearest(workers.filter(n=>!n.job||n.job===b.id||n.home===b.id||s.buildings[n.job]?.type==='store'),p);
++  if(!n)continue;
++  jobs[b.id]={id,flag:b.flag,plan,point:p,worker:n.id,required:{...cost},materials:{},work:0,labor:kind==='handcart'?5:3,checkAt:s.time+2.5};
++  active.add(b.flag);assigned.add(n.id);register(p);
++  if(Object.keys(jobs).length>=8)break;
++ }
++}
++
+ function canBuildHere(s,n,flag){
+  return alive(n)&&!n.event&&!n.unit&&!n.watch&&!n.party&&!n.messenger&&!n.advisor&&!n.bed&&!citizenTalking(s,n)&&n.flag===flag&&
++  !Object.values(s.yardWorks??{}).some(j=>j.worker===n.id)&&
+   s.buildings[n.job]?.type==='builder'&&s.buildings[n.job]?.hp>0&&s.buildings[n.job]?.flag===flag;
+ }
+ function deliveryConstructionTick(s,dt,active){
+@@ -3429,6 +3541,7 @@
+  sweepCivicResidents(s,depositDrop);
+  if(usesDuels(s))watchAssignments(s);
+  const npcs=Object.values(s.people),security=usesDuels(s)?townSecurityData(s):null;
++ const yardHands=new Map(Object.values(s.yardWorks??{}).filter(j=>yardHand(s,s.people[j.worker],j)).map(j=>[j.worker,j]));
+  if(security&&!Number.isFinite(security.firstSight))security.firstSight=s.time;
+  const watch=usesDuels(s)?townPatrolPairs(s,npcs):null;
+  let townsByFlag=null,roadsByFlag=null,residentsByFlag=null;
+@@ -3518,6 +3631,7 @@
+    continue;
+   }
+   if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
++  if(!urgent&&yardHands.get(n.id)?.flag===n.flag)continue;
+   if(mealBlocked||!s.localDialogue&&n.mealUntil<s.time&&!feed(s,n,f)){
+    const h=homeOf(s,n);if(h?.hp>0)walk(s,n,atBuilding(h),dt);else if(n.partySettler)walk(s,n,atBuilding(f),dt);continue;
+   }
+@@ -3795,7 +3909,7 @@
+    if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
+   }
+ 
+-  constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
++  constructionTick(s,dt,active);yardClutterTick(s,dt);peopleTick(s,dt);foesTick(s,dt);
+   updateMeadowGrass(s);
+   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
+   if(s.directed){
+--- a/host/public/realms/assets3d.mjs
++++ b/host/public/realms/assets3d.mjs
+@@ -706,6 +706,114 @@
+  }
+  if(level===0)addSignHardware(box,b);
+ }
++// Outdoor furnishing kits. These meshes are independent of a building's
++// roof/cutaway and use the same ground anchor as the Classic 2D silhouettes.
++export function addYardProp(mesh,o,h){
++ const {x,y,kind}=o,a=o.angle??0,c=Math.cos(a),s=Math.sin(a),v=o.variant??.5;
++ const xy=(u,w)=>[x+u*c-w*s,y+u*s+w*c];
++ const point=(u,w,z)=>[...xy(u,w),h+z];
++ const box=localBoxes(mesh,x,y,h,a),wood=['#674b34','#80603e','#98754b'][Math.min(2,Math.floor(v*3))],iron='#55514c';
++ const vessel=(u,w,z,r,col,pot=true)=>{
++  const [i,j]=xy(u,w),rim=shade(col,.17);
++  prism(mesh,i,j,h+z,r*.64,r*.64,r,r,r*(pot?.71:.23),col,8,a,shade(col,-.41));
++  prism(mesh,i,j,h+z+r*(pot?.71:.23),r,r,r,r,r*.08,rim,8,a,shade(col,-.39));
++ };
++ const rack=(u=0,w=0)=>{
++  for(const i of [-1,1])for(const j of [-1,1])box(u+i*.36,w+j*.14,0,.07,.068,.76,wood);
++  for(const z of [.18,.44,.68])box(u,w,z,.85,.38,.048,shade(wood,.16));
++ };
++ if(kind==='handcart'){
++  // A low planked body astride a single axle, a pair of large spoked
++  // wheels and hand-pulled twin shafts (not a four-wheel horse wagon).
++  for(const w of [-.20,-.07,.07,.20])box(-.09,w,.30,.84,.126,.047,shade(wood,w<0?.15:.07));
++  for(const w of [-.267,.267]){
++   box(-.09,w,.33,.88,.041,.105,shade(wood,.02));
++   box(-.09,w,.44,.88,.043,.098,shade(wood,.16));
++   box(.43,w*.83,.285,.98,.061,.065,shade(wood,.04));
++   box(.83,w*.83,.287,.16,.072,.066,shade(wood,.21));
++   box(-.42,w*.78,.012,.062,.064,.30,wood);
++  }
++  box(0,0,.266,.102,.82,.058,iron);
++  for(const u of [-.53,.34])box(u,0,.345,.040,.56,.178,shade(wood,.12));
++  for(const w of [-.338,.338]){
++   const rim=(i,r,offset=0)=>{const t=i*Math.PI/6;return point(Math.cos(t)*r,w+offset,.298+Math.sin(t)*r);};
++   for(let i=0;i<12;i++){
++    mesh.quad(rim(i,.295),rim(i+1,.295),rim(i+1,.251),rim(i,.251),i%3?wood:shade(wood,.20));
++    mesh.quad(rim(i,.300,.026),rim(i+1,.300,.026),rim(i+1,.300,-.023),rim(i,.300,-.023),iron);
++    if(i%2===0){
++     const t=i*Math.PI/6,si=Math.sin(t)*.018,co=Math.cos(t)*.018;
++     mesh.quad(point(-si,w,.298+co),point(.257*Math.cos(t)-si,w,.298+.257*Math.sin(t)+co),
++      point(.257*Math.cos(t)+si,w,.298+.257*Math.sin(t)-co),point(si,w,.298-co),shade(wood,.25));
++    }
++   }
++   box(0,w,.252,.097,.079,.093,wood);
++  }
++  if(v>.37){vessel(-.18,0,.348,.133,'#aa7f54');box(.09,.06,.351,.21,.20,.15,'#86613b');}
++  return;
++ }
++ if(kind==='timber'||kind==='firewood'){
++  const count=kind==='timber'?5:3,L=kind==='timber'?1.04:.61;
++  box(0,0,.025,L*1.1,.58,.072,wood);
++  for(let i=0;i<count;i++){
++   const u=(i%3-1)*.161,w=i>2?.19:.04,z=i>2?.234:.096;
++   box((i%2)*.07-.03,u,z,L-i*.036,.141,.127,shade(wood,i%2?.10:-.04),i%2?.08:-.05);
++   box((L-i*.036)*.5+(i%2)*.07-.026,u,w+.055,.021,.116,.101,'#b48b5a');
++  }
++  return;
++ }
++ if(kind==='baskets'){
++  vessel(-.23,-.14,0,.215,'#aa8453');vessel(.24,.08,0,.164,'#a07747');vessel(.05,.27,0,.143,'#bd9a64');
++  box(.24,.08,.129,.23,.034,.025,'#987347');return;
++ }
++ if(kind==='cookware'){
++  for(const u of [-.29,.29])for(const w of [-.12,.12])box(u,w,0,.073,.070,.36,wood);
++  box(0,0,.343,.79,.41,.058,shade(wood,.15));
++  vessel(-.22,0,.401,.155,'#9f7052');vessel(.15,.01,.401,.134,iron,false);box(.30,.015,.429,.22,.045,.023,iron);
++  vessel(.23,-.26,0,.155,'#765847');return;
++ }
++ rack();
++ if(kind==='toolrack'){
++  for(const u of [-.25,0,.23]){box(u,.03,.489,.028,.04,.259,wood,.1);box(u,.03,.708,.11,.054,.065,iron,.16);}
++  box(-.18,0,.228,.32,.27,.147,'#715643');vessel(.24,.07,.487,.105,iron,false);return;
++ }
++ const glaze=kind==='ceramics'?'#ac6650':'#9b7f54';
++ for(const [u,w,z,r,q] of [[-.22,0,.228,.127,glaze],[.20,.02,.228,.113,'#bd9673'],[-.25,.03,.488,.107,'#825d4c'],[.025,.0,.488,.092,'#8b8b72'],[.26,.02,.488,.104,glaze],[-.14,.02,.728,.12,glaze]]){
++  vessel(u,w,z,r,q);
++ }
++}
++export function drawYardProp(ctx,o,x,y,z){
++ const v=o.variant??.5,wood=['#77593e','#8d6846','#a17c52'][Math.min(2,Math.floor(v*3))],iron='#4a4642';
++ ctx.save();ctx.translate(x,y);ctx.rotate(o.angle??0);ctx.scale(z,z);
++ const rect=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x-w/2,y-h/2,w,h);};
++ const disc=(x,y,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();};
++ const pot=(x,y,r,color)=>{disc(x,y,r,'#42372e');disc(x,y,r*.85,color);disc(x,y,r*.61,'#5d4b3a');};
++ ctx.fillStyle='#302b2837';ctx.beginPath();ctx.ellipse(.03,.059,.64,.314,0,0,Math.PI*2);ctx.fill();
++ if(o.kind==='handcart'){
++  for(const w of [-.35,.35]){
++   rect(0,w,.56,.094,iron);for(const u of [-.22,0,.22])rect(u,w,.023,.098,'#be9a60');
++   rect(.46,w*.67,.93,.068,wood);
++  }
++  for(const w of [-.198,-.065,.065,.198])rect(-.09,w,.86,.122,wood);
++  for(const w of [-.267,.267])rect(-.09,w,.88,.056,'#ba9666');
++  for(const u of [-.52,.34])rect(u,0,.065,.58,'#b48e5d');
++  if(v>.37){pot(-.19,0,.126,'#ba8e5e');rect(.10,.065,.19,.18,'#a17a4a');}
++ }else if(o.kind==='firewood'||o.kind==='timber'){
++  const l=o.kind==='timber'?1:.60;
++  for(const w of [-.15,0,.15]){
++   rect(0,w,l,.128,wood);rect(l/2-.025,w,.078,.11,'#c29a67');rect(0,w-.038,l*.84,.018,'#594333');
++  }
++ }else if(o.kind==='baskets'){
++  pot(-.23,-.11,.19,'#b68a57');pot(.22,.08,.158,'#bd9565');pot(.06,.24,.111,'#c6a474');
++ }else{
++  rect(0,0,.86,.39,wood);
++  for(const w of [-.183,.183])rect(0,w,.86,.035,'#b18a5d');
++  if(o.kind==='cookware'){pot(-.25,0,.144,'#ac6e4c');disc(.12,0,.13,iron);rect(.30,0,.19,.043,iron);pot(.25,-.27,.127,'#915e4c');}
++  else if(o.kind==='toolrack'){for(const u of [-.26,0,.23]){rect(u,.025,.037,.25,'#ac8255');rect(u,-.09,.13,.067,iron);}}
++  else for(const [u,w,q] of [[-.26,-.034,'#c48361'],[-.013,.035,'#bd9a6c'],[.24,-.01,'#ad7356']])pot(u,w,.106,q);
++ }
++ ctx.restore();
++}
++
+ export function addWorldProp(mesh,kind,o,h,detail=0){
+  if(kind==='wall'||kind==='roadWall'){
+   const a=o.a,b=o.b;if(!a||!b)return;
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -1,3 +1,4 @@
++import {roadFinish,classicRoadStroke,classicRoadJoint} from './road-surfaces.mjs';
+ import {factionVisuals} from './factions.mjs';
+ import {impactSpace} from "./impact-audio.mjs";
+ import {paintWorldPrecipitation} from './precipitation.mjs';
+@@ -5,11 +6,11 @@
+ import {fogShown,fogStamp} from './distance-fog.mjs';
+ import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+-import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawEntrancePlaque} from './assets3d.mjs';
++import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+ import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
+-import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor} from './sim.mjs';
++import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+ import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+@@ -319,7 +320,7 @@
+  const shade=makeGroundShading(s,c,snow,b);
+  const roadPalette=Object.fromEntries(Object.entries(roads).map(([k,v])=>[k,seasonColor(v,'#d7dfe1',snow*.39)]));
+  ctx.fillStyle='#14242c';ctx.fillRect(0,0,width,height);
+- const {x0,x1,y0,y1}=bounds;
++ const {x0,x1,y0,y1}=bounds,landRoads=[];
+  const shaded=classicGround(ctx,s,p,owner,cam,shade,x0,y0,x1,y1);
+  const lx=Math.floor(x0/SIDE),rx=Math.floor(x1/SIDE),ly=Math.floor(y0/SIDE),ry=Math.floor(y1/SIDE);
+  for(let cy=ly;cy<=ry;cy++)for(let cx=lx;cx<=rx;cx++){
+@@ -356,37 +357,7 @@
+     const r=roadAt(s,x,y),tier=roadTier(s,x,y);
+     const bridge=tier&&tier!=='foot'?bridgeRenderCell(s,x,y,(u,v)=>explored(p,u,v)):null;
+     if(bridge)bridges.push({...bridge,hue:tier==='home'?(bridge.kind==='stone'?'#d6c6a4':'#c0a275'):roadPalette[bridge.kind]});
+-    else if(tier){
+-     const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],hue=tier==='foot'?'#a28d62':tier==='home'?(r==='stone'?'#d6c6a4':'#c0a275'):roadPalette[r]??'#a58f6a';
+-     const neighbors=[];
+-     for(const edge of shape.edges){
+-      const u=x+edge.dx,v=y+edge.dy;
+-      if(!explored(p,u,v))continue;
+-      const nt=roadTier(s,u,v);if(!nt)continue;
+-      neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
+-     }
+-     const draw=(c,f)=>{
+-      if(neighbors.length===2){
+-       // These half-spans share the continuous centerline with their neighbors.
+-       const [[ax,ay,aw],[bx,by,bw]]=neighbors;
+-       ctx.strokeStyle=c;ctx.lineWidth=Math.max(.7,(Math.min(aw,bw)+f)*z);
+-       ctx.lineCap='round';ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(px,py);ctx.lineTo(bx,by);ctx.stroke();ctx.lineCap='butt';
+-      }else{
+-       dot(ctx,px,py,Math.max(.45,(w+f)*z*.5),c);
+-       for(const [ex,ey,k] of neighbors)stroke(ctx,px,py,ex,ey,c,Math.max(.7,(k+f)*z));
+-      }
+-     };
+-     const exact=exactRoadAt(s,x,y);
+-     if(!exact||exact.legacy){
+-      if(z>=8&&tier!=='foot')draw(tier==='major'?'#6b6252':'#776348',tier==='major'?.16:.09);
+-      draw(hue,0);
+-     }
+-     if(exact)for(const line of exact.lines){
+-      const [a,b]=roadLinePoints({x,y,line});
+-      stroke(ctx,X(a.x),Y(a.y),X(b.x),Y(b.y),hue,Math.max(.7,w*z));
+-     }
+-     if(z>17&&tier==='major'&&!exact&&((x+y)&1)===0)dot(ctx,px,py,z*.042,'#deceb0');
+-    }
++    else if(tier)landRoads.push({x,y,r,tier});
+     if(z>=8){
+      const node=resourceNodeAt(s,x,y),n=node?.kind,rx=node?.x??x+.5,ry=node?.y??y+.5;
+      if(node){
+@@ -402,6 +373,43 @@
+     }
+    }
+   }
++ }
++ // Roads are a separate atlas layer so the next ground tile cannot paint
++ // over the softer verge of a diagonal route or an off-center link.
++ for(const {x,y,r,tier} of landRoads){
++  const shape=roadGeometryAt(s,x,y),px=X(shape.x),py=Y(shape.y),w=STREET_WIDTH[tier],finish=roadFinish(r,tier,snow);
++  const neighbors=[];
++  for(const edge of shape.edges){
++   const u=x+edge.dx,v=y+edge.dy;
++   if(!explored(p,u,v))continue;
++   const nt=roadTier(s,u,v);if(!nt)continue;
++   neighbors.push([X(edge.x),Y(edge.y),Math.min(w,STREET_WIDTH[nt])]);
++  }
++  let mask=false;
++  for(let j=y-1;j<=y+1&&!mask;j++)for(let i=x-1;i<=x+1;i++)if(!explored(p,i,j)){mask=true;break;}
++  if(mask){
++   ctx.save();ctx.beginPath();
++   for(let j=y-1;j<=y+1;j++)for(let i=x-1;i<=x+1;i++)if(explored(p,i,j))ctx.rect(X(i),Y(j),z,z);
++   ctx.clip();
++  }
++  const draw=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,false);
++  const detail=(a,b,u,v,k)=>classicRoadStroke(ctx,a,b,u,v,k,finish,z,true);
++
++  const exact=exactRoadAt(s,x,y);
++  if(!exact||exact.legacy){
++   if(neighbors.length===2&&Math.abs((neighbors[0][0]-px)*(neighbors[1][1]-py)-(neighbors[0][1]-py)*(neighbors[1][0]-px))<1e-5){
++    const [[a,b,aw],[u,v,bw]]=neighbors,k=Math.min(aw,bw);
++    draw(a,b,u,v,k);detail(a,b,u,v,k);
++   }else{
++    classicRoadJoint(ctx,px,py,neighbors.length?Math.min(...neighbors.map(r=>r[2])):w,finish,z);
++    for(const [u,v,k] of neighbors){draw(px,py,u,v,k);detail(px,py,u,v,k);}
++   }
++  }
++  if(exact)for(const line of exact.lines){
++   const [a,b]=roadLinePoints({x,y,line}),ax=X(a.x),ay=Y(a.y),bx=X(b.x),by=Y(b.y);
++   draw(ax,ay,bx,by,w);detail(ax,ay,bx,by,w);
++  }
++  if(mask)ctx.restore();
+  }
+ }
+ const mapRegionStamps=new WeakMap(),CLASSIC_PATCH=4;
+@@ -766,7 +774,10 @@
+  const cx=X(x),cy=Y(y),color=hue??roads[kind];
+  // Water is animated separately; redraw the flat crossing above it.
+  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
+- for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
++ for(const e of edges){
++  stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
++  classicRoadStroke(ctx,cx,cy,X(e.x),Y(e.y),e.width,roadFinish(kind,'town'),z,true);
++ }
+ }
+ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
+  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
+@@ -835,6 +846,9 @@
+   stroke(ctx,x,y,u,v,m.kind==='stone'?'#a7a99c':'#af8151',width);
+   if(z>9)for(const q of [0,.5,1])dot(ctx,x+(u-x)*q,y+(v-y)*q,width*.58,m.kind==='stone'?'#bdbaaa':'#795033');
+  }
++ if(z>=8)for(const b of Object.values(s.buildings))if(b.hp>0&&!b.buried&&b.yardClutter){
++  const p=yardPropAt(b);if(visible(p)&&distance(eye,p)<105&&!roadAt(s,Math.floor(p.x),Math.floor(p.y)))drawYardProp(ctx,p,X(p.x),Y(p.y),z);
++ }
+  const entranceLabels=[];
+  for(const b of Object.values(s.buildings).filter(b=>!b.buried&&visible(b)).sort((a,b)=>a.y-b.y)){
+   const x=X(b.x),y=Y(b.y),a=units.get(p.id)??p;
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -1,3 +1,4 @@
++import {createTerrainRoadPainter,roadFinish} from './road-surfaces.mjs';
+ import {factionVisuals} from './factions.mjs';
+ import {impactSpace} from "./impact-audio.mjs";
+ import {resourceBundle} from './resource-art.mjs';
+@@ -6,9 +7,9 @@
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+ import {exactRoadAt,REALM_FLORA,DAY,SIDE,realmCalendarTime,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,waterAt,hash,distance} from './world.mjs';
+-import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
++import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+-import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
++import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+@@ -425,11 +426,6 @@
+   return true;
+  }};
+ }
+-function ribbon(mesh,s,x,y,u,v,width,color){
+- const d=Math.hypot(u-x,v-y)||1,a=-(v-y)*width/d*.5,b=(u-x)*width/d*.5;
+- const q=(x,y)=>[x,y,reliefHeight(s,x,y)+.073];
+- mesh.quad(q(x+a,y+b),q(x-a,y-b),q(u-a,v-b),q(u+a,v+b),color);
+-}
+ function resourceGroundContact(mesh,s,x,y,r){
+  const ground=(x,y)=>[x,y,reliefHeight(s,x,y)+.025];
+  const n=9,c=ground(x+.037,y+.028);
+@@ -459,7 +455,7 @@
+ export function sceneryOuterEligible(gap2,prior,outer){
+  return gap2<=(outer+(prior===3?SCENERY_LOD_MARGIN:0))**2;
+ }
+-function paintLand(s,p,cam,climate,region,cells,art,priorLevels){
++function paintLand(s,p,cam,climate,region,cells,roadPainter,art,priorLevels){
+  const model=new RealmMesh(),native=[],falls=[],plants=[];
+  for(const {x,y} of cells){
+   const t=terrain(s,x,y),v=hash(s.seed,x,y,82),material=voxelType(s,x,y);
+@@ -473,16 +469,15 @@
+    for(const [a,b,c] of bridgeSurfaceFaces(bridge))model.tri(a,b,c,roadColors[bridge.kind]);
+   }
+   else if(tier){
+-   const hue=tier==='foot'?'#a18a61':roadColors[roadAt(s,x,y)]??'#a58c68';
+-   const shape=roadGeometryAt(s,x,y);
++   const finish=roadFinish(roadAt(s,x,y),tier,Math.round(climate.snowCover*10)/10),shape=roadGeometryAt(s,x,y);
+    const exact=exactRoadAt(s,x,y);
+    if(!exact||exact.legacy)for(const edge of shape.edges){
+     const u=x+edge.dx,v=y+edge.dy,nt=roadTier(s,u,v);
+-    if(nt&&explored(p,u,v))ribbon(model,s,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),hue);
++    if(nt&&explored(p,u,v))roadPainter()(model,shape.x,shape.y,edge.x,edge.y,Math.min(STREET_WIDTH[tier],STREET_WIDTH[nt]),finish);
+    }
+    if(exact)for(const line of exact.lines){
+-    const [a,b]=roadLinePoints({x,y,line}),n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)*6));
+-    for(let i=0;i<n;i++)ribbon(model,s,a.x+(b.x-a.x)*i/n,a.y+(b.y-a.y)*i/n,a.x+(b.x-a.x)*(i+1)/n,a.y+(b.y-a.y)*(i+1)/n,STREET_WIDTH[tier],hue);
++    const [a,b]=roadLinePoints({x,y,line});
++    roadPainter()(model,a.x,a.y,b.x,b.y,STREET_WIDTH[tier],finish);
+    }
+   }
+   model.layer=2;
+@@ -989,7 +984,11 @@
+    ...(art.rich?[art.rich,art.rich+SCENERY_LOD_MARGIN]:[]),art.detail,art.detail+SCENERY_LOD_MARGIN,art.outer,art.outer+SCENERY_LOD_MARGIN
+   ].map(r=>reliefBand(x,y,ax,ay,r))].join('/'):'-';
+   const key=[environment,calendar,fogStamp(cam.mist),rx,ry,region.r,ax,ay,art.rich,art.detail,art.outer,p.role,s.mapRevision,p.fogRevision].join('/');
+-  let shade;
++  let shade,roads;
++  const roadPainter=()=>roads??=createTerrainRoadPainter({
++   see:(x,y)=>explored(p,x,y),diamond:(x,y)=>reliefDiamond(s,x,y),
++   shade:shade??=makeGroundShading(s,c,Math.round(c.snowCover*10)/10)
++  });
+   const frame=schedule(s,p,region,key,cam,reliefBudget(cam.mist?.mode==='low',backend.kind!=='webgl'),{
+    plan:edits=>reliefPlan(p,region,cam,edits,environment,style),
+    build:(q,old)=>{
+@@ -999,7 +998,7 @@
+      mesh=buildGround(s,shade,reliefCells(q.x,q.y,q.ground));
+     }
+     return {mesh,
+-     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land),art,priorLevels)};
++     scenery:paintLand(s,p,cam,c,region,reliefCells(q.x,q.y,q.land),roadPainter,art,priorLevels)};
+    }
+   });
+   canvas.dataset.reliefPending=String(frame.pending);canvas.dataset.reliefNear=String(frame.local);canvas.dataset.reliefFar=String(frame.far);
+@@ -1058,6 +1057,12 @@
+     if(buildingModels.size>180)buildingModels.clear();buildingModels.set(b.id,prior);
+    }
+    scene.append(prior.model);
++   const yard=b.hp>0&&b.yardClutter&&yardPropAt(b);
++   if(yard&&(z>=8||cam.fp)&&visible(yard)&&distance(eye,yard)<105&&!roadAt(s,Math.floor(yard.x),Math.floor(yard.y))){
++    const ground=reliefHeight(s,yard.x,yard.y),mark=[yard.x,yard.y,yard.angle,yard.kind,yard.variant,ground].join('/');
++    if(prior.yardStamp!==mark){prior.yardStamp=mark;prior.yardModel=new RealmMesh();addYardProp(prior.yardModel,yard,ground);}
++    scene.append(prior.yardModel);
++   }
+    if(cam.fp&&story!==null&&b.type!=='tent'){
+     // The orthographic cutaway removes the ceiling. Restore it above the
+     // occupied floor in first person, leaving the actual stairwell open.
+--- /dev/null
++++ b/host/public/realms/road-surfaces.mjs
+@@ -0,0 +1,137 @@
++// Presentation only. Road ownership, width, links, and grades stay in the world.
++const clamp=v=>Math.min(1,Math.max(0,v));
++const mix=(a,b,n)=>a+(b-a)*n;
++const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255);
++const tones=Object.freeze({
++ dirt:rgb('#9c8058'), wood:rgb('#927254'), stone:rgb('#a8a393'), foot:rgb('#8e7e55')
++});
++const frost=rgb('#d6d9d0');
++const rgbCSS=(rgb,a)=>'rgba('+rgb.map(v=>Math.round(clamp(v)*255)).join(',')+','+a+')';
++export function roadFinish(kind,tier,snow=0){
++ const type=tier==='foot'?'foot':Object.hasOwn(tones,kind)?kind:'dirt';
++ const shade=tones[type],wintry=clamp(snow)*(type==='foot'?.42:.24);
++ const color=shade.map((v,i)=>mix(v,frost[i],wintry));
++ const weight=type==='foot'?.52:type==='dirt'?.82:.91;
++ return {type,color,weight};
++}
++export function roadVerge(width,type){
++ const half=width*.5;
++ return {outside:half+Math.min(.145,width*(type==='foot'?.82:.22)),core:half*(type==='foot'?.45:type==='dirt'?.66:.86)};
++}
++// The long axes are always straight. Feather only the surface perpendicular
++// to the centerline; never jitter the path, move a bridge, or change collision.
++export function classicRoadStroke(ctx,x,y,u,v,width,finish,scale,fill){
++ const length=Math.hypot(u-x,v-y);
++ if(!(length>1e-6))return;
++ if(scale<6||!ctx.createLinearGradient){
++  if(!fill){ctx.strokeStyle=rgbCSS(finish.color,finish.weight);ctx.lineWidth=Math.max(.55,width*scale);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();}
++  return;
++ }
++ const {outside,core}=roadVerge(width,finish.type),half=Math.max(.36,outside*scale),a=-(v-y)/length*half,b=(u-x)/length*half;
++ if(!fill){
++  const g=ctx.createLinearGradient(x+a,y+b,x-a,y-b),c=finish.color,k=finish.weight;
++  const t=Math.min(.47,core*scale/(half*2));
++  g.addColorStop(0,rgbCSS(c,0));g.addColorStop((.5-t)*.60,rgbCSS(c,k*.43));
++  g.addColorStop(.5-t,rgbCSS(c,k));g.addColorStop(.5+t,rgbCSS(c,k));
++  g.addColorStop(1-(.5-t)*.60,rgbCSS(c,k*.43));g.addColorStop(1,rgbCSS(c,0));
++  ctx.strokeStyle=g;ctx.lineWidth=half*2;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.stroke();
++  return;
++ }
++ // Tiny surface marks are optional close-up detail. Worn dirt has two
++ // wheel traces; timber has narrow seams; stone has irregular pale flecks.
++ if(scale<18)return;
++ const nx=-(v-y)/length,ny=(u-x)/length,span=core*scale;
++ if(finish.type==='dirt'&&width>=.65){
++  ctx.strokeStyle=rgbCSS(finish.color.map(c=>c*.53),.19);ctx.lineWidth=Math.max(.48,scale*.023);
++  ctx.beginPath();
++  for(const k of [-.49,.49]){
++   ctx.moveTo(x+nx*span*k,y+ny*span*k);ctx.lineTo(u+nx*span*k,v+ny*span*k);
++  }
++  ctx.stroke();
++ }else if(finish.type==='wood'||finish.type==='stone'){
++  const count=Math.min(5,Math.floor(length/(scale*(finish.type==='wood'?.18:.23))));
++  if(!count)return;
++  ctx.strokeStyle=finish.type==='wood'?'#4937254a':'#e3ddc047';ctx.lineWidth=Math.max(.5,scale*.019);ctx.beginPath();
++  for(let i=1;i<=count;i++){
++   const t=i/(count+1),cx=mix(x,u,t),cy=mix(y,v,t),side=finish.type==='wood'?span*.99:span*(.17+(i%3)*.10);
++   const bump=finish.type==='stone'?span*((i%2)*.74-.37):0;
++   ctx.moveTo(cx+nx*(bump-side),cy+ny*(bump-side));ctx.lineTo(cx+nx*(bump+side),cy+ny*(bump+side));
++  }
++  ctx.stroke();
++ }
++}
++export function classicRoadJoint(ctx,x,y,width,finish,scale){
++ const {outside,core}=roadVerge(width,finish.type),r=Math.max(.38,outside*scale);
++ let brush=rgbCSS(finish.color,finish.weight);
++ if(ctx.createRadialGradient&&scale>=6){
++  brush=ctx.createRadialGradient(x,y,0,x,y,r);
++  brush.addColorStop(0,rgbCSS(finish.color,finish.weight));brush.addColorStop(Math.min(.98,core*scale/r),rgbCSS(finish.color,finish.weight));
++  brush.addColorStop(1,rgbCSS(finish.color,0));
++ }
++ ctx.fillStyle=brush;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
++}
++const corners=(x,y)=>[[x,y],[x+1,y],[x+1,y+1],[x,y+1],[x+.5,y+.5]];
++const lineSide=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
++function clipped(poly,a,b){
++ if(!poly.length)return poly;
++ const out=[];let v=poly.at(-1),d=lineSide(a,b,v[0],v[1]);
++ for(const q of poly){
++  const e=lineSide(a,b,q[0],q[1]);
++  if((e>=-1e-9)!==(d>=-1e-9)){
++   const t=d/(d-e);
++   out.push([mix(v[0],q[0],t),mix(v[1],q[1],t),mix(v[2],q[2],t)]);
++  }
++  if(e>=-1e-9)out.push(q);
++  v=q;d=e;
++ }
++ return out;
++}
++// Split the material into polygons on the same diamond triangles as the
++// terrain itself: no hanging ribbon or black holes on steep banks. A hard
++// chart mask also stops the wider soft verge showing across undiscovered land.
++export function createTerrainRoadPainter({see,diamond,shade}){
++ const cache=new Map();
++ const tile=(x,y)=>{
++  const key=x+','+y;
++  if(cache.has(key))return cache.get(key);
++  if(!see(x,y)){cache.set(key,null);return null;}
++  const pts=diamond(x,y),cs=corners(x,y).map(([u,v])=>shade(u,v));
++  const q={pts,cs};cache.set(key,q);return q;
++ };
++ return function terrainRoad(mesh,x,y,u,v,width,finish){
++  const length=Math.hypot(u-x,v-y);
++  if(!(length>1e-6))return 0;
++  const dx=(u-x)/length,dy=(v-y)/length,nx=-dy,ny=dx;
++  const {outside,core}=roadVerge(width,finish.type),steps=[-outside,-core,core,outside],strength=[0,finish.weight,finish.weight,0];
++  let count=0;
++  for(let b=0;b<steps.length-1;b++){
++   const l=steps[b],r=steps[b+1],w0=strength[b],w1=strength[b+1];
++   const polygon=[[x+nx*l,y+ny*l,w0],[x+nx*r,y+ny*r,w1],[u+nx*r,v+ny*r,w1],[u+nx*l,v+ny*l,w0]];
++   const minX=Math.floor(Math.min(...polygon.map(p=>p[0]))),maxX=Math.floor(Math.max(...polygon.map(p=>p[0])));
++   const minY=Math.floor(Math.min(...polygon.map(p=>p[1]))),maxY=Math.floor(Math.max(...polygon.map(p=>p[1])));
++   for(let j=minY;j<=maxY;j++)for(let i=minX;i<=maxX;i++){
++    const entry=tile(i,j);if(!entry)continue;
++    const {pts,cs}=entry;
++    for(let face=0;face<4;face++){
++     const next=(face+1)%4,A=pts[face],B=pts[next],C=pts[4];
++     const cut=clipped(clipped(clipped(polygon,A,B),B,C),C,A);
++     if(cut.length<3)continue;
++     const area=lineSide(A,B,C[0],C[1]);
++     const values=cut.map(([px,py,f])=>{
++      const ca=lineSide(B,C,px,py)/area,cb=lineSide(C,A,px,py)/area,cc=lineSide(A,B,px,py)/area;
++      const z=ca*A[2]+cb*B[2]+cc*C[2]+.025;
++      const grain=finish.type==='dirt'||finish.type==='foot'?1+.043*Math.sin(px*11.8+py*8.4):1+.051*Math.sin(px*18.1+py*13.7);
++      const c=finish.color.map((v,k)=>clamp(mix(cs[face][k]*ca+cs[next][k]*cb+cs[4][k]*cc,v*grain,f)));
++      return [[px,py,z],c];
++     });
++     for(let k=1;k+1<values.length;k++){
++      const [a0,a1]=values[0],[b0,b1]=values[k],[c0,c1]=values[k+1];
++      if(Math.abs(lineSide(a0,b0,c0[0],c0[1]))<1e-9)continue;
++      mesh.groundTri(a0,b0,c0,a1,b1,c1);count++;
++     }
++    }
++   }
++  }
++  return count;
++ };
++}
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1424,8 +1424,120 @@
+  if(count(bag))j.haul={courier:n.id,bag};
+  j.source=null;return count(bag)?'Hauling materials to the site':'Awaiting storehouse supplies';
+ }
++// Pocket-sized outdoor work orders. A building never conjures props: a
++// resident carries real stock from this claim and spends time assembling it.
++const YARD_PLANS={
++ store:['handcart',{wood:3,fiber:1}],lumber:['timber',{wood:2}],builder:['handcart',{wood:3,fiber:1}],
++ gatherer:['baskets',{wood:1,fiber:1}],farmstead:['handcart',{wood:3,fiber:1}],mine:['handcart',{wood:3,fiber:1}],
++ tavern:['cookware',{wood:1,stone:1}],bakehouse:['cookware',{wood:1,stone:1}],smith:['toolrack',{wood:2,ore:1}],
++ market:['wares',{wood:2,fiber:1}],pottery:['ceramics',{wood:1,stone:2}],joinery:['timber',{wood:2}],
++ tannery:['wares',{wood:2,fiber:1}],loomhouse:['wares',{wood:2,fiber:1}],dyehouse:['ceramics',{wood:1,stone:2}],
++ hovel:['firewood',{wood:1}],house:['firewood',{wood:1}],home:['firewood',{wood:1}]
++};
++const yardRoad=(s,x,y)=>roadAt(s,Math.floor(x),Math.floor(y))||s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))];
++function yardAllowed(s,b,p){
++ if(buildingAt(s,p.x,p.y,.64,b.id)||inRoom(b,p.x,p.y)||yardRoad(s,p.x,p.y)||wetPlacementFootprint(s,p.x,p.y,.28)||
++    wallBlocks(s,p.x,p.y,.64)||blocked(s,p.x,p.y,b.id))return false;
++ const h=groundHeight(s,p.x,p.y);
++ return Math.abs(h-groundHeight(s,p.x+.28,p.y+.24))<.35&&Math.abs(h-groundHeight(s,p.x-.28,p.y-.24))<.35&&
++  !['tree','stump','stone','bush'].includes(nodeAt(s,Math.floor(p.x),Math.floor(p.y)));
++}
++export function yardPropAt(b,p=b.yardClutter){
++ if(!p)return null;
++ return {...roomWorld(b,p.u,p.v),kind:p.kind,variant:p.variant,angle:buildingAngle(b)+p.turn};
++}
++function surveyYard(s,b,kind,clear){
++ const variant=hash(s.seed,b.x,b.y,1721),sign=variant<.5?-1:1,r=b.radius;
++ // Start at side/back so the threshold and building access remain free.
++ for(const [u,v,turn] of [[-.3,sign*(r+.68),.09],[-.8,-sign*(r+.65),-.19],[-r-.72,.3,Math.PI*.44],[.4,sign*(r+.78),.11]]){
++  const plan={u,v,turn,kind,variant},p=yardPropAt(b,plan);
++  if(yardAllowed(s,b,p)&&clear(p))return plan;
++ }
++ return null;
++}
++function yardHand(s,n,j){
++ if(!(alive(n)&&n.settled&&!n.bed&&!n.event&&!n.messenger&&!n.unit&&!n.watch&&!n.party&&!n.advisor&&!n.campDuty&&!n.watchRecruit&&n.flag===j.flag&&!citizenTalking(s,n)))return false;
++ if(n.construction||n.roadJob||n.answerDoor||n.civicStall?.phase==='open'||n.civicErrand)return false;
++ const order=s.markets?.[n.job];
++ return !order||!(order.runner===n.id||Object.hasOwn(order.errands??{},n.id));
++}
++function returnYardCargo(s,j,p){
++ if(!pendingHaul(s,j,p))return false;
++ if(count(j.materials)&&!depositDrop(s,p,j.materials,j.flag))return false;
++ return true;
++}
++function yardClutterTick(s,dt){
++ if(!s.directed||!s.retribution)return;
++ const jobs=s.yardWorks??={},night=isNight(s);
++ for(const [id,j] of Object.entries(jobs)){
++  const b=s.buildings[id],p=b?yardPropAt(b,j.plan):j.point;
++  j.point=p;if(!night)j.elapsed=(j.elapsed??0)+dt;
++  if(j.elapsed>90||!(b?.hp>0)||b.buried||b.flag!==j.flag||!s.buildings[j.flag]?.hp||b.yardClutter||
++     (!(j.checkAt>s.time)&&!yardAllowed(s,b,p))){
++   if(returnYardCargo(s,j,p)){if(b)b.yardAfter=s.time+30;delete jobs[id];}continue;
++  }
++  if(!(j.checkAt>s.time))j.checkAt=s.time+2.5;
++  if(night)continue;
++  const n=s.people[j.worker];
++  if(!yardHand(s,n,j)){
++   if((!alive(n)||n?.flag!==j.flag||n.party||n.unit||n.event||n.advisor)&&returnYardCargo(s,j,p))delete jobs[id];
++   continue;
++  }
++  if(!siteReady(j,j.required)){deliverWork(s,n,j,j.required,j.materials,p,dt);continue;}
++  if(!moveWorkHand(s,n,j,p,dt))continue;
++  j.work+=dt*option(s,'workSpeed');
++  if(j.work+1e-8>=j.labor){b.yardClutter=j.plan;delete jobs[id];}
++ }
++ if((s.yardSurveyAt??0)>s.time)return;
++ s.yardSurveyAt=s.time+4.25;
++ if(night||Object.keys(jobs).length>=8)return;
++ const eligible=Object.values(s.people).filter(n=>alive(n)&&n.settled&&!n.unit&&!n.party&&!n.event);
++ if(!eligible.length)return;
++ const buildings=Object.values(s.buildings).filter(b=>b.hp>0&&!b.buried);
++ const active=new Set(Object.values(jobs).map(j=>j.flag));
++ const primary=new Set(),assigned=new Set(Object.values(jobs).map(j=>j.worker));
++ for(const j of Object.values(s.construction??{})){if(!j.autonomous)primary.add(j.flag);if(j.worker)assigned.add(j.worker);}
++ for(const j of Object.values(s.roadJobs??{}))if(j.phase!=='complete'&&j.worker)assigned.add(j.worker);
++ const spots=new Map(),register=p=>{
++  const key=cellKey(Math.floor(p.x/2),Math.floor(p.y/2));
++  if(!spots.has(key))spots.set(key,[]);
++  spots.get(key).push(p);
++ };
++ for(const b of buildings)if(b.yardClutter)register(yardPropAt(b));
++ for(const j of Object.values(jobs))register(j.point);
++ const clear=p=>{
++  const x=Math.floor(p.x/2),y=Math.floor(p.y/2);
++  for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++)
++   if(spots.get(cellKey(u,v))?.some(q=>distance(p,q)<=1.46))return false;
++  return true;
++ };
++ const supplies=new Map(),crew=new Map(),props=new Map();
++ for(const b of buildings){
++  if(b.type==='store'&&b.stock){if(!supplies.has(b.flag))supplies.set(b.flag,[]);supplies.get(b.flag).push(b);}
++  if(b.yardClutter)props.set(b.flag,(props.get(b.flag)??0)+1);
++ }
++ for(const n of eligible){if(!crew.has(n.flag))crew.set(n.flag,[]);crew.get(n.flag).push(n);}
++ for(const b of buildings){
++  if(!b.flag||!s.buildings[b.flag]?.hp||b.yardClutter||jobs[b.id]||b.yardAfter>s.time||active.has(b.flag)||primary.has(b.flag)||(props.get(b.flag)??0)>=16)continue;
++  const def=YARD_PLANS[b.type],stores=supplies.get(b.flag);
++  if(!def||!stores?.length||!crew.has(b.flag))continue;
++  const [kind,cost]=def;
++  if(things(cost).some(([item,qty])=>stores.reduce((total,store)=>total+freeAt(s,store,item),0)<qty))continue;
++  const plan=surveyYard(s,b,kind,clear);if(!plan)continue;
++  const p=yardPropAt(b,plan),id='yard:'+b.id;
++  const workers=crew.get(b.flag).filter(n=>!assigned.has(n.id)&&yardHand(s,n,{flag:b.flag}));
++  const n=nearest(workers.filter(n=>s.buildings[n.job]?.type==='builder'),p)??
++    nearest(workers.filter(n=>!n.job||n.job===b.id||n.home===b.id||s.buildings[n.job]?.type==='store'),p);
++  if(!n)continue;
++  jobs[b.id]={id,flag:b.flag,plan,point:p,worker:n.id,required:{...cost},materials:{},work:0,labor:kind==='handcart'?5:3,checkAt:s.time+2.5};
++  active.add(b.flag);assigned.add(n.id);register(p);
++  if(Object.keys(jobs).length>=8)break;
++ }
++}
++
+ function canBuildHere(s,n,flag){
+  return alive(n)&&!n.event&&!n.unit&&!n.watch&&!n.party&&!n.messenger&&!n.advisor&&!n.bed&&!citizenTalking(s,n)&&n.flag===flag&&
++  !Object.values(s.yardWorks??{}).some(j=>j.worker===n.id)&&
+   s.buildings[n.job]?.type==='builder'&&s.buildings[n.job]?.hp>0&&s.buildings[n.job]?.flag===flag;
+ }
+ function deliveryConstructionTick(s,dt,active){
+@@ -3549,6 +3661,7 @@
+  sweepCivicResidents(s,depositDrop);
+  if(usesDuels(s))watchAssignments(s);
+  const npcs=Object.values(s.people),security=usesDuels(s)?townSecurityData(s):null;
++ const yardHands=new Map(Object.values(s.yardWorks??{}).filter(j=>yardHand(s,s.people[j.worker],j)).map(j=>[j.worker,j]));
+  if(security&&!Number.isFinite(security.firstSight))security.firstSight=s.time;
+  const watch=usesDuels(s)?townPatrolPairs(s,npcs):null;
+  let townsByFlag=null,roadsByFlag=null,residentsByFlag=null;
+@@ -3638,6 +3751,7 @@
+    continue;
+   }
+   if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
++  if(!urgent&&yardHands.get(n.id)?.flag===n.flag)continue;
+   if(mealBlocked||!s.localDialogue&&n.mealUntil<s.time&&!feed(s,n,f)){
+    const h=homeOf(s,n);if(h?.hp>0)walk(s,n,atBuilding(h),dt);else if(n.partySettler)walk(s,n,atBuilding(f),dt);continue;
+   }
+@@ -3915,7 +4029,7 @@
+    if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
+   }
+ 
+-  constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
++  constructionTick(s,dt,active);yardClutterTick(s,dt);peopleTick(s,dt);foesTick(s,dt);
+   updateMeadowGrass(s);
+   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
+   if(s.directed){
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -23,7 +23,7 @@
+  return [k,publicActor];
+ })):row;
+ function worldView(s,g,role){
+- const {director:full,grassSurveyAt:internalGrassSurvey,grassCheckAt:internalGrassCheck,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,...view}=s;
++ const {director:full,grassSurveyAt:internalGrassSurvey,grassCheckAt:internalGrassCheck,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,yardWorks:internalYardWork,yardSurveyAt:internalYardSurvey,...view}=s;
+  view.sprintVersion=1;view.autoSprintVersion=1;
+  // A reinforcement call has no public cue until that player has charted
+  // the source location. The host still processes every call normally.

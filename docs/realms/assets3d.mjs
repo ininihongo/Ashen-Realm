@@ -697,6 +697,114 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
  }
  if(level===0)addSignHardware(box,b);
 }
+// Outdoor furnishing kits. These meshes are independent of a building's
+// roof/cutaway and use the same ground anchor as the Classic 2D silhouettes.
+export function addYardProp(mesh,o,h){
+ const {x,y,kind}=o,a=o.angle??0,c=Math.cos(a),s=Math.sin(a),v=o.variant??.5;
+ const xy=(u,w)=>[x+u*c-w*s,y+u*s+w*c];
+ const point=(u,w,z)=>[...xy(u,w),h+z];
+ const box=localBoxes(mesh,x,y,h,a),wood=['#674b34','#80603e','#98754b'][Math.min(2,Math.floor(v*3))],iron='#55514c';
+ const vessel=(u,w,z,r,col,pot=true)=>{
+  const [i,j]=xy(u,w),rim=shade(col,.17);
+  prism(mesh,i,j,h+z,r*.64,r*.64,r,r,r*(pot?.71:.23),col,8,a,shade(col,-.41));
+  prism(mesh,i,j,h+z+r*(pot?.71:.23),r,r,r,r,r*.08,rim,8,a,shade(col,-.39));
+ };
+ const rack=(u=0,w=0)=>{
+  for(const i of [-1,1])for(const j of [-1,1])box(u+i*.36,w+j*.14,0,.07,.068,.76,wood);
+  for(const z of [.18,.44,.68])box(u,w,z,.85,.38,.048,shade(wood,.16));
+ };
+ if(kind==='handcart'){
+  // A low planked body astride a single axle, a pair of large spoked
+  // wheels and hand-pulled twin shafts (not a four-wheel horse wagon).
+  for(const w of [-.20,-.07,.07,.20])box(-.09,w,.30,.84,.126,.047,shade(wood,w<0?.15:.07));
+  for(const w of [-.267,.267]){
+   box(-.09,w,.33,.88,.041,.105,shade(wood,.02));
+   box(-.09,w,.44,.88,.043,.098,shade(wood,.16));
+   box(.43,w*.83,.285,.98,.061,.065,shade(wood,.04));
+   box(.83,w*.83,.287,.16,.072,.066,shade(wood,.21));
+   box(-.42,w*.78,.012,.062,.064,.30,wood);
+  }
+  box(0,0,.266,.102,.82,.058,iron);
+  for(const u of [-.53,.34])box(u,0,.345,.040,.56,.178,shade(wood,.12));
+  for(const w of [-.338,.338]){
+   const rim=(i,r,offset=0)=>{const t=i*Math.PI/6;return point(Math.cos(t)*r,w+offset,.298+Math.sin(t)*r);};
+   for(let i=0;i<12;i++){
+    mesh.quad(rim(i,.295),rim(i+1,.295),rim(i+1,.251),rim(i,.251),i%3?wood:shade(wood,.20));
+    mesh.quad(rim(i,.300,.026),rim(i+1,.300,.026),rim(i+1,.300,-.023),rim(i,.300,-.023),iron);
+    if(i%2===0){
+     const t=i*Math.PI/6,si=Math.sin(t)*.018,co=Math.cos(t)*.018;
+     mesh.quad(point(-si,w,.298+co),point(.257*Math.cos(t)-si,w,.298+.257*Math.sin(t)+co),
+      point(.257*Math.cos(t)+si,w,.298+.257*Math.sin(t)-co),point(si,w,.298-co),shade(wood,.25));
+    }
+   }
+   box(0,w,.252,.097,.079,.093,wood);
+  }
+  if(v>.37){vessel(-.18,0,.348,.133,'#aa7f54');box(.09,.06,.351,.21,.20,.15,'#86613b');}
+  return;
+ }
+ if(kind==='timber'||kind==='firewood'){
+  const count=kind==='timber'?5:3,L=kind==='timber'?1.04:.61;
+  box(0,0,.025,L*1.1,.58,.072,wood);
+  for(let i=0;i<count;i++){
+   const u=(i%3-1)*.161,w=i>2?.19:.04,z=i>2?.234:.096;
+   box((i%2)*.07-.03,u,z,L-i*.036,.141,.127,shade(wood,i%2?.10:-.04),i%2?.08:-.05);
+   box((L-i*.036)*.5+(i%2)*.07-.026,u,w+.055,.021,.116,.101,'#b48b5a');
+  }
+  return;
+ }
+ if(kind==='baskets'){
+  vessel(-.23,-.14,0,.215,'#aa8453');vessel(.24,.08,0,.164,'#a07747');vessel(.05,.27,0,.143,'#bd9a64');
+  box(.24,.08,.129,.23,.034,.025,'#987347');return;
+ }
+ if(kind==='cookware'){
+  for(const u of [-.29,.29])for(const w of [-.12,.12])box(u,w,0,.073,.070,.36,wood);
+  box(0,0,.343,.79,.41,.058,shade(wood,.15));
+  vessel(-.22,0,.401,.155,'#9f7052');vessel(.15,.01,.401,.134,iron,false);box(.30,.015,.429,.22,.045,.023,iron);
+  vessel(.23,-.26,0,.155,'#765847');return;
+ }
+ rack();
+ if(kind==='toolrack'){
+  for(const u of [-.25,0,.23]){box(u,.03,.489,.028,.04,.259,wood,.1);box(u,.03,.708,.11,.054,.065,iron,.16);}
+  box(-.18,0,.228,.32,.27,.147,'#715643');vessel(.24,.07,.487,.105,iron,false);return;
+ }
+ const glaze=kind==='ceramics'?'#ac6650':'#9b7f54';
+ for(const [u,w,z,r,q] of [[-.22,0,.228,.127,glaze],[.20,.02,.228,.113,'#bd9673'],[-.25,.03,.488,.107,'#825d4c'],[.025,.0,.488,.092,'#8b8b72'],[.26,.02,.488,.104,glaze],[-.14,.02,.728,.12,glaze]]){
+  vessel(u,w,z,r,q);
+ }
+}
+export function drawYardProp(ctx,o,x,y,z){
+ const v=o.variant??.5,wood=['#77593e','#8d6846','#a17c52'][Math.min(2,Math.floor(v*3))],iron='#4a4642';
+ ctx.save();ctx.translate(x,y);ctx.rotate(o.angle??0);ctx.scale(z,z);
+ const rect=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x-w/2,y-h/2,w,h);};
+ const disc=(x,y,r,color)=>{ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();};
+ const pot=(x,y,r,color)=>{disc(x,y,r,'#42372e');disc(x,y,r*.85,color);disc(x,y,r*.61,'#5d4b3a');};
+ ctx.fillStyle='#302b2837';ctx.beginPath();ctx.ellipse(.03,.059,.64,.314,0,0,Math.PI*2);ctx.fill();
+ if(o.kind==='handcart'){
+  for(const w of [-.35,.35]){
+   rect(0,w,.56,.094,iron);for(const u of [-.22,0,.22])rect(u,w,.023,.098,'#be9a60');
+   rect(.46,w*.67,.93,.068,wood);
+  }
+  for(const w of [-.198,-.065,.065,.198])rect(-.09,w,.86,.122,wood);
+  for(const w of [-.267,.267])rect(-.09,w,.88,.056,'#ba9666');
+  for(const u of [-.52,.34])rect(u,0,.065,.58,'#b48e5d');
+  if(v>.37){pot(-.19,0,.126,'#ba8e5e');rect(.10,.065,.19,.18,'#a17a4a');}
+ }else if(o.kind==='firewood'||o.kind==='timber'){
+  const l=o.kind==='timber'?1:.60;
+  for(const w of [-.15,0,.15]){
+   rect(0,w,l,.128,wood);rect(l/2-.025,w,.078,.11,'#c29a67');rect(0,w-.038,l*.84,.018,'#594333');
+  }
+ }else if(o.kind==='baskets'){
+  pot(-.23,-.11,.19,'#b68a57');pot(.22,.08,.158,'#bd9565');pot(.06,.24,.111,'#c6a474');
+ }else{
+  rect(0,0,.86,.39,wood);
+  for(const w of [-.183,.183])rect(0,w,.86,.035,'#b18a5d');
+  if(o.kind==='cookware'){pot(-.25,0,.144,'#ac6e4c');disc(.12,0,.13,iron);rect(.30,0,.19,.043,iron);pot(.25,-.27,.127,'#915e4c');}
+  else if(o.kind==='toolrack'){for(const u of [-.26,0,.23]){rect(u,.025,.037,.25,'#ac8255');rect(u,-.09,.13,.067,iron);}}
+  else for(const [u,w,q] of [[-.26,-.034,'#c48361'],[-.013,.035,'#bd9a6c'],[.24,-.01,'#ad7356']])pot(u,w,.106,q);
+ }
+ ctx.restore();
+}
+
 export function addWorldProp(mesh,kind,o,h){
  if(kind==='wall'||kind==='roadWall'){
   const a=o.a,b=o.b;if(!a||!b)return;

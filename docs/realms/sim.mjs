@@ -1336,8 +1336,120 @@ function deliverWork(s,n,j,need,materials,point,dt){
  if(count(bag))j.haul={courier:n.id,bag};
  j.source=null;return count(bag)?'Hauling materials to the site':'Awaiting storehouse supplies';
 }
+// Pocket-sized outdoor work orders. A building never conjures props: a
+// resident carries real stock from this claim and spends time assembling it.
+const YARD_PLANS={
+ store:['handcart',{wood:3,fiber:1}],lumber:['timber',{wood:2}],builder:['handcart',{wood:3,fiber:1}],
+ gatherer:['baskets',{wood:1,fiber:1}],farmstead:['handcart',{wood:3,fiber:1}],mine:['handcart',{wood:3,fiber:1}],
+ tavern:['cookware',{wood:1,stone:1}],bakehouse:['cookware',{wood:1,stone:1}],smith:['toolrack',{wood:2,ore:1}],
+ market:['wares',{wood:2,fiber:1}],pottery:['ceramics',{wood:1,stone:2}],joinery:['timber',{wood:2}],
+ tannery:['wares',{wood:2,fiber:1}],loomhouse:['wares',{wood:2,fiber:1}],dyehouse:['ceramics',{wood:1,stone:2}],
+ hovel:['firewood',{wood:1}],house:['firewood',{wood:1}],home:['firewood',{wood:1}]
+};
+const yardRoad=(s,x,y)=>roadAt(s,Math.floor(x),Math.floor(y))||s.footpaths?.[cellKey(Math.floor(x),Math.floor(y))];
+function yardAllowed(s,b,p){
+ if(buildingAt(s,p.x,p.y,.64,b.id)||inRoom(b,p.x,p.y)||yardRoad(s,p.x,p.y)||wetPlacementFootprint(s,p.x,p.y,.28)||
+    wallBlocks(s,p.x,p.y,.64)||blocked(s,p.x,p.y,b.id))return false;
+ const h=groundHeight(s,p.x,p.y);
+ return Math.abs(h-groundHeight(s,p.x+.28,p.y+.24))<.35&&Math.abs(h-groundHeight(s,p.x-.28,p.y-.24))<.35&&
+  !['tree','stump','stone','bush'].includes(nodeAt(s,Math.floor(p.x),Math.floor(p.y)));
+}
+export function yardPropAt(b,p=b.yardClutter){
+ if(!p)return null;
+ return {...roomWorld(b,p.u,p.v),kind:p.kind,variant:p.variant,angle:buildingAngle(b)+p.turn};
+}
+function surveyYard(s,b,kind,clear){
+ const variant=hash(s.seed,b.x,b.y,1721),sign=variant<.5?-1:1,r=b.radius;
+ // Start at side/back so the threshold and building access remain free.
+ for(const [u,v,turn] of [[-.3,sign*(r+.68),.09],[-.8,-sign*(r+.65),-.19],[-r-.72,.3,Math.PI*.44],[.4,sign*(r+.78),.11]]){
+  const plan={u,v,turn,kind,variant},p=yardPropAt(b,plan);
+  if(yardAllowed(s,b,p)&&clear(p))return plan;
+ }
+ return null;
+}
+function yardHand(s,n,j){
+ if(!(alive(n)&&n.settled&&!n.bed&&!n.event&&!n.messenger&&!n.unit&&!n.watch&&!n.party&&!n.advisor&&!n.campDuty&&!n.watchRecruit&&n.flag===j.flag&&!citizenTalking(s,n)))return false;
+ if(n.construction||n.roadJob||n.answerDoor||n.civicStall?.phase==='open'||n.civicErrand)return false;
+ const order=s.markets?.[n.job];
+ return !order||!(order.runner===n.id||Object.hasOwn(order.errands??{},n.id));
+}
+function returnYardCargo(s,j,p){
+ if(!pendingHaul(s,j,p))return false;
+ if(count(j.materials)&&!depositDrop(s,p,j.materials,j.flag))return false;
+ return true;
+}
+function yardClutterTick(s,dt){
+ if(!s.directed||!s.retribution)return;
+ const jobs=s.yardWorks??={},night=isNight(s);
+ for(const [id,j] of Object.entries(jobs)){
+  const b=s.buildings[id],p=b?yardPropAt(b,j.plan):j.point;
+  j.point=p;if(!night)j.elapsed=(j.elapsed??0)+dt;
+  if(j.elapsed>90||!(b?.hp>0)||b.buried||b.flag!==j.flag||!s.buildings[j.flag]?.hp||b.yardClutter||
+     (!(j.checkAt>s.time)&&!yardAllowed(s,b,p))){
+   if(returnYardCargo(s,j,p)){if(b)b.yardAfter=s.time+30;delete jobs[id];}continue;
+  }
+  if(!(j.checkAt>s.time))j.checkAt=s.time+2.5;
+  if(night)continue;
+  const n=s.people[j.worker];
+  if(!yardHand(s,n,j)){
+   if((!alive(n)||n?.flag!==j.flag||n.party||n.unit||n.event||n.advisor)&&returnYardCargo(s,j,p))delete jobs[id];
+   continue;
+  }
+  if(!siteReady(j,j.required)){deliverWork(s,n,j,j.required,j.materials,p,dt);continue;}
+  if(!moveWorkHand(s,n,j,p,dt))continue;
+  j.work+=dt*option(s,'workSpeed');
+  if(j.work+1e-8>=j.labor){b.yardClutter=j.plan;delete jobs[id];}
+ }
+ if((s.yardSurveyAt??0)>s.time)return;
+ s.yardSurveyAt=s.time+4.25;
+ if(night||Object.keys(jobs).length>=8)return;
+ const eligible=Object.values(s.people).filter(n=>alive(n)&&n.settled&&!n.unit&&!n.party&&!n.event);
+ if(!eligible.length)return;
+ const buildings=Object.values(s.buildings).filter(b=>b.hp>0&&!b.buried);
+ const active=new Set(Object.values(jobs).map(j=>j.flag));
+ const primary=new Set(),assigned=new Set(Object.values(jobs).map(j=>j.worker));
+ for(const j of Object.values(s.construction??{})){if(!j.autonomous)primary.add(j.flag);if(j.worker)assigned.add(j.worker);}
+ for(const j of Object.values(s.roadJobs??{}))if(j.phase!=='complete'&&j.worker)assigned.add(j.worker);
+ const spots=new Map(),register=p=>{
+  const key=cellKey(Math.floor(p.x/2),Math.floor(p.y/2));
+  if(!spots.has(key))spots.set(key,[]);
+  spots.get(key).push(p);
+ };
+ for(const b of buildings)if(b.yardClutter)register(yardPropAt(b));
+ for(const j of Object.values(jobs))register(j.point);
+ const clear=p=>{
+  const x=Math.floor(p.x/2),y=Math.floor(p.y/2);
+  for(let v=y-1;v<=y+1;v++)for(let u=x-1;u<=x+1;u++)
+   if(spots.get(cellKey(u,v))?.some(q=>distance(p,q)<=1.46))return false;
+  return true;
+ };
+ const supplies=new Map(),crew=new Map(),props=new Map();
+ for(const b of buildings){
+  if(b.type==='store'&&b.stock){if(!supplies.has(b.flag))supplies.set(b.flag,[]);supplies.get(b.flag).push(b);}
+  if(b.yardClutter)props.set(b.flag,(props.get(b.flag)??0)+1);
+ }
+ for(const n of eligible){if(!crew.has(n.flag))crew.set(n.flag,[]);crew.get(n.flag).push(n);}
+ for(const b of buildings){
+  if(!b.flag||!s.buildings[b.flag]?.hp||b.yardClutter||jobs[b.id]||b.yardAfter>s.time||active.has(b.flag)||primary.has(b.flag)||(props.get(b.flag)??0)>=16)continue;
+  const def=YARD_PLANS[b.type],stores=supplies.get(b.flag);
+  if(!def||!stores?.length||!crew.has(b.flag))continue;
+  const [kind,cost]=def;
+  if(things(cost).some(([item,qty])=>stores.reduce((total,store)=>total+freeAt(s,store,item),0)<qty))continue;
+  const plan=surveyYard(s,b,kind,clear);if(!plan)continue;
+  const p=yardPropAt(b,plan),id='yard:'+b.id;
+  const workers=crew.get(b.flag).filter(n=>!assigned.has(n.id)&&yardHand(s,n,{flag:b.flag}));
+  const n=nearest(workers.filter(n=>s.buildings[n.job]?.type==='builder'),p)??
+    nearest(workers.filter(n=>!n.job||n.job===b.id||n.home===b.id||s.buildings[n.job]?.type==='store'),p);
+  if(!n)continue;
+  jobs[b.id]={id,flag:b.flag,plan,point:p,worker:n.id,required:{...cost},materials:{},work:0,labor:kind==='handcart'?5:3,checkAt:s.time+2.5};
+  active.add(b.flag);assigned.add(n.id);register(p);
+  if(Object.keys(jobs).length>=8)break;
+ }
+}
+
 function canBuildHere(s,n,flag){
  return alive(n)&&!n.event&&!n.unit&&!n.watch&&!n.party&&!n.messenger&&!n.advisor&&!n.bed&&!citizenTalking(s,n)&&n.flag===flag&&
+  !Object.values(s.yardWorks??{}).some(j=>j.worker===n.id)&&
   s.buildings[n.job]?.type==='builder'&&s.buildings[n.job]?.hp>0&&s.buildings[n.job]?.flag===flag;
 }
 function deliveryConstructionTick(s,dt,active){
@@ -3429,6 +3541,7 @@ function peopleTick(s,dt){
  sweepCivicResidents(s,depositDrop);
  if(usesDuels(s))watchAssignments(s);
  const npcs=Object.values(s.people),security=usesDuels(s)?townSecurityData(s):null;
+ const yardHands=new Map(Object.values(s.yardWorks??{}).filter(j=>yardHand(s,s.people[j.worker],j)).map(j=>[j.worker,j]));
  if(security&&!Number.isFinite(security.firstSight))security.firstSight=s.time;
  const watch=usesDuels(s)?townPatrolPairs(s,npcs):null;
  let townsByFlag=null,roadsByFlag=null,residentsByFlag=null;
@@ -3518,6 +3631,7 @@ function peopleTick(s,dt){
    continue;
   }
   if(n.bed){n.bed=false;if(!s.directed)n.inside=null;}
+  if(!urgent&&yardHands.get(n.id)?.flag===n.flag)continue;
   if(mealBlocked||!s.localDialogue&&n.mealUntil<s.time&&!feed(s,n,f)){
    const h=homeOf(s,n);if(h?.hp>0)walk(s,n,atBuilding(h),dt);else if(n.partySettler)walk(s,n,atBuilding(f),dt);continue;
   }
@@ -3795,7 +3909,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    if((p.nextRefresh??0)<=s.time){refreshEntities(s,p);p.nextRefresh=s.time+1;}
   }
 
-  constructionTick(s,dt,active);peopleTick(s,dt);foesTick(s,dt);
+  constructionTick(s,dt,active);yardClutterTick(s,dt);peopleTick(s,dt);foesTick(s,dt);
   updateMeadowGrass(s);
   if(duels)combatStamina(s,dt,f.actors);else projectiles(s,dt);
   if(s.directed){

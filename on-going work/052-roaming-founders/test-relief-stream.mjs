@@ -101,7 +101,7 @@ for(const path of modules){
  // A road spans two batches. Charting the next tile must resubmit both
  // half-spans even though the first tile's own mask has not changed.
  {
-  const {s,p}=state(),{gl}=gpuFixture(),cam=loadCam(),canvas={
+  const {s,p}=state(),{gl,out}=gpuFixture(),cam=loadCam(),canvas={
    width:860,height:520,dataset:{},ownerDocument:{createElement:()=>({getContext:()=>gl,addEventListener(){}})}
   };
   const rows=Array(16).fill(0);rows[0]=1<<3;p.vision={'0,0':rows};
@@ -109,7 +109,13 @@ for(const path of modules){
   const view=createRealm3d(canvas),draw=()=>{assert(view.draw(ctx,s,p,cam,null,new Map(),1,s.time));return Number(canvas.dataset.terrainVertices);};
   assert.equal(draw(),12,'no road half-span pointing toward hidden land');
   rows[0]|=1<<4;p.fogRevision++;
-  assert.equal(draw(),36,'two terrain tiles and both half-spans join after charting a batch seam');
+  assert(draw()>24,'terrain gains road geometry after charting the adjacent tile');
+  const roadSide=(left)=>out.static.some(mesh=>mesh.some((x,i)=>{
+   if(i%6!==0)return false;
+   const y=mesh[i+1];
+   return (left?x>=3.5&&x<4:x>4&&x<=4.5)&&y>.02&&y<.98&&Math.abs(y-.5)>.001;
+  }));
+  assert(roadSide(true)&&roadSide(false),'both charted half-spans render across the seam, regardless of road tessellation');
  }
  // Clock injection checks that heavy far generation is interrupted rather
  // than consuming every legal cell in the frame. Turning the first-person
