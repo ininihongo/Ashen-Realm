@@ -1,0 +1,745 @@
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1897,7 +1897,7 @@
+ function soldier(s,n,dt){
+  delete n.marchFacing;
+  const unit=n.unit, b=s.buildings[unit.base],arm=b&&MILITARY[b.type];
+- if(!arm||b.hp<=0){npcAttack(s,n);return;}
++ if(!arm||b.hp<=0){if(!usesDuels(s)||!localBattle(s,n,null,dt))npcAttack(s,n);return;}
+  if(!n.weapon||!n.armor){
+   const list=n.weapon?arm.armor:arm.arms,slot=n.weapon?'armor':'weapon';
+   const source=nearest(stockFor(s,b).filter(a=>list.some(k=>freeAt(s,a,k)>0)),n);
+@@ -1917,7 +1917,9 @@
+   }
+  }
+  const formation=s.formations[unit.camp];
++ if(usesDuels(s)&&formation&&formation.order!=='charge'&&localBattle(s,n,null,dt,true))return;
+  if(!formation){
++  if(usesDuels(s)&&!n.inside&&localBattle(s,n,null,dt))return;
+   const tower=s.buildings[n.inside];
+   if(n.inside&&!tower?.hp)n.inside=null;
+   if(unit.kind!=='melee'&&!n.inside){
+@@ -1939,6 +1941,7 @@
+  }
+  const center=formation.base;
+  if(formation.order==='charge'){
++  if(usesDuels(s)&&localBattle(s,n,null,dt))return;
+   const target=nearest(Object.values(s.foes).filter(f=>f.hp>0&&distance(f,n)<28),n);
+   if(target){
+    const range=WEAPONS[n.weapon]?.range??1;
+@@ -2104,7 +2107,7 @@
+   for(let y=Math.floor((b.y-r)/BATTLE_CELL);y<=Math.floor((b.y+r)/BATTLE_CELL);y++)
+    for(let x=Math.floor((b.x-r)/BATTLE_CELL);x<=Math.floor((b.x+r)/BATTLE_CELL);x++)combatTile(walls,cellKey(x,y),b);
+  }
+- const f={actors,units,walls};
++ const f={actors,units,walls,orders:new Map(),acted:new Set()};
+  battleFields.set(s,f);return f;
+ }
+ function nearCombat(s,x,y,r){
+@@ -2490,7 +2493,7 @@
+  if((n.nextHit??0)>s.time)return false;
+  const allies=w.line==='melee'?[]:nearCombat(s,n.x,n.y,Math.max(6,w.range*bonus)).filter(o=>o!==n&&!isEnemyOf(s,n,o)&&inSameSpace(s,n,o));
+  if(w.line==='magic'){
+-  const patient=[n,...allies].filter(o=>o.hp<(o.maxHp??100)*.7&&distance(n,o)<=5.8).sort((a,b)=>a.hp/(a.maxHp??100)-b.hp/(b.maxHp??100))[0];
++  const patient=[n,...allies].filter(o=>o.hp<maxHealth(s,o)*(o.battleRetreat?.80:.70)&&distance(n,o)<=5.8&&seenWarEnemy(s,n,o)).sort((a,b)=>Number(!!b.battleRetreat)-Number(!!a.battleRetreat)||battleHealth(s,a)-battleHealth(s,b))[0];
+   if(patient&&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,patient)){supportTurn(s,n,'heal');return true;}
+   if(!n.wardHP&&(n.mana??0)>=manaCost(s,21)&&s.shots.some(q=>q.free&&q.source!==n.id&&rayCircle(q.x,q.y,q.vx,q.vy,Math.min(q.left,6),n,.55)<Infinity)&&!shieldSpell(s,n)){
+    supportTurn(s,n,'shield');return true;
+@@ -2507,6 +2510,211 @@
+  }
+  return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
+ }
++// Tactical plans are local to one authoritative tick. Only a withdrawal
++// persists on a unit, so saving/rejoining cannot make a wounded guard rally.
++const battleHealth=(s,n)=>n.hp/Math.max(1,maxHealth(s,n));
++function battleNerve(s,n){
++ let code=0;for(const c of n.id)code=(Math.imul(code,31)+c.charCodeAt(0))|0;
++ const roll=hash(s.seed,code,0,9137);
++ return roll<(n.chieftain?.43:.22)?0:.19+roll*.29;
++}
++function battleKit(n){
++ const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff');
++ return n.creature?{k:'enemy',w:enemyStyle(n)}:{k,w:WEAPONS[k]??bareHand};
++}
++function battleGroup(n){
++ if(n.orcChallenge||n.bed||n.arriving||n.role||n.frontierNeed||n.messenger||n.campDuty)return null;
++ if(n.event)return 'event:'+n.event;
++ if(n.creature)return (!wildType(n)&&(smartHostileKin(n)||/^(Wight|Ogre)\b/.test(n.creature)))?
++  (n.camp?'camp:'+n.camp:n.bandId?'band:'+n.bandId:'kin:'+String(n.flag??'wild')):null;
++ if(n.unit?.camp)return 'formation:'+n.unit.camp;
++ if(n.party)return 'party:'+n.party;
++ return (n.watch||n.unit)&&n.flag?'town:'+n.flag:null;
++}
++function battleAllies(s,n,o){
++ if(isEnemyOf(s,n,o))return false;
++ if(n.creature||o.creature)return !!(n.creature&&o.creature)&&
++  (warbandAllies(s,n,o)||!!battleGroup(n)&&battleGroup(n)===battleGroup(o));
++ if(n.flag&&o.flag&&n.flag===o.flag||n.party&&n.party===o.party)return true;
++ if(n.event&&n.event===o.event)return true;
++ if(n.flag&&o.flag){
++  const d=s.director,a=knownBannerTown(s,n.flag),b=knownBannerTown(s,o.flag);
++  return !!(d&&a&&b&&alliedTowns(s,d,a,b));
++ }
++ return battleGroup(n)===battleGroup(o);
++}
++function battleVisible(s,n,o,r){
++ return alive(o)&&!o.bed&&!o.ghost&&!o.offline&&distance(n,o)<=r&&inSameSpace(s,n,o)&&isEnemyOf(s,n,o);
++}
++function battleStep(s,n,to,dt,pace){
++ if(distance(n,to)>.16)walk(s,n,to,dt,pace);
++}
++function fallBackBattle(s,n,w,threats,dt,trigger=true){
++ const old=n.battleRetreat,ratio=battleHealth(s,n),nerve=battleNerve(s,n);
++ if(!old&&(!trigger||!nerve||ratio>nerve||!threats.length))return false;
++ if(old&&ratio>=.73){delete n.battleRetreat;return false;}
++ const threat=nearest(threats.filter(alive),n),r=n.battleRetreat??={until:s.time+1.8,x:n.x,y:n.y,ax:0,ay:0};
++ if(threat){
++  const dx=n.x-threat.x,dy=n.y-threat.y,len=Math.hypot(dx,dy),v=aimVector(n);
++  if(len<5.6||!r.ax&&!r.ay){
++   r.ax=len>.08?dx/len:-v.x;r.ay=len>.08?dy/len:-v.y;
++   r.until=s.time+1.8;
++  }
++ }
++ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return true;
++ if(w.line==='magic'&&(n.nextHit??0)<=s.time&&(!threat||distance(n,threat)>3.2)
++    &&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,n)){
++  supportTurn(s,n,'heal');return true;
++ }
++ const healer=nearest(nearCombat(s,n.x,n.y,10).filter(o=>o!==n&&!o.role&&!o.bed&&battleGroup(o)&&
++   battleKit(o).w.line==='magic'&&(o.mana??0)>=manaCost(s,17)&&distance(n,o)<=10&&
++   inSameSpace(s,n,o)&&battleAllies(s,n,o)&&seenWarEnemy(s,n,o)&&(!threat||distance(o,threat)>4.8&&distance(o,threat)>distance(n,threat)+.35)),n);
++ if(healer){
++  if(distance(n,healer)>2.3)battleStep(s,n,healer,dt,3.15);
++  else aimToward(n,healer.x-n.x,healer.y-n.y);
++  return true;
++ }
++ if(threat&&distance(n,threat)<5.6){
++  const choices=[0,.65,-.65,1.23,-1.23].map(a=>({x:n.x+3.7*(r.ax*Math.cos(a)-r.ay*Math.sin(a)),
++   y:n.y+3.7*(r.ay*Math.cos(a)+r.ax*Math.sin(a))}));
++  if((r.routeAt??0)<=s.time||distance(n,r)<.5){
++   const to=choices.find(p=>!blocked(s,p.x,p.y)&&gradeAllows(s,n.x,n.y,n.x+(p.x-n.x)*.3,n.y+(p.y-n.y)*.3));
++   if(to){r.x=to.x;r.y=to.y;r.routeAt=s.time+.95;}
++   else {r.x=n.x;r.y=n.y;r.routeAt=s.time+.5;}
++  }
++  battleStep(s,n,r,dt,3.25);return true;
++ }
++ if(s.time>=r.until&&(!n.creature||Math.min(n.food??100,n.water??100)>23)){
++  // Catching one's breath is intentionally much slower than healing magic.
++  n.hp=Math.min(maxHealth(s,n),n.hp+dt*2.7*option(s,'healingPower'));
++ }
++ return true;
++}
++function battlePosition(s,n,point,axis,side){
++ if(!blocked(s,point.x,point.y))return point;
++ for(const pad of [.42,.8,1.2]){
++  const p={x:point.x-axis.x*pad-axis.y*side*pad,y:point.y-axis.y*pad+axis.x*side*pad};
++  if(!blocked(s,p.x,p.y))return p;
++ }
++ return null;
++}
++function buildBattleLine(s,army,targets){
++ const fighters=[...new Map(army.filter(n=>alive(n)&&!n.frontierNeed&&!n.bed).map(n=>[n.id,n])).values()];
++ const active=fighters.filter(n=>!n.battleRetreat),center=active[0]??fighters[0];
++ const out=new Map();
++ if(!center||!targets.length)return out;
++ const avg=a=>({x:a.reduce((z,n)=>z+n.x,0)/a.length,y:a.reduce((z,n)=>z+n.y,0)/a.length});
++ const home=avg(active.length?active:fighters),enemyCenter=avg(targets),dx=enemyCenter.x-home.x,dy=enemyCenter.y-home.y;
++ const gap=Math.hypot(dx,dy),axis=gap>.30?{x:dx/gap,y:dy/gap}:aimVector(center);
++ const along=n=>(n.x-home.x)*axis.x+(n.y-home.y)*axis.y;
++ const lateral=n=>-(n.x-home.x)*axis.y+(n.y-home.y)*axis.x;
++ const lines=(a,b)=>lateral(a)-lateral(b)||a.id.localeCompare(b.id);
++ const melee=active.filter(n=>battleKit(n).w.line==='melee');
++ // Engage with the closest rank first, then match left to right. Extra
++ // fighters shoulder up around the front rather than all homing on one body.
++ const candidates=new Map(melee.map(n=>[n,targets.filter(o=>battleVisible(s,n,o,19))]));
++ const reach=n=>Math.min(...candidates.get(n).map(o=>distance(n,o)));
++ const front=[...melee].sort((a,b)=>reach(a)-reach(b)||along(b)-along(a)||lines(a,b));
++ const claimed=new Set();
++ for(const n of front){
++  const valid=candidates.get(n).filter(o=>!claimed.has(o.id));
++  const score=o=>distance(n,o)+.62*Math.abs(lateral(o)-lateral(n));
++  const target=valid.sort((a,b)=>score(a)-score(b)||a.id.localeCompare(b.id))[0];
++  if(target){claimed.add(target.id);out.set(n.id,{target,axis,side:lateral(n)<0?-1:1});}
++ }
++ for(const n of front){
++  if(out.has(n.id))continue;
++  const target=nearest(targets.filter(o=>battleVisible(s,n,o,19)),n);
++  if(!target)continue;
++  const others=[...out.values()].filter(q=>q.target===target);
++  if(!others.length){out.set(n.id,{target,axis,side:lateral(n)<0?-1:1});continue;}
++  let side=lateral(n)<lateral(target)?-1:1;
++  if(others.some(q=>q.flank&&q.side===side)&&!others.some(q=>q.flank&&q.side===-side)&&Math.abs(lateral(n)-lateral(target))<2.4)side=-side;
++  const j=others.filter(q=>q.flank&&q.side===side).length;
++  const offset=(j===0?.86:1.12)*side,back=j===0?.63:1.65+Math.min(4,j-1)*.58;
++  const point={x:target.x-axis.x*back-axis.y*offset,y:target.y-axis.y*back+axis.x*offset};
++  out.set(n.id,{target,axis,side,point,flank:true,reserve:j>0});
++ }
++ const archers=active.filter(n=>battleKit(n).w.line==='ranged').sort(lines);
++ const magic=active.filter(n=>battleKit(n).w.line==='magic').sort(lines);
++ for(const group of [archers,magic]){
++  const width=Math.min(5,group.length);
++  for(const [i,n] of group.entries()){
++   const {w}=battleKit(n),side=i%width-(Math.min(width,group.length-Math.floor(i/width)*width)-1)/2;
++   const target=nearest(targets.filter(o=>battleVisible(s,n,o,19)),n);
++   if(!target)continue;
++   if(group.length===1){out.set(n.id,{target,axis,side:side<0?-1:1});continue;}
++   const lateralOffset=side*.95+(group===magic?.4:0);
++   const back=w.range*(group===magic?.67:.73)+Math.floor(i/width)*.72;
++   let point={x:enemyCenter.x-axis.x*back-axis.y*lateralOffset,y:enemyCenter.y-axis.y*back+axis.x*lateralOffset};
++   // Do not pull the firing line backwards from a distant front if the
++   // far side happens to have another target far outside bow range.
++   if(distance(point,target)>w.range*.91)point={x:target.x-axis.x*back-axis.y*lateralOffset,y:target.y-axis.y*back+axis.x*lateralOffset};
++   out.set(n.id,{target,axis,side:side<0?-1:1,point,volley:group===archers&&group.length>1});
++  }
++ }
++ return out;
++}
++function executeBattleOrder(s,n,order,dt){
++ if(!order||!alive(order.target)||!isEnemyOf(s,n,order.target))return false;
++ const {target,axis,side,point,reserve,volley}=order,{w,k}=battleKit(n);
++ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return true;
++ if(w.line==='magic'&&aimNPC(s,n,null,w,k))return true;
++ const tower=s.buildings[target.inside],tow=tower?.type==='tower'&&tower.hp>0?tower:null;
++ const gap=distance(n,tow??target);
++ const reach=w.range+(tow?.radius??0);
++ const slot=point&&!n.inside&&!tow?battlePosition(s,n,point,axis,side):null;
++ if(reserve&&slot){
++  battleStep(s,n,slot,dt,2.95);return true;
++ }
++ if(slot&&distance(n,slot)>(volley?.57:.36)&&(w.line!=='melee'||gap>reach*.86)){
++  battleStep(s,n,slot,dt,3.25);return true;
++ }
++ if(gap<=reach*.93+.1&&inSameSpace(s,n,target)){
++  aimToward(n,target.x-n.x,target.y-n.y);
++  // Members draw/fire on the same repeating beat, but still obey their
++  // own cooldown, line of fire, mana and ammo. Early arrows don't steer.
++  if(volley&&s.time%1.55>.41)return true;
++  if(aimNPC(s,n,target,w,k))return true;
++  if(volley&&(n.nextHit??0)<=s.time&&slot){
++   const p={x:slot.x-axis.y*side*.55,y:slot.y+axis.x*side*.55};
++   if(!blocked(s,p.x,p.y))battleStep(s,n,p,dt,2.3);
++  }
++  return true;
++ }
++ // Stand within weapon reach instead of steering at a target's center.
++ const d=Math.max(.001,gap),q=tow??target,stand=Math.min(d,Math.max(.35,reach*.78));
++ battleStep(s,n,{x:q.x+(n.x-q.x)/d*stand,y:q.y+(n.y-q.y)/d*stand},dt,3.3);
++ return true;
++}
++function localBattle(s,n,mark,dt,retreatOnly=false){
++ const f=battleFields.get(s),group=battleGroup(n);
++ if(!f||!group||f.acted.has(n))return false;
++ const view=n.creature?8.5:n.watch?(isNight(s)?9:13):n.unit?.camp&&!retreatOnly?19:10;
++ const pool=nearCombat(s,n.x,n.y,view+4);
++ const seen=pool.filter(o=>battleVisible(s,n,o,view)&&seenWarEnemy(s,n,o));
++ if(mark&&battleVisible(s,n,mark,view)&&!seen.includes(mark))seen.push(mark);
++ if(fallBackBattle(s,n,battleKit(n).w,seen,dt)){
++  f.acted.add(n);return true;
++ }
++ if(retreatOnly)return false;
++ let rank=f.orders.get(n);
++ if(!rank&&seen.length){
++  const allies=[n,...pool.filter(o=>o!==n&&battleGroup(o)===group&&distance(n,o)<=8&&inSameSpace(s,n,o)&&
++    !f.orders.has(o)&&!isEnemyOf(s,n,o)&&seen.some(target=>distance(o,target)<=view+.05))].slice(0,20);
++  // Only share contacts an ally could actually observe. Nearby cells
++  // do not let a regiment look through the next building.
++  const contacts=seen.sort((a,b)=>distance(n,a)-distance(n,b)||a.id.localeCompare(b.id)).slice(0,20);
++  const orders=buildBattleLine(s,allies,contacts);
++  for(const ally of allies){const order=orders.get(ally.id);if(order)f.orders.set(ally,order);}
++  rank=f.orders.get(n);
++ }
++ if(rank&&executeBattleOrder(s,n,rank,dt)){
++  f.acted.add(n);return true;
++ }
++ return false;
++}
++
+ function combatStamina(s,dt,actors){
+  for(const n of actors){
+   if(n.guardHeld){
+@@ -2770,6 +2978,11 @@
+   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
+   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+   if(danger&&kin)warnWarband(s,e,danger,true);
++  // A nearby fight takes priority over the campaign route. The later
++  // campaign pass may move members without a local combat assignment.
++  if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
++   foeDrivenAt.set(e,s.time);continue;
++  }
+   if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
+   const assist=kin?battleRallyGoal(s,e):null;
+   if(!danger&&assist){
+@@ -3078,6 +3291,7 @@
+  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return;
+  const sight=isNight(s)?9:13;
+  const sighting=townSecurityData(s)?.visible[n.id],foe=sighting?.until>s.time?securityFoeAt(s,sighting.target):null;
++ if(localBattle(s,n,foe&&securityFoe(s,n,foe,f,sight)?foe:null,dt))return;
+  if(foe&&securityFoe(s,n,foe,f,sight)){
+   if(distance(n,foe)>w.range*.90){walk(s,n,foe,dt,3.15);return;}
+   if(aimNPC(s,n,foe,w,k))return;
+@@ -3216,6 +3430,7 @@
+    const p=s.players[n.party];
+    if(!p||p.offline)continue;
+    const i=npcs.filter(a=>a.party===n.party&&alive(a)).indexOf(n),d={x:p.x-(i%3)*.62-1.2,y:p.y+Math.floor(i/3)*.6+.5};
++   if(usesDuels(s)&&localBattle(s,n,null,dt))continue;
+    if(distance(n,d)>1.15)walk(s,n,d,dt,3.6);npcAttack(s,n);continue;
+   }
+   const f=s.buildings[n.flag];if(!f||f.hp<=0)continue;
+@@ -4384,7 +4599,14 @@
+  return {x:x-m.hx*back,y:y-m.hy*back};
+ }
+ function marchTownCompany(s,e,roster,point,dt,pace){
+- const lead=roster.find(n=>!n.frontierNeed);if(!lead)return 0;
++ const marchers=roster.filter(n=>!n.battleRetreat);
++ let readyWounded=0;
++ for(const n of roster)if(n.battleRetreat){
++  const threats=nearCombat(s,n.x,n.y,7).filter(o=>battleVisible(s,n,o,7)&&seenWarEnemy(s,n,o));
++  if(fallBackBattle(s,n,battleKit(n).w,threats,dt)){if(distance(n,point)<1.2)readyWounded++;}
++  else marchers.push(n);
++ }
++ const lead=marchers.find(n=>!n.frontierNeed);if(!lead)return readyWounded;
+  const gap=distance(lead,point),key=e.stage+':'+point.x+','+point.y;
+  let m=e.march;
+  if(m?.key!==key||m.lead!==lead.id){
+@@ -4395,7 +4617,7 @@
+  const gx=gap>.5?(point.x-lead.x)/gap:m.hx,gy=gap>.5?(point.y-lead.y)/gap:m.hy;
+  const flank=side=>marchOpen(s,lead,lead.x+m.hx*.60-m.hy*.90*side,lead.y+m.hy*.60+m.hx*.90*side);
+  const tight=!!lead.inside||(!flank(-1)&&!flank(1));
+- const slack=roster.some(n=>n!==lead&&!n.frontierNeed&&distance(n,lead)>3.5);
++ const slack=marchers.some(n=>n!==lead&&!n.frontierNeed&&distance(n,lead)>3.5);
+  if(gap>.47&&!attackInProgress(lead,s.time))walk(s,lead,point,dt,pace*(slack&&!tight?.52:.84));
+  const step=distance(lead,previous);
+  if(step>.012){
+@@ -4408,8 +4630,8 @@
+  if(tight)m.squeezeUntil=s.time+.75;
+  m.narrow=(m.squeezeUntil??0)>s.time;
+  const arrived=distance(lead,point)<.58;
+- let ready=arrived?1:0,j=0;
+- for(const n of roster){
++ let ready=(arrived?1:0)+readyWounded,j=0;
++ for(const n of marchers){
+   if(n===lead)continue;
+   const index=j++,side=index%2?1:-1,rank=Math.floor(index/2);
+   if(n.frontierNeed)continue;
+@@ -5875,13 +6097,7 @@
+  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
+  const guard=territorialDefenders(s,dst,origin);
+  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
+- for(const n of army){
+-  const k=n.weapon??n.watch?.issued??'quarterstaff',w=WEAPONS[k]??bareHand;
+-  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+-  const rival=nearest(guard.filter(a=>!a.bed&&!a.inside),n);
+-  if(rival&&distance(n,rival)<=w.range+.1&&inSameSpace(s,n,rival)){aimNPC(s,n,rival,w,k);continue;}
+-  walk(s,n,rival??{x:banner.x,y:banner.y},dt,3.05);
+- }
++ engage(s,army,guard.filter(a=>!a.bed&&!a.inside),banner,dt);
+  const defendersHold=guard.some(n=>distance(n,banner)<27);
+  // A realm can gain influence only if its army moved into the district and held the banner.
+  if(!defendersHold&&army.some(n=>distance(n,banner)<3.0)){
+@@ -6600,13 +6816,21 @@
+  for(const u of peers.sort((a,b)=>distance(t,a)-distance(t,b)).slice(0,2))if(scheduleSettlementConnector(s,d,t,u))break;
+ }
+ function engage(s,army,targets,fallback,dt){
+- for(const n of army){
+-  if(!alive(n)||n.frontierNeed||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+-  const rival=nearest(targets.filter(alive),n);
+-  if(!rival){walk(s,n,fallback,dt,2.8);continue;}
+-  const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff'),w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
+-  if(distance(n,rival)<=w.range*.92&&inSameSpace(s,n,rival))aimNPC(s,n,rival,w,n.creature?'enemy':k);
+-  else walk(s,n,rival,dt,3.04);
++ const live=targets.filter(o=>alive(o)&&!o.bed&&!o.ghost&&!o.offline),f=battleFields.get(s);
++ const pending=army.filter(n=>alive(n)&&!n.frontierNeed&&!f?.acted.has(n)&&foeDrivenAt.get(n)!==s.time);
++ for(const n of pending){
++  const {w}=battleKit(n),near=live.filter(o=>battleVisible(s,n,o,12));
++  if(fallBackBattle(s,n,w,near,dt))f?.acted.add(n);
++ }
++ const orders=buildBattleLine(s,pending,live);
++ for(const n of pending){
++  if(f?.acted.has(n)||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
++  const {w,k}=battleKit(n);
++  if(n.event&&!n.creature&&n.mana!=null)n.mana=Math.min(100,n.mana+dt*2*option(s,'manaRegen'));
++  if(n.creature&&smartHostileKin(n)&&orders.get(n.id))warnWarband(s,n,orders.get(n.id).target,true);
++  if(executeBattleOrder(s,n,orders.get(n.id),dt)){f?.acted.add(n);continue;}
++  if(w.line==='magic'&&aimNPC(s,n,null,w,k)){f?.acted.add(n);continue;}
++  walk(s,n,fallback,dt,2.8);f?.acted.add(n);
+  }
+ }
+ const roamingEvents=new Set(['raid','warband','colonize']);
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -2017,7 +2017,7 @@
+ function soldier(s,n,dt){
+  delete n.marchFacing;
+  const unit=n.unit, b=s.buildings[unit.base],arm=b&&MILITARY[b.type];
+- if(!arm||b.hp<=0){npcAttack(s,n);return;}
++ if(!arm||b.hp<=0){if(!usesDuels(s)||!localBattle(s,n,null,dt))npcAttack(s,n);return;}
+  if(!n.weapon||!n.armor){
+   const list=n.weapon?arm.armor:arm.arms,slot=n.weapon?'armor':'weapon';
+   const source=nearest(stockFor(s,b).filter(a=>list.some(k=>freeAt(s,a,k)>0)),n);
+@@ -2037,7 +2037,9 @@
+   }
+  }
+  const formation=s.formations[unit.camp];
++ if(usesDuels(s)&&formation&&formation.order!=='charge'&&localBattle(s,n,null,dt,true))return;
+  if(!formation){
++  if(usesDuels(s)&&!n.inside&&localBattle(s,n,null,dt))return;
+   const tower=s.buildings[n.inside];
+   if(n.inside&&!tower?.hp)n.inside=null;
+   if(unit.kind!=='melee'&&!n.inside){
+@@ -2059,6 +2061,7 @@
+  }
+  const center=formation.base;
+  if(formation.order==='charge'){
++  if(usesDuels(s)&&localBattle(s,n,null,dt))return;
+   const target=nearest(Object.values(s.foes).filter(f=>f.hp>0&&distance(f,n)<28),n);
+   if(target){
+    const range=WEAPONS[n.weapon]?.range??1;
+@@ -2225,7 +2228,7 @@
+   for(let y=Math.floor((b.y-r)/BATTLE_CELL);y<=Math.floor((b.y+r)/BATTLE_CELL);y++)
+    for(let x=Math.floor((b.x-r)/BATTLE_CELL);x<=Math.floor((b.x+r)/BATTLE_CELL);x++)combatTile(walls,cellKey(x,y),b);
+  }
+- const f={actors,units,walls};
++ const f={actors,units,walls,orders:new Map(),acted:new Set()};
+  battleFields.set(s,f);return f;
+ }
+ function nearCombat(s,x,y,r){
+@@ -2611,7 +2614,7 @@
+  if((n.nextHit??0)>s.time)return false;
+  const allies=w.line==='melee'?[]:nearCombat(s,n.x,n.y,Math.max(6,w.range*bonus)).filter(o=>o!==n&&!isEnemyOf(s,n,o)&&inSameSpace(s,n,o));
+  if(w.line==='magic'){
+-  const patient=[n,...allies].filter(o=>o.hp<(o.maxHp??100)*.7&&distance(n,o)<=5.8).sort((a,b)=>a.hp/(a.maxHp??100)-b.hp/(b.maxHp??100))[0];
++  const patient=[n,...allies].filter(o=>o.hp<maxHealth(s,o)*(o.battleRetreat?.80:.70)&&distance(n,o)<=5.8&&seenWarEnemy(s,n,o)).sort((a,b)=>Number(!!b.battleRetreat)-Number(!!a.battleRetreat)||battleHealth(s,a)-battleHealth(s,b))[0];
+   if(patient&&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,patient)){supportTurn(s,n,'heal');return true;}
+   if(!n.wardHP&&(n.mana??0)>=manaCost(s,21)&&s.shots.some(q=>q.free&&q.source!==n.id&&rayCircle(q.x,q.y,q.vx,q.vy,Math.min(q.left,6),n,.55)<Infinity)&&!shieldSpell(s,n)){
+    supportTurn(s,n,'shield');return true;
+@@ -2628,6 +2631,211 @@
+  }
+  return !startDuelAttack(s,n,k,w,{reach:bonus,unlimited:!!n.creature||!!n.watch?.issued});
+ }
++// Tactical plans are local to one authoritative tick. Only a withdrawal
++// persists on a unit, so saving/rejoining cannot make a wounded guard rally.
++const battleHealth=(s,n)=>n.hp/Math.max(1,maxHealth(s,n));
++function battleNerve(s,n){
++ let code=0;for(const c of n.id)code=(Math.imul(code,31)+c.charCodeAt(0))|0;
++ const roll=hash(s.seed,code,0,9137);
++ return roll<(n.chieftain?.43:.22)?0:.19+roll*.29;
++}
++function battleKit(n){
++ const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff');
++ return n.creature?{k:'enemy',w:enemyStyle(n)}:{k,w:WEAPONS[k]??bareHand};
++}
++function battleGroup(n){
++ if(n.orcChallenge||n.bed||n.arriving||n.role||n.frontierNeed||n.messenger||n.campDuty)return null;
++ if(n.event)return 'event:'+n.event;
++ if(n.creature)return (!wildType(n)&&(smartHostileKin(n)||/^(Wight|Ogre)\b/.test(n.creature)))?
++  (n.camp?'camp:'+n.camp:n.bandId?'band:'+n.bandId:'kin:'+String(n.flag??'wild')):null;
++ if(n.unit?.camp)return 'formation:'+n.unit.camp;
++ if(n.party)return 'party:'+n.party;
++ return (n.watch||n.unit)&&n.flag?'town:'+n.flag:null;
++}
++function battleAllies(s,n,o){
++ if(isEnemyOf(s,n,o))return false;
++ if(n.creature||o.creature)return !!(n.creature&&o.creature)&&
++  (warbandAllies(s,n,o)||!!battleGroup(n)&&battleGroup(n)===battleGroup(o));
++ if(n.flag&&o.flag&&n.flag===o.flag||n.party&&n.party===o.party)return true;
++ if(n.event&&n.event===o.event)return true;
++ if(n.flag&&o.flag){
++  const d=s.director,a=knownBannerTown(s,n.flag),b=knownBannerTown(s,o.flag);
++  return !!(d&&a&&b&&alliedTowns(s,d,a,b));
++ }
++ return battleGroup(n)===battleGroup(o);
++}
++function battleVisible(s,n,o,r){
++ return alive(o)&&!o.bed&&!o.ghost&&!o.offline&&distance(n,o)<=r&&inSameSpace(s,n,o)&&isEnemyOf(s,n,o);
++}
++function battleStep(s,n,to,dt,pace){
++ if(distance(n,to)>.16)walk(s,n,to,dt,pace);
++}
++function fallBackBattle(s,n,w,threats,dt,trigger=true){
++ const old=n.battleRetreat,ratio=battleHealth(s,n),nerve=battleNerve(s,n);
++ if(!old&&(!trigger||!nerve||ratio>nerve||!threats.length))return false;
++ if(old&&ratio>=.73){delete n.battleRetreat;return false;}
++ const threat=nearest(threats.filter(alive),n),r=n.battleRetreat??={until:s.time+1.8,x:n.x,y:n.y,ax:0,ay:0};
++ if(threat){
++  const dx=n.x-threat.x,dy=n.y-threat.y,len=Math.hypot(dx,dy),v=aimVector(n);
++  if(len<5.6||!r.ax&&!r.ay){
++   r.ax=len>.08?dx/len:-v.x;r.ay=len>.08?dy/len:-v.y;
++   r.until=s.time+1.8;
++  }
++ }
++ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return true;
++ if(w.line==='magic'&&(n.nextHit??0)<=s.time&&(!threat||distance(n,threat)>3.2)
++    &&(n.mana??0)>=manaCost(s,17)&&!healSpell(s,n,n)){
++  supportTurn(s,n,'heal');return true;
++ }
++ const healer=nearest(nearCombat(s,n.x,n.y,10).filter(o=>o!==n&&!o.role&&!o.bed&&battleGroup(o)&&
++   battleKit(o).w.line==='magic'&&(o.mana??0)>=manaCost(s,17)&&distance(n,o)<=10&&
++   inSameSpace(s,n,o)&&battleAllies(s,n,o)&&seenWarEnemy(s,n,o)&&(!threat||distance(o,threat)>4.8&&distance(o,threat)>distance(n,threat)+.35)),n);
++ if(healer){
++  if(distance(n,healer)>2.3)battleStep(s,n,healer,dt,3.15);
++  else aimToward(n,healer.x-n.x,healer.y-n.y);
++  return true;
++ }
++ if(threat&&distance(n,threat)<5.6){
++  const choices=[0,.65,-.65,1.23,-1.23].map(a=>({x:n.x+3.7*(r.ax*Math.cos(a)-r.ay*Math.sin(a)),
++   y:n.y+3.7*(r.ay*Math.cos(a)+r.ax*Math.sin(a))}));
++  if((r.routeAt??0)<=s.time||distance(n,r)<.5){
++   const to=choices.find(p=>!blocked(s,p.x,p.y)&&gradeAllows(s,n.x,n.y,n.x+(p.x-n.x)*.3,n.y+(p.y-n.y)*.3));
++   if(to){r.x=to.x;r.y=to.y;r.routeAt=s.time+.95;}
++   else {r.x=n.x;r.y=n.y;r.routeAt=s.time+.5;}
++  }
++  battleStep(s,n,r,dt,3.25);return true;
++ }
++ if(s.time>=r.until&&(!n.creature||Math.min(n.food??100,n.water??100)>23)){
++  // Catching one's breath is intentionally much slower than healing magic.
++  n.hp=Math.min(maxHealth(s,n),n.hp+dt*2.7*option(s,'healingPower'));
++ }
++ return true;
++}
++function battlePosition(s,n,point,axis,side){
++ if(!blocked(s,point.x,point.y))return point;
++ for(const pad of [.42,.8,1.2]){
++  const p={x:point.x-axis.x*pad-axis.y*side*pad,y:point.y-axis.y*pad+axis.x*side*pad};
++  if(!blocked(s,p.x,p.y))return p;
++ }
++ return null;
++}
++function buildBattleLine(s,army,targets){
++ const fighters=[...new Map(army.filter(n=>alive(n)&&!n.frontierNeed&&!n.bed).map(n=>[n.id,n])).values()];
++ const active=fighters.filter(n=>!n.battleRetreat),center=active[0]??fighters[0];
++ const out=new Map();
++ if(!center||!targets.length)return out;
++ const avg=a=>({x:a.reduce((z,n)=>z+n.x,0)/a.length,y:a.reduce((z,n)=>z+n.y,0)/a.length});
++ const home=avg(active.length?active:fighters),enemyCenter=avg(targets),dx=enemyCenter.x-home.x,dy=enemyCenter.y-home.y;
++ const gap=Math.hypot(dx,dy),axis=gap>.30?{x:dx/gap,y:dy/gap}:aimVector(center);
++ const along=n=>(n.x-home.x)*axis.x+(n.y-home.y)*axis.y;
++ const lateral=n=>-(n.x-home.x)*axis.y+(n.y-home.y)*axis.x;
++ const lines=(a,b)=>lateral(a)-lateral(b)||a.id.localeCompare(b.id);
++ const melee=active.filter(n=>battleKit(n).w.line==='melee');
++ // Engage with the closest rank first, then match left to right. Extra
++ // fighters shoulder up around the front rather than all homing on one body.
++ const candidates=new Map(melee.map(n=>[n,targets.filter(o=>battleVisible(s,n,o,19))]));
++ const reach=n=>Math.min(...candidates.get(n).map(o=>distance(n,o)));
++ const front=[...melee].sort((a,b)=>reach(a)-reach(b)||along(b)-along(a)||lines(a,b));
++ const claimed=new Set();
++ for(const n of front){
++  const valid=candidates.get(n).filter(o=>!claimed.has(o.id));
++  const score=o=>distance(n,o)+.62*Math.abs(lateral(o)-lateral(n));
++  const target=valid.sort((a,b)=>score(a)-score(b)||a.id.localeCompare(b.id))[0];
++  if(target){claimed.add(target.id);out.set(n.id,{target,axis,side:lateral(n)<0?-1:1});}
++ }
++ for(const n of front){
++  if(out.has(n.id))continue;
++  const target=nearest(targets.filter(o=>battleVisible(s,n,o,19)),n);
++  if(!target)continue;
++  const others=[...out.values()].filter(q=>q.target===target);
++  if(!others.length){out.set(n.id,{target,axis,side:lateral(n)<0?-1:1});continue;}
++  let side=lateral(n)<lateral(target)?-1:1;
++  if(others.some(q=>q.flank&&q.side===side)&&!others.some(q=>q.flank&&q.side===-side)&&Math.abs(lateral(n)-lateral(target))<2.4)side=-side;
++  const j=others.filter(q=>q.flank&&q.side===side).length;
++  const offset=(j===0?.86:1.12)*side,back=j===0?.63:1.65+Math.min(4,j-1)*.58;
++  const point={x:target.x-axis.x*back-axis.y*offset,y:target.y-axis.y*back+axis.x*offset};
++  out.set(n.id,{target,axis,side,point,flank:true,reserve:j>0});
++ }
++ const archers=active.filter(n=>battleKit(n).w.line==='ranged').sort(lines);
++ const magic=active.filter(n=>battleKit(n).w.line==='magic').sort(lines);
++ for(const group of [archers,magic]){
++  const width=Math.min(5,group.length);
++  for(const [i,n] of group.entries()){
++   const {w}=battleKit(n),side=i%width-(Math.min(width,group.length-Math.floor(i/width)*width)-1)/2;
++   const target=nearest(targets.filter(o=>battleVisible(s,n,o,19)),n);
++   if(!target)continue;
++   if(group.length===1){out.set(n.id,{target,axis,side:side<0?-1:1});continue;}
++   const lateralOffset=side*.95+(group===magic?.4:0);
++   const back=w.range*(group===magic?.67:.73)+Math.floor(i/width)*.72;
++   let point={x:enemyCenter.x-axis.x*back-axis.y*lateralOffset,y:enemyCenter.y-axis.y*back+axis.x*lateralOffset};
++   // Do not pull the firing line backwards from a distant front if the
++   // far side happens to have another target far outside bow range.
++   if(distance(point,target)>w.range*.91)point={x:target.x-axis.x*back-axis.y*lateralOffset,y:target.y-axis.y*back+axis.x*lateralOffset};
++   out.set(n.id,{target,axis,side:side<0?-1:1,point,volley:group===archers&&group.length>1});
++  }
++ }
++ return out;
++}
++function executeBattleOrder(s,n,order,dt){
++ if(!order||!alive(order.target)||!isEnemyOf(s,n,order.target))return false;
++ const {target,axis,side,point,reserve,volley}=order,{w,k}=battleKit(n);
++ if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return true;
++ if(w.line==='magic'&&aimNPC(s,n,null,w,k))return true;
++ const tower=s.buildings[target.inside],tow=tower?.type==='tower'&&tower.hp>0?tower:null;
++ const gap=distance(n,tow??target);
++ const reach=w.range+(tow?.radius??0);
++ const slot=point&&!n.inside&&!tow?battlePosition(s,n,point,axis,side):null;
++ if(reserve&&slot){
++  battleStep(s,n,slot,dt,2.95);return true;
++ }
++ if(slot&&distance(n,slot)>(volley?.57:.36)&&(w.line!=='melee'||gap>reach*.86)){
++  battleStep(s,n,slot,dt,3.25);return true;
++ }
++ if(gap<=reach*.93+.1&&inSameSpace(s,n,target)){
++  aimToward(n,target.x-n.x,target.y-n.y);
++  // Members draw/fire on the same repeating beat, but still obey their
++  // own cooldown, line of fire, mana and ammo. Early arrows don't steer.
++  if(volley&&s.time%1.55>.41)return true;
++  if(aimNPC(s,n,target,w,k))return true;
++  if(volley&&(n.nextHit??0)<=s.time&&slot){
++   const p={x:slot.x-axis.y*side*.55,y:slot.y+axis.x*side*.55};
++   if(!blocked(s,p.x,p.y))battleStep(s,n,p,dt,2.3);
++  }
++  return true;
++ }
++ // Stand within weapon reach instead of steering at a target's center.
++ const d=Math.max(.001,gap),q=tow??target,stand=Math.min(d,Math.max(.35,reach*.78));
++ battleStep(s,n,{x:q.x+(n.x-q.x)/d*stand,y:q.y+(n.y-q.y)/d*stand},dt,3.3);
++ return true;
++}
++function localBattle(s,n,mark,dt,retreatOnly=false){
++ const f=battleFields.get(s),group=battleGroup(n);
++ if(!f||!group||f.acted.has(n))return false;
++ const view=n.creature?8.5:n.watch?(isNight(s)?9:13):n.unit?.camp&&!retreatOnly?19:10;
++ const pool=nearCombat(s,n.x,n.y,view+4);
++ const seen=pool.filter(o=>battleVisible(s,n,o,view)&&seenWarEnemy(s,n,o));
++ if(mark&&battleVisible(s,n,mark,view)&&!seen.includes(mark))seen.push(mark);
++ if(fallBackBattle(s,n,battleKit(n).w,seen,dt)){
++  f.acted.add(n);return true;
++ }
++ if(retreatOnly)return false;
++ let rank=f.orders.get(n);
++ if(!rank&&seen.length){
++  const allies=[n,...pool.filter(o=>o!==n&&battleGroup(o)===group&&distance(n,o)<=8&&inSameSpace(s,n,o)&&
++    !f.orders.has(o)&&!isEnemyOf(s,n,o)&&seen.some(target=>distance(o,target)<=view+.05))].slice(0,20);
++  // Only share contacts an ally could actually observe. Nearby cells
++  // do not let a regiment look through the next building.
++  const contacts=seen.sort((a,b)=>distance(n,a)-distance(n,b)||a.id.localeCompare(b.id)).slice(0,20);
++  const orders=buildBattleLine(s,allies,contacts);
++  for(const ally of allies){const order=orders.get(ally.id);if(order)f.orders.set(ally,order);}
++  rank=f.orders.get(n);
++ }
++ if(rank&&executeBattleOrder(s,n,rank,dt)){
++  f.acted.add(n);return true;
++ }
++ return false;
++}
++
+ function combatStamina(s,dt,actors){
+  for(const n of actors){
+   if(n.guardHeld){
+@@ -2891,6 +3099,11 @@
+   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
+   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+   if(danger&&kin)warnWarband(s,e,danger,true);
++  // A nearby fight takes priority over the campaign route. The later
++  // campaign pass may move members without a local combat assignment.
++  if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
++   foeDrivenAt.set(e,s.time);continue;
++  }
+   if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
+   const assist=kin?battleRallyGoal(s,e):null;
+   if(!danger&&assist){
+@@ -3199,6 +3412,7 @@
+  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)return;
+  const sight=isNight(s)?9:13;
+  const sighting=townSecurityData(s)?.visible[n.id],foe=sighting?.until>s.time?securityFoeAt(s,sighting.target):null;
++ if(localBattle(s,n,foe&&securityFoe(s,n,foe,f,sight)?foe:null,dt))return;
+  if(foe&&securityFoe(s,n,foe,f,sight)){
+   if(distance(n,foe)>w.range*.90){walk(s,n,foe,dt,3.15);return;}
+   if(aimNPC(s,n,foe,w,k))return;
+@@ -3337,6 +3551,7 @@
+    const p=s.players[n.party];
+    if(!p||p.offline)continue;
+    const i=npcs.filter(a=>a.party===n.party&&alive(a)).indexOf(n),d={x:p.x-(i%3)*.62-1.2,y:p.y+Math.floor(i/3)*.6+.5};
++   if(usesDuels(s)&&localBattle(s,n,null,dt))continue;
+    if(distance(n,d)>1.15)walk(s,n,d,dt,3.6);npcAttack(s,n);continue;
+   }
+   const f=s.buildings[n.flag];if(!f||f.hp<=0)continue;
+@@ -4511,7 +4726,14 @@
+  return {x:x-m.hx*back,y:y-m.hy*back};
+ }
+ function marchTownCompany(s,e,roster,point,dt,pace){
+- const lead=roster.find(n=>!n.frontierNeed);if(!lead)return 0;
++ const marchers=roster.filter(n=>!n.battleRetreat);
++ let readyWounded=0;
++ for(const n of roster)if(n.battleRetreat){
++  const threats=nearCombat(s,n.x,n.y,7).filter(o=>battleVisible(s,n,o,7)&&seenWarEnemy(s,n,o));
++  if(fallBackBattle(s,n,battleKit(n).w,threats,dt)){if(distance(n,point)<1.2)readyWounded++;}
++  else marchers.push(n);
++ }
++ const lead=marchers.find(n=>!n.frontierNeed);if(!lead)return readyWounded;
+  const gap=distance(lead,point),key=e.stage+':'+point.x+','+point.y;
+  let m=e.march;
+  if(m?.key!==key||m.lead!==lead.id){
+@@ -4522,7 +4744,7 @@
+  const gx=gap>.5?(point.x-lead.x)/gap:m.hx,gy=gap>.5?(point.y-lead.y)/gap:m.hy;
+  const flank=side=>marchOpen(s,lead,lead.x+m.hx*.60-m.hy*.90*side,lead.y+m.hy*.60+m.hx*.90*side);
+  const tight=!!lead.inside||(!flank(-1)&&!flank(1));
+- const slack=roster.some(n=>n!==lead&&!n.frontierNeed&&distance(n,lead)>3.5);
++ const slack=marchers.some(n=>n!==lead&&!n.frontierNeed&&distance(n,lead)>3.5);
+  if(gap>.47&&!attackInProgress(lead,s.time))walk(s,lead,point,dt,pace*(slack&&!tight?.52:.84));
+  const step=distance(lead,previous);
+  if(step>.012){
+@@ -4535,8 +4757,8 @@
+  if(tight)m.squeezeUntil=s.time+.75;
+  m.narrow=(m.squeezeUntil??0)>s.time;
+  const arrived=distance(lead,point)<.58;
+- let ready=arrived?1:0,j=0;
+- for(const n of roster){
++ let ready=(arrived?1:0)+readyWounded,j=0;
++ for(const n of marchers){
+   if(n===lead)continue;
+   const index=j++,side=index%2?1:-1,rank=Math.floor(index/2);
+   if(n.frontierNeed)continue;
+@@ -6005,13 +6227,7 @@
+  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
+  const guard=territorialDefenders(s,dst,origin);
+  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
+- for(const n of army){
+-  const k=n.weapon??n.watch?.issued??'quarterstaff',w=WEAPONS[k]??bareHand;
+-  if(attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+-  const rival=nearest(guard.filter(a=>!a.bed&&!a.inside),n);
+-  if(rival&&distance(n,rival)<=w.range+.1&&inSameSpace(s,n,rival)){aimNPC(s,n,rival,w,k);continue;}
+-  walk(s,n,rival??{x:banner.x,y:banner.y},dt,3.05);
+- }
++ engage(s,army,guard.filter(a=>!a.bed&&!a.inside),banner,dt);
+  const defendersHold=guard.some(n=>distance(n,banner)<27);
+  // A realm can gain influence only if its army moved into the district and held the banner.
+  if(!defendersHold&&army.some(n=>distance(n,banner)<3.0)){
+@@ -6730,13 +6946,21 @@
+  for(const u of peers.sort((a,b)=>distance(t,a)-distance(t,b)).slice(0,2))if(scheduleSettlementConnector(s,d,t,u))break;
+ }
+ function engage(s,army,targets,fallback,dt){
+- for(const n of army){
+-  if(!alive(n)||n.frontierNeed||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
+-  const rival=nearest(targets.filter(alive),n);
+-  if(!rival){walk(s,n,fallback,dt,2.8);continue;}
+-  const k=n.weapon??n.watch?.issued??(n.adventurer?'fist':'quarterstaff'),w=n.creature?enemyStyle(n):(WEAPONS[k]??bareHand);
+-  if(distance(n,rival)<=w.range*.92&&inSameSpace(s,n,rival))aimNPC(s,n,rival,w,n.creature?'enemy':k);
+-  else walk(s,n,rival,dt,3.04);
++ const live=targets.filter(o=>alive(o)&&!o.bed&&!o.ghost&&!o.offline),f=battleFields.get(s);
++ const pending=army.filter(n=>alive(n)&&!n.frontierNeed&&!f?.acted.has(n)&&foeDrivenAt.get(n)!==s.time);
++ for(const n of pending){
++  const {w}=battleKit(n),near=live.filter(o=>battleVisible(s,n,o,12));
++  if(fallBackBattle(s,n,w,near,dt))f?.acted.add(n);
++ }
++ const orders=buildBattleLine(s,pending,live);
++ for(const n of pending){
++  if(f?.acted.has(n)||attackInProgress(n,s.time)||(n.guardUntil??0)>s.time)continue;
++  const {w,k}=battleKit(n);
++  if(n.event&&!n.creature&&n.mana!=null)n.mana=Math.min(100,n.mana+dt*2*option(s,'manaRegen'));
++  if(n.creature&&smartHostileKin(n)&&orders.get(n.id))warnWarband(s,n,orders.get(n.id).target,true);
++  if(executeBattleOrder(s,n,orders.get(n.id),dt)){f?.acted.add(n);continue;}
++  if(w.line==='magic'&&aimNPC(s,n,null,w,k)){f?.acted.add(n);continue;}
++  walk(s,n,fallback,dt,2.8);f?.acted.add(n);
+  }
+ }
+ const roamingEvents=new Set(['raid','warband','colonize']);
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -16,7 +16,7 @@
+ const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+- const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,warKinBalance,...publicActor}=n;
++ const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,...publicActor}=n;
+  // Needs tick at full precision on the server. Do not resend every actor
+  // every frame just because their water fell by a fraction of a percent.
+  if(field==='foes')for(const need of ['food','water'])if(Number.isFinite(publicActor[need]))publicActor[need]=Math.ceil(publicActor[need]);
