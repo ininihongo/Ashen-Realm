@@ -125,7 +125,7 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   if(!oldBed)extraBeds++;
   // Bridge clearance is stored relative to the bed. Keep the old deck
   // datum as the survey opens the channel under it.
-  const clearance=(!existing&&deckRoad(x,y))?Math.min(64,Math.max(.23,s.roadBridges?.[k]??.34)+(cut-oldBed)/10):null;
+  const clearance=(!existing&&deckRoad(x,y))?Math.min(64,Math.max(.23,Math.max(.23,s.roadBridges?.[k]??.34)+(cut-oldBed)/10)):null;
   need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut,clearance]);
  }
  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
@@ -258,6 +258,7 @@ function hydroRegion(s,state,x,y){
  state.regions[id]=r;return r;
 }
 function hydroProtected(s,x,y){
+ const wide=riverChartTarget(s)>=5;
  if(wallBlocks(s,x+.5,y+.5,.64))return true;
  for(const b of Object.values(s.buildings??{}))
   if(b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<b.radius*b.radius)return true;
