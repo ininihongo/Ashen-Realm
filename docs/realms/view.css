@@ -282,3 +282,17 @@ html[data-viewport-fit=true] .minimal-shell .viewport{border-radius:0}
  .gameplay-controls :is(th,td){border:none;padding:.12em .35em}
  .gameplay-controls .control-device{display:block;color:var(--soft);font-size:.8em}
 }
+
+.realm-gamepad-reticle{position:absolute;width:20px;height:20px;transform:translate(-50%,-50%);border:2px solid #fff4b4;
+ border-radius:50%;box-shadow:0 0 0 1px #201a0e;z-index:2;pointer-events:none}
+.realm-gamepad-reticle[hidden]{display:none}
+.realm-pad-keyboard{display:block;min-width:0;overflow:hidden;margin:.4rem 0 .7rem;padding:.45rem;border:1px solid var(--ui-line);border-radius:6px}
+.realm-pad-preview{display:block;min-height:1.4em;overflow-wrap:anywhere;padding:.25rem}
+.realm-pad-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
+.realm-pad-keys button{padding:4px 1px;min-width:0;min-height:32px;font-size:clamp(.55rem,2vw,.82rem)}
+.realm-pad-keys button:nth-last-child(-n+5){grid-column:span 2}
+.realm-pad-keys button:focus{outline:2px solid #f8cb79;outline-offset:-2px}
+
+html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
+ outline:2px solid #f8cb79;outline-offset:2px
+}

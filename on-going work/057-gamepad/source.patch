@@ -1,0 +1,771 @@
+--- /dev/null
++++ b/docs/realms/gamepad.mjs
+@@ -0,0 +1,139 @@
++// Standard browser layout: Xbox and PlayStation labels use the same indices.
++export const PAD=Object.freeze({accept:0,back:1,inventory:2,spells:3,zoomOut:4,zoomIn:5,guard:6,attack:7,
++ view:8,menu:9,sprint:10,cursor:11,up:12,down:13,left:14,right:15});
++export function padVector(a,b,zone=.22){
++ const x=Number.isFinite(a)?a:0,y=Number.isFinite(b)?b:0,n=Math.hypot(x,y);
++ if(n<=zone)return [0,0];
++ const scale=Math.min(1,(n-zone)/(1-zone))/n;
++ return [x*scale,y*scale];
++}
++function standard(p){
++ return p?.connected!==false&&p?.mapping==='standard'&&p.axes?.length>=4&&p.buttons?.length>=16;
++}
++export function createRealmGamepad(source=()=>navigator.getGamepads?.()??[]){
++ let index=null,armed=false,buttons=[],lastNav='',repeatAt=0;
++ function reset(){armed=false;buttons=[];lastNav='';repeatAt=0;}
++ return {reset,poll(now,visible=true){
++  if(!visible){reset();return null;}
++  let pads;
++  try{pads=Array.from(source()??[]);}catch{pads=[];}
++  const readable=pads.filter(standard);
++  const p=readable.find(p=>p.index===index)??readable.find(p=>p.buttons.some(b=>b.pressed||b.value>.5))??readable[0];
++  if(!p){index=null;reset();return null;}
++  if(index!==p.index){reset();index=p.index;}
++  const next=Array.from(p.buttons,b=>b?.pressed||b?.value>.5);
++  const move=padVector(p.axes[0],p.axes[1]),look=padVector(p.axes[2],p.axes[3]);
++  if(!armed){
++   // Requiring neutral also avoids attacking on the button that woke the API,
++   // switching pads, or returning to a tab with a trigger still held.
++   if(!next.some(Boolean)&&Math.hypot(...move)===0&&Math.hypot(...look)===0)armed=true;
++   return {ready:false};
++  }
++  const pressed=i=>!!next[i]&&!buttons[i];
++  const nav=next[PAD.up]?'up':next[PAD.down]?'down':next[PAD.left]?'left':next[PAD.right]?'right':
++   Math.abs(move[1])>.51&&Math.abs(move[1])>=Math.abs(move[0])?(move[1]<0?'up':'down'):
++   Math.abs(move[0])>.51?(move[0]<0?'left':'right'):'';
++  let navigate='';
++  if(nav&&(nav!==lastNav||now>=repeatAt)){
++   navigate=nav;repeatAt=now+(nav===lastNav?100:330);
++  }
++  lastNav=nav;const edges=next.map((_,i)=>pressed(i));buttons=next;
++  return {ready:true,id:p.id,move,look,navigate,pushed:i=>!!edges[i],down:i=>!!next[i]};
++ }};
++}
++const choices='button,[href],input:not([type=hidden]),select,textarea,summary,[tabindex="0"]';
++const textTypes=new Set(['text','search','password','email','url','tel','textarea']);
++const palette=['#c75a57','#588abd','#56a177','#d0a451','#ad7aba','#b58059','#609f9c','#eee0b2','#899095'];
++const shown=el=>!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden';
++const change=el=>{el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
++export function createRealmPadMenus(doc=document){
++ let typing=null;
++ const current=()=>doc.activeElement;
++ doc.addEventListener('pointerdown',()=>delete doc.documentElement.dataset.padNav,true);
++ function focus(el){doc.documentElement.dataset.padNav='true';el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest',inline:'nearest'});}
++ function dismiss(write=false){
++  if(!typing)return false;
++  const {input,el,value}=typing;typing=null;el.remove();
++  if(input.isConnected){
++   if(write){input.value=value;change(input);}
++   focus(input);
++  }
++  return true;
++ }
++ function typeInto(input){
++  const el=doc.createElement('div');el.className='realm-pad-keyboard';el.setAttribute('role','group');el.setAttribute('aria-label','Controller keyboard');
++  const preview=doc.createElement('output');preview.className='realm-pad-preview';
++  const keys=doc.createElement('div');keys.className='realm-pad-keys';
++  const pad=typing={input,el,preview,keys,value:input.value,index:0,shift:false};
++  input.insertAdjacentElement('afterend',el);el.append(preview,keys);paint(pad);
++ }
++ function paint(pad){
++  const layout='1234567890qwertyuiopasdfghjkl-zxcvbnm_./ @,!?+:#'.split('');
++  if(pad.shift)for(let i=0;i<layout.length;i++)layout[i]=layout[i].toUpperCase();
++  layout.push('Shift','Space','Delete','Done','Cancel');
++  pad.preview.textContent=(pad.input.type==='password'?'•'.repeat(pad.value.length):pad.value)||'Type with your controller';
++  const items=layout.map((key,i)=>{
++   const b=doc.createElement('button');b.type='button';b.textContent=key===' '?'␣':key;
++   b.addEventListener('click',()=>{pad.index=i;keyUse(pad,key);});return b;
++  });
++  pad.keys.replaceChildren(...items);focus(items[pad.index]);
++ }
++ function keyUse(pad,key){
++  if(key==='Done')return dismiss(true);
++  if(key==='Cancel')return dismiss();
++  if(key==='Shift')pad.shift=!pad.shift;
++  else if(key==='Delete')pad.value=Array.from(pad.value).slice(0,-1).join('');
++  else {
++   const limit=pad.input.maxLength>=0?pad.input.maxLength:500;
++   if(pad.value.length<limit)pad.value+=key==='Space'?' ':key;
++  }
++  paint(pad);
++ }
++ function adjust(el,dir){
++  if(el?.tagName==='SELECT'){
++   const options=[...el.options].map((v,i)=>[v,i]).filter(([v])=>!v.disabled&&!v.hidden).map(([,i])=>i);
++   const n=options.indexOf(el.selectedIndex);
++   if(options.length){el.selectedIndex=options[(n+dir+options.length)%options.length];change(el);}
++   return true;
++  }
++  if(el?.type==='number'||el?.type==='range'){
++   try{if(dir>0)el.stepUp();else el.stepDown();change(el);}catch{}
++   return true;
++  }
++  if(el?.type==='color'){
++   let index=palette.indexOf(el.value.toLowerCase());
++   el.value=palette[(index+dir+palette.length)%palette.length];change(el);return true;
++  }
++  return false;
++ }
++ return {closeTyping:dismiss,update(p,root){
++  if(typing&&!typing.input.isConnected)dismiss();
++  if(typing){
++   const {navigate}=p,pad=typing,buttons=pad.keys.children,n=buttons.length;
++   if(navigate){
++    const d={left:-1,right:1,up:-10,down:10}[navigate];pad.index=(pad.index+d+n)%n;focus(buttons[pad.index]);
++   }
++   if(p.pushed(PAD.back))dismiss();
++   else if(p.pushed(PAD.spells))dismiss(true);
++   else if(p.pushed(PAD.inventory))keyUse(pad,'Delete');
++   else if(p.pushed(PAD.accept))buttons[pad.index]?.click();
++   return true;
++  }
++  if(!root)return false;
++  if(!p.navigate&&!p.pushed(PAD.accept))return true;
++  const usable=[...root.querySelectorAll(choices)].filter(el=>shown(el)&&!el.matches('.realm-pad-keyboard *'));
++  const el=current(),index=usable.indexOf(el),nav=p.navigate;
++  if(nav){
++   if(index>=0&&(nav==='left'||nav==='right')&&adjust(el,nav==='left'?-1:1))return true;
++   const dir=nav==='left'||nav==='up'?-1:1;
++   if(usable.length)focus(usable[index<0?(dir>0?0:usable.length-1):(index+dir+usable.length)%usable.length]);
++  }
++  if(p.pushed(PAD.accept)){
++   const target=usable.includes(current())?current():usable[0];if(!target)return true;
++   focus(target);
++   if(target.tagName==='TEXTAREA'||target.tagName==='INPUT'&&textTypes.has(target.type))typeInto(target);
++   else if(!adjust(target,1))target.click();
++  }
++  return true;
++ }};
++}
+--- a/docs/realms/gameplay-guide.mjs
++++ b/docs/realms/gameplay-guide.mjs
+@@ -29,8 +29,15 @@
+ </tbody></table>
+ <ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
+ </details>`;
++const controllerGuide=`<section><h3>Xbox and PlayStation controllers</h3>
++ <p>Use a browser that exposes a standard gamepad. Open the game or a hosted <strong>HTTPS</strong> invite, focus the page, press a controller button once and release it. On Xbox Edge, choose <strong>Use game controls</strong> if the browser is showing its own pointer.</p>
++ <ul><li><strong>Left stick:</strong> move. <strong>Right stick:</strong> aim. <strong>L3:</strong> toggle sprint (starts at 25 stamina).</li>
++ <li><strong>A / Cross:</strong> interact or confirm. <strong>B / Circle:</strong> back or cancel. <strong>RT / R2:</strong> attack or gather. <strong>LT / L2:</strong> block.</li>
++ <li><strong>Menu / Options:</strong> Field Menu. Use the <strong>D-pad or left stick</strong> to navigate. <strong>X / Square:</strong> Inventory. <strong>Y / Triangle:</strong> Spellbook. <strong>LB/RB or L1/R1:</strong> zoom out/in.</li>
++ <li><strong>R3:</strong> toggle cursor. Move it with the right stick and press A/Cross to select. The cursor appears automatically while building. When drawing a market zone, X/Square undoes a flag and Y/Triangle finishes the zone.</li></ul>
++ <p>On the controller keyboard, select characters with A/Cross, erase with X/Square, accept with Y/Triangle, or cancel with B/Circle. Controller support depends on the browser and is not a native console port.</p></section>`;
+ export function realmGameplayGuide(inRealm=false){
+  const links='<nav class="guide-links" aria-label="Guide shortcuts"><button type="button" data-act="guideControls">Detailed controls</button>'+
+   (inRealm?'<button type="button" data-act="guideQuests">Quest journal</button><button type="button" data-act="guideLedger">Town ledger</button>':'')+'</nav>';
+- return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook+'</article>';
++ return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook.replace(/<\/details>$/,controllerGuide+'</details>')+'</article>';
+ }
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -7,6 +7,7 @@
+ import {attachTouchControls} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
++import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -180,22 +181,29 @@
+  return true;
+ }
+ let touchX=0,touchY=0,touchSprint=false;
++let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false;
++const realmPad=createRealmGamepad(),padMenus=createRealmPadMenus(),reticle=document.createElement('div');
++reticle.className='realm-gamepad-reticle';reticle.hidden=true;reticle.setAttribute('aria-hidden','true');canvas.parentElement.append(reticle);
++
+ function setTouchSprint(on){
+  touchSprint=on;
+  $('touchSprint').setAttribute('aria-pressed',String(on));
+ }
+ const shiftKeys=new Set();
+- const movingInput=()=>keys.size||touchX!==0||touchY!==0;
++ const movingInput=()=>keys.size||touchX!==0||touchY!==0||padX!==0||padY!==0;
+  let resetTouch=()=>{},touchInspect=false;
+  function sample(now){
+  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
+  if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
+- if(cam.fp&&document.pointerLockElement!==canvas)return;
+- const u=touchX||touchY?touchX:Number(keys.has('d'))-Number(keys.has('a')),v=touchX||touchY?touchY:Number(keys.has('s'))-Number(keys.has('w'));
+- const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
++ const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
++ if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
++ const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
++ const v=onTouch?touchY:onPad?padY:Number(keys.has('s'))-Number(keys.has('w'));
++ const analog=onTouch||onPad,touchDirection=analog&&drawingRelief&&!cam.fp?screenShift3d(cam,u,v):null;
++ const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
+  const direction=realmMotionVector(x,y);if(!direction)return;
+- const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
+- const run=onTouch?(touchSprint&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
++ const travelMs=analog?ms*Math.min(1,Math.hypot(u,v)):ms;
++ const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+  if(mode==='solo'){
+   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
+   snapPanOnMove(ox,oy,p);return;
+@@ -257,11 +265,11 @@
+ function stopMotion(){
+  if(movingInput()){sample(performance.now());if(mode==='live')travel.stop();}
+  if(mode==='solo')stopRealmStride(me());
+- shiftKeys.clear();resetTouch();keys.clear();inputClock=performance.now();
+- blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
++ shiftKeys.clear();resetTouch();keys.clear();padX=padY=0;inputClock=performance.now();
++ blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
+- setTouchSprint(false);
++ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+@@ -448,7 +456,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -852,7 +860,7 @@
+  const press=drag;drag=null;
+  if(press.didAttack)return;
+  const rect=canvas.getBoundingClientRect();
+- if(cam.fp?document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
++ if(cam.fp?!press.gamepad&&document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+  if(press.directTap)pointer={x:e.clientX,y:e.clientY};else if(!press.touch)updateMouseAim(e);
+  canvas.focus({preventScroll:true});
+  if(placing){
+@@ -1940,6 +1948,111 @@
+ window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
+ window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
++// Feed gamepad through the same motion buffer, actions and targeting as PC/touch.
++function setPadMovement(x,y){
++ const was=padX!==0||padY!==0;padX=x;padY=y;
++ if(was&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
++}
++function clearPadInput(now,announce=false){
++ if(padX||padY)sample(now);
++ setPadMovement(0,0);if(guardInputs.has('gamepad'))blockInput('gamepad',false);
++ if(announce){padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
++}
++function pointForPad(){
++ const b=canvas.getBoundingClientRect(),aim=padCursor??[.5,.5];
++ return {clientX:b.left+b.width*aim[0],clientY:b.top+b.height*aim[1],button:0};
++}
++function padClick(){
++ if(!padCursor||cam.fp&&!placing)return void interact();
++ drag={button:0,directTap:true,gamepad:true};mapRelease(pointForPad());pointer=null;
++}
++function pollRealmGamepad(now){
++ const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
++ const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
++ if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
++ const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
++ const ready=!!state?.ready;
++ const padState=ready?'ready':state?'neutral':'inactive';
++ if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
++ if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
++ padReady=true;
++ if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
++ if(!state.down(PAD.guard))padGuardNeedsRelease=false;
++ if(root){
++  clearPadInput(now);
++  reticle.hidden=true;
++  if(padMenus.update(state,null))return;
++  if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
++   if(root===$('dialog')){
++    if(dialogContext?.which==='fallen')return;
++    if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();
++    return;
++   }
++   if(root===$('gameMenu')){interactiveMenu(false,true);return;}
++   if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
++  }
++  padMenus.update(state,root);
++  return;
++ }
++ if(!mode||me().hp<=0){clearPadInput(now);return;}
++ if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
++ if(state.pushed(PAD.back)){
++  keydown({key:'Escape',target:canvas,synthetic:true,preventDefault(){}});
++  padCursorMode=false;padCursor=null;reticle.hidden=true;
++ }
++ if(state.pushed(PAD.sprint)){
++  if(mode==='solo'||s.autoSprintVersion===1){padSprint=!padSprint;hint(padSprint?'Controller sprint on · starts at 25 stamina.':'Controller sprint off.');}
++ }
++ if(state.pushed(PAD.cursor)&&!cam.fp){
++  padCursorMode=!padCursorMode;padCursor=null;
++ }
++ if(state.pushed(PAD.zoomOut))zoom(-1);
++ if(state.pushed(PAD.zoomIn))zoom(1);
++ if(state.pushed(PAD.inventory)){
++  if(placing?.type==='marketZone'){if(!placing.pending&&placing.points.length){placing.points.pop();hud(true);}}
++  else if(!placing){open('pack');return;}
++ }
++ if(state.pushed(PAD.spells)){
++  if(placing?.type==='marketZone')void interact();
++  else if(!placing){open('spellbook');return;}
++ }
++ // First-person remains behind the existing unlock. Where already enabled,
++ // the pad can drive it without a mouse pointer lock.
++ const [lx,ly]=state.look,look=Math.hypot(lx,ly)>.001;
++ if(cam.fp&&look){
++  cam.fp.yaw=(cam.fp.yaw+lx*2.8*dt)%(2*Math.PI);
++  cam.fp.pitch=Math.max(-1.42,Math.min(1.42,cam.fp.pitch-ly*2.15*dt));pointer=null;
++  localAim=[Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
++ }else if(!cam.fp&&(padCursorMode||placing)){
++  if(!padCursor||!!placing!==padWasPlacing)padCursor=[.5,.5];
++  padCursor=[Math.max(.025,Math.min(.975,padCursor[0]+lx*.72*dt)),Math.max(.04,Math.min(.96,padCursor[1]+ly*.88*dt))];
++  const e=pointForPad();pointer={x:e.clientX,y:e.clientY};
++  if(placing)cursor=screen(e);
++  reticle.style.left=(canvas.offsetLeft+canvas.clientWidth*padCursor[0])+'px';
++  reticle.style.top=(canvas.offsetTop+canvas.clientHeight*padCursor[1])+'px';reticle.hidden=false;
++ }else{
++  reticle.hidden=true;padCursor=null;
++  if(look){
++   pointer=null;
++   const q=drawingRelief?screenShift3d(cam,lx,ly):{x:lx,y:ly};localAim=realmMotionVector(q.x,q.y);
++  }else if((state.move[0]||state.move[1])&&!localAim){
++   pointer=null;
++   const [u,v]=state.move,q=drawingRelief?screenShift3d(cam,u,v):{x:u,y:v};localAim=realmMotionVector(q.x,q.y);
++  }
++ }
++ padWasPlacing=!!placing;
++ sample(now);setPadMovement(...(padMovementNeedsCenter?[0,0]:state.move));
++ const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
++ if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
++ if(state.pushed(PAD.accept))padClick();
++ else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
++}
++window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
++document.addEventListener('keydown',e=>{
++ // Some console browsers expose gamepad buttons as navigation keys too.
++ // Do not suppress actual keyboard, mouse or touch events.
++ if(padReady&&typeof e.key==='string'&&e.key.startsWith('Gamepad'))e.preventDefault();
++},true);
+ function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
+ function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
+ function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
+@@ -2082,6 +2195,7 @@
+   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
+  }
+  if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
++ pollRealmGamepad(t);
+  sample(t);
+  if(t-renderAt>=1000/72){
+   if(document.hidden){requestAnimationFrame(frame);return;}
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -282,3 +282,17 @@
+  .gameplay-controls :is(th,td){border:none;padding:.12em .35em}
+  .gameplay-controls .control-device{display:block;color:var(--soft);font-size:.8em}
+ }
++
++.realm-gamepad-reticle{position:absolute;width:20px;height:20px;transform:translate(-50%,-50%);border:2px solid #fff4b4;
++ border-radius:50%;box-shadow:0 0 0 1px #201a0e;z-index:2;pointer-events:none}
++.realm-gamepad-reticle[hidden]{display:none}
++.realm-pad-keyboard{display:block;min-width:0;overflow:hidden;margin:.4rem 0 .7rem;padding:.45rem;border:1px solid var(--ui-line);border-radius:6px}
++.realm-pad-preview{display:block;min-height:1.4em;overflow-wrap:anywhere;padding:.25rem}
++.realm-pad-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
++.realm-pad-keys button{padding:4px 1px;min-width:0;min-height:32px;font-size:clamp(.55rem,2vw,.82rem)}
++.realm-pad-keys button:nth-last-child(-n+5){grid-column:span 2}
++.realm-pad-keys button:focus{outline:2px solid #f8cb79;outline-offset:-2px}
++
++html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
++ outline:2px solid #f8cb79;outline-offset:2px
++}
+--- /dev/null
++++ b/host/public/realms/gamepad.mjs
+@@ -0,0 +1,139 @@
++// Standard browser layout: Xbox and PlayStation labels use the same indices.
++export const PAD=Object.freeze({accept:0,back:1,inventory:2,spells:3,zoomOut:4,zoomIn:5,guard:6,attack:7,
++ view:8,menu:9,sprint:10,cursor:11,up:12,down:13,left:14,right:15});
++export function padVector(a,b,zone=.22){
++ const x=Number.isFinite(a)?a:0,y=Number.isFinite(b)?b:0,n=Math.hypot(x,y);
++ if(n<=zone)return [0,0];
++ const scale=Math.min(1,(n-zone)/(1-zone))/n;
++ return [x*scale,y*scale];
++}
++function standard(p){
++ return p?.connected!==false&&p?.mapping==='standard'&&p.axes?.length>=4&&p.buttons?.length>=16;
++}
++export function createRealmGamepad(source=()=>navigator.getGamepads?.()??[]){
++ let index=null,armed=false,buttons=[],lastNav='',repeatAt=0;
++ function reset(){armed=false;buttons=[];lastNav='';repeatAt=0;}
++ return {reset,poll(now,visible=true){
++  if(!visible){reset();return null;}
++  let pads;
++  try{pads=Array.from(source()??[]);}catch{pads=[];}
++  const readable=pads.filter(standard);
++  const p=readable.find(p=>p.index===index)??readable.find(p=>p.buttons.some(b=>b.pressed||b.value>.5))??readable[0];
++  if(!p){index=null;reset();return null;}
++  if(index!==p.index){reset();index=p.index;}
++  const next=Array.from(p.buttons,b=>b?.pressed||b?.value>.5);
++  const move=padVector(p.axes[0],p.axes[1]),look=padVector(p.axes[2],p.axes[3]);
++  if(!armed){
++   // Requiring neutral also avoids attacking on the button that woke the API,
++   // switching pads, or returning to a tab with a trigger still held.
++   if(!next.some(Boolean)&&Math.hypot(...move)===0&&Math.hypot(...look)===0)armed=true;
++   return {ready:false};
++  }
++  const pressed=i=>!!next[i]&&!buttons[i];
++  const nav=next[PAD.up]?'up':next[PAD.down]?'down':next[PAD.left]?'left':next[PAD.right]?'right':
++   Math.abs(move[1])>.51&&Math.abs(move[1])>=Math.abs(move[0])?(move[1]<0?'up':'down'):
++   Math.abs(move[0])>.51?(move[0]<0?'left':'right'):'';
++  let navigate='';
++  if(nav&&(nav!==lastNav||now>=repeatAt)){
++   navigate=nav;repeatAt=now+(nav===lastNav?100:330);
++  }
++  lastNav=nav;const edges=next.map((_,i)=>pressed(i));buttons=next;
++  return {ready:true,id:p.id,move,look,navigate,pushed:i=>!!edges[i],down:i=>!!next[i]};
++ }};
++}
++const choices='button,[href],input:not([type=hidden]),select,textarea,summary,[tabindex="0"]';
++const textTypes=new Set(['text','search','password','email','url','tel','textarea']);
++const palette=['#c75a57','#588abd','#56a177','#d0a451','#ad7aba','#b58059','#609f9c','#eee0b2','#899095'];
++const shown=el=>!el.matches(':disabled')&&!el.closest('[hidden],[inert]')&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=='hidden';
++const change=el=>{el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
++export function createRealmPadMenus(doc=document){
++ let typing=null;
++ const current=()=>doc.activeElement;
++ doc.addEventListener('pointerdown',()=>delete doc.documentElement.dataset.padNav,true);
++ function focus(el){doc.documentElement.dataset.padNav='true';el?.focus({preventScroll:true});el?.scrollIntoView({block:'nearest',inline:'nearest'});}
++ function dismiss(write=false){
++  if(!typing)return false;
++  const {input,el,value}=typing;typing=null;el.remove();
++  if(input.isConnected){
++   if(write){input.value=value;change(input);}
++   focus(input);
++  }
++  return true;
++ }
++ function typeInto(input){
++  const el=doc.createElement('div');el.className='realm-pad-keyboard';el.setAttribute('role','group');el.setAttribute('aria-label','Controller keyboard');
++  const preview=doc.createElement('output');preview.className='realm-pad-preview';
++  const keys=doc.createElement('div');keys.className='realm-pad-keys';
++  const pad=typing={input,el,preview,keys,value:input.value,index:0,shift:false};
++  input.insertAdjacentElement('afterend',el);el.append(preview,keys);paint(pad);
++ }
++ function paint(pad){
++  const layout='1234567890qwertyuiopasdfghjkl-zxcvbnm_./ @,!?+:#'.split('');
++  if(pad.shift)for(let i=0;i<layout.length;i++)layout[i]=layout[i].toUpperCase();
++  layout.push('Shift','Space','Delete','Done','Cancel');
++  pad.preview.textContent=(pad.input.type==='password'?'•'.repeat(pad.value.length):pad.value)||'Type with your controller';
++  const items=layout.map((key,i)=>{
++   const b=doc.createElement('button');b.type='button';b.textContent=key===' '?'␣':key;
++   b.addEventListener('click',()=>{pad.index=i;keyUse(pad,key);});return b;
++  });
++  pad.keys.replaceChildren(...items);focus(items[pad.index]);
++ }
++ function keyUse(pad,key){
++  if(key==='Done')return dismiss(true);
++  if(key==='Cancel')return dismiss();
++  if(key==='Shift')pad.shift=!pad.shift;
++  else if(key==='Delete')pad.value=Array.from(pad.value).slice(0,-1).join('');
++  else {
++   const limit=pad.input.maxLength>=0?pad.input.maxLength:500;
++   if(pad.value.length<limit)pad.value+=key==='Space'?' ':key;
++  }
++  paint(pad);
++ }
++ function adjust(el,dir){
++  if(el?.tagName==='SELECT'){
++   const options=[...el.options].map((v,i)=>[v,i]).filter(([v])=>!v.disabled&&!v.hidden).map(([,i])=>i);
++   const n=options.indexOf(el.selectedIndex);
++   if(options.length){el.selectedIndex=options[(n+dir+options.length)%options.length];change(el);}
++   return true;
++  }
++  if(el?.type==='number'||el?.type==='range'){
++   try{if(dir>0)el.stepUp();else el.stepDown();change(el);}catch{}
++   return true;
++  }
++  if(el?.type==='color'){
++   let index=palette.indexOf(el.value.toLowerCase());
++   el.value=palette[(index+dir+palette.length)%palette.length];change(el);return true;
++  }
++  return false;
++ }
++ return {closeTyping:dismiss,update(p,root){
++  if(typing&&!typing.input.isConnected)dismiss();
++  if(typing){
++   const {navigate}=p,pad=typing,buttons=pad.keys.children,n=buttons.length;
++   if(navigate){
++    const d={left:-1,right:1,up:-10,down:10}[navigate];pad.index=(pad.index+d+n)%n;focus(buttons[pad.index]);
++   }
++   if(p.pushed(PAD.back))dismiss();
++   else if(p.pushed(PAD.spells))dismiss(true);
++   else if(p.pushed(PAD.inventory))keyUse(pad,'Delete');
++   else if(p.pushed(PAD.accept))buttons[pad.index]?.click();
++   return true;
++  }
++  if(!root)return false;
++  if(!p.navigate&&!p.pushed(PAD.accept))return true;
++  const usable=[...root.querySelectorAll(choices)].filter(el=>shown(el)&&!el.matches('.realm-pad-keyboard *'));
++  const el=current(),index=usable.indexOf(el),nav=p.navigate;
++  if(nav){
++   if(index>=0&&(nav==='left'||nav==='right')&&adjust(el,nav==='left'?-1:1))return true;
++   const dir=nav==='left'||nav==='up'?-1:1;
++   if(usable.length)focus(usable[index<0?(dir>0?0:usable.length-1):(index+dir+usable.length)%usable.length]);
++  }
++  if(p.pushed(PAD.accept)){
++   const target=usable.includes(current())?current():usable[0];if(!target)return true;
++   focus(target);
++   if(target.tagName==='TEXTAREA'||target.tagName==='INPUT'&&textTypes.has(target.type))typeInto(target);
++   else if(!adjust(target,1))target.click();
++  }
++  return true;
++ }};
++}
+--- a/host/public/realms/gameplay-guide.mjs
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -29,8 +29,15 @@
+ </tbody></table>
+ <ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
+ </details>`;
++const controllerGuide=`<section><h3>Xbox and PlayStation controllers</h3>
++ <p>Use a browser that exposes a standard gamepad. Open the game or a hosted <strong>HTTPS</strong> invite, focus the page, press a controller button once and release it. On Xbox Edge, choose <strong>Use game controls</strong> if the browser is showing its own pointer.</p>
++ <ul><li><strong>Left stick:</strong> move. <strong>Right stick:</strong> aim. <strong>L3:</strong> toggle sprint (starts at 25 stamina).</li>
++ <li><strong>A / Cross:</strong> interact or confirm. <strong>B / Circle:</strong> back or cancel. <strong>RT / R2:</strong> attack or gather. <strong>LT / L2:</strong> block.</li>
++ <li><strong>Menu / Options:</strong> Field Menu. Use the <strong>D-pad or left stick</strong> to navigate. <strong>X / Square:</strong> Inventory. <strong>Y / Triangle:</strong> Spellbook. <strong>LB/RB or L1/R1:</strong> zoom out/in.</li>
++ <li><strong>R3:</strong> toggle cursor. Move it with the right stick and press A/Cross to select. The cursor appears automatically while building. When drawing a market zone, X/Square undoes a flag and Y/Triangle finishes the zone.</li></ul>
++ <p>On the controller keyboard, select characters with A/Cross, erase with X/Square, accept with Y/Triangle, or cancel with B/Circle. Controller support depends on the browser and is not a native console port.</p></section>`;
+ export function realmGameplayGuide(inRealm=false){
+  const links='<nav class="guide-links" aria-label="Guide shortcuts"><button type="button" data-act="guideControls">Detailed controls</button>'+
+   (inRealm?'<button type="button" data-act="guideQuests">Quest journal</button><button type="button" data-act="guideLedger">Town ledger</button>':'')+'</nav>';
+- return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook+'</article>';
++ return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook.replace(/<\/details>$/,controllerGuide+'</details>')+'</article>';
+ }
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -7,6 +7,7 @@
+ import {attachTouchControls} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
+ import {realmGameplayGuide} from './gameplay-guide.mjs';
++import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -250,22 +251,29 @@
+  return true;
+ }
+ let touchX=0,touchY=0,touchSprint=false;
++let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false;
++const realmPad=createRealmGamepad(),padMenus=createRealmPadMenus(),reticle=document.createElement('div');
++reticle.className='realm-gamepad-reticle';reticle.hidden=true;reticle.setAttribute('aria-hidden','true');canvas.parentElement.append(reticle);
++
+ function setTouchSprint(on){
+  touchSprint=on;
+  $('touchSprint').setAttribute('aria-pressed',String(on));
+ }
+ const shiftKeys=new Set();
+- const movingInput=()=>keys.size||touchX!==0||touchY!==0;
++ const movingInput=()=>keys.size||touchX!==0||touchY!==0||padX!==0||padY!==0;
+  let resetTouch=()=>{},touchInspect=false;
+  function sample(now){
+  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
+  if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
+- if(cam.fp&&document.pointerLockElement!==canvas)return;
+- const u=touchX||touchY?touchX:Number(keys.has('d'))-Number(keys.has('a')),v=touchX||touchY?touchY:Number(keys.has('s'))-Number(keys.has('w'));
+- const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
++ const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
++ if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
++ const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
++ const v=onTouch?touchY:onPad?padY:Number(keys.has('s'))-Number(keys.has('w'));
++ const analog=onTouch||onPad,touchDirection=analog&&drawingRelief&&!cam.fp?screenShift3d(cam,u,v):null;
++ const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
+  const direction=realmMotionVector(x,y);if(!direction)return;
+- const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
+- const run=onTouch?(touchSprint&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
++ const travelMs=analog?ms*Math.min(1,Math.hypot(u,v)):ms;
++ const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+  if(mode==='solo'){
+   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
+   snapPanOnMove(ox,oy,p);return;
+@@ -327,11 +335,11 @@
+ function stopMotion(){
+  if(movingInput()){sample(performance.now());if(mode==='live')travel.stop();}
+  if(mode==='solo')stopRealmStride(me());
+- shiftKeys.clear();resetTouch();keys.clear();inputClock=performance.now();
+- blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
++ shiftKeys.clear();resetTouch();keys.clear();padX=padY=0;inputClock=performance.now();
++ blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
+- setTouchSprint(false);
++ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+@@ -519,7 +527,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -938,7 +946,7 @@
+  const press=drag;drag=null;
+  if(press.didAttack)return;
+  const rect=canvas.getBoundingClientRect();
+- if(cam.fp?document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
++ if(cam.fp?!press.gamepad&&document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+  if(press.directTap)pointer={x:e.clientX,y:e.clientY};else if(!press.touch)updateMouseAim(e);
+  canvas.focus({preventScroll:true});
+  if(placing){
+@@ -2087,6 +2095,111 @@
+ window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
+ window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
++// Feed gamepad through the same motion buffer, actions and targeting as PC/touch.
++function setPadMovement(x,y){
++ const was=padX!==0||padY!==0;padX=x;padY=y;
++ if(was&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
++}
++function clearPadInput(now,announce=false){
++ if(padX||padY)sample(now);
++ setPadMovement(0,0);if(guardInputs.has('gamepad'))blockInput('gamepad',false);
++ if(announce){padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
++}
++function pointForPad(){
++ const b=canvas.getBoundingClientRect(),aim=padCursor??[.5,.5];
++ return {clientX:b.left+b.width*aim[0],clientY:b.top+b.height*aim[1],button:0};
++}
++function padClick(){
++ if(!padCursor||cam.fp&&!placing)return void interact();
++ drag={button:0,directTap:true,gamepad:true};mapRelease(pointForPad());pointer=null;
++}
++function pollRealmGamepad(now){
++ const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
++ const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
++ if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
++ const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
++ const ready=!!state?.ready;
++ const padState=ready?'ready':state?'neutral':'inactive';
++ if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
++ if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
++ padReady=true;
++ if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
++ if(!state.down(PAD.guard))padGuardNeedsRelease=false;
++ if(root){
++  clearPadInput(now);
++  reticle.hidden=true;
++  if(padMenus.update(state,null))return;
++  if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
++   if(root===$('dialog')){
++    if(dialogContext?.which==='fallen')return;
++    if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();
++    return;
++   }
++   if(root===$('gameMenu')){interactiveMenu(false,true);return;}
++   if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
++  }
++  padMenus.update(state,root);
++  return;
++ }
++ if(!mode||me().hp<=0){clearPadInput(now);return;}
++ if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
++ if(state.pushed(PAD.back)){
++  keydown({key:'Escape',target:canvas,synthetic:true,preventDefault(){}});
++  padCursorMode=false;padCursor=null;reticle.hidden=true;
++ }
++ if(state.pushed(PAD.sprint)){
++  if(mode==='solo'||s.autoSprintVersion===1){padSprint=!padSprint;hint(padSprint?'Controller sprint on · starts at 25 stamina.':'Controller sprint off.');}
++ }
++ if(state.pushed(PAD.cursor)&&!cam.fp){
++  padCursorMode=!padCursorMode;padCursor=null;
++ }
++ if(state.pushed(PAD.zoomOut))zoom(-1);
++ if(state.pushed(PAD.zoomIn))zoom(1);
++ if(state.pushed(PAD.inventory)){
++  if(placing?.type==='marketZone'){if(!placing.pending&&placing.points.length){placing.points.pop();hud(true);}}
++  else if(!placing){open('pack');return;}
++ }
++ if(state.pushed(PAD.spells)){
++  if(placing?.type==='marketZone')void interact();
++  else if(!placing){open('spellbook');return;}
++ }
++ // First-person remains behind the existing unlock. Where already enabled,
++ // the pad can drive it without a mouse pointer lock.
++ const [lx,ly]=state.look,look=Math.hypot(lx,ly)>.001;
++ if(cam.fp&&look){
++  cam.fp.yaw=(cam.fp.yaw+lx*2.8*dt)%(2*Math.PI);
++  cam.fp.pitch=Math.max(-1.42,Math.min(1.42,cam.fp.pitch-ly*2.15*dt));pointer=null;
++  localAim=[Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
++ }else if(!cam.fp&&(padCursorMode||placing)){
++  if(!padCursor||!!placing!==padWasPlacing)padCursor=[.5,.5];
++  padCursor=[Math.max(.025,Math.min(.975,padCursor[0]+lx*.72*dt)),Math.max(.04,Math.min(.96,padCursor[1]+ly*.88*dt))];
++  const e=pointForPad();pointer={x:e.clientX,y:e.clientY};
++  if(placing)cursor=screen(e);
++  reticle.style.left=(canvas.offsetLeft+canvas.clientWidth*padCursor[0])+'px';
++  reticle.style.top=(canvas.offsetTop+canvas.clientHeight*padCursor[1])+'px';reticle.hidden=false;
++ }else{
++  reticle.hidden=true;padCursor=null;
++  if(look){
++   pointer=null;
++   const q=drawingRelief?screenShift3d(cam,lx,ly):{x:lx,y:ly};localAim=realmMotionVector(q.x,q.y);
++  }else if((state.move[0]||state.move[1])&&!localAim){
++   pointer=null;
++   const [u,v]=state.move,q=drawingRelief?screenShift3d(cam,u,v):{x:u,y:v};localAim=realmMotionVector(q.x,q.y);
++  }
++ }
++ padWasPlacing=!!placing;
++ sample(now);setPadMovement(...(padMovementNeedsCenter?[0,0]:state.move));
++ const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
++ if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
++ if(state.pushed(PAD.accept))padClick();
++ else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
++}
++window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
++document.addEventListener('keydown',e=>{
++ // Some console browsers expose gamepad buttons as navigation keys too.
++ // Do not suppress actual keyboard, mouse or touch events.
++ if(padReady&&typeof e.key==='string'&&e.key.startsWith('Gamepad'))e.preventDefault();
++},true);
+ function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
+ function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
+ function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
+@@ -2246,6 +2359,7 @@
+   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
+  }
+  if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
++ pollRealmGamepad(t);
+  sample(t);
+  if(t-renderAt>=1000/72){
+   if(document.hidden){requestAnimationFrame(frame);return;}
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -282,3 +282,17 @@
+  .gameplay-controls :is(th,td){border:none;padding:.12em .35em}
+  .gameplay-controls .control-device{display:block;color:var(--soft);font-size:.8em}
+ }
++
++.realm-gamepad-reticle{position:absolute;width:20px;height:20px;transform:translate(-50%,-50%);border:2px solid #fff4b4;
++ border-radius:50%;box-shadow:0 0 0 1px #201a0e;z-index:2;pointer-events:none}
++.realm-gamepad-reticle[hidden]{display:none}
++.realm-pad-keyboard{display:block;min-width:0;overflow:hidden;margin:.4rem 0 .7rem;padding:.45rem;border:1px solid var(--ui-line);border-radius:6px}
++.realm-pad-preview{display:block;min-height:1.4em;overflow-wrap:anywhere;padding:.25rem}
++.realm-pad-keys{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
++.realm-pad-keys button{padding:4px 1px;min-width:0;min-height:32px;font-size:clamp(.55rem,2vw,.82rem)}
++.realm-pad-keys button:nth-last-child(-n+5){grid-column:span 2}
++.realm-pad-keys button:focus{outline:2px solid #f8cb79;outline-offset:-2px}
++
++html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button,input,a[href],select,textarea,summary):focus{
++ outline:2px solid #f8cb79;outline-offset:2px
++}
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

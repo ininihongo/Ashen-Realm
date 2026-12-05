@@ -29,8 +29,15 @@ const handbook = `<p class="guide-editions">Solo and hosted multiplayer</p>
 </tbody></table>
 <ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
 </details>`;
+const controllerGuide=`<section><h3>Xbox and PlayStation controllers</h3>
+ <p>Use a browser that exposes a standard gamepad. Open the game or a hosted <strong>HTTPS</strong> invite, focus the page, press a controller button once and release it. On Xbox Edge, choose <strong>Use game controls</strong> if the browser is showing its own pointer.</p>
+ <ul><li><strong>Left stick:</strong> move. <strong>Right stick:</strong> aim. <strong>L3:</strong> toggle sprint (starts at 25 stamina).</li>
+ <li><strong>A / Cross:</strong> interact or confirm. <strong>B / Circle:</strong> back or cancel. <strong>RT / R2:</strong> attack or gather. <strong>LT / L2:</strong> block.</li>
+ <li><strong>Menu / Options:</strong> Field Menu. Use the <strong>D-pad or left stick</strong> to navigate. <strong>X / Square:</strong> Inventory. <strong>Y / Triangle:</strong> Spellbook. <strong>LB/RB or L1/R1:</strong> zoom out/in.</li>
+ <li><strong>R3:</strong> toggle cursor. Move it with the right stick and press A/Cross to select. The cursor appears automatically while building. When drawing a market zone, X/Square undoes a flag and Y/Triangle finishes the zone.</li></ul>
+ <p>On the controller keyboard, select characters with A/Cross, erase with X/Square, accept with Y/Triangle, or cancel with B/Circle. Controller support depends on the browser and is not a native console port.</p></section>`;
 export function realmGameplayGuide(inRealm=false){
  const links='<nav class="guide-links" aria-label="Guide shortcuts"><button type="button" data-act="guideControls">Detailed controls</button>'+
   (inRealm?'<button type="button" data-act="guideQuests">Quest journal</button><button type="button" data-act="guideLedger">Town ledger</button>':'')+'</nav>';
- return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook+'</article>';
+ return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook.replace(/<\/details>$/,controllerGuide+'</details>')+'</article>';
 }

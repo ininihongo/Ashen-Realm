@@ -7,6 +7,7 @@ import {distanceFog,fogShown} from './distance-fog.mjs';
 import {attachTouchControls} from './touch.mjs';
 import {createScreenshotControl} from './screenshot.mjs';
 import {realmGameplayGuide} from './gameplay-guide.mjs';
+import {PAD,createRealmGamepad,createRealmPadMenus} from './gamepad.mjs';
 import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
 import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
@@ -180,22 +181,29 @@ function receive(v,a={}){
  return true;
 }
 let touchX=0,touchY=0,touchSprint=false;
+let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false;
+const realmPad=createRealmGamepad(),padMenus=createRealmPadMenus(),reticle=document.createElement('div');
+reticle.className='realm-gamepad-reticle';reticle.hidden=true;reticle.setAttribute('aria-hidden','true');canvas.parentElement.append(reticle);
+
 function setTouchSprint(on){
  touchSprint=on;
  $('touchSprint').setAttribute('aria-pressed',String(on));
 }
 const shiftKeys=new Set();
- const movingInput=()=>keys.size||touchX!==0||touchY!==0;
+ const movingInput=()=>keys.size||touchX!==0||touchY!==0||padX!==0||padY!==0;
  let resetTouch=()=>{},touchInspect=false;
  function sample(now){
  const ms=Math.max(0,Math.min(60,now-inputClock));inputClock=Math.max(now,inputClock);
  if(!mode||!movingInput()||$('dialog').open||document.hidden||me().hp<=0||ms<=0)return;
- if(cam.fp&&document.pointerLockElement!==canvas)return;
- const u=touchX||touchY?touchX:Number(keys.has('d'))-Number(keys.has('a')),v=touchX||touchY?touchY:Number(keys.has('s'))-Number(keys.has('w'));
- const onTouch=touchX!==0||touchY!==0,touchDirection=onTouch&&drawingRelief?screenShift3d(cam,u,v):null;const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
+ const onTouch=touchX!==0||touchY!==0,onPad=!onTouch&&!keys.size&&(padX!==0||padY!==0);
+ if(cam.fp&&!onPad&&document.pointerLockElement!==canvas)return;
+ const u=onTouch?touchX:onPad?padX:Number(keys.has('d'))-Number(keys.has('a'));
+ const v=onTouch?touchY:onPad?padY:Number(keys.has('s'))-Number(keys.has('w'));
+ const analog=onTouch||onPad,touchDirection=analog&&drawingRelief&&!cam.fp?screenShift3d(cam,u,v):null;
+ const [x,y]=touchDirection?[touchDirection.x,touchDirection.y]:cam.fp?perspectiveAxes(u,v,cam.fp.yaw):keyboardWorldAxes(u,v,drawingRelief);
  const direction=realmMotionVector(x,y);if(!direction)return;
- const travelMs=onTouch?ms*Math.min(1,Math.hypot(u,v)):ms;
- const run=onTouch?(touchSprint&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
+ const travelMs=analog?ms*Math.min(1,Math.hypot(u,v)):ms;
+ const run=analog?((onTouch?touchSprint:padSprint)&&(mode==='solo'||s.autoSprintVersion===1)?'auto':false):shiftKeys.size>0&&(mode==='solo'||s.sprintVersion===1);
  if(mode==='solo'){
   const p=me(),ox=p.x,oy=p.y;p.goal=null;replayRealmMotion(s,p,[[...direction,travelMs,run]]);
   snapPanOnMove(ox,oy,p);return;
@@ -257,11 +265,11 @@ function blockInput(source,on){
 function stopMotion(){
  if(movingInput()){sample(performance.now());if(mode==='live')travel.stop();}
  if(mode==='solo')stopRealmStride(me());
- shiftKeys.clear();resetTouch();keys.clear();inputClock=performance.now();
- blockInput('key',false);blockInput('mouse',false);blockInput('button',false);drag=null;
+ shiftKeys.clear();resetTouch();keys.clear();padX=padY=0;inputClock=performance.now();
+ blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
 }
 function presentNewLife(){
- setTouchSprint(false);
+ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;
  const p=me();
  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
  selected=null;placing=null;army=null;interpolated.delete(p.id);
@@ -448,7 +456,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+ setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -852,7 +860,7 @@ function mapRelease(e){
  const press=drag;drag=null;
  if(press.didAttack)return;
  const rect=canvas.getBoundingClientRect();
- if(cam.fp?document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+ if(cam.fp?!press.gamepad&&document.pointerLockElement!==canvas:press.travel||press.button===1||e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
  if(press.directTap)pointer={x:e.clientX,y:e.clientY};else if(!press.touch)updateMouseAim(e);
  canvas.focus({preventScroll:true});
  if(placing){
@@ -1940,6 +1948,111 @@ window.addEventListener('keyup',e=>{
 window.addEventListener('blur',()=>{revealFirst.reset();if(movingInput()||shiftKeys.size||guardKey||drag)stopMotion();});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&(movingInput()||shiftKeys.size||guardKey||drag))stopMotion();});
 window.addEventListener('pagehide',()=>{if(mode==='solo')put(KEY,s);});
+// Feed gamepad through the same motion buffer, actions and targeting as PC/touch.
+function setPadMovement(x,y){
+ const was=padX!==0||padY!==0;padX=x;padY=y;
+ if(was&&!movingInput()){if(mode==='live')travel.stop();else if(mode==='solo')stopRealmStride(me());}
+}
+function clearPadInput(now,announce=false){
+ if(padX||padY)sample(now);
+ setPadMovement(0,0);if(guardInputs.has('gamepad'))blockInput('gamepad',false);
+ if(announce){padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
+}
+function pointForPad(){
+ const b=canvas.getBoundingClientRect(),aim=padCursor??[.5,.5];
+ return {clientX:b.left+b.width*aim[0],clientY:b.top+b.height*aim[1],button:0};
+}
+function padClick(){
+ if(!padCursor||cam.fp&&!placing)return void interact();
+ drag={button:0,directTap:true,gamepad:true};mapRelease(pointForPad());pointer=null;
+}
+function pollRealmGamepad(now){
+ const dt=Math.min(.06,Math.max(0,(now-padAt)/1000));padAt=now;
+ const root=$('dialog').open?$('dialog'):!$('gameMenu').hidden?$('gameMenu'):!mode?$('lobby'):null;
+ if(root!==padScope){padScope=root;padMovementNeedsCenter=true;padGuardNeedsRelease=true;}
+ const state=realmPad.poll(now,!document.hidden&&document.hasFocus());
+ const ready=!!state?.ready;
+ const padState=ready?'ready':state?'neutral':'inactive';
+ if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
+ if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+ padReady=true;
+ if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+ if(!state.down(PAD.guard))padGuardNeedsRelease=false;
+ if(root){
+  clearPadInput(now);
+  reticle.hidden=true;
+  if(padMenus.update(state,null))return;
+  if(state.pushed(PAD.back)||state.pushed(PAD.menu)){
+   if(root===$('dialog')){
+    if(dialogContext?.which==='fallen')return;
+    if(!$('menuBack').hidden)$('menuBack').click();else $('dialog').close();
+    return;
+   }
+   if(root===$('gameMenu')){interactiveMenu(false,true);return;}
+   if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
+  }
+  padMenus.update(state,root);
+  return;
+ }
+ if(!mode||me().hp<=0){clearPadInput(now);return;}
+ if(state.pushed(PAD.menu)){interactiveMenu(true);return;}
+ if(state.pushed(PAD.back)){
+  keydown({key:'Escape',target:canvas,synthetic:true,preventDefault(){}});
+  padCursorMode=false;padCursor=null;reticle.hidden=true;
+ }
+ if(state.pushed(PAD.sprint)){
+  if(mode==='solo'||s.autoSprintVersion===1){padSprint=!padSprint;hint(padSprint?'Controller sprint on · starts at 25 stamina.':'Controller sprint off.');}
+ }
+ if(state.pushed(PAD.cursor)&&!cam.fp){
+  padCursorMode=!padCursorMode;padCursor=null;
+ }
+ if(state.pushed(PAD.zoomOut))zoom(-1);
+ if(state.pushed(PAD.zoomIn))zoom(1);
+ if(state.pushed(PAD.inventory)){
+  if(placing?.type==='marketZone'){if(!placing.pending&&placing.points.length){placing.points.pop();hud(true);}}
+  else if(!placing){open('pack');return;}
+ }
+ if(state.pushed(PAD.spells)){
+  if(placing?.type==='marketZone')void interact();
+  else if(!placing){open('spellbook');return;}
+ }
+ // First-person remains behind the existing unlock. Where already enabled,
+ // the pad can drive it without a mouse pointer lock.
+ const [lx,ly]=state.look,look=Math.hypot(lx,ly)>.001;
+ if(cam.fp&&look){
+  cam.fp.yaw=(cam.fp.yaw+lx*2.8*dt)%(2*Math.PI);
+  cam.fp.pitch=Math.max(-1.42,Math.min(1.42,cam.fp.pitch-ly*2.15*dt));pointer=null;
+  localAim=[Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
+ }else if(!cam.fp&&(padCursorMode||placing)){
+  if(!padCursor||!!placing!==padWasPlacing)padCursor=[.5,.5];
+  padCursor=[Math.max(.025,Math.min(.975,padCursor[0]+lx*.72*dt)),Math.max(.04,Math.min(.96,padCursor[1]+ly*.88*dt))];
+  const e=pointForPad();pointer={x:e.clientX,y:e.clientY};
+  if(placing)cursor=screen(e);
+  reticle.style.left=(canvas.offsetLeft+canvas.clientWidth*padCursor[0])+'px';
+  reticle.style.top=(canvas.offsetTop+canvas.clientHeight*padCursor[1])+'px';reticle.hidden=false;
+ }else{
+  reticle.hidden=true;padCursor=null;
+  if(look){
+   pointer=null;
+   const q=drawingRelief?screenShift3d(cam,lx,ly):{x:lx,y:ly};localAim=realmMotionVector(q.x,q.y);
+  }else if((state.move[0]||state.move[1])&&!localAim){
+   pointer=null;
+   const [u,v]=state.move,q=drawingRelief?screenShift3d(cam,u,v):{x:u,y:v};localAim=realmMotionVector(q.x,q.y);
+  }
+ }
+ padWasPlacing=!!placing;
+ sample(now);setPadMovement(...(padMovementNeedsCenter?[0,0]:state.move));
+ const guarding=!placing&&!padGuardNeedsRelease&&state.down(PAD.guard);
+ if(guarding!==guardInputs.has('gamepad'))blockInput('gamepad',guarding);
+ if(state.pushed(PAD.accept))padClick();
+ else if(state.pushed(PAD.attack)&&!placing)void primaryAction(padCursor?targetAt(screen(pointForPad())):null);
+}
+window.addEventListener('blur',()=>{realmPad.reset();clearPadInput(performance.now());reticle.hidden=true;});
+document.addEventListener('keydown',e=>{
+ // Some console browsers expose gamepad buttons as navigation keys too.
+ // Do not suppress actual keyboard, mouse or touch events.
+ if(padReady&&typeof e.key==='string'&&e.key.startsWith('Gamepad'))e.preventDefault();
+},true);
 function zoomMinimum(){return s.settlementGen>=3?Math.min(1.05,cam.w/800):Math.min(2.0,cam.w/270);}
 function zoomRange(){return Math.log(Math.max(36,Math.min(cam.w/5.3,cam.h/3.5))/zoomMinimum());}
 function zoomScale(){return zoomMinimum()*Math.exp(zoomRange()*cam.f);
@@ -2082,6 +2195,7 @@ function frame(t){
   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
  }
  if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
+ pollRealmGamepad(t);
  sample(t);
  if(t-renderAt>=1000/72){
   if(document.hidden){requestAnimationFrame(frame);return;}
