@@ -281,7 +281,7 @@ function cascadeVoxelSpill(s,a,b,stock,budget){
   if(!best)return;
   const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim)-vsEps)/VOXEL_HEIGHT));
   const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
-   best.rim>from.bed+.035?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
+   best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
   budget.left-=n;stock=n;a=from;b=best.b;
  }
