@@ -76,17 +76,52 @@ function prepareConnectedRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  if(pending.length)markWaterChanged(s);
  return true;
 }
-const riverChartTarget=s=>s.waterPacking===80?6:s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+// Activation never walks the save or changes any existing stock. Charted
+// river reaches are revised once through the ordinary bounded survey clock.
+export function enableFullerWater(s){
+ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
+ s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
+}
+const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
+// The balance uses whole water packets. Deterministic fractional rounding
+// avoids bias toward +33% on common three-packet banks: e.g. exactly 1/5
+// more when the stock is a multiple of five, otherwise within one packet.
+function fullerRiverQuantity(s,x,y,n){
+ return n+Math.floor(n/5)+Number(hash(s.seed,x,y,1219)<(n%5)/5);
+}
+function topUpChartedRiver(s,cx,cy,id,chart){
+ const pending=[],beds=s.riverBeds??={},feeds=s.waterFeeds??={};let need=0;
+ const coords=cellKey(cx,cy),sites=Object.values(s.construction??{});
+ if(!s.earth?.[coords])for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+  const k=cellKey(x,y),stock=feeds[k]??0;
+  if(!beds[k]||stock<1||s.voxelWater?.[k]||s.sedimentBed?.[k]||s.sedimentLoad?.[k]||
+     s.voxelStrata?.[k]||s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+     Object.hasOwn(s.tileEarth??{},k)||s.waters?.[k]?.used)continue;
+  const kind=terrain(s,x,y);
+  if((kind!=='river'&&kind!=='sand')||marineWaterAt(s,x,y,kind)||wallBlocks(s,x+.5,y+.5,.64)||
+     sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
+     nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
+  const extra=fullerRiverQuantity(s,x,y,stock)-stock,cut=beds[k]+extra/8;
+  if(extra&&cut<=100){pending.push([k,x,y,stock+extra,cut]);need+=extra;}
+ }
+ if(need&&!drawOceanWater(s,need))return false;
+ chart[id]=7;
+ for(const [k,x,y,stock,cut] of pending){feeds[k]=stock;beds[k]=cut;wakeVoxel(s,x,y);}
+ if(need){s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
+ return true;
+}
 function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
- const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal===6;
+ const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal>=6,fuller=goal===7;
+ if(fuller&&existing===6)return topUpChartedRiver(s,cx,cy,id,chart);
  const surveyUnit=waterUnitHeight(s),sites=wide?Object.values(s.construction??{}):[];
  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
  let need=0,channel=false,extraFeeds=0,extraBeds=0;
  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
  const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
    (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
- const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+ const protectedTile=(x,y,k)=>fuller&&(s.earth?.[id]||Object.hasOwn(s.tileEarth??{},k)||s.sedimentBed?.[k]||
+   s.sedimentLoad?.[k]||(!beds[k]&&s.voxelWater?.[k]))||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
    (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
    wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
@@ -111,7 +146,8 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
   // A broad shallow shoulder shares the graded waterline, instead of
   // becoming a second trough. The coastal taper meets the same estuary.
-  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
+  const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
+  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
@@ -131,7 +167,7 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
- chart[id]=goal;
+ chart[id]=fuller&&existing?6:goal;
  for(const [x,y,k,stored,mobile,cut,clearance] of pending){
   beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
   if(mobile)pools[k]=mobile;else delete pools[k];

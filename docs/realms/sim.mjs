@@ -7739,14 +7739,15 @@ function mixedCampArrival(s,d,t){
  if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
  if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
  if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
- t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;t.foundAt=s.time;t.foundingBand=band.id;
+ t.roster=members.map(n=>n.id);t.stage='founding';t.met=true;t.foundAt=s.time;t.foundingBand=band.id;
  for(const n of members){
-  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
+  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:smartHostileKin(n)!=='Goblin'&&distance(n,t)>6.5,arrivalLimit:s.time+115});
   mixedCampRole(n);
   if(n.arriving)n.campDuty='arriving';
  }
  delete t.expeditionBand;delete band.founding;band.settled=t.id;
  noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
+ noteWorld(s,'faction.founders_met',{town:t.id,members:builders.map(n=>n.id)});
  return true;
 }
 function rallyOrc(s,t,n){
@@ -7931,6 +7932,76 @@ function timberCampRoles(s,live,all){
  const jobs=['gatherer','lumber','store','market'].map(type=>all.find(b=>b.type===type)).filter(Boolean);
  for(let i=0;i<civilians.length;i++)civilians[i].job=jobs.length?jobs[i%jobs.length].id:null;
 }
+const campWatchGeometry=new WeakMap();
+function campWatchPoint(s,t,p){
+ const owner=sector(s,p.x,p.y);
+ return (!owner||owner===t.flag)&&sameRealmLand(s,t,p)&&!wetPlacementTile(s,p.x,p.y)&&
+  !blocked(s,p.x,p.y)&&!buildingAt(s,p.x,p.y,.12);
+}
+function campWatchRoute(s,t,phase,buildings){
+ const radius=phase==='camp'?Math.min(12,Math.max(6,...buildings.map(b=>distance(t,b)+b.radius+1.8))):6.2;
+ const key=[phase,radius,s.mapRevision,s.geology?.revision,t.x,t.y,t.flag].join(':');
+ const cached=campWatchGeometry.get(t);
+ if(cached?.key===key)return cached.points;
+ const start=hash(s.seed,Math.floor(t.x),Math.floor(t.y),2647)*Math.PI*2,points=[];
+ for(let i=0;i<8;i++){
+  const angle=start+i*Math.PI/4;
+  for(const [dr,da] of [[0,0],[-.8,.12],[.7,-.14],[-1.6,0],[1.35,.20]]){
+   const x=t.x+Math.cos(angle+da)*(radius+dr),y=t.y+Math.sin(angle+da)*(radius+dr);
+   const dx=-Math.sin(angle+da)*.44,dy=Math.cos(angle+da)*.44;
+   const point={x,y},left={x:x+dx,y:y+dy},right={x:x-dx,y:y-dy};
+   if(campWatchPoint(s,t,point)&&campWatchPoint(s,t,left)&&campWatchPoint(s,t,right)){
+    points.push({point,left,right});break;
+   }
+  }
+ }
+ campWatchGeometry.set(t,{key,points});
+ return points;
+}
+function campWatchFree(s,n){
+ return !n.frontierNeed&&!n.orcChallenge&&!n.battleRetreat&&!n.battleRally?.target&&!attackInProgress(n,s.time)&&
+  !(n.guardUntil>s.time)&&foeDrivenAt.get(n)!==s.time;
+}
+function orcCampWatch(s,t,live,flag){
+ const chief=orcChief(s,t);
+ if(!chief||!t.goblinWorkforce||t.warKind!=='Orc')return;
+ const watch=live.filter(n=>n!==chief&&n.camp===t.id&&!n.arriving&&!n.event&&smartHostileKin(n)==='Orc')
+  .sort((a,b)=>a.id.localeCompare(b.id));
+ const buildings=flag?.hp?buildingsOf(s,null,t.flag):[];
+ const phase=buildings.some(b=>b.type==='store')&&buildings.some(b=>HOUSING.includes(b.type))?'camp':'founding';
+ const patrols=watch.length<2?0:Math.max(1,Math.floor((watch.length-1)/3)),sentries=watch.slice(patrols*2);
+ // A small band can still pair its two warriors: the chief keeps watch
+ // until there are enough warriors to staff both assignments.
+ if(!sentries.length&&!chief.event)sentries.push(chief);
+ const signature=JSON.stringify([phase,sentries.map(n=>n.id),watch.slice(0,patrols*2).map(n=>n.id)]);
+ if(t.campWatch?.signature!==signature){
+  t.campWatch={phase,signature,posts:sentries.map(n=>n.id),pairs:Array.from({length:patrols},(_,i)=>({
+   ids:[watch[i*2].id,watch[i*2+1].id],leg:i*3,until:s.time+30
+  }))};
+ }
+ const points=campWatchRoute(s,t,phase,buildings);
+ if(!points.length)return;
+ for(const [i,n] of sentries.entries()){
+  if(!campWatchFree(s,n)||n.id===t.recruiting?.worker||n===chief&&t.claiming)continue;
+  const q=points[Math.floor(i*points.length/sentries.length)].point;
+  if(distance(n,q)>.42)walk(s,n,q,.5,2.5);
+  else aimToward(n,q.x-t.x,q.y-t.y);
+ }
+ for(const pair of t.campWatch.pairs){
+  const units=pair.ids.map(id=>s.foes[id]);
+  if(units.some(n=>!campWatchFree(s,n)||n.id===t.recruiting?.worker)){pair.until=s.time+30;continue;}
+  let q=points[pair.leg%points.length];
+  if(units.every((n,i)=>distance(n,i?q.right:q.left)<.72)||s.time>=pair.until){
+   pair.leg=(pair.leg+1)%points.length;pair.until=s.time+30;
+   q=points[pair.leg];
+  }
+  const gaps=units.map((n,i)=>distance(n,i?q.right:q.left));
+  for(const [i,n] of units.entries())if(gaps[i]>.27){
+   const pace=gaps[1-i]-gaps[i]>1.7?1.32:2.65;
+   walk(s,n,i?q.right:q.left,.5,pace);
+  }
+ }
+}
 function livingFactionWork(s,d,dt){
  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
  for(const t of towns){
@@ -7992,6 +8063,7 @@ function livingFactionWork(s,d,dt){
    orcRecruit(s,d,t,live,capacity,dt);
    orcBoundary(s,t,dt);
   }
+  orcCampWatch(s,t,live,flag);
   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
    (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
   if(!hands.length)continue;
@@ -8020,13 +8092,26 @@ function livingFactionWork(s,d,dt){
    }
    if(!t.met){
     const radius=timber?3.3:1.55;
-    for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
-    if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
+    // Save migration: a mixed party that already physically arrived need
+    // not repeat the old shoulder-to-shoulder assembly waypoint.
+    const assembling=!(t.goblinWorkforce&&orcChief(s,t)&&hands.some(n=>distance(n,t)<6.5));
+    if(assembling){
+     for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
+     if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
+    }
     t.met=true;t.stage='founding';noteWorld(s,'faction.founders_met',{town:t.id,members:hands.map(n=>n.id)});
    }
    if(timber){
     const targets=campClearingTargets(s,t,t,3.3,true);
-    if(targets.length){workCampClearing(s,hands,targets,dt);continue;}
+    if(targets.length){
+     if(t.goblinWorkforce&&targets.length<hands.length){
+      const occupied=new Set(targets.map(q=>q.key));
+      const outside=campClearingTargets(s,t,t,5.35,true).filter(q=>!occupied.has(q.key)&&q.kind!=='spring');
+      workCampClearing(s,hands.slice(0,targets.length),targets,dt);
+      workCampClearing(s,hands.slice(targets.length),outside.length?outside:targets,dt);
+     }else workCampClearing(s,hands,targets,dt);
+     continue;
+    }
     // Clearing comes first, then workers bring its actual wood to the camp cache.
     // The first builder may have done much of the felling.
     const drops=hands.filter(n=>(n.pack.wood??0)>0&&(!attackInProgress(n,s.time)));
@@ -8075,9 +8160,12 @@ function livingFactionWork(s,d,dt){
   }
   const available=n=>!n.task&&(!(timber||t.goblinWorkforce)||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time);
   const builder=t.project&&(hands.find(n=>n.id===t.project.haul?.courier&&available(n))??hands.find(available));
+  const plot=t.project,lotWork=timber&&flag&&t.goblinWorkforce&&plot?
+   campClearingTargets(s,t,plot,townBody(s,type)*1.09+.85,true):[];
+  const lotHands=lotWork.length?workCampClearing(s,hands.filter(n=>available(n)&&n.id!==plot.haul?.courier),lotWork,dt):null;
   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
    const b=t.project;b.materials??={};b.flag??=t.flag;
-   if(s.retribution&&!siteReady(b,costs)){
+   if(s.retribution&&!siteReady(b,costs)&&!lotHands?.has(builder)){
     if(depot)deliverWork(s,builder,b,costs,b.materials,b,dt);
     else{
      // A founding party has only its rally-point supply cache until a storehouse exists.
@@ -8091,9 +8179,9 @@ function livingFactionWork(s,d,dt){
     }
    }
    const pending=s.retribution&&!siteReady(b,costs);
-   const plotNodes=timber&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
+   const plotNodes=timber&&!lotWork.length&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
    const tending=plotNodes?.length?workCampClearing(s,[builder],plotNodes,dt):null;
-   const result=pending||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
+   const result=pending||lotWork.length||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
    if(result===1){
     const built=townHouse(s,t,type,b.x,b.y,type==='store'?t.basket:{},b.facing,b.angle);
     t.project=null;
@@ -8113,12 +8201,12 @@ function livingFactionWork(s,d,dt){
     else if(!s.retribution||pendingHaul(s,b,b)&&(!count(b.materials)||depositDrop(s,b,b.materials,t.flag)))t.project=null;
    }
   }
-  const trim=timber&&flag&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
+  const trim=timber&&flag&&!lotWork.length&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
    (n.job===depot?.id||!n.job));
   const trimming=trim&&campClearingTargets(s,t,t,4.7).filter(q=>!['spring','bush'].includes(q.kind));
   const yardHands=trimming?.length?workCampClearing(s,[trim],trimming,dt):null;
   for(const n of hands){
-   n.campDuty='labor';if(n===builder||yardHands?.has(n))continue;
+   n.campDuty='labor';if(n===builder||lotHands?.has(n)||yardHands?.has(n))continue;
    if(hostile&&nearCombat(s,n.x,n.y,7).some(o=>!o.bed&&isEnemyOf(s,n,o)&&distance(n,o)<6.5))continue;
    const job=n.task?.kind==='road'?s.roadJobs[n.task.id]:null;
    if(job&&job.phase!=='complete'){
@@ -8358,6 +8446,11 @@ function eliteRegiment(s,t,ranks,size){
  const chief=orcChief(s,t);
  const ready=ranks.filter(n=>!n.frontierNeed&&!n.arriving&&!n.task&&!n.event);
  if(!chief)return ready.slice(0,size);
+ // A field party must leave a pair to patrol, plus a third Orc for a
+ // detached post when numbers permit; the chief covers a small camp.
+ const home=t.campWatch?Math.min(ready.length,ready.length>=7?3:2):0;
+ size=Math.min(size,ready.length-home);
+ if(!size)return [];
  const veteran=ready.find(n=>hostileVeteran(n)&&n.eliteUnder===chief.id&&n.id!==chief.id);
  if(!veteran)return ready.slice(0,size);
  // The patrol owns its own list, not the chief's entire field army.
@@ -8445,6 +8538,7 @@ function startRaid(s,target,r,origin=null){
  const depot=buildingsOf(s,'store',camp.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
  const size=seededHostileSize(s.seed,Math.floor(camp.x),Math.floor(camp.y),'raid',Math.floor(s.time/realmDayLength(s)));
  const party=eliteRegiment(s,camp,armedResidents(s,camp),size);
+ if(party.length<3)return false;
  const flag=s.buildings[target.flag],approach=flag&&nearestRoad(s,flag,7)||target;
  const conflict=target.kind==='warcamp'?warKey(camp.flag,target.flag):null;
  const e=planCampRegiment(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});

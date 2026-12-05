@@ -1,0 +1,770 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
++<ul><li>Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.</li><li>Goblins start clearing when the party arrives and tackle new building plots together.</li><li>Natural bodies of water hold about 20% more water. Each bucket still draws the same amount.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
+ <ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
+ <ul><li>The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.</li><li>Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged.</li></ul></details>
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -76,17 +76,52 @@
+  if(pending.length)markWaterChanged(s);
+  return true;
+ }
+-const riverChartTarget=s=>s.waterPacking===80?6:s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++// Activation never walks the save or changes any existing stock. Charted
++// river reaches are revised once through the ordinary bounded survey clock.
++export function enableFullerWater(s){
++ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
++ s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
++}
++const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++// The balance uses whole water packets. Deterministic fractional rounding
++// avoids bias toward +33% on common three-packet banks: e.g. exactly 1/5
++// more when the stock is a multiple of five, otherwise within one packet.
++function fullerRiverQuantity(s,x,y,n){
++ return n+Math.floor(n/5)+Number(hash(s.seed,x,y,1219)<(n%5)/5);
++}
++function topUpChartedRiver(s,cx,cy,id,chart){
++ const pending=[],beds=s.riverBeds??={},feeds=s.waterFeeds??={};let need=0;
++ const coords=cellKey(cx,cy),sites=Object.values(s.construction??{});
++ if(!s.earth?.[coords])for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
++  const k=cellKey(x,y),stock=feeds[k]??0;
++  if(!beds[k]||stock<1||s.voxelWater?.[k]||s.sedimentBed?.[k]||s.sedimentLoad?.[k]||
++     s.voxelStrata?.[k]||s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
++     Object.hasOwn(s.tileEarth??{},k)||s.waters?.[k]?.used)continue;
++  const kind=terrain(s,x,y);
++  if((kind!=='river'&&kind!=='sand')||marineWaterAt(s,x,y,kind)||wallBlocks(s,x+.5,y+.5,.64)||
++     sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
++     nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
++  const extra=fullerRiverQuantity(s,x,y,stock)-stock,cut=beds[k]+extra/8;
++  if(extra&&cut<=100){pending.push([k,x,y,stock+extra,cut]);need+=extra;}
++ }
++ if(need&&!drawOceanWater(s,need))return false;
++ chart[id]=7;
++ for(const [k,x,y,stock,cut] of pending){feeds[k]=stock;beds[k]=cut;wakeVoxel(s,x,y);}
++ if(need){s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
++ return true;
++}
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
+- const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal===6;
++ const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal>=6,fuller=goal===7;
++ if(fuller&&existing===6)return topUpChartedRiver(s,cx,cy,id,chart);
+  const surveyUnit=waterUnitHeight(s),sites=wide?Object.values(s.construction??{}):[];
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
+  const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
+    (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
+- const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++ const protectedTile=(x,y,k)=>fuller&&(s.earth?.[id]||Object.hasOwn(s.tileEarth??{},k)||s.sedimentBed?.[k]||
++   s.sedimentLoad?.[k]||(!beds[k]&&s.voxelWater?.[k]))||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+    (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
+    wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
+    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+@@ -111,7 +146,8 @@
+   const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
+   // A broad shallow shoulder shares the graded waterline, instead of
+   // becoming a second trough. The coastal taper meets the same estuary.
+-  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
+   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
+   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
+@@ -131,7 +167,7 @@
+  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+- chart[id]=goal;
++ chart[id]=fuller&&existing?6:goal;
+  for(const [x,y,k,stored,mobile,cut,clearance] of pending){
+   beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -7739,14 +7739,15 @@
+  if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
+  if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
+  if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
+- t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;t.foundAt=s.time;t.foundingBand=band.id;
++ t.roster=members.map(n=>n.id);t.stage='founding';t.met=true;t.foundAt=s.time;t.foundingBand=band.id;
+  for(const n of members){
+-  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
++  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:smartHostileKin(n)!=='Goblin'&&distance(n,t)>6.5,arrivalLimit:s.time+115});
+   mixedCampRole(n);
+   if(n.arriving)n.campDuty='arriving';
+  }
+  delete t.expeditionBand;delete band.founding;band.settled=t.id;
+  noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
++ noteWorld(s,'faction.founders_met',{town:t.id,members:builders.map(n=>n.id)});
+  return true;
+ }
+ function rallyOrc(s,t,n){
+@@ -7931,6 +7932,76 @@
+  const jobs=['gatherer','lumber','store','market'].map(type=>all.find(b=>b.type===type)).filter(Boolean);
+  for(let i=0;i<civilians.length;i++)civilians[i].job=jobs.length?jobs[i%jobs.length].id:null;
+ }
++const campWatchGeometry=new WeakMap();
++function campWatchPoint(s,t,p){
++ const owner=sector(s,p.x,p.y);
++ return (!owner||owner===t.flag)&&sameRealmLand(s,t,p)&&!wetPlacementTile(s,p.x,p.y)&&
++  !blocked(s,p.x,p.y)&&!buildingAt(s,p.x,p.y,.12);
++}
++function campWatchRoute(s,t,phase,buildings){
++ const radius=phase==='camp'?Math.min(12,Math.max(6,...buildings.map(b=>distance(t,b)+b.radius+1.8))):6.2;
++ const key=[phase,radius,s.mapRevision,s.geology?.revision,t.x,t.y,t.flag].join(':');
++ const cached=campWatchGeometry.get(t);
++ if(cached?.key===key)return cached.points;
++ const start=hash(s.seed,Math.floor(t.x),Math.floor(t.y),2647)*Math.PI*2,points=[];
++ for(let i=0;i<8;i++){
++  const angle=start+i*Math.PI/4;
++  for(const [dr,da] of [[0,0],[-.8,.12],[.7,-.14],[-1.6,0],[1.35,.20]]){
++   const x=t.x+Math.cos(angle+da)*(radius+dr),y=t.y+Math.sin(angle+da)*(radius+dr);
++   const dx=-Math.sin(angle+da)*.44,dy=Math.cos(angle+da)*.44;
++   const point={x,y},left={x:x+dx,y:y+dy},right={x:x-dx,y:y-dy};
++   if(campWatchPoint(s,t,point)&&campWatchPoint(s,t,left)&&campWatchPoint(s,t,right)){
++    points.push({point,left,right});break;
++   }
++  }
++ }
++ campWatchGeometry.set(t,{key,points});
++ return points;
++}
++function campWatchFree(s,n){
++ return !n.frontierNeed&&!n.orcChallenge&&!n.battleRetreat&&!n.battleRally?.target&&!attackInProgress(n,s.time)&&
++  !(n.guardUntil>s.time)&&foeDrivenAt.get(n)!==s.time;
++}
++function orcCampWatch(s,t,live,flag){
++ const chief=orcChief(s,t);
++ if(!chief||!t.goblinWorkforce||t.warKind!=='Orc')return;
++ const watch=live.filter(n=>n!==chief&&n.camp===t.id&&!n.arriving&&!n.event&&smartHostileKin(n)==='Orc')
++  .sort((a,b)=>a.id.localeCompare(b.id));
++ const buildings=flag?.hp?buildingsOf(s,null,t.flag):[];
++ const phase=buildings.some(b=>b.type==='store')&&buildings.some(b=>HOUSING.includes(b.type))?'camp':'founding';
++ const patrols=watch.length<2?0:Math.max(1,Math.floor((watch.length-1)/3)),sentries=watch.slice(patrols*2);
++ // A small band can still pair its two warriors: the chief keeps watch
++ // until there are enough warriors to staff both assignments.
++ if(!sentries.length&&!chief.event)sentries.push(chief);
++ const signature=JSON.stringify([phase,sentries.map(n=>n.id),watch.slice(0,patrols*2).map(n=>n.id)]);
++ if(t.campWatch?.signature!==signature){
++  t.campWatch={phase,signature,posts:sentries.map(n=>n.id),pairs:Array.from({length:patrols},(_,i)=>({
++   ids:[watch[i*2].id,watch[i*2+1].id],leg:i*3,until:s.time+30
++  }))};
++ }
++ const points=campWatchRoute(s,t,phase,buildings);
++ if(!points.length)return;
++ for(const [i,n] of sentries.entries()){
++  if(!campWatchFree(s,n)||n.id===t.recruiting?.worker||n===chief&&t.claiming)continue;
++  const q=points[Math.floor(i*points.length/sentries.length)].point;
++  if(distance(n,q)>.42)walk(s,n,q,.5,2.5);
++  else aimToward(n,q.x-t.x,q.y-t.y);
++ }
++ for(const pair of t.campWatch.pairs){
++  const units=pair.ids.map(id=>s.foes[id]);
++  if(units.some(n=>!campWatchFree(s,n)||n.id===t.recruiting?.worker)){pair.until=s.time+30;continue;}
++  let q=points[pair.leg%points.length];
++  if(units.every((n,i)=>distance(n,i?q.right:q.left)<.72)||s.time>=pair.until){
++   pair.leg=(pair.leg+1)%points.length;pair.until=s.time+30;
++   q=points[pair.leg];
++  }
++  const gaps=units.map((n,i)=>distance(n,i?q.right:q.left));
++  for(const [i,n] of units.entries())if(gaps[i]>.27){
++   const pace=gaps[1-i]-gaps[i]>1.7?1.32:2.65;
++   walk(s,n,i?q.right:q.left,.5,pace);
++  }
++ }
++}
+ function livingFactionWork(s,d,dt){
+  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
+  for(const t of towns){
+@@ -7992,6 +8063,7 @@
+    orcRecruit(s,d,t,live,capacity,dt);
+    orcBoundary(s,t,dt);
+   }
++  orcCampWatch(s,t,live,flag);
+   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
+    (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+@@ -8020,13 +8092,26 @@
+    }
+    if(!t.met){
+     const radius=timber?3.3:1.55;
+-    for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
+-    if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
++    // Save migration: a mixed party that already physically arrived need
++    // not repeat the old shoulder-to-shoulder assembly waypoint.
++    const assembling=!(t.goblinWorkforce&&orcChief(s,t)&&hands.some(n=>distance(n,t)<6.5));
++    if(assembling){
++     for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
++     if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
++    }
+     t.met=true;t.stage='founding';noteWorld(s,'faction.founders_met',{town:t.id,members:hands.map(n=>n.id)});
+    }
+    if(timber){
+     const targets=campClearingTargets(s,t,t,3.3,true);
+-    if(targets.length){workCampClearing(s,hands,targets,dt);continue;}
++    if(targets.length){
++     if(t.goblinWorkforce&&targets.length<hands.length){
++      const occupied=new Set(targets.map(q=>q.key));
++      const outside=campClearingTargets(s,t,t,5.35,true).filter(q=>!occupied.has(q.key)&&q.kind!=='spring');
++      workCampClearing(s,hands.slice(0,targets.length),targets,dt);
++      workCampClearing(s,hands.slice(targets.length),outside.length?outside:targets,dt);
++     }else workCampClearing(s,hands,targets,dt);
++     continue;
++    }
+     // Clearing comes first, then workers bring its actual wood to the camp cache.
+     // The first builder may have done much of the felling.
+     const drops=hands.filter(n=>(n.pack.wood??0)>0&&(!attackInProgress(n,s.time)));
+@@ -8075,9 +8160,12 @@
+   }
+   const available=n=>!n.task&&(!(timber||t.goblinWorkforce)||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time);
+   const builder=t.project&&(hands.find(n=>n.id===t.project.haul?.courier&&available(n))??hands.find(available));
++  const plot=t.project,lotWork=timber&&flag&&t.goblinWorkforce&&plot?
++   campClearingTargets(s,t,plot,townBody(s,type)*1.09+.85,true):[];
++  const lotHands=lotWork.length?workCampClearing(s,hands.filter(n=>available(n)&&n.id!==plot.haul?.courier),lotWork,dt):null;
+   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
+    const b=t.project;b.materials??={};b.flag??=t.flag;
+-   if(s.retribution&&!siteReady(b,costs)){
++   if(s.retribution&&!siteReady(b,costs)&&!lotHands?.has(builder)){
+     if(depot)deliverWork(s,builder,b,costs,b.materials,b,dt);
+     else{
+      // A founding party has only its rally-point supply cache until a storehouse exists.
+@@ -8091,9 +8179,9 @@
+     }
+    }
+    const pending=s.retribution&&!siteReady(b,costs);
+-   const plotNodes=timber&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
++   const plotNodes=timber&&!lotWork.length&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
+    const tending=plotNodes?.length?workCampClearing(s,[builder],plotNodes,dt):null;
+-   const result=pending||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
++   const result=pending||lotWork.length||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
+    if(result===1){
+     const built=townHouse(s,t,type,b.x,b.y,type==='store'?t.basket:{},b.facing,b.angle);
+     t.project=null;
+@@ -8113,12 +8201,12 @@
+     else if(!s.retribution||pendingHaul(s,b,b)&&(!count(b.materials)||depositDrop(s,b,b.materials,t.flag)))t.project=null;
+    }
+   }
+-  const trim=timber&&flag&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
++  const trim=timber&&flag&&!lotWork.length&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
+    (n.job===depot?.id||!n.job));
+   const trimming=trim&&campClearingTargets(s,t,t,4.7).filter(q=>!['spring','bush'].includes(q.kind));
+   const yardHands=trimming?.length?workCampClearing(s,[trim],trimming,dt):null;
+   for(const n of hands){
+-   n.campDuty='labor';if(n===builder||yardHands?.has(n))continue;
++   n.campDuty='labor';if(n===builder||lotHands?.has(n)||yardHands?.has(n))continue;
+    if(hostile&&nearCombat(s,n.x,n.y,7).some(o=>!o.bed&&isEnemyOf(s,n,o)&&distance(n,o)<6.5))continue;
+    const job=n.task?.kind==='road'?s.roadJobs[n.task.id]:null;
+    if(job&&job.phase!=='complete'){
+@@ -8358,6 +8446,11 @@
+  const chief=orcChief(s,t);
+  const ready=ranks.filter(n=>!n.frontierNeed&&!n.arriving&&!n.task&&!n.event);
+  if(!chief)return ready.slice(0,size);
++ // A field party must leave a pair to patrol, plus a third Orc for a
++ // detached post when numbers permit; the chief covers a small camp.
++ const home=t.campWatch?Math.min(ready.length,ready.length>=7?3:2):0;
++ size=Math.min(size,ready.length-home);
++ if(!size)return [];
+  const veteran=ready.find(n=>hostileVeteran(n)&&n.eliteUnder===chief.id&&n.id!==chief.id);
+  if(!veteran)return ready.slice(0,size);
+  // The patrol owns its own list, not the chief's entire field army.
+@@ -8445,6 +8538,7 @@
+  const depot=buildingsOf(s,'store',camp.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
+  const size=seededHostileSize(s.seed,Math.floor(camp.x),Math.floor(camp.y),'raid',Math.floor(s.time/realmDayLength(s)));
+  const party=eliteRegiment(s,camp,armedResidents(s,camp),size);
++ if(party.length<3)return false;
+  const flag=s.buildings[target.flag],approach=flag&&nearestRoad(s,flag,7)||target;
+  const conflict=target.kind==='warcamp'?warKey(camp.flag,target.flag):null;
+  const e=planCampRegiment(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -18,7 +18,7 @@
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+ import {industryStation,INDUSTRY_FOOD,REALM_FORAGE} from './industry.mjs';
+-import {enableOceanCycle} from './hydrology.mjs';
++import {enableOceanCycle,enableFullerWater} from './hydrology.mjs';
+ import {renderRealmShop,installRealmShop} from './shop-ui.mjs';
+ import {renderRealmForge} from './gear-ui.mjs';
+ import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
+@@ -489,7 +489,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){sealRealmAppearances(s);enableRoyalRealms(s);enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableSteadyWater(s,true,true,true,true,true);enableFullerWater(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1405,7 +1405,13 @@
+  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
+  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+  // and sediment keep their exact independent units on the shaped bed.
+- return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
++ // Keep the complete intertidal profile unchanged. Farther down, the
++ // unchanged tide lies over a seafloor that is one fifth deeper.
++ const seaDepth=naturalSea&&!s.tileEarth?.[tile]&&!s.voxelStrata?.[tile]&&!s.earth?.[cellKey(...chunkAt(x,y))]&&
++   !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
++   bed*.2*terrainFade((-bed-.20)/.12):0;
++ return bed+seaDepth+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -1534,8 +1540,8 @@
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
+  // Surveyed estuary water is finite river water on a coastal sand bed.
+- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?3:2;
+- return t==='river'?35:0;
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2;
++ return t==='river'?(s.waterVolumeVersion===1?42:35):0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+ // Freshwater pools and low coastal shore also exclude ordinary placement.
+@@ -1564,7 +1570,7 @@
+ export function oceanWaterAvailable(s){
+  const state=s.waterCycle;
+  if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
+- return Math.max(0,OCEAN_REFERENCE_UNITS-(state.taken-state.returned));
++ return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)-(state.taken-state.returned));
+ }
+ export function drawOceanWater(s,n){
+  if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
+@@ -1920,7 +1926,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6&&value!==7)throw Error('A saved river survey is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+    if(field==='nodes'){
+@@ -1932,7 +1938,7 @@
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+-   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
++   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35))))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+     throw Error('A saved sediment bed height is invalid.');
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -76,17 +76,52 @@
+  if(pending.length)markWaterChanged(s);
+  return true;
+ }
+-const riverChartTarget=s=>s.waterPacking===80?6:s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++// Activation never walks the save or changes any existing stock. Charted
++// river reaches are revised once through the ordinary bounded survey clock.
++export function enableFullerWater(s){
++ if(!riverStreaming(s)||s.waterPacking!==80||s.waterVolumeVersion===1)return false;
++ s.waterVolumeVersion=1;s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);return true;
++}
++const riverChartTarget=s=>s.waterPacking===80?(s.waterVolumeVersion===1?7:6):s.waterPacking===40?5:s.deepRiverVersion===2?4:s.deepRiverVersion===1?3:2;
++// The balance uses whole water packets. Deterministic fractional rounding
++// avoids bias toward +33% on common three-packet banks: e.g. exactly 1/5
++// more when the stock is a multiple of five, otherwise within one packet.
++function fullerRiverQuantity(s,x,y,n){
++ return n+Math.floor(n/5)+Number(hash(s.seed,x,y,1219)<(n%5)/5);
++}
++function topUpChartedRiver(s,cx,cy,id,chart){
++ const pending=[],beds=s.riverBeds??={},feeds=s.waterFeeds??={};let need=0;
++ const coords=cellKey(cx,cy),sites=Object.values(s.construction??{});
++ if(!s.earth?.[coords])for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
++  const k=cellKey(x,y),stock=feeds[k]??0;
++  if(!beds[k]||stock<1||s.voxelWater?.[k]||s.sedimentBed?.[k]||s.sedimentLoad?.[k]||
++     s.voxelStrata?.[k]||s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
++     Object.hasOwn(s.tileEarth??{},k)||s.waters?.[k]?.used)continue;
++  const kind=terrain(s,x,y);
++  if((kind!=='river'&&kind!=='sand')||marineWaterAt(s,x,y,kind)||wallBlocks(s,x+.5,y+.5,.64)||
++     sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
++     nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2))continue;
++  const extra=fullerRiverQuantity(s,x,y,stock)-stock,cut=beds[k]+extra/8;
++  if(extra&&cut<=100){pending.push([k,x,y,stock+extra,cut]);need+=extra;}
++ }
++ if(need&&!drawOceanWater(s,need))return false;
++ chart[id]=7;
++ for(const [k,x,y,stock,cut] of pending){feeds[k]=stock;beds[k]=cut;wakeVoxel(s,x,y);}
++ if(need){s.mapRevision=(s.mapRevision??0)+1;markWaterChanged(s);}
++ return true;
++}
+ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
+  const existing=chart[id],pools=s.voxelWater??={},feeds=s.waterFeeds??={},beds=s.riverBeds??={},pending=[];
+- const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal===6;
++ const compact=s.deepRiverVersion===2,goal=riverChartTarget(s),wide=goal>=5,fine=goal>=6,fuller=goal===7;
++ if(fuller&&existing===6)return topUpChartedRiver(s,cx,cy,id,chart);
+  const surveyUnit=waterUnitHeight(s),sites=wide?Object.values(s.construction??{}):[];
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
+  const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
+    (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
+- const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
++ const protectedTile=(x,y,k)=>fuller&&(s.earth?.[id]||Object.hasOwn(s.tileEarth??{},k)||s.sedimentBed?.[k]||
++   s.sedimentLoad?.[k]||(!beds[k]&&s.voxelWater?.[k]))||feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+    (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
+    wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
+    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+@@ -111,7 +146,8 @@
+   const profile=riverCrossSection(s,x,y,opening?'river':kind);if(!profile)continue;
+   // A broad shallow shoulder shares the graded waterline, instead of
+   // becoming a second trough. The coastal taper meets the same estuary.
+-  const units=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const baseline=opening?3+Math.round(5*(1-shoulder)**2):profile.units;
++  const units=fuller&&!existing?fullerRiverQuantity(s,x,y,baseline):baseline;
+   const nominal=oldBed&&(!wide||existing<4)?profile.legacyUnits:units;
+   const priorGrade=profile.surface-(wide&&kind!=='sand'?Math.min(.24,Math.max(0,profile.surface-.04)*.65):0);
+   const target=priorGrade-(fine&&kind!=='sand'?Math.min(.055,Math.max(0,priorGrade-.028)*.29):0);
+@@ -131,7 +167,7 @@
+  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+- chart[id]=goal;
++ chart[id]=fuller&&existing?6:goal;
+  for(const [x,y,k,stored,mobile,cut,clearance] of pending){
+   beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
++<ul><li>Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.</li><li>Goblins start clearing when the party arrives and tackle new building plots together.</li><li>Natural bodies of water hold about 20% more water. Each bucket still draws the same amount.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
+ <ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
+ <ul><li>The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.</li><li>Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -7869,14 +7869,15 @@
+  if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
+  if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
+  if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
+- t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;t.foundAt=s.time;t.foundingBand=band.id;
++ t.roster=members.map(n=>n.id);t.stage='founding';t.met=true;t.foundAt=s.time;t.foundingBand=band.id;
+  for(const n of members){
+-  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
++  Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:smartHostileKin(n)!=='Goblin'&&distance(n,t)>6.5,arrivalLimit:s.time+115});
+   mixedCampRole(n);
+   if(n.arriving)n.campDuty='arriving';
+  }
+  delete t.expeditionBand;delete band.founding;band.settled=t.id;
+  noteWorld(s,'orc.founders_arrived',{town:t.id,leader:chief.id,members:t.roster.slice(),x:t.x,y:t.y});
++ noteWorld(s,'faction.founders_met',{town:t.id,members:builders.map(n=>n.id)});
+  return true;
+ }
+ function rallyOrc(s,t,n){
+@@ -8061,6 +8062,76 @@
+  const jobs=['gatherer','lumber','store','market'].map(type=>all.find(b=>b.type===type)).filter(Boolean);
+  for(let i=0;i<civilians.length;i++)civilians[i].job=jobs.length?jobs[i%jobs.length].id:null;
+ }
++const campWatchGeometry=new WeakMap();
++function campWatchPoint(s,t,p){
++ const owner=sector(s,p.x,p.y);
++ return (!owner||owner===t.flag)&&sameRealmLand(s,t,p)&&!wetPlacementTile(s,p.x,p.y)&&
++  !blocked(s,p.x,p.y)&&!buildingAt(s,p.x,p.y,.12);
++}
++function campWatchRoute(s,t,phase,buildings){
++ const radius=phase==='camp'?Math.min(12,Math.max(6,...buildings.map(b=>distance(t,b)+b.radius+1.8))):6.2;
++ const key=[phase,radius,s.mapRevision,s.geology?.revision,t.x,t.y,t.flag].join(':');
++ const cached=campWatchGeometry.get(t);
++ if(cached?.key===key)return cached.points;
++ const start=hash(s.seed,Math.floor(t.x),Math.floor(t.y),2647)*Math.PI*2,points=[];
++ for(let i=0;i<8;i++){
++  const angle=start+i*Math.PI/4;
++  for(const [dr,da] of [[0,0],[-.8,.12],[.7,-.14],[-1.6,0],[1.35,.20]]){
++   const x=t.x+Math.cos(angle+da)*(radius+dr),y=t.y+Math.sin(angle+da)*(radius+dr);
++   const dx=-Math.sin(angle+da)*.44,dy=Math.cos(angle+da)*.44;
++   const point={x,y},left={x:x+dx,y:y+dy},right={x:x-dx,y:y-dy};
++   if(campWatchPoint(s,t,point)&&campWatchPoint(s,t,left)&&campWatchPoint(s,t,right)){
++    points.push({point,left,right});break;
++   }
++  }
++ }
++ campWatchGeometry.set(t,{key,points});
++ return points;
++}
++function campWatchFree(s,n){
++ return !n.frontierNeed&&!n.orcChallenge&&!n.battleRetreat&&!n.battleRally?.target&&!attackInProgress(n,s.time)&&
++  !(n.guardUntil>s.time)&&foeDrivenAt.get(n)!==s.time;
++}
++function orcCampWatch(s,t,live,flag){
++ const chief=orcChief(s,t);
++ if(!chief||!t.goblinWorkforce||t.warKind!=='Orc')return;
++ const watch=live.filter(n=>n!==chief&&n.camp===t.id&&!n.arriving&&!n.event&&smartHostileKin(n)==='Orc')
++  .sort((a,b)=>a.id.localeCompare(b.id));
++ const buildings=flag?.hp?buildingsOf(s,null,t.flag):[];
++ const phase=buildings.some(b=>b.type==='store')&&buildings.some(b=>HOUSING.includes(b.type))?'camp':'founding';
++ const patrols=watch.length<2?0:Math.max(1,Math.floor((watch.length-1)/3)),sentries=watch.slice(patrols*2);
++ // A small band can still pair its two warriors: the chief keeps watch
++ // until there are enough warriors to staff both assignments.
++ if(!sentries.length&&!chief.event)sentries.push(chief);
++ const signature=JSON.stringify([phase,sentries.map(n=>n.id),watch.slice(0,patrols*2).map(n=>n.id)]);
++ if(t.campWatch?.signature!==signature){
++  t.campWatch={phase,signature,posts:sentries.map(n=>n.id),pairs:Array.from({length:patrols},(_,i)=>({
++   ids:[watch[i*2].id,watch[i*2+1].id],leg:i*3,until:s.time+30
++  }))};
++ }
++ const points=campWatchRoute(s,t,phase,buildings);
++ if(!points.length)return;
++ for(const [i,n] of sentries.entries()){
++  if(!campWatchFree(s,n)||n.id===t.recruiting?.worker||n===chief&&t.claiming)continue;
++  const q=points[Math.floor(i*points.length/sentries.length)].point;
++  if(distance(n,q)>.42)walk(s,n,q,.5,2.5);
++  else aimToward(n,q.x-t.x,q.y-t.y);
++ }
++ for(const pair of t.campWatch.pairs){
++  const units=pair.ids.map(id=>s.foes[id]);
++  if(units.some(n=>!campWatchFree(s,n)||n.id===t.recruiting?.worker)){pair.until=s.time+30;continue;}
++  let q=points[pair.leg%points.length];
++  if(units.every((n,i)=>distance(n,i?q.right:q.left)<.72)||s.time>=pair.until){
++   pair.leg=(pair.leg+1)%points.length;pair.until=s.time+30;
++   q=points[pair.leg];
++  }
++  const gaps=units.map((n,i)=>distance(n,i?q.right:q.left));
++  for(const [i,n] of units.entries())if(gaps[i]>.27){
++   const pace=gaps[1-i]-gaps[i]>1.7?1.32:2.65;
++   walk(s,n,i?q.right:q.left,.5,pace);
++  }
++ }
++}
+ function livingFactionWork(s,d,dt){
+  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
+  for(const t of towns){
+@@ -8122,6 +8193,7 @@
+    orcRecruit(s,d,t,live,capacity,dt);
+    orcBoundary(s,t,dt);
+   }
++  orcCampWatch(s,t,live,flag);
+   const hands=live.filter(n=>!n.event&&!n.orcChallenge&&!n.arriving&&!n.frontierNeed&&!n.watch&&!n.unit&&!n.militia&&
+    (!t.goblinWorkforce||t.warKind!=='Orc'||smartHostileKin(n)==='Goblin')&&n.id!==t.recruiting?.worker&&!(n.id===t.leader&&t.claiming));
+   if(!hands.length)continue;
+@@ -8150,13 +8222,26 @@
+    }
+    if(!t.met){
+     const radius=timber?3.3:1.55;
+-    for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
+-    if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
++    // Save migration: a mixed party that already physically arrived need
++    // not repeat the old shoulder-to-shoulder assembly waypoint.
++    const assembling=!(t.goblinWorkforce&&orcChief(s,t)&&hands.some(n=>distance(n,t)<6.5));
++    if(assembling){
++     for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
++     if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
++    }
+     t.met=true;t.stage='founding';noteWorld(s,'faction.founders_met',{town:t.id,members:hands.map(n=>n.id)});
+    }
+    if(timber){
+     const targets=campClearingTargets(s,t,t,3.3,true);
+-    if(targets.length){workCampClearing(s,hands,targets,dt);continue;}
++    if(targets.length){
++     if(t.goblinWorkforce&&targets.length<hands.length){
++      const occupied=new Set(targets.map(q=>q.key));
++      const outside=campClearingTargets(s,t,t,5.35,true).filter(q=>!occupied.has(q.key)&&q.kind!=='spring');
++      workCampClearing(s,hands.slice(0,targets.length),targets,dt);
++      workCampClearing(s,hands.slice(targets.length),outside.length?outside:targets,dt);
++     }else workCampClearing(s,hands,targets,dt);
++     continue;
++    }
+     // Clearing comes first, then workers bring its actual wood to the camp cache.
+     // The first builder may have done much of the felling.
+     const drops=hands.filter(n=>(n.pack.wood??0)>0&&(!attackInProgress(n,s.time)));
+@@ -8205,9 +8290,12 @@
+   }
+   const available=n=>!n.task&&(!(timber||t.goblinWorkforce)||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time);
+   const builder=t.project&&(hands.find(n=>n.id===t.project.haul?.courier&&available(n))??hands.find(available));
++  const plot=t.project,lotWork=timber&&flag&&t.goblinWorkforce&&plot?
++   campClearingTargets(s,t,plot,townBody(s,type)*1.09+.85,true):[];
++  const lotHands=lotWork.length?workCampClearing(s,hands.filter(n=>available(n)&&n.id!==plot.haul?.courier),lotWork,dt):null;
+   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
+    const b=t.project;b.materials??={};b.flag??=t.flag;
+-   if(s.retribution&&!siteReady(b,costs)){
++   if(s.retribution&&!siteReady(b,costs)&&!lotHands?.has(builder)){
+     if(depot)deliverWork(s,builder,b,costs,b.materials,b,dt);
+     else{
+      // A founding party has only its rally-point supply cache until a storehouse exists.
+@@ -8221,9 +8309,9 @@
+     }
+    }
+    const pending=s.retribution&&!siteReady(b,costs);
+-   const plotNodes=timber&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
++   const plotNodes=timber&&!lotWork.length&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
+    const tending=plotNodes?.length?workCampClearing(s,[builder],plotNodes,dt):null;
+-   const result=pending||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
++   const result=pending||lotWork.length||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
+    if(result===1){
+     const built=townHouse(s,t,type,b.x,b.y,type==='store'?t.basket:{},b.facing,b.angle);
+     t.project=null;
+@@ -8243,12 +8331,12 @@
+     else if(!s.retribution||pendingHaul(s,b,b)&&(!count(b.materials)||depositDrop(s,b,b.materials,t.flag)))t.project=null;
+    }
+   }
+-  const trim=timber&&flag&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
++  const trim=timber&&flag&&!lotWork.length&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
+    (n.job===depot?.id||!n.job));
+   const trimming=trim&&campClearingTargets(s,t,t,4.7).filter(q=>!['spring','bush'].includes(q.kind));
+   const yardHands=trimming?.length?workCampClearing(s,[trim],trimming,dt):null;
+   for(const n of hands){
+-   n.campDuty='labor';if(n===builder||yardHands?.has(n))continue;
++   n.campDuty='labor';if(n===builder||lotHands?.has(n)||yardHands?.has(n))continue;
+    if(hostile&&nearCombat(s,n.x,n.y,7).some(o=>!o.bed&&isEnemyOf(s,n,o)&&distance(n,o)<6.5))continue;
+    const job=n.task?.kind==='road'?s.roadJobs[n.task.id]:null;
+    if(job&&job.phase!=='complete'){
+@@ -8488,6 +8576,11 @@
+  const chief=orcChief(s,t);
+  const ready=ranks.filter(n=>!n.frontierNeed&&!n.arriving&&!n.task&&!n.event);
+  if(!chief)return ready.slice(0,size);
++ // A field party must leave a pair to patrol, plus a third Orc for a
++ // detached post when numbers permit; the chief covers a small camp.
++ const home=t.campWatch?Math.min(ready.length,ready.length>=7?3:2):0;
++ size=Math.min(size,ready.length-home);
++ if(!size)return [];
+  const veteran=ready.find(n=>hostileVeteran(n)&&n.eliteUnder===chief.id&&n.id!==chief.id);
+  if(!veteran)return ready.slice(0,size);
+  // The patrol owns its own list, not the chief's entire field army.
+@@ -8575,6 +8668,7 @@
+  const depot=buildingsOf(s,'store',camp.flag)[0];if(!depot||!has(depot.stock,EVENT_PLANS.raid.goods))return false;
+  const size=seededHostileSize(s.seed,Math.floor(camp.x),Math.floor(camp.y),'raid',Math.floor(s.time/realmDayLength(s)));
+  const party=eliteRegiment(s,camp,armedResidents(s,camp),size);
++ if(party.length<3)return false;
+  const flag=s.buildings[target.flag],approach=flag&&nearestRoad(s,flag,7)||target;
+  const conflict=target.kind==='warcamp'?warKey(camp.flag,target.flag):null;
+  const e=planCampRegiment(s,camp,'raid',party,{x:approach.x,y:approach.y,town:target.id,conflict});
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1627,7 +1627,13 @@
+  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1,a?a.basinRelief:s.basinRelief):elevation(s,x,y);
+  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+  // and sediment keep their exact independent units on the shaped bed.
+- return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
++ // Keep the complete intertidal profile unchanged. Farther down, the
++ // unchanged tide lies over a seafloor that is one fifth deeper.
++ const seaDepth=naturalSea&&!s.tileEarth?.[tile]&&!s.voxelStrata?.[tile]&&!s.earth?.[cellKey(...chunkAt(x,y))]&&
++   !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
++   bed*.2*terrainFade((-bed-.20)/.12):0;
++ return bed+seaDepth+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -1781,8 +1787,8 @@
+  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+   return s.resourceRich===1&&s.waterFeeds?expandedSpringCapacity(realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
+  // Surveyed estuary water is finite river water on a coastal sand bed.
+- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?3:2;
+- return t==='river'?35:0;
++ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2;
++ return t==='river'?(s.waterVolumeVersion===1?42:35):0;
+ }
+ // A mapped channel is protected even before its river water is surveyed.
+ // Freshwater pools and low coastal shore also exclude ordinary placement.
+@@ -1811,7 +1817,7 @@
+ export function oceanWaterAvailable(s){
+  const state=s.waterCycle;
+  if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
+- return Math.max(0,OCEAN_REFERENCE_UNITS-(state.taken-state.returned));
++ return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)-(state.taken-state.returned));
+ }
+ export function drawOceanWater(s,n){
+  if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
+@@ -2173,7 +2179,7 @@
+   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
+   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
+    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.wildernessGrowth===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
+-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6)throw Error('A saved river survey is invalid.');
++   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6&&value!==7)throw Error('A saved river survey is invalid.');
+    if(field==='roadLines'&&(!value||typeof value.legacy!=='boolean'||!Array.isArray(value.lines)||value.lines.length>8||value.lines.some(l=>!Array.isArray(l)||l.length!==4||l.some(n=>!Number.isFinite(n)||n<0||n>1))))throw Error('A saved road line is invalid.');
+    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
+    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
+@@ -2188,7 +2194,7 @@
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+-   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
++   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35))))
+     throw Error('A saved water or snow amount is invalid.');
+    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
+     throw Error('A saved sediment bed height is invalid.');
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableRoyalRealms,validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,waterUnitHeight,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableRoyalRealms,validateHumanAppearance,sealRealmAppearances,enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableSteadyWater,waterUnitHeight,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,enableFullerWater,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/local-host.mjs
++++ b/host/worker/local-host.mjs
+@@ -20,7 +20,7 @@
+ const release=process.env.ASHEN_HOST_RELEASE??'027';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
+ // Sequence 083 shipped without notes. Its successor owns the public 083 label.
+-const previewLabel=release==='084'?'083':release;
++const previewLabel=Number(release)>=84?String(Number(release)-1).padStart(3,'0'):release;
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+@@ -306,7 +306,7 @@
+    const result=makeTransfer(state.world,args.kind,transferKey(directory));
+    res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Content-Disposition':'attachment; filename="Ashen-'+args.kind+'.json"'});return res.end(JSON.stringify(result));
+   }
+-  const result=await handler.fetch(new Request(url,{method:req.method,headers,body:gameBody??(length?Buffer.concat(chunks):undefined)}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_LOCAL_CODEC:localCodec,ASHEN_SHORT_INVITE:shortInvite});
++  const result=await handler.fetch(new Request(url,{method:req.method,headers,body:gameBody??(length?Buffer.concat(chunks):undefined)}),{DB,ASHEN_SELF_HOSTED:true,ASHEN_HOST_SEQUENCE:Number(release),ASHEN_LOCAL_CODEC:localCodec,ASHEN_SHORT_INVITE:shortInvite});
+   const payload=['create','partyJoin'].includes(gameAction)?await result.text():null;
+   if(payload&&result.ok){
+    const view=JSON.parse(payload);
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -42,7 +42,7 @@
+   }));
+  }
+  if(full)view.director=Object.fromEntries(realmDirectorFields.filter(k=>Object.hasOwn(full,k))
+-  .map(k=>[k,k==='reports'?full.reports.filter(r=>r.privateTo==null||r.privateTo===role):k==='towns'?Object.fromEntries(Object.entries(full.towns??{}).map(([id,{security,...town}])=>[id,town])):k==='events'?Object.fromEntries(Object.entries(full.events??{}).map(([id,{securityTargets,...event}])=>[id,event])):full[k]]));
++  .map(k=>[k,k==='reports'?full.reports.filter(r=>r.privateTo==null||r.privateTo===role):k==='towns'?Object.fromEntries(Object.entries(full.towns??{}).map(([id,{security,campWatch,...town}])=>[id,town])):k==='events'?Object.fromEntries(Object.entries(full.events??{}).map(([id,{securityTargets,...event}])=>[id,event])):full[k]]));
+  if(full&&crownState){
+   const hero=s.players[role],known=t=>Boolean(t&&(!t.generated||hero&&Realms.explored(hero,t.x,t.y)));
+   view.crowns=Object.fromEntries(Object.entries(crownState).filter(([,c])=>known(full.towns?.[c.town])).map(([key,c])=>{
+@@ -207,6 +207,7 @@
+ }
+ async function routeRealm(db,a,requiredRole=false,env=null,ctx=null,identity=null){
+  const codec=env?.ASHEN_SELF_HOSTED?env.ASHEN_LOCAL_CODEC:null;
++ const fullerWater=!!env?.ASHEN_SELF_HOSTED&&(env.ASHEN_HOST_SEQUENCE??85)>=85;
+  const clock=env?.ASHEN_REALM_TIMING?()=>performance.now():()=>0;
+  const timing=(key,start)=>{if(env?.ASHEN_REALM_TIMING)env.ASHEN_REALM_TIMING[key]=(env.ASHEN_REALM_TIMING[key]??0)+clock()-start;};
+  const view=(...args)=>{const start=clock(),value=realmView(...args);timing('frame',start);return value;};
+@@ -217,7 +218,7 @@
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN,chosen),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){Realms.enableRoyalRealms(g.world);g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true,true,true);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){Realms.enableRoyalRealms(g.world);g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableSteadyWater(g.world,true,true,true,true,true);if(fullerWater)Realms.enableFullerWater(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+@@ -255,9 +256,10 @@
+   const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
+   const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
+   const waterPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableSteadyWater(g.world,true,true,true,true,true);
++  const volumePatched=fullerWater&&Realms.enableFullerWater(g.world);
+   const royalPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableRoyalRealms(g.world);
+   const appearancePatched=Realms.sealRealmAppearances(g.world);
+-  const basePatched=royalPatched||appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const basePatched=volumePatched||royalPatched||appearancePatched||waterPatched||bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);

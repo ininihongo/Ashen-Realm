@@ -29,7 +29,7 @@ try{
   const html=await (await fetch(url)).text();
   assert.match(html,/class="lobby-build">PREVIEW 083</);
   assert.match(html,/aria-label="Preview 083">083<\/span><span>Bridge Routes</);
-  assert.doesNotMatch(html,/aria-label="Preview 084"/);
+  if(Number(process.argv[4]??release)===84)assert.doesNotMatch(html,/aria-label="Preview 084"/);
   assert.match(html,/\?host=084/);
   console.log('PASS: hosted lobby says 083 and retains cache separation from the earlier build.');
  }

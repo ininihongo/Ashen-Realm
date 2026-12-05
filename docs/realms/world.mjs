@@ -1405,7 +1405,13 @@ export function groundHeight(s,x,y){
  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
  // and sediment keep their exact independent units on the shaped bed.
- return bed+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
+ // Keep the complete intertidal profile unchanged. Farther down, the
+ // unchanged tide lies over a seafloor that is one fifth deeper.
+ const seaDepth=naturalSea&&!s.tileEarth?.[tile]&&!s.voxelStrata?.[tile]&&!s.earth?.[cellKey(...chunkAt(x,y))]&&
+   !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
+   bed*.2*terrainFade((-bed-.20)/.12):0;
+ return bed+seaDepth+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
 }
 // Corners are shared by the four adjacent diamond tiles. Water uses
 // the same sill as the visible mesh rather than flowing through a ridge.
@@ -1534,8 +1540,8 @@ export function waterCapacity(s,x,y){
  if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
   return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
  // Surveyed estuary water is finite river water on a coastal sand bed.
- if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?3:2;
- return t==='river'?35:0;
+ if(t==='sand'&&s.waterFeeds?.[cellKey(x,y)]>0)return s.riverBeds?.[cellKey(x,y)]?(s.waterVolumeVersion===1?4:3):2;
+ return t==='river'?(s.waterVolumeVersion===1?42:35):0;
 }
 // A mapped channel is protected even before its river water is surveyed.
 // Freshwater pools and low coastal shore also exclude ordinary placement.
@@ -1564,7 +1570,7 @@ export const OCEAN_REFERENCE_UNITS=20_000_000;
 export function oceanWaterAvailable(s){
  const state=s.waterCycle;
  if(!state)return Number.isSafeInteger(s.oceanStock)?Math.max(0,s.oceanStock):0;
- return Math.max(0,OCEAN_REFERENCE_UNITS-(state.taken-state.returned));
+ return Math.max(0,(s.waterVolumeVersion===1?24_000_000:OCEAN_REFERENCE_UNITS)-(state.taken-state.returned));
 }
 export function drawOceanWater(s,n){
  if(!Number.isSafeInteger(n)||n<1||n>oceanWaterAvailable(s))return false;
@@ -1920,7 +1926,7 @@ export function annexWorld(host,source){
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
    const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
-   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6)throw Error('A saved river survey is invalid.');
+   if(field==='riverChart'&&value!==1&&value!==2&&value!==3&&value!==4&&value!==5&&value!==6&&value!==7)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');
    if(field==='nodes'){
@@ -1932,7 +1938,7 @@ export function annexWorld(host,source){
     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
    }
    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
-   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:35)))
+   if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35))))
     throw Error('A saved water or snow amount is invalid.');
    if(field==='sedimentBed'&&(!Number.isInteger(value)||Math.abs(value)>36))
     throw Error('A saved sediment bed height is invalid.');

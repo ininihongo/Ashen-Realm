@@ -319,7 +319,7 @@ if(mode==='test'){
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    for(const name of ['test-compact-water.mjs','test-soft-water-render.mjs'])
     execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
-  execFileSync(process.execPath,[join(tests,'test-hosted-riverbanks.mjs'),app,String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-riverbanks.mjs'),app,String(Math.min(c.sequence,84)),String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
  }
  if(c.sequence>=80){
   const test=join(root,'on-going work','080-lower-water','test-lower-water.mjs');
@@ -347,6 +347,13 @@ if(mode==='test'){
   const test=join(root,'on-going work','083-bridge-routes','test-bridge-routes.mjs');
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=85){
+  const tests=join(root,'on-going work','084-guarded-camps');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-guarded-camps.mjs','test-fuller-water.mjs'])
+    execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-fuller.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
