@@ -1,4 +1,4 @@
-import {wildType,wildFoes,wildWeapon,wildIdle,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+import {wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,WAR_KIN,WILD_BEASTS,mergeWildWarbands,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
@@ -494,7 +494,7 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   // Combat/needs have already driven this particular actor this step.
   if(campaignWalkPass.has(s)&&foeDrivenAt.get(p)===s.time)return reached();
  }
- if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed');
+ if(!jamb)speed*=option(s,p.role?'playerSpeed':'npcSpeed')*(p.creature?WAR_KIN[smartHostileKin(p)]?.speed??1:1);
  if(s.directed&&!jamb){
   const x=p.x,y=p.y,r=indoorWalk(s,p,d,dt,speed);if(r!==null){if(p.role)rememberMarchBearing(p,p.x-x,p.y-y);return r;}
  }
@@ -2005,7 +2005,7 @@ function hit(s,attacker,target,w,k,mult=1,sound=true){
  const guarded=(target.buffs?.guard??0)>s.time;
  const slime=oozeType(target),affinity=w.element==='fire'?(slime?.fire??1):w.line==='melee'?(slime?.melee??1):1;
  const tune=damageScale(s,w)*affinity,force=tune===0?0:Math.max(1,(w.damage*mult+(w.modular?1:attacker.quality?.[k]??1)*2+(attacker.stats?.[w.stat]??1)*1.2-armor-(guarded?8:0))*tune);
- target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;}
+ target.hp=Math.max(0,target.hp-force);if(force>0){gearWear(armorItem);if(target.rest)delete target.rest;warnWarband(s,target,attacker);}
  if(target.hp===0&&s.foes[target.id]){
   if(target.dead)return;target.dead=true;
   if(oozeType(attacker)&&slime&&w.oozeBite&&oozeTouches(attacker,target)){
@@ -2345,6 +2345,7 @@ function duelHit(s,a,b,w,k,mult,incoming=null,sound=true){
   if(l<.1||(dx*v.x+dy*v.y)/l>.45){
    b.stamina=Math.max(0,(b.stamina??90)-18);
    gearWear(gearEquippedItem(b,'weapon'));
+   warnWarband(s,b,a);
    if(b.stamina<=0){b.guardHeld=false;b.guardUntil=0;eventPoint(s,'break',b.x,b.y,b.x,b.y,b,'guard');}
    else eventPoint(s,'block',b.x,b.y,b.x,b.y,b,'guard');
    // A guard that was up at contact protects HP, even if that contact empties the stamina bar.
@@ -2559,9 +2560,70 @@ function ability(s,p,a){
  else if(k==='luck')p.buffs.fortune=s.time+35;
  (p.cooldowns??={})[k]=s.time+35;return null;
 }
-const enemyStyle=e=>wildType(e)?wildWeapon(wildType(e)):e.tier===1?{damage:9,time:1.03,line:'melee',stat:'strength',range:1.2}
- :e.tier===2?{damage:13,time:1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
+function enemyStyle(e){
+ const beast=wildType(e);if(beast)return wildWeapon(beast);
+ const profile=WAR_KIN[smartHostileKin(e)];
+ return e.tier===1?{damage:profile?.melee??9,time:profile?.recovery??1.03,line:'melee',stat:'strength',range:1.2}
+ :e.tier===2?{damage:profile?.ranged??13,time:profile?.bowRecovery??1.4,line:'ranged',stat:'agility',range:7.4,ammo:'arrows'}
  :{damage:18,time:1.8,line:'magic',stat:'intelligence',range:7.0,mana:13};
+}
+const WAR_CRY_RADIUS=12,WAR_CRY_LEASH=17,WAR_CRY_DURATION=6,warSightRetry=new WeakMap();
+function warbandAllies(s,n,peer){
+ if(peer===n||!smartHostileKin(peer)||!alive(peer)||peer.offline||peer.ghost||peer.orcChallenge)return false;
+ if(n.camp||peer.camp){
+  const d=s.director,a=d?.towns[n.camp],b=d?.towns[peer.camp];
+  if(!a||!b)return false;
+  if(a===b)return true;
+  if(a.flag&&b.flag&&d.wars?.[warKey(a.flag,b.flag)]?.state==='active')return false;
+  return !isEnemyOf(s,n,peer)&&alliedTowns(s,d,a,b);
+ }
+ // No calls between ownerless actors with an explicit conflicting origin.
+ if(n.flag||peer.flag)return !!n.flag&&n.flag===peer.flag&&!isEnemyOf(s,n,peer);
+ return !isEnemyOf(s,n,peer);
+}
+function seenWarEnemy(s,n,enemy){
+ const dx=enemy.x-n.x,dy=enemy.y-n.y,len=Math.hypot(dx,dy);
+ return inSameSpace(s,n,enemy)&&(len<.15||!firstCover(s,n.x,n.y,dx/len,dy/len,len-.15));
+}
+function warnWarband(s,n,enemy,sighting=false){
+ const kin=smartHostileKin(n);
+ if(!realmWildHostiles(s)||!kin||!alive(n)||!alive(enemy)||enemy.ghost||enemy.offline||n.orcChallenge||
+    n.battleRally?.until>s.time||(n.nextBattleCry??0)>s.time||!isEnemyOf(s,n,enemy)||
+    sighting&&n.event&&s.director?.events?.[n.event]?.stage!=='resolve')return;
+ if(sighting){
+  const prior=warSightRetry.get(n);
+  if(prior?.target===enemy&&prior.time>s.time)return;
+  if(!seenWarEnemy(s,n,enemy)){
+   // Forest cover can block the same ray on many consecutive frames.
+   warSightRetry.set(n,{target:enemy,time:s.time+.55});
+   return;
+  }
+ }
+ n.nextBattleCry=s.time+12;
+ eventPoint(s,'rally',n.x,n.y,n.x,n.y,n,kin.toLowerCase());
+ const allies=nearCombat(s,n.x,n.y,WAR_CRY_RADIUS).filter(peer=>distance(n,peer)<=WAR_CRY_RADIUS&&
+  warbandAllies(s,n,peer)&&houseLevel(n)===houseLevel(peer)&&(n.inside??null)===(peer.inside??null)&&
+  sameRealmLand(s,n,peer)&&isEnemyOf(s,peer,enemy));
+ // One cry silences another from the whole local allied cluster, even
+ // when only a bounded subset is free to move or needed as reinforcement.
+ for(const peer of allies)peer.nextBattleCry=Math.max(peer.nextBattleCry??0,s.time+12);
+ const responders=allies.filter(p=>!p.bed&&!p.arriving&&!(p.battleRally?.until>s.time)&&
+  (!p.event||s.director?.events?.[p.event]?.stage==='resolve'));
+ responders.sort((a,b)=>distance(a,n)-distance(b,n)||a.id.localeCompare(b.id));
+ for(const peer of responders.slice(0,8)){
+  // Remember where the call came from, not the enemy's future footsteps.
+  peer.battleRally={target:enemy.id,x:enemy.x,y:enemy.y,fromX:n.x,fromY:n.y,until:s.time+WAR_CRY_DURATION};
+ }
+}
+function battleRallyGoal(s,n){
+ const rally=n.battleRally;if(!rally)return null;
+ const target=record(s.foes,rally.target)??record(s.people,rally.target)??Object.values(s.players).find(p=>p.id===rally.target);
+ if(s.time>=rally.until||Math.hypot(n.x-rally.fromX,n.y-rally.fromY)>WAR_CRY_LEASH||
+    !alive(target)||target.offline||target.ghost||!isEnemyOf(s,n,target)||distance(n,rally)<.95){
+  delete n.battleRally;return null;
+ }
+ return rally;
+}
 const oozeRadius=e=>.37*oozeMass(e);
 const oozeTouches=(a,b)=>distance(a,b)<=oozeRadius(a)+(oozeType(b)?oozeRadius(b):.32)+.025;
 function oozeActorContact(s,a,b){
@@ -2676,6 +2738,12 @@ function oozeTick(s,e,dt){
 function duelFoes(s,dt){
  for(const e of Object.values(s.foes)){
   if(e.dead||e.hp<=0)continue;
+  const kin=smartHostileKin(e),profile=WAR_KIN[kin];
+  const oldTop=e.wild==='raptor'?33:profile?.formerHp;
+  if(oldTop&&e.maxHp===oldTop){
+   const top=e.wild==='raptor'?WILD_BEASTS.raptor.hp:profile.hp;
+   e.hp=Math.min(top,top*e.hp/oldTop);e.maxHp=top;
+  }
   const recovering=attackInProgress(e,s.time)||(e.guardUntil??0)>s.time;
   if(e.event&&stewardData(s).events[e.event]?.stage!=='resolve'){
    if(recovering||realmWildHostiles(s)&&hostileNeeds(s,e,dt))foeDrivenAt.set(e,s.time);
@@ -2689,12 +2757,25 @@ function duelFoes(s,dt){
   const sight=beast?.sight??(e.event?10:7.4),reach=desperate?Math.min(sight,3.4):sight;
   const nearby=nearCombat(s,e.x,e.y,Math.max(10,reach));
   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+  if(danger&&kin)warnWarband(s,e,danger,true);
   if(sustained&&(!danger||distance(e,danger)>1.5)&&hostileNeeds(s,e,dt)){foeDrivenAt.set(e,s.time);continue;}
+  const assist=kin?battleRallyGoal(s,e):null;
+  if(!danger&&assist){
+   foeDrivenAt.set(e,s.time);
+   walk(s,e,assist,dt,2.65);
+   continue;
+  }
   if(sustained&&hostileDiet(e)==='meat'&&e.food<46&&(e.water??100)>20){
    const prey=nearest(nearby.filter(p=>p!==e&&hostilePrey.has(p.wild)&&p.wild!==e.wild&&distance(e,p)<sight&&inSameSpace(s,e,p)),e);
    if(prey&&(!danger||distance(e,danger)>1.5))danger=prey;
   }
   if(!danger){
+   if(sustained&&kin==='Orc'&&e.bandId&&!e.camp&&!e.event&&(e.nextBandJoin??0)<=s.time){
+    e.nextBandJoin=s.time+4;
+    const candidate=nearest(nearby.filter(p=>smartHostileKin(p)==='Goblin'&&p.bandId&&p.bandId!==e.bandId&&
+     !p.camp&&!p.event&&distance(p,e)<=6.5),e);
+    if(candidate)mergeWildWarbands(s,e,candidate);
+   }
    if(sustained)shareBandRations(s,e);
    if(campStep(s,e,dt))continue;
    if(sustained&&hostileBandWalk(s,e,dt,blocked,walk))continue;
@@ -5514,7 +5595,7 @@ function newWanderer(s,t,order,loc,hostile){
   if(kind==='Orc')Object.assign(n,{orcJob:order===0?'chieftain':order===1?'scout':'forager',chieftain:order===0,advisor:order===0});
   if(t.warKind){
    n.warKind=t.warKind;
-   n.hp=n.maxHp=kind==='Orc'?56:kind==='Hobgoblin'?49:42;
+   n.hp=n.maxHp=WAR_KIN[kind]?.hp??49;
    if(role==='scout'){n.tier=2;n.weapon='bow';}
    else n.weapon=kind==='Orc'?'greatclub':'axe';
   }
@@ -5544,7 +5625,7 @@ function startFounding(s,d,loc,hostile=true){
   }).filter(q=>!wetPlacementTile(s,q.x,q.y)&&!blocked(s,q.x,q.y));
   t.scoutStops=[...trailheads.reverse(),loc];t.scoutIndex=0;t.scoutDeadline=s.time+130;
  }
- const kind=t.warKind==='Orc'?'orc':t.warKind==='Hobgoblin'?'hobgoblin':'goblin',min=kind==='orc'?4:3;
+ const kind=t.warKind==='Orc'?'orc':t.warKind==='Hobgoblin'?'hobgoblin':'goblin',min=hostile?HOSTILE_GROUP_RANGES[kind][0]:3;
  const size=hostile?seededHostileSize(s.seed,Math.floor(loc.x),Math.floor(loc.y),kind,1638):4;
  const used=new Set();
  for(let i=0;i<size;i++){
@@ -5705,8 +5786,8 @@ function orcFoundFromBand(s,d,camps){
  if(!chief)return false;
  chief.nextOrcFounding=s.time+39;
  const band=s.hostileBands?.[chief.bandId],members=(band?.members??Object.keys(s.foes)).map(id=>s.foes[id])
-  .filter(n=>alive(n)&&n.warKind==='Orc'&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
- if(members.length<3)return false;
+  .filter(n=>alive(n)&&smartHostileKin(n)&&n.bandId===chief.bandId&&!n.camp&&!n.event&&!n.frontierNeed&&distance(chief,n)<=14);
+ if(members.filter(n=>n.warKind==='Orc').length<3)return false;
  const loc=goblinLoc(s,d,chief,6,20);
  if(!loc||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))return false;
  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));

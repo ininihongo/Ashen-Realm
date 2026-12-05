@@ -58,7 +58,7 @@ function localBoxes(mesh,x,y,h,yaw){
 export const TREE_FALL_SECONDS=1.4;
 export function resourceVisualScale(node){
  const cap=node?.cap;
- return Number.isFinite(cap)&&cap>0?minmax(.61+.067*cap,.68,1.35):1;
+ return Number.isFinite(cap)&&cap>0?minmax(cap<=11?.61+.067*cap:1.347+Math.log2(cap/11)*.13,.68,1.62):1;
 }
 export function treeFallPose(node,time,variation=.5){
  if(node?.kind!=='stump'||!Number.isFinite(node.fellAt))return null;

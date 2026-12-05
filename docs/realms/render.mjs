@@ -1,3 +1,4 @@
+import {impactSpace} from "./impact-audio.mjs";
 import {paintWorldPrecipitation} from './precipitation.mjs';
 import {fogShown,fogStamp} from './distance-fog.mjs';
 import {wildType,oozeMass,oozeTint} from './wildlife.mjs';
@@ -606,6 +607,19 @@ export function drawSky(ctx,s,c,cam,time,sheltered,relief=false){
  }
  paintWorldPrecipitation(ctx,s,c,cam,time,relief);
 }
+// Small subtitles are drawn in the same projection as the source unit, and
+// do not expose callers through undiscovered terrain or closed interiors.
+export function drawRallyCall(ctx,x,y,scale,age,kind){
+ const size=Math.min(16,Math.max(11,scale*.49));
+ ctx.save();ctx.globalAlpha=Math.min(1,Math.max(0,(1-age)*2.8));
+ ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';
+ ctx.font='700 '+size+'px system-ui,sans-serif';ctx.lineWidth=3;
+ ctx.strokeStyle='#241811';
+ ctx.fillStyle=kind==='orc'?'#ffc18b':'#ffdfa0';
+ const line=kind==='orc'?'To arms!':'Over here!';
+ const rise=Math.min(14,scale*.36)*age;
+ ctx.strokeText(line,x,y-rise);ctx.fillText(line,x,y-rise);ctx.restore();
+}
 export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
  const cx=X(x),cy=Y(y),color=hue??roads[kind];
  // Water is animated separately; redraw the flat crossing above it.
@@ -766,6 +780,11 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
     const n=Math.max(.01,Math.hypot(f.tx-f.x,f.ty-f.y)),t=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.13,f.t-f.born)));
     drawMissile(f.x+(f.tx-f.x)*t,f.y+(f.ty-f.y)*t,(f.tx-f.x)/n,(f.ty-f.y)/n,f.line==='magic',f.spit);
    }
+   continue;
+  }
+  if(f.k==='rally'){
+   const age=(combatTime-f.t)/.68;
+   if(z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
    continue;
   }
   if(!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime>f.t+.48)continue;

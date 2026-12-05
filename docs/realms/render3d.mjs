@@ -1,9 +1,10 @@
+import {impactSpace} from "./impact-audio.mjs";
 import {fogShown,fogStamp,fogRectangle,tintFog} from './distance-fog.mjs';
 import {entranceSign} from './architecture.mjs';
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,tidalCell,marineWaterAt,waterTile,voxelType,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,realmClimate,realmNightShade,tideLevel,waterSurfaceLevel,hash,distance} from './world.mjs';
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers} from './sim.mjs';
-import {houseView,drawSky,makeGroundShading} from './render.mjs';
+import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,drawEntrancePlaque} from './assets3d.mjs';
 import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,regionMapStamp,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
@@ -920,6 +921,14 @@ export function createRealm3d(canvas){
      const dx=f.tx-f.x,dy=f.ty-f.y,dist=Math.max(.01,Math.hypot(dx,dy));
      const u=Math.max(0,Math.min(1,(combatTime-f.born)/Math.max(.09,f.t-f.born)));
      drawMissile({...f,x:f.x+dx*u,y:f.y+dy*u},dx/dist,dy/dist,f.line==='magic');
+    }
+    continue;
+   }
+   if(f.k==='rally'){
+    const age=(combatTime-f.t)/.68;
+    if(age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
+     const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));
+     if(!q.behind)drawRallyCall(ctx,q.x,q.y,q.pixelScale??z,age,f.contact);
     }
     continue;
    }

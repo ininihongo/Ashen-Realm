@@ -526,7 +526,7 @@ export function sitesFor(seed,cx,cy,gen=1){
 // chunks. Their independent scales give groves, thickets and outcrops
 // different shapes, with a little tile-level variation at their edges.
 const resourcePatchCache=new Map();
-function resourcePatch(seed,x,y,t,r,gen){
+function resourcePatch(seed,x,y,t,r,gen,rich){
  let node=null;
  const woods=t==='forest'||t==='grass';
  if((t==='hill'||t==='forest')&&r>.997)node='spring';
@@ -545,25 +545,29 @@ function resourcePatch(seed,x,y,t,r,gen){
    const understory=mapNoise(seed,x,y,2.25,454,gen)+(r-.5)*(gen>=4?.02:.05);
    if(understory>(gen>=4?(t==='forest'?.65:.682):(t==='forest'?.72:.80))-.12*(stand-.5))node='bush';
   }
+  // Fill more of the edges of existing forest groves, not grassland,
+  // roads, or tiles already carrying an understory plant.
+  if(!node&&rich&&t==='forest'&&stand>(gen>=4?.620:.695)-.26*(canopy-.5))node='tree';
  }
  return node;
 }
-export function baseNode(seed,x,y,gen=1){
+export function baseNode(seed,x,y,gen=1,rich=false){
  if(typeof seed==='object'){
+  rich=seed.resourceRich===1;
   const a=atlasHere(seed,x,y);
-  if(a)return atlasDepth(a,x,y)<ATLAS_COAST?null:baseNode(a.seed,x-a.dx,y-a.dy,a.gen);
+  if(a)return atlasDepth(a,x,y)<ATLAS_COAST?null:baseNode(a.seed,x-a.dx,y-a.dy,a.gen,rich);
   gen=seed.settlementGen;seed=seed.seed;
  }
- if(!(gen>=3))return resourceBaseNode(seed,x,y,gen);
+ if(!(gen>=3))return resourceBaseNode(seed,x,y,gen,rich);
  // The distribution is immutable. A bounded cache avoids rerunning regional
  // site lookup and terrain noise for the same tiles on each worker query.
- const key=seed+'/'+gen+'/'+cellKey(x,y),found=resourcePatchCache.get(key);
+ const key=seed+'/'+gen+'/'+Number(rich)+'/'+cellKey(x,y),found=resourcePatchCache.get(key);
  if(found!==undefined)return found;
- const node=resourceBaseNode(seed,x,y,gen);
+ const node=resourceBaseNode(seed,x,y,gen,rich);
  if(resourcePatchCache.size>=24576)resourcePatchCache.clear();
  resourcePatchCache.set(key,node);return node;
 }
-function resourceBaseNode(seed,x,y,gen){
+function resourceBaseNode(seed,x,y,gen,rich){
  const t=terrain(seed,x,y,gen),[cx,cy]=chunkAt(x,y),q=sitesFor(seed,cx,cy,gen),r=hash(seed,x,y,15);
  if(q&&distance(q,{x:x+.5,y:y+.5})<4)return null;
  if(x>=-2&&x<=2&&y>=-2&&y<=2)return null;
@@ -575,7 +579,7 @@ function resourceBaseNode(seed,x,y,gen){
   if(['4,3','4,4','3,4','-5,-3'].includes(key))return 'stone';
   if(Math.abs(x)<=4&&Math.abs(y)<=4)return null;
  }
- if(gen>=3)return resourcePatch(seed,x,y,t,r,gen);
+ if(gen>=3)return resourcePatch(seed,x,y,t,r,gen,rich);
  if(t==='forest'&&r<.26||t==='grass'&&r<.071)return 'tree';
  if((t==='forest'||t==='grass')&&r>.89)return 'bush';
  if((t==='hill'||t==='sand'||t==='grass')&&r>.83&&r<.865)return 'stone';
@@ -587,6 +591,31 @@ function resourceNaturalPoint(s,x,y){
  return !source?[x,y]:Number.isFinite(source[0])?source:null;
 }
 const resourceRenewable=kind=>kind==='tree'||kind==='bush';
+const richerNodeCapacity=(old,here)=>Math.ceil(old*(2.1+hash(here.seed,here.x,here.y,563)*1.5));
+const richerStartingStock=(cap,here)=>Math.max(1,Math.min(cap-1,Math.ceil(cap*(.52+hash(here.seed,here.x,here.y,564)*.45))));
+function migrateResourceRecord(s,k,n){
+ if(!['tree','bush','sapling','stump','stone'].includes(n.kind))return n;
+ const [x,y]=k.split(',').map(Number);
+ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y))return n;
+ const stock=resourceNodeAt(s,x,y,{raw:true}),here=realmLocalCoordinates(s,x,y);
+ if(!stock)return n;
+ // Keep effective stock and the existing ripening deadline. Stumps and
+ // saplings retain their own maturity clocks rather than receiving stock.
+ const out={...n,cap:richerNodeCapacity(stock.cap,here)};
+ if(stock.kind==='stump'||stock.kind==='sapling')return out;
+ if(n.kind==='stump'){out.kind='tree';delete out.regrows;delete out.fellAt;delete out.fallX;delete out.fallY;}
+ out.amount=stock.amount;
+ if(resourceRenewable(stock.kind)){
+  out.growAt=stock.growAt;out.growEvery=stock.growEvery;
+  if(stock.kind==='bush')out.fiberReserve=stock.fiberReserve;
+ }
+ return out;
+}
+export function enableBountifulResources(s){
+ if(s.settlementGen<3||s.resourceRich===1)return false;
+ for(const [k,n] of Object.entries(s.nodes??{}))s.nodes[k]=migrateResourceRecord(s,k,n);
+ s.resourceRichSince=s.time;s.resourceRich=1;s.mapRevision=(s.mapRevision??0)+1;return true;
+}
 const resourceMature=(s,n)=>n?.kind==='stump'&&n.regrows===true&&Number.isFinite(n.ready)&&n.ready<=s.time;
 const bushStock=(stock,reserve=null)=>{
  const fiberReserve=reserve??Math.max(1,Math.floor(stock.amount*.4));
@@ -620,18 +649,23 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
  if(!raw&&(resourceSetback(s,x,y)||kind==='tree'&&roadAt(s,x,y)))return null;
  const here=realmLocalCoordinates(s,...point),variety=hash(here.seed,here.x,here.y,459);
  const species=floraFor(s,...point,kind,saved),plant=species?{species}:{};
- const cap=Number.isSafeInteger(saved?.cap)&&saved.cap>0?saved.cap:kind==='tree'?4+Math.floor(variety*5):
+ const stamped=Number.isSafeInteger(saved?.cap)&&saved.cap>0;
+ const legacyCap=stamped?saved.cap:kind==='tree'?4+Math.floor(variety*5):
   kind==='bush'?3+Math.floor(variety*4):kind==='stone'?2+Math.floor(variety*9):0;
+ const rich=s.resourceRich===1,cap=rich&&!stamped&&legacyCap>0?richerNodeCapacity(legacyCap,here):legacyCap;
+ if(kind==='spring'&&rich)return {...saved,kind,cap:waterCapacity(s,x,y),amount:waterAt(s,x,y),ready:0};
  if(!resourceRenewable(kind)){
-  const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?cap:0)));
+  const seedAmount=rich&&!saved&&kind==='stone'?richerStartingStock(cap,here):cap;
+  const amount=Math.min(cap,Math.max(0,saved?.amount??(kind==='stone'&&!(saved?.ready>s.time)?seedAmount:0)));
   return {...saved,...plant,kind,cap,amount,ready:saved?.ready??0};
  }
  const grewFromStump=resourceMature(s,saved);
  const growEvery=grewFromStump?resourceGrowthInterval(s,kind):
   Number.isFinite(saved?.growEvery)&&saved.growEvery>0?saved.growEvery:resourceGrowthInterval(s,kind);
- const initial=grewFromStump?1:saved?.amount??(saved?cap:Math.ceil(cap*(.42+variety*.44)));
+ const initial=grewFromStump?1:saved?.amount??(saved?cap:rich?richerStartingStock(cap,here):Math.ceil(cap*(.42+variety*.44)));
+ const seedTime=rich&&!saved?(atlasHere(s,x,y)?.resourceRichSince??s.resourceRichSince??0):0;
  let amount=Math.max(0,Math.min(cap,initial)),growAt=grewFromStump?saved.ready+growEvery:
-  Number.isFinite(saved?.growAt)?saved.growAt:growEvery;
+  Number.isFinite(saved?.growAt)?saved.growAt:seedTime+growEvery;
  const reserve=kind==='bush'&&Number.isSafeInteger(saved?.fiberReserve)&&saved.fiberReserve>0?
   Math.min(cap,saved.fiberReserve):null;
  const stock=(ready=0)=>kind==='bush'?bushStock({...plant,kind,cap,amount,ready,growAt,growEvery},reserve):
@@ -1253,7 +1287,8 @@ export function marineWaterAt(s,x,y,kind=terrain(s,x,y),bed){
 export function waterCapacity(s,x,y){
  const t=terrain(s,x,y),bed=t==='ocean'||t==='sand'?groundHeight(s,x+.5,y+.5):undefined;
  if(marineWaterAt(s,x,y,t,bed))return t==='ocean'?Math.ceil((tideLevel(s)-bed)*65):7;
- if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))return 21;
+ if(resourceAt(s,x,y)==='spring'&&!resourceSetback(s,x,y))
+  return s.resourceRich===1&&s.waterFeeds?richerNodeCapacity(21,realmLocalCoordinates(s,...(resourceNaturalPoint(s,x,y)??[x,y]))):21;
  return t==='river'?35:0;
 }
 // A mapped channel is protected even before its river water is surveyed.
@@ -1587,7 +1622,7 @@ export function annexWorld(host,source){
  const l=Math.ceil((current.r+seam+SIDE)/SIDE)*SIDE;
  const dx=l-left,dy=0,r=right+dx,t=top+dy,b=bottom+dy;
  if(r+seam>800_000||Math.max(Math.abs(t-seam),Math.abs(b+seam))>800_000)return atlasFailure('There is not enough safe atlas space east of the current campaign.');
- const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1};
+ const area={id,l,r,t,b,west:l-seam,east:r+seam,north:t-seam,south:b+seam,dx,dy,seed:source.seed,gen:source.settlementGen??1,...(host.resourceRich===1?{resourceRichSince:host.time-Math.max(0,source.time-(source.resourceRichSince??source.time))}:{})};
 
  if(source.geology?.version===1){
   const g=source.geology,drift=g.drift;
@@ -1626,7 +1661,7 @@ export function annexWorld(host,source){
   }
   for(const [k] of mapRows(source.director??{},'towns'))names[k]=atlasCoords.test(k)?coord(k,SIDE):(name(k)??id+':'+k);
   for(const field of atlasTileMaps.concat(atlasChunkMaps))for(const [k,raw] of mapRows(source,field)){
-   const value=field==='claims'?name(raw):structuredClone(raw);
+   const value=field==='claims'?name(raw):structuredClone(field==='nodes'&&host.resourceRich===1&&source.resourceRich!==1?migrateResourceRecord(source,k,raw):raw);
    if(field==='riverChart'&&value!==1)throw Error('A saved river survey is invalid.');
    if(field==='roadBridges'&&(!Number.isFinite(value)||value<=0||value>64))throw Error('A saved bridge height is invalid.');
    if(field==='claims'&&!value)throw Error('A claim points to a missing settlement flag. Repair the source save before transferring.');

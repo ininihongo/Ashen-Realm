@@ -8,7 +8,7 @@ export const WILD_BEASTS=Object.freeze({
  crawler:{label:'Flint-shell crawler',shape:'shell',color:'#819398',accent:'#b9d6c2',hp:72,damage:12,time:1.65,range:1.22,sight:5.8,speed:2.35,loot:{stone:2}},
  slime:{label:'Dross ooze',shape:'ooze',color:'#668f5a',accent:'#c6d784',hp:39,damage:8,time:1.24,range:1.05,sight:5.8,speed:2.45,loot:{fiber:1}},
  manticore:{label:'Cinder manticore',shape:'stinger',color:'#a9624e',accent:'#e5a66f',hp:78,damage:16,time:1.47,range:1.4,sight:8.5,speed:3.0,loot:{hide:2,crystal:1}},
- raptor:{label:'Reed raptor',shape:'raptor',color:'#608284',accent:'#e3b76a',hp:33,damage:9,time:.78,range:1.08,sight:7.2,speed:3.6,loot:{hide:1,food:1}},
+ raptor:{label:'Reed raptor',shape:'raptor',color:'#608284',accent:'#e3b76a',hp:22,damage:5,time:1.04,range:1.08,sight:7.2,speed:3.6,loot:{hide:1,food:1}},
 });
 // Ooze colors are separate ecologies. A saved old dross ooze is green.
 export const OOZE_PROFILES=Object.freeze({
@@ -37,10 +37,19 @@ const wildBiomes={forest:['wolf','tusker','spider','raptor','orc','goblin'],
  peak:['crawler','manticore','red'],sand:['crawler','green','orange','raptor','goblin'],
  river:['blue','blue','raptor']};
 export const HOSTILE_GROUP_RANGES=Object.freeze({
- wolf:[2,5],tusker:[2,4],spider:[3,6],crawler:[2,5],manticore:[1,3],raptor:[2,5],
+ wolf:[2,5],tusker:[2,4],spider:[3,6],crawler:[2,5],manticore:[1,3],raptor:[2,9],
  green:[5,9],orange:[3,6],red:[1,3],blue:[3,6],
- orc:[4,8],goblin:[3,7],hobgoblin:[3,5],raid:[3,6],war:[4,10]
+ orc:[3,5],goblin:[6,11],hobgoblin:[3,5],raid:[3,6],war:[4,10]
 });
+export const WAR_KIN=Object.freeze({
+ Orc:{hp:64,speed:.86,melee:16,ranged:15,recovery:1.24,bowRecovery:1.52,formerHp:56},
+ Goblin:{hp:33,speed:1.17,melee:6,ranged:8,recovery:.88,bowRecovery:1.24,formerHp:42}
+});
+export function smartHostileKin(n){
+ if(n?.warKind==='Orc'||n?.warKind==='Goblin')return n.warKind;
+ if(n?.warKind)return null;
+ return /^Orc\b/.test(n?.creature??'')?'Orc':/^(?:Briar )?Goblin\b/i.test(n?.creature??'')?'Goblin':null;
+}
 const packCount=224,wildPacksPerSurvey=2,wildSpawnAudits=new WeakMap(),bandCircles=new WeakMap();
 const wildNameSeed=k=>[...k].reduce((n,a)=>Math.imul(n,31)+a.charCodeAt(0),41);
 export function seededHostileSize(seed,x,y,kind,salt=0){
@@ -59,8 +68,11 @@ export function wildHabitat(s,cx,cy){
  const types=coast?[...wildBiomes.sand,'blue','blue']:wildBiomes[biome];
  if(!types)return null;
  const species=types[Math.floor(hash(h.seed,a,b,998)*types.length)];
- const size=seededHostileSize(h.seed,a,b,species);
- return {x,y,cx,cy,species,size,min:HOSTILE_GROUP_RANGES[species][0],max:HOSTILE_GROUP_RANGES[species][1],
+ const primary=seededHostileSize(h.seed,a,b,species);
+ const mixed=species==='orc'&&hash(h.seed,a,b,1002)<.46;
+ const goblins=mixed?seededHostileSize(h.seed,a,b,'goblin',17):0;
+ const [min,max]=HOSTILE_GROUP_RANGES[species], [gMin,gMax]=HOSTILE_GROUP_RANGES.goblin;
+ return {x,y,cx,cy,species,size:primary+goblins,min:min+(mixed?gMin:0),max:max+(mixed?gMax:0),primary,goblins,
   phase:hash(h.seed,a,b,1000)*2*Math.PI,chief:species==='orc'&&hash(h.seed,a,b,1001)<.42};
 }
 export function scoutWildPacks(s,p,blocked,spawn){
@@ -99,15 +111,15 @@ export function scoutWildPacks(s,p,blocked,spawn){
   }
   if(spots.length!==h.size||live+spots.length>packCount)continue;
   if(prior)for(const old of prior)delete s.foes[old.id];
-  const band=bands[id]={id,kind:h.species,min:h.min,max:h.max,seededSize:h.size,members:[],x:h.x,y:h.y,turn:0,moveAt:s.time+.6};
+  const band=bands[id]={id,kind:h.species,min:h.min,max:h.max,seededSize:h.size,members:[],x:h.x,y:h.y,turn:0,moveAt:s.time+.6,...(h.goblins?{mixed:true}:{})};
   for(const [i,q] of spots.entries()){
    const key=id+':'+i,n=spawn(key,q);
-   const kin={orc:'Orc',goblin:'Goblin',hobgoblin:'Hobgoblin'}[h.species],beast=WILD_BEASTS[h.species];
+   const kin=i>=h.primary&&h.goblins?'Goblin':{orc:'Orc',goblin:'Goblin',hobgoblin:'Hobgoblin'}[h.species],beast=WILD_BEASTS[h.species];
    Object.assign(n,{bandId:id,packSite:site,den:{x:h.x,y:h.y},wanderAt:s.time+1+i*.22});
    if(kin){
     const chief=kin==='Orc'&&h.chief&&i===0,job=chief?'chieftain':i%3===1?'forager':i%3===2?'scout':'warrior';
     Object.assign(n,{warKind:kin,creature:kin+' '+job,chieftain:chief,advisor:chief,bandJob:job,
-     hp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,maxHp:kin==='Orc'?56:kin==='Hobgoblin'?49:42,
+     hp:WAR_KIN[kin]?.hp??49,maxHp:WAR_KIN[kin]?.hp??49,
      tier:job==='scout'?2:1,weapon:job==='scout'?'bow':kin==='Orc'?'greatclub':'axe'});
    }else if(beast)Object.assign(n,{wild:h.species,creature:beast.label,hp:beast.hp,maxHp:beast.hp});
    else configureOoze(s,n,h.species);
@@ -115,6 +127,23 @@ export function scoutWildPacks(s,p,blocked,spawn){
   }
   live+=spots.length;if(++found>=wildPacksPerSurvey)return;
  }
+}
+// Only independent roaming parties can merge. Camp and campaign allegiance
+// belongs to the diplomacy system; a neighboring rival is not a recruit.
+export function mergeWildWarbands(s,orc,goblin){
+ const table=s.hostileBands,lead=table?.[orc.bandId],tail=table?.[goblin.bandId];
+ if(!lead||!tail||lead===tail||lead.kind!=='orc'||tail.kind!=='goblin'||lead.mixed||
+    lead.settled||tail.settled||lead.mergedInto||tail.mergedInto||
+    distance(orc,goblin)>6.5||!sameRealmLand(s,orc,goblin))return false;
+ const units=band=>band.members.map(id=>s.foes[id]).filter(n=>n?.hp>0&&!n.dead);
+ const a=units(lead),b=units(tail),free=n=>!n.camp&&!n.flag&&!n.event&&!n.frontierNeed&&!n.battleRally&&!n.combat;
+ if(!a.length||!b.length||a.length+b.length>16||a.some(n=>!free(n))||b.some(n=>!free(n)||distance(n,orc)>14))return false;
+ for(const n of b){n.bandId=lead.id;lead.members.push(n.id);}
+ // Keep the old den and roster as the respawn anchor for the original pack.
+ lead.mixed=true;lead.min=HOSTILE_GROUP_RANGES.orc[0]+HOSTILE_GROUP_RANGES.goblin[0];
+ lead.max=HOSTILE_GROUP_RANGES.orc[1]+HOSTILE_GROUP_RANGES.goblin[1];
+ tail.mergedInto=lead.id;
+ return true;
 }
 const bandRejoin=new WeakMap();
 export function hostileBandWalk(s,n,dt,blocked,walk){
@@ -147,7 +176,13 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
  const center=catchUp?lead:band.goal;
  const local={x:center.x+Math.cos(angle)*r,y:center.y+Math.sin(angle)*r};
  const at=wetPlacementTile(s,local.x,local.y)||blocked(s,local.x,local.y)?center:local;
- if(distance(n,at)>.24)walk(s,n,at,dt,roving?2.45:1.65);
+ if(distance(n,at)>.24){
+  const pace=roving?2.45:band.kind==='goblin'?2.65:1.65;
+  // Faster Goblins match their Orc leader when marching in place, but
+  // can still run at their own speed while catching up or in combat.
+  const escort=band.mixed&&n.warKind==='Goblin'&&lead.warKind==='Orc'&&!catchUp;
+  walk(s,n,at,dt,pace*(escort?WAR_KIN.Orc.speed/WAR_KIN.Goblin.speed:1));
+ }
  return true;
 }
 export function wildIdle(s,e,dt,blocked,walk){

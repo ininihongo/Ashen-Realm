@@ -5,6 +5,7 @@ const level=o=>o.inside?Math.max(0,Math.round(o.houseHeight??0)):0;
 export const impactSpace=(a,b)=>(a.inside??null)===(b.inside??null)&&level(a)===level(b);
 export const impactKind=f=>{
  if(f.sound===false||!f.impactId)return null;
+ if(f.k==='rally')return f.contact==='orc'?'orcRally':'goblinRally';
  if(f.contact==='guard'||f.contact==='shield')return f.k==='break'?'break':'block';
  if(f.contact==='door'||f.contact==='cover')return 'wood';
  if(f.contact==='gather')return f.material??'wood';
@@ -38,7 +39,8 @@ const palette={
  hit:[92,51,155,.13,'triangle',.66],wood:[167,56,420,.16,'triangle',.53],
  stone:[310,130,980,.12,'triangle',.66],foliage:[151,53,1390,.15,'sine',.78],water:[520,180,760,.17,'sine',.33],
  block:[770,370,1550,.20,'triangle',.42],break:[335,123,670,.18,'sawtooth',.40],
- magic:[230,64,820,.31,'sine',.63],ward:[540,880,680,.24,'sine',.20]
+ magic:[230,64,820,.31,'sine',.63],ward:[540,880,680,.24,'sine',.20],
+ orcRally:[138,107,490,.34,'sawtooth',.60],goblinRally:[324,229,970,.25,'sawtooth',.46]
 };
 export function impactSettings(raw){
  return {muted:raw?.muted===true,volume:Number.isFinite(raw?.volume)?clamp(raw.volume,0,100):45};
@@ -69,13 +71,25 @@ export function createImpactAudio(Audio=globalThis.AudioContext??globalThis.webk
    const at=ctx.currentTime;
    if(at-budgetAt>.12){budgetAt=at;budget=0;}
    if(budget++>=6)return false;
-   const [pitch,tail,cut,life,type,mix]=preset;
+   const [pitch,tail,cut,life,type,mix]=preset,call=kind==='orcRally'||kind==='goblinRally';
    const output=ctx.createGain(),stereo=ctx.createStereoPanner?.();
    if(stereo){stereo.pan.value=clamp(pan,-.78,.78);output.connect(stereo);stereo.connect(master);}else output.connect(master);
    output.gain.value=clamp(strength,0,1)*.7;
    const osc=ctx.createOscillator(),tone=ctx.createGain();
-   osc.type=type;osc.frequency.setValueAtTime(pitch,at);osc.frequency.exponentialRampToValueAtTime(tail,at+life);
-   tone.gain.setValueAtTime(.25*(1-mix)+.04,at);tone.gain.exponentialRampToValueAtTime(.002,at+life);
+   osc.type=type;osc.frequency.setValueAtTime(pitch,at);
+   if(call){
+    osc.frequency.exponentialRampToValueAtTime(pitch*1.28,at+life*.22);
+    osc.frequency.exponentialRampToValueAtTime(pitch*.91,at+life*.48);
+    osc.frequency.exponentialRampToValueAtTime(pitch*1.12,at+life*.65);
+   }
+   osc.frequency.exponentialRampToValueAtTime(tail,at+life);
+   tone.gain.setValueAtTime(call?.015:.25*(1-mix)+.04,at);
+   if(call){
+    tone.gain.linearRampToValueAtTime(.20,at+life*.13);
+    tone.gain.linearRampToValueAtTime(.055,at+life*.49);
+    tone.gain.linearRampToValueAtTime(.145,at+life*.63);
+   }
+   tone.gain.exponentialRampToValueAtTime(.002,at+life);
    osc.connect(tone);tone.connect(output);
    const raw=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),grain=ctx.createGain();
    raw.buffer=noise;filter.type='bandpass';filter.frequency.value=cut;filter.Q.value=.65;
