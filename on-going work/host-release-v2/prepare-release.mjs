@@ -231,6 +231,11 @@ if(mode==='test'){
   const test=join(root,'on-going work','065-mobile-controls','test-mobile-controls.mjs');
   execFileSync(process.execPath,[test,join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=66){
+  const test=join(root,'on-going work','066-timber-camps','test-timber-camps.mjs');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

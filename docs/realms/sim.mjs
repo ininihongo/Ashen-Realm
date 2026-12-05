@@ -6377,7 +6377,7 @@ function expandTown(s,d,t){
  }
  return false;
 }
-function goblinLoc(s,d,center,min,max){
+function goblinLoc(s,d,center,min,max,accept=()=>true){
  const enough=(x,y)=>[[0,0],[5,0],[-5,0],[0,5],[0,-5],[4,4],[-4,-4]].every(([dx,dy])=>
   !waterTile(surfaceAt(s,Math.floor(x+dx),Math.floor(y+dy)))&&!wallBlocks(s,x+dx,y+dy,.52));
  for(let i=0;i<22;i++){
@@ -6387,7 +6387,7 @@ function goblinLoc(s,d,center,min,max){
   if(Object.values(d.towns).some(t=>t.stage!=='cleared'&&distance({x,y},t)<(t.kind==='warcamp'?30:35))||
    sector(s,x,y)||buildingAt(s,x,y,6)||!enough(x,y))continue;
   const q=nearNode(s,{x,y},'water',23);
-  if(!q||!sameRealmLand(s,q,{x,y}))continue;
+  if(!q||!sameRealmLand(s,q,{x,y})||!accept({x,y}))continue;
   return {x,y};
  }
  return null;
@@ -6478,7 +6478,7 @@ function settleGoblinCamp(s,d,loc,parent,arrivals){
  if(!parent||arrivals.length<2||sector(s,loc.x,loc.y))return null;
  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));if(d.towns[id])return null;
  const t=d.towns[id]={...loc,id,name:parent.name.replace(/ camp.*$/,'')+' outpost',parent:parent.id,
-  faction:parent.faction,warKind:parent.warKind,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
+  faction:parent.faction,warKind:parent.warKind,goblinWorkforce:parent.goblinWorkforce,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
   structures:[],roster:arrivals.map(n=>n.id),leader:arrivals[0].id,basket:{},started:s.time,setupAt:s.time+5};
  parent.roster=parent.roster.filter(id=>!t.roster.includes(id));
  for(const n of arrivals)Object.assign(n,{camp:id,flag:null,campDuty:'founding',militia:false,x0:n.x,y0:n.y});
@@ -6560,7 +6560,7 @@ function prepareLot(s,t,n,b,dt,seconds,hands=1){
  b.worked=Math.min(seconds,(b.worked??0)+dt*option(s,'workSpeed')*hands);
  return b.worked>=seconds?1:0;
 }
-function fieldGather(s,t,n,stock,item,dt){
+function fieldGather(s,t,n,stock,item,dt,timber=false){
  if(!item&&!count(n.pack)){n.laborTarget=null;return;}
  if(!item||(n.pack[item]??0)>=2||count(n.pack)>=8){
   const depot=buildingsOf(s,'store',t.flag||'unfounded')[0],at=depot?atBuilding(depot):t;
@@ -6578,7 +6578,7 @@ function fieldGather(s,t,n,stock,item,dt){
   const q=tag&&(nearNode(s,t,tag,item==='water'?32:20,null,access,item)??
    (item==='fiber'?nearNode(s,t,'bush',20,null,access,item):null));
   n.searchLaborAt=s.time+3;
-  if(!q){n.laborTarget=null;return;}
+  if(!q){n.laborTarget=null;if(timber)(n.campResourceMissing??={})[item]=s.time+15;return;}
   n.laborTarget=task={...q,item,expires:s.time+29};
  }
  if(distance(n,task)>1.36){walk(s,n,task,dt,2.65);return;}
@@ -6633,11 +6633,11 @@ function orcFoundFromBand(s,d,camps){
   const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
   if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
   chief.nextOrcFounding=s.time+39;
-  const loc=goblinLoc(s,d,chief,8,26);
+  const loc=goblinLoc(s,d,chief,8,26,q=>!(band.failedFounding?.until>s.time&&distance(band.failedFounding,q)<8));
   if(!loc||wetBuildingFootprint(s,loc.x,loc.y,townBody(s,'flag'))||!sameRealmLand(s,chief,loc)||sitesFor(s,...chunkAt(loc.x,loc.y),s.settlementGen))continue;
   const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));
   if(record(d.towns,id))continue;
-  const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,goblinWorkforce:true,expeditionBand:chief.bandId,
+  const t={...loc,id,kind:'warcamp',warKind:'Orc',orcSociety:1,goblinWorkforce:true,foundingBand:band.id,expeditionBand:chief.bandId,
    faction:'orc:'+id,name:'Stonewake '+['Ash','Mire','Iron','Pine'][Math.floor(hash(s.seed,loc.x,loc.y,1647)*4)]+' camp',
    flag:null,stage:'scouting',generated:true,roster:members.map(n=>n.id),structures:[],streetPlan:2,count:0,basket:{},leader:chief.id,started:s.time};
   d.towns[id]=t;band.founding={town:id,...loc,until:s.time+180};
@@ -6662,7 +6662,7 @@ function mixedCampArrival(s,d,t){
  if(band.clash||chief.frontierNeed||attackInProgress(chief,s.time)||distance(chief,t)>1.8)return false;
  if(builders.filter(n=>distance(n,t)<=5.5&&!attackInProgress(n,s.time)&&!n.frontierNeed).length<Math.min(4,builders.length))return false;
  if(nearCombat(s,chief.x,chief.y,8).some(n=>distance(chief,n)<7&&!n.bed&&isEnemyOf(s,chief,n)&&inSameSpace(s,chief,n)))return false;
- t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;
+ t.roster=members.map(n=>n.id);t.stage='gathering';t.setupAt=s.time+.5;t.foundAt=s.time;t.foundingBand=band.id;
  for(const n of members){
   Object.assign(n,{camp:t.id,flag:null,leader:n===chief,task:null,arriving:distance(n,t)>6.5,arrivalLimit:s.time+115});
   mixedCampRole(n);
@@ -6750,11 +6750,122 @@ function orcBoundary(s,t,dt){
  }
  delete t.claiming;
 }
+// Only these new structures are built by Goblin labor. Old and captured
+// buildings stay intact; the limit applies to what the camp builds next.
+const campTimber={
+ flag:{wood:8},store:{wood:7},tent:{wood:4,fiber:3},gatherer:{wood:6},lumber:{wood:8},
+ barracks:{wood:13},market:{wood:10}
+};
+const timberCamp=t=>t.kind==='warcamp'&&(t.goblinWorkforce||t.warKind==='Goblin'||t.faction==='Mossfang');
+function nextTimberCampProject(s,t,all,hasType,live){
+ if(!t.flag)return 'flag';
+ for(const type of ['store','tent','gatherer','lumber','barracks','market'])if(!hasType(type))return type;
+ if(!option(s,'townGrowth')||all.length>=16)return null;
+ const tents=all.filter(b=>b.type==='tent').length;
+ const residents=live.filter(n=>smartHostileKin(n)==='Goblin').length;
+ return tents<Math.max(2,residents)?'tent':null;
+}
+function recoverCampSupplies(t,stock){
+ const b=t.project;
+ if(!b)return;
+ if(b.haul){for(const [k,v] of things(b.haul.bag))shift(b.haul.bag,stock,k,v);delete b.haul;}
+ for(const [k,v] of things(b.materials??{}))shift(b.materials,stock,k,v);
+ t.project=null;
+}
+function retireTimberFounding(s,d,t,live){
+ const bands=s.hostileBands??={};
+ let band=bands[t.foundingBand]??Object.values(bands).find(b=>b.settled===t.id);
+ const candidates=[...new Set([...live,...(band?.members??[]).map(id=>s.foes[id]).filter(alive)])];
+ const members=candidates.filter(n=>!n.event&&(n.camp===t.id||band&&n.bandId===band.id&&!n.camp));
+ if(!band&&members.length){
+  const chief=members.find(n=>n.chieftain),lead=chief??members[0],id='refugees:'+t.id;
+  band=bands[id]={id,x:lead.x,y:lead.y,kind:chief?'orc':'goblin',turn:0,leader:lead.id,members:[]};
+ }
+ const stock=t.basket??={};recoverCampSupplies(t,stock);
+ // Take real salvaged cargo on the march; no deletion if nobody survives.
+ const carrier=members.find(n=>smartHostileKin(n)==='Goblin')??members[0];
+ if(carrier)for(const [k,v] of things(stock))shift(stock,carrier.pack??={},k,v);
+ else if(count(stock)&&depositDrop(s,t,stock,null))t.basket={};
+ if(band){
+  delete band.settled;delete band.founding;delete band.clash;delete band.goal;
+  band.failedFounding={x:t.x,y:t.y,until:s.time+210};band.moveAt=s.time;
+  band.members=[...new Set([...(band.members??[]),...members.map(n=>n.id)])];
+  for(const n of members)n.bandId=band.id;
+ }
+ for(const n of members){
+  Object.assign(n,{camp:null,flag:null,campDuty:null,militia:false,task:null,home:null,job:null,arriving:false,
+   laborTarget:null,nextOrcFounding:s.time+20,x0:n.x,y0:n.y});
+  delete n.campClear;delete n.campResourceMissing;
+ }
+ t.stage='cleared';t.foundingRetired=true;
+ // Leave the historical event, not a phantom reservation masking this chunk.
+ if(!count(t.basket))delete d.towns[t.id];
+ noteWorld(s,'orc.founders_turned_back',{town:t.id,members:members.map(n=>n.id)});
+}
+function campClearingTargets(s,t,lot,reach,raw=false){
+ const out=[];
+ for(let y=Math.floor(lot.y-reach);y<=Math.floor(lot.y+reach);y++)for(let x=Math.floor(lot.x-reach);x<=Math.floor(lot.x+reach);x++){
+  const claim=sector(s,x,y);
+  if(claim&&claim!==t.flag||roadAt(s,x,y))continue;
+  const kind=raw?resourceAt(s,x,y):nodeAt(s,x,y);
+  if(!own(clearMode,kind))continue;
+  const node=resourceNodeAt(s,x,y,{raw:true});
+  const q=Number.isFinite(node?.x+node?.y)?{x:node.x,y:node.y}:{x:x+.5,y:y+.5};
+  if(distance(q,lot)>reach||buildingAt(s,q.x,q.y,.05))continue;
+  out.push({...q,xTile:x,yTile:y,key:cellKey(x,y),kind});
+ }
+ return out;
+}
+function workCampClearing(s,hands,targets,dt){
+ const tasked=new Set(),claimed=new Set();
+ for(const n of hands){
+  if(attackInProgress(n,s.time)||foeDrivenAt.get(n)===s.time||
+     nearCombat(s,n.x,n.y,7).some(o=>!o.bed&&isEnemyOf(s,n,o)&&distance(n,o)<6.5))continue;
+  if(!targets.length){delete n.campClear;continue;}
+  const open=targets.filter(q=>!claimed.has(q.key));
+  const pool=open.length?open:targets;
+  const q=pool.find(q=>q.key===n.campClear)??nearest(pool,n);
+  claimed.add(q.key);tasked.add(n);n.campClear=q.key;
+  if(distance(n,q)<=1.58){
+   if((n.campClearAt??0)<=s.time){
+    // Another Goblin may have just finished the same node in this pass.
+    if(resourceAt(s,q.xTile,q.yTile)===q.kind&&!harvest(s,n,q.key,clearMode[q.kind],true))
+     eventPoint(s,'gather',n.x,n.y,q.x,q.y,n,'gather',false,q.kind==='stone'?'stone':'foliage');
+    n.campClearAt=s.time+rate(s,1.1,'workSpeed');
+   }
+   continue;
+  }
+  const a=Math.atan2(n.y-q.y,n.x-q.x);
+  const spots=[0,1,-1,2,-2,3,-3,4].map(i=>({x:q.x+Math.cos(a+i*Math.PI/4)*1.02,y:q.y+Math.sin(a+i*Math.PI/4)*1.02}));
+  const at=spots.find(o=>!blocked(s,o.x,o.y)&&!wetPlacementTile(s,o.x,o.y)&&gradeAllows(s,o.x,o.y,q.x,q.y));
+  if(at)walk(s,n,at,dt,2.7);
+ }
+ return tasked;
+}
+function timberCampRoles(s,live,all){
+ const tents=all.filter(b=>b.type==='tent');
+ const civilians=live.filter(n=>smartHostileKin(n)==='Goblin'&&!n.militia&&!n.arriving);
+ const used=new Set();
+ for(const n of civilians)if(tents.some(b=>b.id===n.home)&&!used.has(n.home))used.add(n.home);else n.home=null;
+ for(const n of civilians)if(!n.home){
+  const room=nearest(tents.filter(b=>!used.has(b.id)),n);
+  if(room){n.home=room.id;used.add(room.id);}
+ }
+ const jobs=['gatherer','lumber','store','market'].map(type=>all.find(b=>b.type===type)).filter(Boolean);
+ for(let i=0;i<civilians.length;i++)civilians[i].job=jobs.length?jobs[i%jobs.length].id:null;
+}
 function livingFactionWork(s,d,dt){
  const towns=Object.values(d.towns).filter(t=>t.kind==='warcamp'||t.started!=null&&t.generated);
  for(const t of towns){
   if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(alive),flag=s.buildings[t.flag];
+  const timber=timberCamp(t);
+  if(timber&&!t.flag&&!t.foundingRetired&&(t.stage==='cleared'||!live.length||
+     sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||
+     s.time>(t.foundAt??t.started??s.time)+350||
+     t.warKind==='Orc'&&!live.some(n=>n.chieftain)&&!orcChief(s,d.towns[t.parent]))){
+   retireTimberFounding(s,d,t,live);continue;
+  }
   if(!live.length&&hostile){
    if(t.stage!=='cleared'){
     t.stage='cleared';
@@ -6809,7 +6920,7 @@ function livingFactionWork(s,d,dt){
   t.basket??={};
   const depot=flag&&buildingsOf(s,'store',t.flag)[0],stock=depot?.stock??t.basket;
   if(!flag){
-   if(t.warKind==='Orc'&&!orcChief(s,t)){t.stage='cleared';for(const n of live){n.campDuty=null;n.camp=null;n.flag=null;}continue;}
+   if(t.warKind==='Orc'&&!orcChief(s,t)&&!(timber&&orcChief(s,d.towns[t.parent]))){t.stage='cleared';for(const n of live){n.campDuty=null;n.camp=null;n.flag=null;}continue;}
    if(sector(s,t.x,t.y)||s.time>(t.started??s.time)+350){
     t.stage='cleared';for(const n of hands){n.campDuty=null;n.camp=null;n.flag=null;}continue;
    }
@@ -6830,9 +6941,21 @@ function livingFactionWork(s,d,dt){
     t.stage='gathering';
    }
    if(!t.met){
-    for(const n of hands)if(distance(n,t)>1.45)walk(s,n,t,dt,2.7);
-    if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<1.55).length<2)continue;
+    const radius=timber?3.3:1.55;
+    for(const n of hands)if(distance(n,t)>=radius)walk(s,n,t,dt,2.7);
+    if(s.time<(t.setupAt??0)||hands.filter(n=>distance(n,t)<radius).length<2)continue;
     t.met=true;t.stage='founding';noteWorld(s,'faction.founders_met',{town:t.id,members:hands.map(n=>n.id)});
+   }
+   if(timber){
+    const targets=campClearingTargets(s,t,t,3.3,true);
+    if(targets.length){workCampClearing(s,hands,targets,dt);continue;}
+    // Clearing comes first, then workers bring its actual wood to the camp cache.
+    // The first builder may have done much of the felling.
+    const drops=hands.filter(n=>(n.pack.wood??0)>0&&(!attackInProgress(n,s.time)));
+    if(drops.length&&(stock.wood??0)<(realmCost(s,campTimber.flag,'constructionCost').wood??0)&&!t.project?.haul){
+     for(const n of drops)fieldGather(s,t,n,stock,null,dt);
+     if(drops.length===hands.length)continue;
+    }
    }
   }
   if(flag&&flag.hp<=0)continue;
@@ -6840,6 +6963,14 @@ function livingFactionWork(s,d,dt){
   const hasType=k=>all.some(b=>k==='tent'?HOUSING.includes(b.type):b.type===k);
   let type=flag?(!depot?'store':!hasType('tent')?'tent':!hasType('gatherer')?'gatherer':!hasType('lumber')?'lumber':hostile&&!hasType('barracks')?'barracks':
     hostile&&!hasType('market')?'market':hostile&&all.length<13&&option(s,'townGrowth')?townProject(s,t):null):'flag';
+  if(timber)type=nextTimberCampProject(s,t,all,hasType,live);
+  if(timber&&flag){
+   timberCampRoles(s,live,all);
+   if(t.laneRetry!=null&&t.laneRetry<=s.time){
+    if(nearestRoad(s,flag,11)||foundingLane(s,t,flag))delete t.laneRetry;
+    else t.laneRetry=s.time+14;
+   }
+  }
   if(flag&&!hostile&&depot&&hasType('tent')&&hasType('gatherer')&&hasType('lumber')){
    for(const n of hands){if(n.campDuty){n.campDuty=null;n.home??=chooseHousing(s,n)?.id??null;}}
    t.nextGrowth??=s.time+25;if(t.kind==='camp'){t.initialCount=t.structures.length;t.kind='village';t.stage='growing';}continue;
@@ -6853,17 +6984,19 @@ function livingFactionWork(s,d,dt){
     noteWorld(s,'orc.hold_established',{town:t.id,faction:t.faction,leader:t.leader});
    }
   }
+  if(timber&&t.project&&(!t.project.timber||t.project.type!==type))recoverCampSupplies(t,stock);
   if(t.project&&t.project.type!==type){
    const stale=t.project;
    if(!s.retribution||pendingHaul(s,stale,stale)&&(!count(stale.materials??{})||depositDrop(s,stale,stale.materials,t.flag)))t.project=null;
   }
-  const costs=type?realmCost(s,BUILD[type][1],'constructionCost'):{};
+  const costs=type?realmCost(s,timber?campTimber[type]:BUILD[type][1],'constructionCost'):{};
   if(type&&(s.retribution||has(stock,costs))&&(!t.project&&(t.projectAt??0)<=s.time)){
    t.projectAt=s.time+10;
    const plot=flag?findLot(s,t,type,t,true):t;
-   if(plot)t.project={id:'frontier:'+t.id,flag:t.flag,materials:{},x:plot.x,y:plot.y,facing:plot.facing,angle:plot.angle,type,started:s.time};
+   if(plot)t.project={id:'frontier:'+t.id,flag:t.flag,materials:{},x:plot.x,y:plot.y,facing:plot.facing,angle:plot.angle,type,started:s.time,...(timber?{timber:true}:{})};
   }
-  const builder=t.project&&hands.find(n=>!n.task&&(!t.goblinWorkforce||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time));
+  const available=n=>!n.task&&(!(timber||t.goblinWorkforce)||!attackInProgress(n,s.time)&&foeDrivenAt.get(n)!==s.time);
+  const builder=t.project&&(hands.find(n=>n.id===t.project.haul?.courier&&available(n))??hands.find(available));
   if(builder&&t.project.type===type&&(s.retribution||has(stock,costs))){
    const b=t.project;b.materials??={};b.flag??=t.flag;
    if(s.retribution&&!siteReady(b,costs)){
@@ -6879,7 +7012,10 @@ function livingFactionWork(s,d,dt){
      }
     }
    }
-   const result=s.retribution&&!siteReady(b,costs)?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
+   const pending=s.retribution&&!siteReady(b,costs);
+   const plotNodes=timber&&!pending&&campClearingTargets(s,t,b,townBody(s,type)*1.09+.85,true);
+   const tending=plotNodes?.length?workCampClearing(s,[builder],plotNodes,dt):null;
+   const result=pending||tending?.size?0:prepareLot(s,t,builder,b,dt,type==='flag'?3:8);
    if(result===1){
     const built=townHouse(s,t,type,b.x,b.y,type==='store'?t.basket:{},b.facing,b.angle);
     t.project=null;
@@ -6890,16 +7026,21 @@ function livingFactionWork(s,d,dt){
       for(const n of live){n.flag=built.id;n.x0=n.x;n.y0=n.y;}
       t.nextRecruit=s.time+42;t.nextOutpost=s.time+95;t.raidAt=s.time+50;
       // Founding lanes are queued, not painted in as finished streets.
-      foundingLane(s,t,built);
+      if(!foundingLane(s,t,built)&&timber)t.laneRetry=s.time+8;
       noteWorld(s,hostile?'goblin.camp_founded':'town.founded',{town:t.id,x:t.x,y:t.y,parent:t.parent??null,members:live.length});
      }else noteWorld(s,'town.expanded',{town:t.id,building:built.id,structure:type,actorCount:1});
     }else if(s.retribution&&count(b.materials))depositDrop(s,b,b.materials,t.flag);
    }else if(result<0||s.time-b.started>145){
-    if(!s.retribution||pendingHaul(s,b,b)&&(!count(b.materials)||depositDrop(s,b,b.materials,t.flag)))t.project=null;
+    if(timber)recoverCampSupplies(t,stock);
+    else if(!s.retribution||pendingHaul(s,b,b)&&(!count(b.materials)||depositDrop(s,b,b.materials,t.flag)))t.project=null;
    }
   }
+  const trim=timber&&flag&&hands.length>=3&&hands.find(n=>n!==builder&&!n.task&&!count(n.pack)&&
+   (n.job===depot?.id||!n.job));
+  const trimming=trim&&campClearingTargets(s,t,t,4.7).filter(q=>!['spring','bush'].includes(q.kind));
+  const yardHands=trimming?.length?workCampClearing(s,[trim],trimming,dt):null;
   for(const n of hands){
-   n.campDuty='labor';if(n===builder)continue;
+   n.campDuty='labor';if(n===builder||yardHands?.has(n))continue;
    if(hostile&&nearCombat(s,n.x,n.y,7).some(o=>!o.bed&&isEnemyOf(s,n,o)&&distance(n,o)<6.5))continue;
    const job=n.task?.kind==='road'?s.roadJobs[n.task.id]:null;
    if(job&&job.phase!=='complete'){
@@ -6917,11 +7058,19 @@ function livingFactionWork(s,d,dt){
     if(!blocked(s,post.x,post.y)&&!wetPlacementTile(s,post.x,post.y))walk(s,n,post,dt,2.5);
     continue;
    }
-   const need={wood:flag?17:0,stone:flag?11:0,food:flag?15:0,water:flag?15:0,fiber:flag?7:0};
-   for(const [k,v] of things(costs))need[k]=Math.max(need[k]??0,v);
-   const items=Object.keys(need).filter(k=>need[k]>(stock[k]??0));
+   const need={wood:flag?17:0,stone:flag&&!timber?11:0,food:flag?15:0,water:flag?15:0,fiber:flag?7:0};
+   for(const [k,v] of things(costs))need[k]=Math.max(need[k]??0,timber?Math.max(0,v-(t.project?.materials?.[k]??0)-(t.project?.haul?.bag?.[k]??0)):v);
+   let items=Object.keys(need).filter(k=>need[k]>(stock[k]??0));
+   if(timber){
+    // A barren source must not force the whole workforce to request the
+    // same missing good. Let it stock the other shelter and pantry supplies.
+    const job=s.buildings[n.job]?.type;
+    const first=job==='lumber'?['wood']:job==='gatherer'?['food','water']:job==='market'?['fiber','food']:[];
+    items=[...new Set([...first.filter(k=>items.includes(k)),...items])].filter(k=>!(n.campResourceMissing?.[k]>s.time));
+   }
    const reserved=new Set(hands.filter(a=>a!==n).map(a=>a.laborTarget?.item));
-   fieldGather(s,t,n,stock,items.find(k=>!reserved.has(k))??items[0],dt);
+   fieldGather(s,t,n,stock,timber&&count(n.pack)>=2?n.laborTarget?.item??null:items.find(k=>!reserved.has(k))??items[0],dt,timber);
+   if(timber&&n.home&&isNight(s)&&!items.length&&!count(n.pack))walk(s,n,s.buildings[n.home],dt,2.45);
   }
   if(hostile&&depot&&hasType('tent')&&option(s,'raidFrequency')){
    const housing=all.filter(b=>HOUSING.includes(b.type)).length,limit=Math.min(12,5+housing);
@@ -6950,6 +7099,12 @@ function foundingLane(s,t,flag){
  for(const [dx,dy] of mainDirs){
   const start={x:Math.floor(flag.x)+dx*2+.5,y:Math.floor(flag.y)+dy*2+.5};
   const end={x:start.x+dx*6,y:start.y+dy*6};
+  const route=trail(start,end);
+  if(route.every(p=>roadClear(s,p.x,p.y)))wanted.push(route);
+ }
+ if(!wanted.length&&timberCamp(t))for(const [dx,dy] of [[1,1],[-1,1],[-1,-1],[1,-1]]){
+  const start={x:Math.floor(flag.x)+dx*2+.5,y:Math.floor(flag.y)+dy*2+.5};
+  const end={x:start.x+dx*4,y:start.y+dy*4};
   const route=trail(start,end);
   if(route.every(p=>roadClear(s,p.x,p.y)))wanted.push(route);
  }
