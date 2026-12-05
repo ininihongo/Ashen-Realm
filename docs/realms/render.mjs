@@ -92,8 +92,8 @@ function seasonColor(a,b,t){
  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
 }
-const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
-const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',school:'#42625d',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',school:'▤',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
 const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
 function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
 function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
@@ -665,6 +665,12 @@ function houseRoof(ctx,b,x,y,z,snow,spec){
   const chimney=((spec?.variant??0)&1?.47:-.47)*w*z;
   ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48*z,z*.23,z*.29);
   ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.025,-h*.51*z,z*.28,z*.078);
+ }
+ if(z>=10&&style.roof==='schoolbell'){
+  const x=w*.64*z,y=ridge*z;
+  ctx.fillStyle='#282f2b';ctx.fillRect(x-z*.23,y-z*.21,z*.46,z*.42);
+  ctx.fillStyle=upper;ctx.fillRect(x-z*.18,y-z*.16,z*.36,z*.32);
+  stroke(ctx,x-z*.16,y,x+z*.16,y,'#bf9c52',Math.max(.9,z*.058));
  }
  if(z>=9&&style.roof==='hayloft')
   path([[-w*.92,h*.91],[w*.92,h*.91],[w*1.06,h*1.48],[-w*1.06,h*1.48]],lower);

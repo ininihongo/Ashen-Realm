@@ -1,0 +1,2231 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 069">069</span><span>Heirs &amp; Households</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 070">070</span><span>Dynasties &amp; Schools</span></summary>
++<ul><li>Ask your spouse to try for a child. If they agree, they walk to your shared bed. They are less likely to agree with each child already born.</li><li>Follow the family tree across generations. Everyone ages, and living descendants may inherit part of the fallen character's stats. With no heirs, the run ends and the world is archived.</li><li>Build schools. Children attend in the morning, return to their mothers after class, and take up a local profession at age 18. Older family can guide their choice. When the town bell rings, mothers bring children home.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 069">069</span><span>Heirs &amp; Households</span></summary>
+ <ul><li>Residents build favor through visits and gifts, can court, and can choose to marry. The player can earn favor with gifts and quests. Oozes remain genderless.</li><li>A full night in a shared private bed can bring a child at dawn. Children follow their mother, grow up, and are available as heirs while alive.</li><li>Major assaults ring the town bell. Mothers take children to shelter and fathers rally for temporary defense, then return to work. The regular watch still handles small incidents.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 068">068</span><span>Wells &amp; River Currents</span></summary>
+ <ul><li>Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.</li><li>Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.</li><li>Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water.</li></ul></details>
+--- a/docs/realms/architecture.mjs
++++ b/docs/realms/architecture.mjs
+@@ -15,6 +15,7 @@
+  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
+  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
+  tavern:['Tavern','hall',.16,'#c49a70','#874931'],
++ school:['School','schoolbell',.16,'#c6aa78','#42625d'],
+  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
+  builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
+  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
+@@ -101,6 +102,18 @@
+  }
+  return layout;
+ }
++// Normalized positions leave the center aisle and the doorway clear.
++export const SCHOOL_SEATS=Object.freeze([
++ [-.24,-.55],[-.24,.55],[.13,-.55],[.13,.55],
++ [.50,-.55],[.50,.55]
++].map(Object.freeze));
++export const SCHOOL_TEACHER=Object.freeze([-.48,0]);
++export function schoolRoomPoint(b,index=0){
++ const points=index<0?SCHOOL_TEACHER:SCHOOL_SEATS[Math.max(0,Math.floor(index)||0)%SCHOOL_SEATS.length];
++ const {w,h}=architectureBounds(b),u=points[0]*w,v=points[1]*h;
++ const a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2,c=Math.cos(a),s=Math.sin(a);
++ return {x:b.x+u*c-v*s,y:b.y+u*s+v*c};
++}
+ export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
+ export function architectureBed(b,story,plan){
+  const layout=residenceLayout(b,story,plan),cot=layout?.find(row=>row[0]==='cot');if(!cot)return null;
+--- a/docs/realms/assets3d.mjs
++++ b/docs/realms/assets3d.mjs
+@@ -421,6 +421,7 @@
+  store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
+  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
+  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
++ school:[['slate',-.79,0],['shelf',-.67,-.58],['books',-.69,.58],['desk',-.19,-.55],['desk',-.19,.55],['desk',.21,-.55],['desk',.21,.55],['bench',.61,-.55],['bench',.61,.55]],
+  tavern:[['counter',.10,-.55],['barrel',.58,-.51],['hearth',-.66,0],['table',.21,.48],['bench',.57,.48],...TAVERN_COTS.map(([x,y])=>['cot',x,y])],
+  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
+  builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
+@@ -441,6 +442,7 @@
+ });
+ const catalog={
+  basket:[.24,.22,.18,'#ad8b53','#c5a668'],barrel:[.25,.25,.32,'#826144','#b4966f'],shelf:[.49,.19,.55,'#6c513b','#c49e71'],bowl:[.22,.20,.12,'#886c5b','#ab8847'],
++ slate:[.075,.68,.96,'#7f6941','#526568'],desk:[.31,.32,.38,'#82583c','#b29760'],
+  bench:[.54,.24,.34,'#886046','#c29a70'],logs:[.50,.32,.23,'#936643','#caab70'],log:[.34,.18,.15,'#7c5b43','#b78e64'],rack:[.40,.17,.58,'#775644','#aaa095'],
+  mine:[.52,.50,.11,'#2f2826','#9a8068'],cart:[.34,.21,.28,'#805e3f','#ac8863'],ore:[.24,.22,.21,'#706e75','#9f9397'],
+  crate:[.30,.28,.27,'#95704d','#bd976d'],sack:[.21,.20,.27,'#b59d7b','#d6bf98'],counter:[.56,.30,.48,'#845b42','#be9163'],
+@@ -473,7 +475,12 @@
+   box(x,y,z+t*.61,w*.77,d*.77,Math.max(.028,top-t*.60),shade(ink,.08),Math.PI/4);
+   box(x,y,z+top*.90,w*.64,d*.64,.033,trim,Math.PI/4);
+   if(kind==='kiln')box(x+w*.14,y,z+.085,w*.80,d*.41,.14,'#3a2d2c');
+- }else if(['table','bench','counter','cot','anvil','lectern'].includes(kind)){
++ }else if(kind==='slate'){
++  box(x,y,z+.17,w,d,t*.83,ink);
++  box(x+w*.52,y,z+.27,.027,d*.88,t*.63,trim);
++  box(x+w*.59,y,z+.29,.039,d*.84,.05,'#b69763');
++  for(let i=0;i<3;i++)box(x+w*.70,y+d*(i-1)*.20,z+t*(.62+(i%2)*.10),.014,d*.14,.019,'#d9d0ac');
++ }else if(['table','bench','counter','cot','anvil','lectern','desk'].includes(kind)){
+   const foot=Math.min(.075,w*.22,d*.24);
+   for(const a of [-1,1])for(const b of [-1,1])box(x+a*w*.32,y+b*d*.32,z,foot,foot,t*.78,ink);
+   box(x,y,z+t*.72,w,d,t*.22,ink);
+@@ -563,7 +570,7 @@
+ const roofCourses={
+  thatch:[.98,.80,.56,.27,.10],cruck:[.98,.77,.53,.30,.09],turf:[1,.91,.72,.48,.25],
+  gable:[1,.79,.55,.30,.10],jetty:[1,.79,.55,.30,.10],shed:[1,.99,.99,.99],
+- lean:[1,.94,.86,.76],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
++ lean:[1,.94,.86,.76],schoolbell:[1,.80,.62,.38,.12],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
+  forge:[1,.88,.62,.35,.12],buttress:[1,.78,.54,.31,.12],pavilion:[1,.77,.51,.25,.05],
+  clerestory:[1,.86,.57,.53,.26],kiln:[1,.83,.65,.44,.26],mill:[1,.83,.64,.43,.20]
+ };
+@@ -592,6 +599,17 @@
+   const vx=(v.index&1?.49:-.49)*w,high=roof==='kiln'?.70:.55;
+   box(vx,-d*.34,z+step*2,.25,.24,high,shade(wall,-.29));
+   box(vx,-d*.34,z+step*2+high,.32,.31,.082,shade(wall,.16));
++ }
++ if(roof==='schoolbell'){
++  // Small open timber belfry above the front gable.
++  const u=w*.64,z0=z+.50;
++  box(u,0,z0,.43,.36,.08,'#6c5142');
++  for(const a of [-1,1])for(const b of [-1,1])box(u+a*.16,b*.13,z0+.07,.047,.047,.35,'#8b704f');
++  box(u,0,z0+.09,.16,.16,.155,'#b99a53');
++  box(u,0,z0+.08,.22,.22,.058,'#d0aa56');
++  box(u,0,z0+.40,.49,.41,.072,shade(roofColor,-.1));
++  box(u,0,z0+.46,.36,.29,.085,roofColor);
++  box(u,0,z0+.54,.21,.15,.085,shade(roofColor,.12));
+  }
+  if(roof==='hayloft'){
+   box(-.18*w,.99*d,z-.51,w*1.45,.10,.75,'#644a35');
+--- a/docs/realms/campaign.mjs
++++ b/docs/realms/campaign.mjs
+@@ -87,6 +87,7 @@
+  bank:{label:'Banker',aliases:['banker','bank','collect gold']},
+  market:{label:'Merchant',aliases:['merchant','trader','market']},
+  smith:{label:'Blacksmith',aliases:['blacksmith','smith','forge']},
++ school:{label:'Teacher',aliases:['teacher','school','teach children']},
+ };
+ export const PLANT_LOOP=['take-seeds','find-woodland','plant-seed','repeat'];
+ export function validateJob(o){
+--- /dev/null
++++ b/docs/realms/dynasty-saves.mjs
+@@ -0,0 +1,37 @@
++import {dynastyFallSnapshots} from './sim.mjs';
++const DB='new-age-nights-dynasty-archives',STORE='fallen';
++function dynastyArchiveKey(s,role){const p=s.players[role];return s.dynastyId+':'+role+':'+(p.life??0);}
++function openDynastyArchive(){
++ return new Promise((ok,fail)=>{
++  const req=indexedDB.open(DB,1);
++  req.onupgradeneeded=()=>req.result.createObjectStore(STORE);
++  req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error);
++ });
++}
++function reqResult(req){return new Promise((ok,fail)=>{req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error);});}
++function finalFall(s,role){return dynastyFallSnapshots(s)[role]??s;}
++export async function archiveSoloFall(s,role){
++ if(!s.players[role]?.runEnded)return false;
++ const db=await openDynastyArchive();
++ try{
++  const key=dynastyArchiveKey(s,role);
++  return await new Promise((ok,fail)=>{
++   const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),get=store.getKey(key);
++   get.onsuccess=()=>{if(get.result===undefined)store.add(finalFall(s,role),key);};
++   tx.oncomplete=()=>ok(true);tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error);
++  });
++ }finally{db.close();}
++}
++export async function exportSoloFall(s,role){
++ if(!s.players[role]?.runEnded)return false;
++ let realm;
++ try{
++  const db=await openDynastyArchive();
++  try{realm=await reqResult(db.transaction(STORE).objectStore(STORE).get(dynastyArchiveKey(s,role)));}
++  finally{db.close();}
++ }catch{}
++ const payload=JSON.stringify({format:'new-age-nights-dynasty-snapshot',version:1,readOnly:true,realm:realm??finalFall(s,role)});
++ const u=URL.createObjectURL(new Blob([payload],{type:'application/json'})),a=document.createElement('a');
++ a.href=u;a.download='New Age Nights - Fallen Lineage '+(s.players[role].life??0)+'.json';a.click();
++ setTimeout(()=>URL.revokeObjectURL(u),1500);return true;
++}
+--- a/docs/realms/field-buildings.mjs
++++ b/docs/realms/field-buildings.mjs
+@@ -17,6 +17,7 @@
+  builder:'Assign Builders here. They can haul supplies from the storehouse to staked projects and work at the site.',
+  market:'Buy and sell goods at a trading counter, or assign a Merchant and place a caravan order for another settlement.',
+  bank:'Stores the settlement’s gold and funds caravan purchases. Bankers handle civic pay and collections.',
++ school:'Children in this settlement attend lessons here in the morning, then return to their families. A Teacher can be assigned to the classroom.',
+  tavern:'Serves food and drink when stocked. An Innkeeper brings provisions from storage, and traveling companies can lodge here.',
+  smith:'Forge and repair equipment, order supplies for town workers and recruits, or process iron at the workshop.',
+  barracks:'Enlist and equip melee recruits for this settlement.',
+--- a/docs/realms/gameplay-guide.mjs
++++ b/docs/realms/gameplay-guide.mjs
+@@ -5,7 +5,7 @@
+ <ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
+ </details>
+ <details><summary>Explore and survive</summary>
+-<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At nightfall, choose <strong>Share bed with spouse</strong> beside the ground-floor bed in your private household. A full shared night can bring a child at dawn. Living children can continue your line after death. The town bell warns of a major attack.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At evening, tell your spouse <strong>I’d like to try for a child</strong>. If they agree, follow them to your shared bed and choose <strong>Join your spouse</strong> after nightfall. A full night may bring a child at dawn. Build a School for morning lessons, and guide your younger descendants toward a profession before they begin work at 18. The Family tree is in the Field Menu. After death, continue as a living descendant or, if none remain, archive the world and end the run. The town bell calls mothers and children home during major attacks.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+ <ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -92,8 +92,8 @@
+  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+ }
+-const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+-const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
++const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',school:'#42625d',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
++const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',school:'▤',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+ const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
+ function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+ function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
+@@ -666,6 +666,12 @@
+   ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48*z,z*.23,z*.29);
+   ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.025,-h*.51*z,z*.28,z*.078);
+  }
++ if(z>=10&&style.roof==='schoolbell'){
++  const x=w*.64*z,y=ridge*z;
++  ctx.fillStyle='#282f2b';ctx.fillRect(x-z*.23,y-z*.21,z*.46,z*.42);
++  ctx.fillStyle=upper;ctx.fillRect(x-z*.18,y-z*.16,z*.36,z*.32);
++  stroke(ctx,x-z*.16,y,x+z*.16,y,'#bf9c52',Math.max(.9,z*.058));
++ }
+  if(z>=9&&style.roof==='hayloft')
+   path([[-w*.92,h*.91],[w*.92,h*.91],[w*1.06,h*1.48],[-w*1.06,h*1.48]],lower);
+  if(z>=9&&style.roof==='mill'){
+--- a/docs/realms/rules.mjs
++++ b/docs/realms/rules.mjs
+@@ -50,6 +50,7 @@
+  market:['Market',{wood:10,stone:6},1.2],
+  bank:['Bank',{wood:7,stone:12},1.12],
+  tavern:['Tavern',{wood:14,stone:8,fiber:4},1.8],
++ school:['School',{wood:12,stone:7,fiber:2},1.55],
+  smith:['Blacksmith',{wood:8,stone:12},1.2],
+  barracks:['Barracks',{wood:13,stone:11},1.2],
+  range:['Archery range',{wood:13,stone:7},1.2],
+@@ -67,10 +68,10 @@
+  farmstead:['Farmstead',{wood:10,stone:6},1.40]
+ };
+ // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
++const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,school:24,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+ export const structureLabor=type=>BUILD_LABOR[type]??16;
+ export const HOUSING=['tent','hovel','house','home'];
+-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
++export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',school:'Teacher',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+ export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
+  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
+  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,6 +1,6 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+ import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+-import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
++import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+ import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
+@@ -271,14 +271,15 @@
+ }
+ export function familyEligibleBed(s,p,bed=heroBed(s,p)){
+  const spouse=familyMember(s,p?.spouse);
+- return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id;
++ const h=bed&&s.buildings[bed.id];
++ return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id&&dynastySpouseBed(s,p,spouse,h);
+ }
+ function startHeroRest(s,p,mode){
+  const bed=heroBed(s,p);
+  if(!s.retribution||!['dawn','hour','family'].includes(mode))return 'Choose how long to sleep.';
+  if(mode==='family'){
+   const spouse=familyMember(s,p.spouse);
+-  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return 'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
++  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return s.dynasty===1?'Ask your spouse about a child first, then join them at your shared bed after nightfall.':'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
+   if(!familyAvailable(s,spouse))return 'Your spouse cannot leave their duties right now.';
+   p.home=spouse.home=bed.id;
+   if(ownsProperty(s,p,s.buildings[bed.id]))s.buildings[bed.id].reservedHome=p.role;
+@@ -3503,7 +3504,7 @@
+   const sounding=f.familyBellUntil>s.time;
+   f.familyBellUntil=s.time+19;f.familyBellTargets=q.alarm.targets;
+   if(!sounding){eventPoint(s,'townBell',f.x,f.y,f.x,f.y,null,'siege');
+-   log(s,(t.name??'The settlement')+' rings the town bell: a large force approaches.');
++   log(s,(t.name??'The settlement')+(s.dynasty===1?' rings the town bell: a large force approaches. Mothers, take your children home!':' rings the town bell: a large force approaches.'));
+    noteWorld(s,'family.town_bell',{town:t.id,flag:f.id,threat});}
+  }
+  if((q.cryAfter??0)>s.time&&!escalate)return;
+@@ -3749,6 +3750,16 @@
+    else if(b.type==='store'||b.type==='bank')hauler(s,n,b,dt,b.type==='bank');
+    else if(b.type==='market')marketWorker(s,n,b,dt);
+    else if(b.type==='smith')smithWork(s,n,b,dt);
++   else if(b.type==='school'){
++    n.bed=false;
++    if(walk(s,n,schoolRoomPoint(b,-1),dt,2.65)&&n.inside===b.id){
++     const pupils=Object.values(s.people).filter(p=>alive(p)&&p.child&&p.inside===b.id);
++     const pupil=nearest(pupils,n);
++     if(pupil)aimToward(n,pupil.x-n.x,pupil.y-n.y);
++     const day=Math.floor(realmCalendarTime(s)/DAY);
++     if(pupil&&n.taughtDay!==day){n.taughtDay=day;civicWork(s,n);}
++    }
++   }
+    else if(industryStation(b.type))industryWorker(s,n,b,dt);
+    else if(s.directed&&['barracks','range','university'].includes(b.type))walkToWork(s,n,b,dt);
+   }
+@@ -3980,6 +3991,7 @@
+    }
+   }
+   s.time=start+dt;
++  dynastyAging(s);
+   settleOldCorpses(s);
+   // Resolve delayed visual transitions once, not on every renderer frame.
+   if((s.resourceMaturesAfter??0)<=s.time){
+@@ -4023,6 +4035,7 @@
+    if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
+    directedTick(s,dt,active);
+   }
++  dynastyFinishFalls(s);
+   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
+   if(duels)battleFields.delete(s);
+  }
+@@ -4149,6 +4162,7 @@
+   if(h){h.familyCot=true;n.home=h.id;if(n.role&&ownsProperty(s,n,h))h.reservedHome=n.role;}
+  }
+  log(s,(a.name??'The wayfarer')+' and '+(b.name??'the wayfarer')+' were married.');
++ dynastyRemember(s,a);dynastyRemember(s,b);
+  noteWorld(s,'family.marriage',{first:a.spouse,second:b.spouse,home:h?.id??null});
+ }
+ function familyAvailable(s,n){
+@@ -4161,7 +4175,7 @@
+  if(!familyLocal(s,n)||n.child||n.creature)return null;
+  const partner=familyMember(s,n.spouse),heroPartner=familyMember(s,p.spouse),married=familyBond(p,n);
+  const free=familyAdults(s,p,n)&&!alive(partner)&&!alive(heroPartner),favor=residentFavor(p,n),attracted=free&&favor>=FAMILY_TRUST;
+- return {gender:realmGender(s,n),courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
++ return {gender:realmGender(s,n),canAskChild:married&&s.dynasty===1,courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
+   free,favor,required:FAMILY_TRUST};
+ }
+ function familyPlayerChoice(s,p,n,a){
+@@ -4189,7 +4203,12 @@
+   child:true,bornDay:day,parents:[familyIdentity(mother),familyIdentity(father)],mother:familyIdentity(mother),
+   settled:true,mode:'resident',mealUntil:s.time+40,gender:(familyHash(id+s.seed)&1)?'female':'male'};
+  n.name=familyHeirName(s,n);s.people[id]=n;
+- for(const p of [mother,father]){p.children=[...(p.children??[]),id];if(p.role)p.heirs=[...(p.heirs??[]),id];}
++ if(s.dynasty===1){n.birthFlag=h.flag;n.ageOrigin=dynastyYear(s);dynastyRemember(s,n);}
++ for(const p of [mother,father]){
++  p.children=[...(p.children??[]),id];
++  if(p.role){p.heirs=[...(p.heirs??[]),id];p.lineageRoot??=familyIdentity(p);}
++  dynastyRemember(s,p);
++ }
+  const town=s.director?.towns[n.town];if(town?.roster&&!town.roster.includes(id))town.roster.push(id);
+  log(s,n.name+' was born to '+(mother.name??'the wayfarer')+' and '+(father.name??'the wayfarer')+'.');
+  noteWorld(s,'family.birth',{child:id,mother:n.mother,father:familyIdentity(father),home:h.id});
+@@ -4228,7 +4247,7 @@
+  for(const n of [...npcs,...Object.values(s.players)]){
+   if(!alive(n))continue;
+   if(auditing&&n.court&&!alive(familyMember(s,n.court.to)))delete n.court;
+-  if(n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
++  if(s.dynasty!==1&&n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
+    noteWorld(s,'family.adulthood',{child:n.id,home:n.home});}
+   if(n.spouse&&(!n.role||n.rest?.mode==='family')){
+    const b=familyMember(s,n.spouse);
+@@ -4296,6 +4315,8 @@
+  if(!familyLocal(s,true))return false;
+  const f=s.buildings[n.flag],home=s.buildings[n.home],bell=alive(f)&&f.familyBellUntil>s.time&&(f.familyBellTargets??[]).some(id=>{const e=securityFoeAt(s,id);return alive(e)&&distance(e,f)<SECURITY_THREAT_RADIUS;});
+  if(n.child){
++  if(dynastySchool(s,n,dt))return true;
++  delete n.schooling;
+   const mother=familyMember(s,n.mother),father=familyMember(s,n.parents?.find(p=>p!==n.mother));
+   const parent=[mother,father].find(p=>alive(p)&&!p.offline&&!p.ghost);
+   n.bed=false;
+@@ -4347,6 +4368,17 @@
+   return true;
+  }
+  delete n.familyDefense;
++ if(s.dynasty===1){
++  if(n.familyPlan){
++   const plan=n.familyPlan,guest=familyMember(s,plan.hero),bed=s.buildings[plan.home];
++   if(bell||!alive(guest)||guest.offline||!alive(bed)||plan.day!==familyDay(s)&&!isNight(s))delete n.familyPlan;
++   else if(familyBond(n,guest)&&(timeOf(s)>=114||timeOf(s)<17&&guest.rest?.mode==='family')&&familyAvailable(s,n)){
++    n.bed=walk(s,n,familyBedPoint(s,bed),dt,2.85)&&n.inside===bed.id;
++    return true;
++   }
++  }
++  if(!isNight(s)&&dynastyGraduate(s,n,dt))return true;
++ }
+  if(familyVisitTick(s,n,dt))return true;
+  if(!n.spouse||!isNight(s)||!alive(home)||!familyAvailable(s,n))return false;
+  const spouse=familyMember(s,n.spouse);
+@@ -4361,10 +4393,226 @@
+  return spec&&architectureBed(h,0,spec)?familyBedPoint(s,h):bedPoint(s,n,h);
+ }
+ export function realmHeirs(s,p){
++ if(s.dynasty===1)return familyTree(s,p).filter(n=>n.eligible).map(n=>s.people[n.id]).filter(alive);
+  return (p?.heirs??[]).map(id=>s.people[id]).filter(n=>alive(n)&&n.parents?.includes(familyIdentity(p)));
++}
++
++// Realm years are the sum of four seasons. The season phase is continuous
++// when its duration changes, so adjusting climate never resets a birthday.
++function dynastyYear(s){
++ const a=s.seasonAnchor;
++ return ((a?.phase??0)+(realmCalendarTime(s)/DAY-(a?.day??0))/option(s,'seasonLengthDays'))/4;
++}
++function dynastyInitialAge(s,n){
++ const pick=familyHash(familyIdentity(n)+':birth:'+s.seed);
++ if(n.child)return clamp((familyDay(s)-(n.bornDay??familyDay(s)))*18/FAMILY_ADULT_DAYS,0,17.99);
++ if(n.role)return 23+pick%9;
++ if(n.wild||n.creature&&!n.warKind)return 1+pick%3;
++ return 20+pick%24;
++}
++export function realmAge(s,n){
++ return Math.max(0,Math.floor(Number.isFinite(n?.ageOrigin)?dynastyYear(s)-n.ageOrigin+1e-8:
++  n?dynastyInitialAge(s,n):0));
++}
++function dynastyMarkAge(s,n,year=dynastyYear(s)){
++ if(!Number.isFinite(n.ageOrigin))n.ageOrigin=year-dynastyInitialAge(s,n);
++}
++function dynastyMaxAge(s,n){
++ const roll=familyHash(familyIdentity(n)+':years:'+s.seed);
++ if(n.wild==='slime'||oozeType(n))return 11+roll%13;
++ if(n.warKind==='Orc')return 63+roll%23;
++ if(n.warKind==='Goblin'||n.warKind==='Hobgoblin')return 46+roll%17;
++ if(n.wild||n.creature)return 9+roll%16;
++ return 67+roll%25;
++}
++export function enableDynasty(s){
++ if(!s||s.dynasty===1)return false;
++ s.dynasty=1;s.lineages??={};s.dynastyId??=globalThis.crypto?.randomUUID?.()??(s.seed+'-'+Date.now());
++ const year=dynastyYear(s);
++ for(const n of [...Object.values(s.people),...Object.values(s.foes),...Object.values(s.players)]){
++  dynastyMarkAge(s,n,year);
++  if(n.parents||n.spouse||n.children)dynastyRemember(s,n);
++ }
++ for(const p of Object.values(s.players))if(p.heirs?.length){
++  p.lineageRoot=familyIdentity(p);
++  for(const id of p.heirs){const heir=s.people[id];if(heir)dynastyRemember(s,heir);}
++ }
++ dynastyFinishFalls(s);return true;
++}
++function dynastyRemember(s,n){
++ if(s.dynasty!==1||!n)return;
++ const id=familyIdentity(n),keys=s.lineages??={};
++ const prior=record(keys,id);
++ keys[id]={id,name:n.name??n.creature??'Wayfarer',gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,
++  parents:[...(n.parents??[])],spouse:n.spouse??null,alive:alive(n),...(alive(n)?{}:{ageAtDeath:prior?.ageAtDeath??realmAge(s,n),cause:n.deathCause??prior?.cause??'fallen'})};
++}
++function dynastyRecords(s){
++ const ledger=new Map(Object.entries(s.lineages??{}));
++ for(const n of [...Object.values(s.players),...Object.values(s.people)])if(n.role||n.parents||n.children||n.spouse){
++  const id=familyIdentity(n),prior=ledger.get(id);
++  ledger.set(id,{id,name:n.name??prior?.name??'Wayfarer',parents:n.parents??[],spouse:n.spouse??null,
++   gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,alive:alive(n),actor:n,
++   ageAtDeath:prior?.ageAtDeath});
++ }
++ return ledger;
++}
++export function familyTree(s,p){
++ if(!p)return [];
++ const records=dynastyRecords(s),root=p.lineageRoot??familyIdentity(p),mine=familyIdentity(p);
++ const links=new Map(),desc=new Map([[root,0]]),order=[root];
++ for(const n of records.values())for(const parent of n.parents??[]){
++  let list=links.get(parent);if(!list)links.set(parent,list=[]);list.push(n.id);
++ }
++ for(let i=0;i<order.length;i++)for(const kid of links.get(order[i])??[])if(!desc.has(kid)){
++  desc.set(kid,desc.get(order[i])+1);order.push(kid);
++ }
++ const included=new Set(order);
++ for(const id of order){
++  const n=records.get(id);if(n?.spouse)included.add(n.spouse);
++  for(const parent of n?.parents??[])included.add(parent);
++ }
++ included.add(mine);
++ return [...included].flatMap(id=>{
++  const n=records.get(id);if(!n)return [];
++  const actor=n.actor;
++  const eligible=Boolean(id!==root&&id!==mine&&desc.has(id)&&alive(actor)&&!actor.role&&!actor.ghost);
++  const relation=id===mine?'Current character':id===root?'Founder':desc.has(id)?desc.get(id)===1?'Child':desc.get(id)===2?'Grandchild':'Descendant':'Relative by marriage';
++  return [{id,name:n.name,gender:n.gender,parents:n.parents,spouse:n.spouse,alive:n.alive,eligible,relation,
++   age:n.ageAtDeath??(actor?realmAge(s,actor):Number.isFinite(n.ageOrigin)?Math.max(0,Math.floor(dynastyYear(s)-n.ageOrigin)):null)}];
++ });
++}
++function dynastyBirthOptions(s,n){
++ const flag=s.buildings[n.birthFlag??n.flag];
++ if(!alive(flag))return [];
++ const buildings=buildingsOf(s,null,flag.id);
++ const choices=[...new Set(buildings.map(b=>b.type))].filter(id=>own(JOBS,id)).map(id=>({job:id,label:JOBS[id]}));
++ if(own(s.director?.jobs??{},'planter')&&buildings.some(b=>b.type==='store'))choices.push({job:'planter',label:'Planter'});
++ for(const [id,label] of [['barracks','Soldier'],['range','Archer'],['university','Mage']])
++  if(buildings.some(b=>b.type===id))choices.push({job:id,label});
++ return choices.sort((a,b)=>a.label.localeCompare(b.label));
++}
++function dynastyElder(s,p,n){
++ if(!n?.parents?.length||!alive(n)||!alive(p)||p.child||realmAge(s,p)<=realmAge(s,n))return false;
++ if(p.parents?.some(id=>n.parents.includes(id)))return false;
++ const elder=familyIdentity(p),records=dynastyRecords(s);
++ function ancestry(ids){
++  const queue=[...(ids??[])],seen=new Set();
++  for(let i=0;i<queue.length;i++){
++   const id=queue[i];if(seen.has(id))continue;seen.add(id);
++   queue.push(...(records.get(id)?.parents??[]));
++  }
++  return seen;
++ }
++ const theirs=ancestry(n.parents);
++ if(theirs.has(elder))return true;
++ return [...ancestry(p.parents)].some(id=>theirs.has(id));
++}
++export function heirCareerOptions(s,p,n){
++ return s.dynasty===1&&dynastyElder(s,p,n)?dynastyBirthOptions(s,n):[];
++}
++function dynastyCareer(s,p,n,job){
++ const choice=heirCareerOptions(s,p,n).find(q=>q.job===job);
++ if(!choice)return msg(false,'Only an older relative in your family line can guide you toward a profession available in your birth settlement.');
++ if(n.career===job)return msg(false,'I am already pursuing that profession.');
++ n.career=job;n.careerLabel=choice.label;n.careerPending=true;n.careerCheck=0;
++ noteWorld(s,'family.career',{child:n.id,elder:familyIdentity(p),job});
++ return msg(true,'I’ll pursue the work of a '+choice.label.toLowerCase()+'.');
++}
++function dynastyGraduate(s,n,dt){
++ if(!n.parents?.length||n.child||n.role||n.watch&&n.familyDefense||n.unit?.camp||n.advisor||n.leader||n.event||n.party||n.messenger||n.construction||
++  !alive(n)||!n.settled||(n.careerCheck??0)>s.time||n.sheltering||n.familyDefense)return;
++ const options=dynastyBirthOptions(s,n),f=s.buildings[n.birthFlag??n.flag];
++ if(!options.length||!alive(f)||n.flag!==f.id){n.careerCheck=s.time+28;return;}
++ if(!n.career){const pick=options[familyHash(familyIdentity(n)+':profession:'+s.seed)%options.length];n.career=pick.job;n.careerLabel=pick.label;n.careerPending=true;}
++ if(!n.careerPending){n.careerCheck=s.time+28;return;}
++ const b=buildingsOf(s,n.career,f.id)[0];
++ if(!b&&n.career!=='planter'){n.careerCheck=s.time+28;return;}
++ const assigned=s.people[f.advisor??knownBannerTown(s,f.id)?.advisor],advisor=alive(assigned)&&assigned!==n?assigned:null;
++ if(advisor&&(!inSameSpace(s,n,advisor)||distance(n,advisor)>1.6)){
++  if(distance(n,advisor)>30||advisor.event||advisor.combat){n.careerCheck=s.time+10;return;}
++  walk(s,n,advisor,dt,2.75);return true;
++ }
++ n.careerCheck=s.time+28;
++ const assignment=advisor?.name??'the settlement';
++ const inService=n.unit??null,watch=n.watch??null;
++ if((inService||watch)&&n.combat)return;
++ if(inService||watch){n.unit=null;delete n.watch;}
++ const error=own(MILITARY,n.career)?recruit(s,{role:f.owner??2},b,n.id):assignJob(s,n,n.career);
++ if(error){if(inService)n.unit=inService;if(watch)n.watch=watch;return;}
++ delete n.careerPending;n.careerAssigned=true;if(advisor)citizenExchange(s,n,advisor,1);
++ noteWorld(s,'family.apprenticeship_complete',{child:n.id,flag:f.id,advisor:advisor?.id??null,job:n.career});
++ log(s,n.name+' was assigned to work as '+(n.careerLabel??n.career).toLowerCase()+' by '+assignment+'.');
++}
++function dynastySchool(s,n,dt){
++ if(s.dynasty!==1||n.role||!n.child||!n.parents?.length||timeOf(s)<10||timeOf(s)>=76)return false;
++ const flag=n.birthFlag??n.flag,f=s.buildings[flag];if(f?.familyBellUntil>s.time)return false;
++ const candidates=buildingsOf(s,'school',flag);
++ const b=s.buildings[n.school];const school=alive(b)&&b.flag===flag?b:nearest(candidates,n);
++ if(!school)return false;
++ n.school=school.id;
++ const seat=schoolRoomPoint(school,familyHash(n.id)%8);n.bed=false;
++ n.schooling=walk(s,n,seat,dt,3.15)&&n.inside===school.id;
++ return true;
++}
++function dynastyTryChild(s,p,n){
++ if(!familyBond(p,n)||!familyAvailable(s,n)||!familyAvailable(s,p))return msg(false,'Only an available adult spouse can decide to try for a child.');
++ const time=timeOf(s),day=familyDay(s);
++ if(time<114)return msg(false,'Ask me again when evening comes.');
++ if(n.tryChildDay===day)return msg(false,n.tryChildAccepted?'I already said yes for tonight.':'I already gave you my answer for tonight.');
++ const home=familyBed(s,p,n);
++ if(!home)return msg(false,'We need a private home with a shared bed first.');
++ const count=Math.max(p.children?.length??0,n.children?.length??0),chance=[1,.70,.35,0][Math.min(3,count)];
++ n.tryChildDay=day;n.tryChildAccepted=hash(s.seed,familyHash(familyIdentity(n)),day,6917)<chance;
++ if(!n.tryChildAccepted)return msg(false,count>=3?'Our family is complete. I don’t want another child.':'I don’t want to try for a child tonight.');
++ home.familyCot=true;p.home=n.home=home.id;
++ n.familyPlan={hero:familyIdentity(p),home:home.id,day};
++ return msg(true,'I’d like that. I’ll go to our bed. Come join me there after nightfall.');
++}
++function dynastySpouseBed(s,p,n,h){
++ if(s.dynasty!==1)return true;
++ const plan=n?.familyPlan;
++ return !!h&&plan?.hero===familyIdentity(p)&&plan.day===familyDay(s)&&plan.home===h.id&&n.inside===h.id&&
++  distance(n,familyBedPoint(s,h))<=.45&&!n.sheltering;
++}
++const dynastyTerminalFrames=new WeakMap();
++export function dynastyFallSnapshots(s){return dynastyTerminalFrames.get(s)??{};}
++function dynastyFinishFalls(s){
++ if(s.dynasty!==1||!Object.values(s.players).some(p=>p.role!==1&&p.hp<=0&&!p.runEnded))return;
++ for(const p of Object.values(s.players)){
++  if(alive(p)||p.runEnded||p.role===1||realmHeirs(s,p).length)continue;
++  dynastyRemember(s,p);p.runEnded=true;
++  p.fallDay=familyDay(s);p.fallYear=dynastyYear(s);
++  noteWorld(s,'family.line_ended',{hero:familyIdentity(p),role:p.role,day:p.fallDay,cause:p.deathCause??'fallen'});
++  let set=dynastyTerminalFrames.get(s);if(!set)dynastyTerminalFrames.set(s,set={});
++  set[p.role]=structuredClone(s);
++ }
++}
++function dynastyAging(s){
++ if(s.dynasty!==1)return;
++ const day=familyDay(s);if(s.dynastyAudit===day)return;
++ const first=s.dynastyAudit==null;s.dynastyAudit=day;
++ const year=dynastyYear(s);
++ for(const n of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
++  dynastyMarkAge(s,n,year);
++  if(!alive(n)){if(record(s.lineages??{},familyIdentity(n))?.alive)dynastyRemember(s,n);continue;}
++  if(n.child&&year-n.ageOrigin>=18-1e-8){
++   delete n.child;delete n.schooling;delete n.school;
++   if(!n.role){n.mode='resident';n.workAt=0;n.careerPending=true;}
++   dynastyRemember(s,n);
++   noteWorld(s,'family.adulthood',{child:familyIdentity(n),home:n.home});
++  }
++  if(first||year-n.ageOrigin<dynastyMaxAge(s,n))continue;
++  n.hp=0;n.combat=null;n.guardHeld=false;n.goal=null;n.task=null;n.deathCause='old age';
++  if(n.creature){n.dead=true;n.wildFellDay=day;leaveHostileBody(s,n,false);}
++  if(n.role){endFamilyRest(s,n);delete n.rest;}
++  if(n.parents||n.children||n.spouse||n.role)dynastyRemember(s,n);
++  if(n.role||!n.creature)log(s,(n.name??'A resident')+' died of old age.');
++  noteWorld(s,'life.old_age',{id:familyIdentity(n),age:realmAge(s,n),flag:n.flag??null});
++ }
+ }
+ 
+ export function successionAdvisors(s,p){
++ if(s.dynasty===1)return [];
+  return Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0&&!f.generated&&(f.owner??2)===p.role)
+   .flatMap(f=>{
+    const n=record(s.people,f.advisor);
+@@ -4387,6 +4635,7 @@
+ }
+ function continueAfterDeath(s,p,a){
+  if(p.hp>0)return msg(false,'Your current character is still alive.');
++ if(s.dynasty===1&&(p.runEnded||a.choice!=='heir'))return msg(false,'Only a living heir can continue this run.');
+  const role=p.role;
+  const heir=a.choice==='heir'?realmHeirs(s,p).find(n=>n.id===a.id):null;
+  const advisor=a.choice==='advisor'?successionAdvisors(s,p).find(n=>n.id===a.id):null;
+@@ -4414,6 +4663,13 @@
+   replacement.succeededAdvisor=successor.id;
+   replacement.familyIdentity=familyIdentity(successor);
+   replacement.gender=realmGender(s,successor);
++  if(s.dynasty===1){
++   dynastyRemember(s,p);
++   replacement.ageOrigin=successor.ageOrigin;
++   replacement.lineageRoot=p.lineageRoot??familyIdentity(p);
++   replacement.deathCause=null;
++   for(const k of Object.keys(STATS))replacement.stats[k]=Math.min(10,(successor.stats?.[k]??1)+Math.floor(Math.max(0,(p.stats?.[k]??1)-1)*.35));
++  }
+   if(successor.parents)replacement.parents=[...successor.parents];
+   if(successor.child){replacement.child=true;replacement.bornDay=successor.bornDay;replacement.mother=successor.mother;}
+   if(successor.spouse)replacement.spouse=successor.spouse;
+@@ -4427,7 +4683,7 @@
+   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
+   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
+  }
+- s.players[role]=replacement;
++ s.players[role]=replacement;dynastyRemember(s,replacement);
+  reveal(s,replacement,8);
+  const line=heir?(heir.name??'Your heir')+' carries on your legacy.':advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
+  log(s,line);
+@@ -4438,6 +4694,11 @@
+ export function applyRealm(s,role,a){
+  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
+  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
++ if(type==='endRun'&&s.dynasty===1){
++  if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
++  dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
++ }
++ if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
+  if(type==='familyGender'){
+@@ -4485,7 +4746,11 @@
+    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
+    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
+   }
+-  if(door.locked){err='Locked. Knock, use a lockpick, or strike the door.';break;}
++  if(door.locked){
++   const partner=familyMember(s,p.spouse);
++   if(s.dynasty===1&&p.home===b.id&&familyBond(p,partner)&&partner.home===b.id){door.locked=false;door.open=true;clearDoorKnock(s,b);return msg(true,'You unlocked your own door.');}
++   err='Locked. Knock, use a lockpick, or strike the door.';break;
++  }
+   if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
+   door.open=!door.open;delete door.closeAt;if(door.open)clearDoorKnock(s,b);
+   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
+@@ -5049,6 +5314,7 @@
+   const trades={farm:['farmstead','gristmill','bakehouse'],village:['joinery','loomhouse','pottery'],town:['bloomery','tannery','dyehouse','gristmill'],city:['bloomery','loomhouse','glassworks','bakehouse']};
+   types.push(...(trades[q.kind]??[]));
+  }
++ if(s.dynasty===1&&s.localDialogue&&s.settlementGen>=6&&(['town','city'].includes(q.kind)||q.kind==='village'&&q.stage==='flourishing'))types.push('school');
+  const houses=[];
+  for(let i=0;i<types.length;i++){
+   const k=types[i],plot=findLot(s,t,k);
+@@ -6308,6 +6574,8 @@
+  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
+   !canSpeakToCitizen(s,p,n))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or wait for someone to answer the door.');
+  if(!a.banner)holdCitizenTalk(s,n,p,35);
++ if(!a.banner&&a.choice==='tryChild'&&s.dynasty===1)return dynastyTryChild(s,p,n);
++ if(!a.banner&&a.choice==='career'&&s.dynasty===1)return dynastyCareer(s,p,n,a.job);
+  if(!a.banner&&(a.choice==='court'||a.choice==='propose'))return familyPlayerChoice(s,p,n,a);
+  if(!a.banner&&n.child)return ['greet','work'].includes(a.choice)?msg(true,'I’m staying with my family.'):msg(false,'Children do not take jobs or offer services.');
+  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
+@@ -6833,6 +7101,8 @@
+  if(unhoused>=2||beds<pop)add(pop>=10?'house':'tent','Residents need housing');
+  if(!type('tavern')&&pop>=15&&type('market'))add('tavern','Support visiting companies');
+  if(!type('bank')&&pop>=18&&type('market'))add('bank','Support a growing market');
++ if(s.dynasty===1&&s.localDialogue&&!type('school')&&Object.values(s.people).some(n=>n.flag===t.flag&&n.child&&alive(n)))
++  add('school','Children need a classroom');
+  if(pop>=10&&freeAt(s,depot,'grain')>=7&&!type('farmstead'))add('farmstead','Turn stored seed into a dependable harvest');
+  return need;
+ }
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,4 +1,5 @@
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
++import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+@@ -23,7 +24,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
++import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -475,7 +476,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+@@ -537,6 +538,11 @@
+ }
+ $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
+ $('menuClose').onclick=()=>interactiveMenu(false,true);
++// Keep the family view available on keyboard, touch, and the existing gamepad menu.
++const familyMenu=document.createElement('button');
++familyMenu.type='button';familyMenu.id='familyTree';familyMenu.textContent='Family tree';
++$('quests').after(familyMenu);
++familyMenu.onclick=()=>{if(mode)open('familyTree');};
+ function openTalk(){
+  if(!mode)return;
+  if(mode==='live'&&!SELF){hint('Talk is available on the dedicated host.');return;}
+@@ -1039,7 +1045,7 @@
+  const manual=targetNow(),{eye,aim}=lookingAround();
+  const a=manual&&(keyboardInteraction.has(manual.sel)||manual.sel==='building'&&canReachWell(s,eye,s.buildings[manual.id]))&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
+  const bed=s.retribution&&heroBed(s,eye);
+- if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
++ if(bed&&distance(bed,eye)<=.83&&(familyEligibleBed(s,eye,bed)||!a||distance(bed,eye)<distance(a,eye)))return open('bed');
+  if(!a){hint('Face a door, a person, remains, or a well within reach, then press E.');return;}
+  return useTarget(a);
+ }
+@@ -1053,9 +1059,14 @@
+  return useTarget(a);
+ }
+ async function useTarget(a){
+- if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
++ if(a.sel==='door'){
++  const b=s.buildings[a.id],p=me(),spouse=s.people[p.spouse];
++  const homeKey=s.dynasty===1&&p.home===b?.id&&spouse?.hp>0&&spouse.home===b.id&&familyOptions(s,p,spouse)?.married;
++  if(b?.door?.locked&&b.door.hp>0&&!homeKey)return open('lockedDoor',b.id);
++  return action({action:'door',id:a.id});
++ }
+  if(a.sel==='building'){
+-  if(['tavern','well'].includes(s.buildings[a.id]?.type))return open('building',a.id);
++  if(['tavern','well','school'].includes(s.buildings[a.id]?.type))return open('building',a.id);
+   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
+   return open('building',a.id);
+  }
+@@ -1098,7 +1109,8 @@
+  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+  $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
+  $('heroTitle').textContent=p.name??'Wayfarer';
+- $('heroLevel').textContent='Lv. '+(1+Math.floor((p.xp??0)/50));
++ const years=s.dynasty?ageText(realmAge(s,p)):'';
++ $('heroLevel').textContent='Lv. '+(1+Math.floor((p.xp??0)/50))+(years?' · '+years:'');
+  const room=visualRoom(),plan=room&&houseSpec(s,room),pose=interpolated.get(p.id)??p;
+  $('interior').hidden=!room;
+  $('interior').textContent=plan?.stories>1?'Floor '+(houseLevel(pose)+1)+' / '+plan.stories:'Use room';
+@@ -1111,7 +1123,7 @@
+  const taskHint=placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
+   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+- $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Game over · choose who continues':'');
++ $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?(p.runEnded?'Game over · no surviving heir':'Game over · choose an heir'):'');
+ 
+  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
+@@ -1232,6 +1244,12 @@
+    '<h3>Wall orders</h3><p class="dim">Pick two points along one axis. Sections snap every 2 tiles; keep streets open. Each section costs 1 wood or stone plus labor.</p>'+
+    ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
++ }
++ if(b.type==='school'){
++  const pupils=Object.values(s.people).filter(n=>n.hp>0&&!n.dead&&n.child&&n.inside===b.id);
++  const teacher=n.find(job=>job.hp>0&&!job.dead&&job.job===b.id);
++  return '<p>Children attend in the morning, then return to their families.</p><p>Teacher: '+
++   (teacher?esc(teacher.name??'Assigned'):'Unassigned')+' · Pupils in class: '+pupils.length+'</p>';
+  }
+  if(b.type==='well'){
+   const intake=wellWaterStatus(s,b);
+@@ -1352,6 +1370,15 @@
+  const counsel=n.advisor&&govern?n.counsel:null;
+  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
+  const back='';
++ const career=[...heirCareerOptions(s,p,n)];
++ const track=typeof n.career==='string'?(career.find(o=>o.job===n.career)?.label??JOBS[n.career]??display(n.career)):null;
++ const careerHint=track?'<p class="dim">Pursuing '+esc(track)+'.</p>':n.child?'<p class="dim">No profession chosen yet.</p>':'';
++ const careerButton=career.length?button('Discuss a profession',{act:'talkPage',kind:'heirCareer'}):'';
++ if(scope.page==='heirCareer')return '<h3>Career guidance</h3>'+
++  (career.length?'<p>Choose a profession offered by their birth settlement.</p><div class="replyChoices">'+
++   career.map(o=>choice(o.label,n.id,'career',{job:o.job})).join(' ')+'</div>':
++   '<p>No professions are available to discuss here.</p>')+
++  '<p>'+button('Back to conversation',{act:'talkPage',kind:''})+'</p>';
+  if(mission?.phase==='waiting')return '<h3>'+esc(mission.title)+'</h3><p>'+esc(mission.text)+'</p>'+
+   [choice('Accept the request',n.id,'accept'),choice('Ask for better terms',n.id,'negotiate'),choice('Decline politely',n.id,'decline')].join(' ')+back;
+  if(mission?.phase==='returning')return '<p>I’m on my way home with your answer.</p>'+back;
+@@ -1372,10 +1399,12 @@
+    (items.map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'residentGift',id:n.id,item:k})+'</div>').join('')||'<p>No suitable gifts in your pack.</p>')+
+    button('Back to conversation',{act:'talkPage',kind:''});
+  }
+- if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.</p>'+back;
+- const family=familyOptions(s,p,n),gender=realmGender(s,p);
++ if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.'+
++  (ageText(realmAge(s,n))?' Age: '+esc(ageText(realmAge(s,n)))+'.':'')+'</p>'+careerHint+careerButton+back;
++ const family=familyOptions(s,p,n),gender=realmGender(s,p),joinSpouse=family?.married&&familyEligibleBed(s,p);
+  const household=family?'<div class="replyChoices"><small>'+esc((family.gender??'')+(family.married?' · Your spouse':family.partner?' · Married to '+family.partner:''))+'</small> '+
+   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
++  (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
+   (!p.spouse&&!p.children?.length?button('Play as '+(gender==='male'?'female':'male'),{act:'familyGender',value:gender==='male'?'female':'male'}):'')+'</div>':'';
+  const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+  const readiness=residentPartyReadiness(s,p,n);
+@@ -1388,7 +1417,7 @@
+  const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
+   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
+    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
+- return b+trust+household+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
++ return b+trust+household+careerHint+careerButton+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+   (services[work?.type]||industryStation(work?.type)?button(services[work.type]??'Use the workshop',{act:'residentService',id:work.id,person:n.id})+' ':'')+
+   button('Do you have a quest?',{act:'talkPage',kind:'quests'})+' '+
+   (canAssign?button('I have a job for you',{act:'talkPage',kind:'jobs'})+' ':'')+
+@@ -1441,6 +1470,93 @@
+  const ok=await action({action:'realmOptions',settings});
+  if(ok&&dialogContext?.which==='gameOptions'){dialogContext.line=settings?'Game options saved.':'Default game options restored.';dialogContext.error=false;body();}
+ }
++function ageText(age){
++ if(!Number.isFinite(age))return '';
++ age=Math.max(0,Math.floor(age));return age+' '+(age===1?'year':'years');
++}
++function familyChart(p,fallen=false){
++ const scope=dialogContext,rows=familyTree(s,p)??[];
++ const people=new Map(rows.filter(r=>r&&typeof r.id==='string').map(r=>[r.id,r]));
++ const heirs=new Set(realmHeirs(s,p).map(n=>n.id));
++ const name=id=>people.get(id)?.name??id??'Unnamed';
++ const self=p.familyIdentity??(p.id+'@'+(p.life??0));
++ const current=r=>r.id===self||r.id===p.id;
++ const parentsOf=r=>Array.isArray(r.parents)?[...new Set(r.parents.filter(id=>id!==r.id&&people.has(id)))]:[];
++ const boards=new Map(),children=new Map(),pending=new Map(),rank=new Map(),queue=[];
++ for(const r of people.values()){
++  const parents=parentsOf(r);
++  pending.set(r.id,parents.length);
++  if(!parents.length){queue.push(r.id);rank.set(r.id,0);}
++  for(const id of parents){const branches=children.get(id)??[];branches.push(r.id);children.set(id,branches);}
++ }
++ for(let i=0;i<queue.length;i++){
++  const id=queue[i];
++  for(const child of children.get(id)??[]){
++   rank.set(child,Math.max(rank.get(child)??0,(rank.get(id)??0)+1));
++   const n=pending.get(child)-1;pending.set(child,n);
++   if(n===0)queue.push(child);
++  }
++ }
++ for(const r of people.values()){
++  const g=pending.get(r.id)===0?(rank.get(r.id)??0):-1;
++  const board=boards.get(g)??[];board.push(r);boards.set(g,board);
++ }
++ const card=r=>{
++  const parents=parentsOf(r),offspring=children.get(r.id)??[];
++  const spouse=typeof r.spouse==='string'?people.get(r.spouse):null;
++  const successor=!!r.alive&&(!!r.eligible||heirs.has(r.id));
++  const relation=[current(r)?'Current character':typeof r.relation==='string'?r.relation:'',ageText(r.age),r.gender??''].filter(Boolean).join(' · ');
++  const label=r.alive?(successor?'Living heir':'Living'):'Deceased';
++  return '<article class="family-card" data-family-id="'+esc(r.id)+'" data-family-state="'+(r.alive?(successor?'heir':'alive'):'deceased')+'">'+
++   '<div class="family-card-title"><strong>'+esc(r.name??'Unnamed')+'</strong><span>'+label+'</span></div>'+
++   (relation?'<small>'+esc(relation)+'</small>':'')+
++   (parents.length?'<p><b>Parents:</b> '+esc(parents.map(name).join(', '))+'</p>':'')+
++   (spouse?'<p><b>Spouse:</b> '+esc(spouse.name??'Unnamed')+'</p>':'')+
++   (offspring.length?'<p><b>Children:</b> '+esc(offspring.map(name).join(', '))+'</p>':'')+
++   (fallen&&successor?button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
++ };
++ const groups=[...boards.entries()].sort(([a],[b])=>(a<0?Infinity:a)-(b<0?Infinity:b));
++ const roster=groups.map(([g,members])=>{
++  const key=String(g),possible=members.filter(r=>r.alive&&(r.eligible||heirs.has(r.id))).length;
++  const shown=scope.familyGroups?.[key]??(g===0||members.some(current)||fallen&&possible>0);
++  return '<details class="family-generation" data-family-group="'+key+'"'+(shown?' open':'')+'><summary>'+
++   '<span>'+(g<0?'Other relatives':'Generation '+(g+1))+'</span><small>'+members.length+' '+(members.length===1?'person':'people')+(possible?' · '+possible+' '+(possible===1?'living heir':'living heirs'):'')+
++   '</small></summary><div class="family-cards">'+members.slice().sort((a,b)=>Number(current(b))-Number(current(a))||String(a.name??'').localeCompare(String(b.name??''))).map(card).join('')+'</div></details>';
++ }).join('');
++ return roster?'<section class="family-chart" aria-label="Family tree by generation">'+roster+'</section>':'<p class="family-empty">No family relationships have been recorded yet.</p>';
++}
++const dynastyArchives=new WeakMap();
++function queueSoloFallArchive(p){
++ if(mode!=='solo'||!p.runEnded||realmHeirs(s,p).length||dynastyArchives.has(s))return;
++ const world=s,seat=role;
++ const state={pending:true,error:false};dynastyArchives.set(world,state);
++ Promise.resolve().then(()=>archiveSoloFall(world,seat)).then(ok=>{
++  state.error=ok===false;
++ },()=>{state.error=true;}).finally(()=>{
++  state.pending=false;
++  if(mode==='solo'&&world===s&&dialogContext?.which==='fallen')body();
++ });
++}
++function showRealmLobby(message=''){
++ changePerspective(false);revealFirst.reset();net?.close();net=null;travel.reset();mode=null;playLayout();
++ $('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
++ if(message)$('lobbyStatus').textContent=message;
++}
++function showFallen(p){
++ const heirs=realmHeirs(s,p),terminal=Boolean(p.runEnded)||!heirs.length,ofAge=p.deathCause==='oldAge'||p.deathCause==='old age';
++ if(terminal)queueSoloFallArchive(p);
++ const archived=dynastyArchives.get(s);
++ const briefing='<p>'+esc(p.name??'Your wayfarer')+(ofAge?' has died of old age.':' has fallen.')+'</p>';
++ if(!terminal)return briefing+'<p>Choose a living heir from your family tree. This life is over, but the realm and your family continue.</p>'+familyChart(p,true);
++ const archiveLine=mode==='solo'?(archived?.pending?'Saving a final snapshot…':archived?.error?'The browser could not archive this world. You can still download a copy below.':
++  p.runEnded?'A final snapshot of the world was saved.':'You can download the world as it stands.'):
++  'The host keeps the final snapshot for this run.';
++ const note='<p class="family-end-status" role="status">'+esc(archiveLine)+'</p>';
++ return briefing+'<p>No living heir remains. Your run has ended.</p>'+note+
++  '<div class="family-end-actions">'+(mode==='solo'?button('Download final world snapshot',{act:'fallExport'})+' ':'')+
++  button('Return to the realm lobby',{act:'endRun'})+'</div>'+familyChart(p,false);
++}
++
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+@@ -1453,16 +1569,16 @@
+   releaseNotices.render(panel);return;
+  }
+  const corpse=which==='corpse'?s.drops[context]:null;
+- const title=which==='corpse'?(corpse?.corpse?.name??'Remains')+' · loot':b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=which==='corpse'?(corpse?.corpse?.name??'Remains')+' · loot':b&&which==='building'?display(b.type):({fallen:'Game over',familyTree:'Family tree',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+- const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
++ const sections={fallen:'Succession',familyTree:'Household',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+   lockedDoor:'Interaction',bed:'Interaction',corpse:'Scavenging',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
+   party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
+   gameOptions:'Settings',display:'Settings',sound:'Settings',help:'System'};
+  const shell=$('dialog');shell.dataset.sheet=which;
+  $('sheetSection').textContent=sections[which]??'New Age Nights';
+- shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
++ shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party','fallen','familyTree'].includes(which)||
+   which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+  if(which==='corpse'){
+@@ -1475,15 +1591,8 @@
+     '</article>').join('')+'</div><p>'+button('Loot all',{act:'corpseLoot',id:context,all:'yes'})+'</p>':'<p class="dim">No belongings remain.</p>')+
+    (c.meat>0?'<p><strong>Meat available: '+c.meat+'</strong></p>'+button('Harvest 1 Meat',{act:'harvestCorpse',id:context}):'');
+  }
+- if(which==='fallen'){
+-  const advisors=successionAdvisors(s,p),heirs=realmHeirs(s,p);
+-  const inheritance=heirs.map(n=>button('Continue as '+n.name,{act:'succession',choice:'heir',id:n.id})).join(' ');
+-  out='<p>'+esc(p.name??'Your wayfarer')+' has fallen. This life and its carried belongings are over. The realm and its settlements remain.</p>'+
+-   (advisors.length?'<p>Take control of a living advisor as they are, or begin with a new character.</p>'+
+-    advisors.map(n=>button('Continue as '+(n.name??'advisor'),{act:'succession',choice:'advisor',id:n.id})).join(' '):
+-    '<p>No living advisor from your settlements is available.</p>')+' '+
+-   inheritance+' '+button('Start a new character',{act:'succession',choice:'new'});
+- }
++ if(which==='familyTree')out='<p class="dim">Follow parents and children across generations. A living heir can carry on your run after your death.</p>'+familyChart(p);
++ if(which==='fallen')out=showFallen(p);
+  if(which==='display'){
+   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
+   const status=screenSettings.status();
+@@ -1530,7 +1639,8 @@
+  }
+  if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
+  else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
+-  button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+(familyEligibleBed(s,p)?' '+button('Share bed with spouse',{act:'sleep',mode:'family'}):'');
++  button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+
++  (familyEligibleBed(s,p)?'<p>When your spouse agrees to try for a child, wait for them at the bed and join them for the night.</p>'+button('Join your spouse',{act:'sleep',mode:'family'}):'');
+  if(which==='construction'){
+   const q=s.retribution?workSite(s,context):s.construction?.[context];
+   if(s.retribution){
+@@ -1631,6 +1741,12 @@
+  if(which==='help')updatePerformanceReadout();
+  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
+ }
++$('body').addEventListener('toggle',e=>{
++ const group=e.target.dataset?.familyGroup;
++ if(group!==undefined&&['familyTree','fallen'].includes(dialogContext?.which)){
++  (dialogContext.familyGroups??={})[group]=e.target.open;
++ }
++},true);
+ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,checkout:a=>action(a)});
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+@@ -1639,6 +1755,24 @@
+   if(act==='guideControls')return open('help');
+   if(mode&&act==='guideQuests')return open('quests');
+   if(mode&&act==='guideLedger')return open('ledger');
++ }
++ if(act==='fallExport'&&mode==='solo'&&dialogContext?.which==='fallen'){
++  b.disabled=true;const context=dialogContext;
++  try{
++   if(await exportSoloFall(s,role)===false)throw Error('Export unavailable');
++   context.line='Final snapshot downloaded.';context.error=false;
++  }catch{context.line='The snapshot could not be downloaded from this browser.';context.error=true;}
++  finally{b.disabled=false;if(context===dialogContext)body();}
++  return;
++ }
++ if(act==='endRun'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
++  const context=dialogContext;context.successionBusy=true;b.disabled=true;
++  try{
++   if(!await action({action:'endRun'}))return;
++   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
++   showRealmLobby('This run has ended. Start a new realm when you’re ready.');
++  }finally{context.successionBusy=false;b.disabled=false;}
++  return;
+  }
+  if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
+   const context=dialogContext;context.successionBusy=true;b.disabled=true;
+@@ -1697,7 +1831,12 @@
+   if(await action({action:'door',id:a.id,mode:a.mode})&&dialogContext===prior&&!s.buildings[a.id]?.door?.locked)$('dialog').close();
+   return;
+  }
+- if(act==='localReply'){if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
++ if(act==='localReply'){
++  if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;
++  const here=dialogContext,ok=await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});
++  if(ok&&here===dialogContext&&a.choice==='tryChild')$('dialog').close();
++  return;
++ }
+  if(act==='talkPage'){dialogContext.page=a.kind;dialogContext.line='';body();return;}
+  if(act==='residentService'){
+   const n=s.people[a.person],work=s.buildings[a.id];
+@@ -1748,7 +1887,7 @@
+  }
+  if(act==='lobby'){
+   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
+-  changePerspective(false);revealFirst.reset();net?.close();net=null;travel.reset();mode=null;playLayout();$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));return;
++  showRealmLobby();return;
+  }
+  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
+  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
+@@ -2262,7 +2401,7 @@
+   talkPingAfter=t+12000;void action({action:'keepSpeak',id:talkSession},true);
+  }
+  if(!document.hidden&&real>1&&real<400)fps+=.045*(1000/real-fps);
+- if(mode==='solo'&&!document.hidden){
++ if(mode==='solo'&&!document.hidden&&me().hp>0){
+   // Aim is input to the contact step, not only a renderer update afterwards.
+   const hero=me();
+   setRealmFacing(hero,aimHero(interpolated.get(hero.id)??hero));
+@@ -2275,7 +2414,10 @@
+   }
+   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
+  }
+- if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
++ if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){
++  if(mode==='solo')put(KEY,s);
++  pageTrail.length=0;open('fallen',null,true);
++ }
+  pollRealmGamepad(t);
+  sample(t);
+  if(t-renderAt>=1000/72){
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -338,3 +338,27 @@
+ .minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
+ .minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
+ @media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}
++
++/* Household record: branch headings stay legible with keyboard, touch and pad. */
++.family-chart{display:grid;gap:.6rem}
++.family-generation{min-width:0;border:1px solid #52635c;border-radius:7px;background:#202b2e}
++.family-generation>summary{cursor:pointer;list-style:none;min-height:44px;display:flex;align-items:center;gap:.6rem;padding:.55rem .8rem;color:#efe3c4}
++.family-generation>summary::-webkit-details-marker{display:none}
++.family-generation>summary::before{content:'▸';color:var(--gold)}
++.family-generation[open]>summary::before{content:'▾'}
++.family-generation>summary:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
++.family-generation>summary small{margin-left:auto;text-align:end;color:#c1c7bb}
++.family-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.55rem;padding:.2rem .7rem .7rem}
++.family-card{border:1px solid #52645d;border-radius:6px;background:#162126;min-width:0;padding:.6rem;overflow-wrap:anywhere}
++.family-card[data-family-state=heir]{border-color:#b28e54}
++.family-card[data-family-state=deceased]{border-color:#5c5d58}
++.family-card-title{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
++.family-card-title span{flex:none;font-size:.75rem;color:#d6ceb9}
++.family-card[data-family-state=heir] .family-card-title span{color:var(--gold)}
++.family-card small{color:#c0c5bb;margin:.25rem 0}
++.family-card p{margin:.25rem 0;font-size:.84rem;color:#d8ddd0}
++.family-card p b{color:#e5d6b6;font-weight:600}
++.family-card button{min-height:44px;width:100%;margin:.45rem 0 .05rem;color:#ffe4b0;border-color:#b8915b}
++.family-end-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.8rem}
++.family-end-actions button{min-height:44px}
++.family-end-status,.family-empty{color:#cecabd}
+--- a/host/public/realms/architecture.mjs
++++ b/host/public/realms/architecture.mjs
+@@ -15,6 +15,7 @@
+  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
+  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
+  tavern:['Tavern','hall',.16,'#c49a70','#874931'],
++ school:['School','schoolbell',.16,'#c6aa78','#42625d'],
+  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
+  builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
+  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
+@@ -101,6 +102,18 @@
+  }
+  return layout;
+ }
++// Normalized positions leave the center aisle and the doorway clear.
++export const SCHOOL_SEATS=Object.freeze([
++ [-.24,-.55],[-.24,.55],[.13,-.55],[.13,.55],
++ [.50,-.55],[.50,.55]
++].map(Object.freeze));
++export const SCHOOL_TEACHER=Object.freeze([-.48,0]);
++export function schoolRoomPoint(b,index=0){
++ const points=index<0?SCHOOL_TEACHER:SCHOOL_SEATS[Math.max(0,Math.floor(index)||0)%SCHOOL_SEATS.length];
++ const {w,h}=architectureBounds(b),u=points[0]*w,v=points[1]*h;
++ const a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2,c=Math.cos(a),s=Math.sin(a);
++ return {x:b.x+u*c-v*s,y:b.y+u*s+v*c};
++}
+ export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
+ export function architectureBed(b,story,plan){
+  const layout=residenceLayout(b,story,plan),cot=layout?.find(row=>row[0]==='cot');if(!cot)return null;
+--- a/host/public/realms/assets3d.mjs
++++ b/host/public/realms/assets3d.mjs
+@@ -430,6 +430,7 @@
+  store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
+  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
+  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
++ school:[['slate',-.79,0],['shelf',-.67,-.58],['books',-.69,.58],['desk',-.19,-.55],['desk',-.19,.55],['desk',.21,-.55],['desk',.21,.55],['bench',.61,-.55],['bench',.61,.55]],
+  tavern:[['counter',.10,-.55],['barrel',.58,-.51],['hearth',-.66,0],['table',.21,.48],['bench',.57,.48],...TAVERN_COTS.map(([x,y])=>['cot',x,y])],
+  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
+  builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
+@@ -450,6 +451,7 @@
+ });
+ const catalog={
+  basket:[.24,.22,.18,'#ad8b53','#c5a668'],barrel:[.25,.25,.32,'#826144','#b4966f'],shelf:[.49,.19,.55,'#6c513b','#c49e71'],bowl:[.22,.20,.12,'#886c5b','#ab8847'],
++ slate:[.075,.68,.96,'#7f6941','#526568'],desk:[.31,.32,.38,'#82583c','#b29760'],
+  bench:[.54,.24,.34,'#886046','#c29a70'],logs:[.50,.32,.23,'#936643','#caab70'],log:[.34,.18,.15,'#7c5b43','#b78e64'],rack:[.40,.17,.58,'#775644','#aaa095'],
+  mine:[.52,.50,.11,'#2f2826','#9a8068'],cart:[.34,.21,.28,'#805e3f','#ac8863'],ore:[.24,.22,.21,'#706e75','#9f9397'],
+  crate:[.30,.28,.27,'#95704d','#bd976d'],sack:[.21,.20,.27,'#b59d7b','#d6bf98'],counter:[.56,.30,.48,'#845b42','#be9163'],
+@@ -482,7 +484,12 @@
+   box(x,y,z+t*.61,w*.77,d*.77,Math.max(.028,top-t*.60),shade(ink,.08),Math.PI/4);
+   box(x,y,z+top*.90,w*.64,d*.64,.033,trim,Math.PI/4);
+   if(kind==='kiln')box(x+w*.14,y,z+.085,w*.80,d*.41,.14,'#3a2d2c');
+- }else if(['table','bench','counter','cot','anvil','lectern'].includes(kind)){
++ }else if(kind==='slate'){
++  box(x,y,z+.17,w,d,t*.83,ink);
++  box(x+w*.52,y,z+.27,.027,d*.88,t*.63,trim);
++  box(x+w*.59,y,z+.29,.039,d*.84,.05,'#b69763');
++  for(let i=0;i<3;i++)box(x+w*.70,y+d*(i-1)*.20,z+t*(.62+(i%2)*.10),.014,d*.14,.019,'#d9d0ac');
++ }else if(['table','bench','counter','cot','anvil','lectern','desk'].includes(kind)){
+   const foot=Math.min(.075,w*.22,d*.24);
+   for(const a of [-1,1])for(const b of [-1,1])box(x+a*w*.32,y+b*d*.32,z,foot,foot,t*.78,ink);
+   box(x,y,z+t*.72,w,d,t*.22,ink);
+@@ -572,7 +579,7 @@
+ const roofCourses={
+  thatch:[.98,.80,.56,.27,.10],cruck:[.98,.77,.53,.30,.09],turf:[1,.91,.72,.48,.25],
+  gable:[1,.79,.55,.30,.10],jetty:[1,.79,.55,.30,.10],shed:[1,.99,.99,.99],
+- lean:[1,.94,.86,.76],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
++ lean:[1,.94,.86,.76],schoolbell:[1,.80,.62,.38,.12],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
+  forge:[1,.88,.62,.35,.12],buttress:[1,.78,.54,.31,.12],pavilion:[1,.77,.51,.25,.05],
+  clerestory:[1,.86,.57,.53,.26],kiln:[1,.83,.65,.44,.26],mill:[1,.83,.64,.43,.20]
+ };
+@@ -601,6 +608,17 @@
+   const vx=(v.index&1?.49:-.49)*w,high=roof==='kiln'?.70:.55;
+   box(vx,-d*.34,z+step*2,.25,.24,high,shade(wall,-.29));
+   box(vx,-d*.34,z+step*2+high,.32,.31,.082,shade(wall,.16));
++ }
++ if(roof==='schoolbell'){
++  // Small open timber belfry above the front gable.
++  const u=w*.64,z0=z+.50;
++  box(u,0,z0,.43,.36,.08,'#6c5142');
++  for(const a of [-1,1])for(const b of [-1,1])box(u+a*.16,b*.13,z0+.07,.047,.047,.35,'#8b704f');
++  box(u,0,z0+.09,.16,.16,.155,'#b99a53');
++  box(u,0,z0+.08,.22,.22,.058,'#d0aa56');
++  box(u,0,z0+.40,.49,.41,.072,shade(roofColor,-.1));
++  box(u,0,z0+.46,.36,.29,.085,roofColor);
++  box(u,0,z0+.54,.21,.15,.085,shade(roofColor,.12));
+  }
+  if(roof==='hayloft'){
+   box(-.18*w,.99*d,z-.51,w*1.45,.10,.75,'#644a35');
+--- a/host/public/realms/campaign.mjs
++++ b/host/public/realms/campaign.mjs
+@@ -87,6 +87,7 @@
+  bank:{label:'Banker',aliases:['banker','bank','collect gold']},
+  market:{label:'Merchant',aliases:['merchant','trader','market']},
+  smith:{label:'Blacksmith',aliases:['blacksmith','smith','forge']},
++ school:{label:'Teacher',aliases:['teacher','school','teach children']},
+ };
+ export const PLANT_LOOP=['take-seeds','find-woodland','plant-seed','repeat'];
+ export function validateJob(o){
+--- /dev/null
++++ b/host/public/realms/dynasty-saves.mjs
+@@ -0,0 +1,37 @@
++import {dynastyFallSnapshots} from './sim.mjs';
++const DB='new-age-nights-dynasty-archives',STORE='fallen';
++function dynastyArchiveKey(s,role){const p=s.players[role];return s.dynastyId+':'+role+':'+(p.life??0);}
++function openDynastyArchive(){
++ return new Promise((ok,fail)=>{
++  const req=indexedDB.open(DB,1);
++  req.onupgradeneeded=()=>req.result.createObjectStore(STORE);
++  req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error);
++ });
++}
++function reqResult(req){return new Promise((ok,fail)=>{req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error);});}
++function finalFall(s,role){return dynastyFallSnapshots(s)[role]??s;}
++export async function archiveSoloFall(s,role){
++ if(!s.players[role]?.runEnded)return false;
++ const db=await openDynastyArchive();
++ try{
++  const key=dynastyArchiveKey(s,role);
++  return await new Promise((ok,fail)=>{
++   const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE),get=store.getKey(key);
++   get.onsuccess=()=>{if(get.result===undefined)store.add(finalFall(s,role),key);};
++   tx.oncomplete=()=>ok(true);tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error);
++  });
++ }finally{db.close();}
++}
++export async function exportSoloFall(s,role){
++ if(!s.players[role]?.runEnded)return false;
++ let realm;
++ try{
++  const db=await openDynastyArchive();
++  try{realm=await reqResult(db.transaction(STORE).objectStore(STORE).get(dynastyArchiveKey(s,role)));}
++  finally{db.close();}
++ }catch{}
++ const payload=JSON.stringify({format:'new-age-nights-dynasty-snapshot',version:1,readOnly:true,realm:realm??finalFall(s,role)});
++ const u=URL.createObjectURL(new Blob([payload],{type:'application/json'})),a=document.createElement('a');
++ a.href=u;a.download='New Age Nights - Fallen Lineage '+(s.players[role].life??0)+'.json';a.click();
++ setTimeout(()=>URL.revokeObjectURL(u),1500);return true;
++}
+--- a/host/public/realms/field-buildings.mjs
++++ b/host/public/realms/field-buildings.mjs
+@@ -17,6 +17,7 @@
+  builder:'Assign Builders here. They can haul supplies from the storehouse to staked projects and work at the site.',
+  market:'Buy and sell goods at a trading counter, or assign a Merchant and place a caravan order for another settlement.',
+  bank:'Stores the settlement’s gold and funds caravan purchases. Bankers handle civic pay and collections.',
++ school:'Children in this settlement attend lessons here in the morning, then return to their families. A Teacher can be assigned to the classroom.',
+  tavern:'Serves food and drink when stocked. An Innkeeper brings provisions from storage, and traveling companies can lodge here.',
+  smith:'Forge and repair equipment, order supplies for town workers and recruits, or process iron at the workshop.',
+  barracks:'Enlist and equip melee recruits for this settlement.',
+--- a/host/public/realms/gameplay-guide.mjs
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -5,7 +5,7 @@
+ <ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
+ </details>
+ <details><summary>Explore and survive</summary>
+-<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At nightfall, choose <strong>Share bed with spouse</strong> beside the ground-floor bed in your private household. A full shared night can bring a child at dawn. Living children can continue your line after death. The town bell warns of a major attack.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li><strong>Households.</strong> Give gifts and complete a resident’s quests to earn 65 favor. Ask to begin courtship, wait at least one realm day, then propose. At evening, tell your spouse <strong>I’d like to try for a child</strong>. If they agree, follow them to your shared bed and choose <strong>Join your spouse</strong> after nightfall. A full night may bring a child at dawn. Build a School for morning lessons, and guide your younger descendants toward a profession before they begin work at 18. The Family tree is in the Field Menu. After death, continue as a living descendant or, if none remain, archive the world and end the run. The town bell calls mothers and children home during major attacks.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+ <ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 069">069</span><span>Heirs &amp; Households</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 070">070</span><span>Dynasties &amp; Schools</span></summary>
++<ul><li>Ask your spouse to try for a child. If they agree, they walk to your shared bed. They are less likely to agree with each child already born.</li><li>Follow the family tree across generations. Everyone ages, and living descendants may inherit part of the fallen character's stats. With no heirs, the run ends and the world is archived.</li><li>Build schools. Children attend in the morning, return to their mothers after class, and take up a local profession at age 18. Older family can guide their choice. When the town bell rings, mothers bring children home.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 069">069</span><span>Heirs &amp; Households</span></summary>
+ <ul><li>Residents build favor through visits and gifts, can court, and can choose to marry. The player can earn favor with gifts and quests. Oozes remain genderless.</li><li>A full night in a shared private bed can bring a child at dawn. Children follow their mother, grow up, and are available as heirs while alive.</li><li>Major assaults ring the town bell. Mothers take children to shelter and fathers rally for temporary defense, then return to work. The regular watch still handles small incidents.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 068">068</span><span>Wells &amp; River Currents</span></summary>
+ <ul><li>Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.</li><li>Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.</li><li>Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water.</li></ul></details>
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -94,8 +94,8 @@
+  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+ }
+-const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+-const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
++const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',school:'#42625d',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
++const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',school:'▤',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+ const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
+ function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+ function ellipse(ctx,x,y,w,h,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,w,h,0,0,Math.PI*2);ctx.fill();}
+@@ -696,6 +696,12 @@
+   ctx.fillStyle='#65554e';ctx.fillRect(chimney,-h*.48*z,z*.23,z*.29);
+   ctx.fillStyle='#bb987a';ctx.fillRect(chimney-z*.025,-h*.51*z,z*.28,z*.078);
+  }
++ if(z>=10&&style.roof==='schoolbell'){
++  const x=w*.64*z,y=ridge*z;
++  ctx.fillStyle='#282f2b';ctx.fillRect(x-z*.23,y-z*.21,z*.46,z*.42);
++  ctx.fillStyle=upper;ctx.fillRect(x-z*.18,y-z*.16,z*.36,z*.32);
++  stroke(ctx,x-z*.16,y,x+z*.16,y,'#bf9c52',Math.max(.9,z*.058));
++ }
+  if(z>=9&&style.roof==='hayloft')
+   path([[-w*.92,h*.91],[w*.92,h*.91],[w*1.06,h*1.48],[-w*1.06,h*1.48]],lower);
+  if(z>=9&&style.roof==='mill'){
+--- a/host/public/realms/rules.mjs
++++ b/host/public/realms/rules.mjs
+@@ -50,6 +50,7 @@
+  market:['Market',{wood:10,stone:6},1.2],
+  bank:['Bank',{wood:7,stone:12},1.12],
+  tavern:['Tavern',{wood:14,stone:8,fiber:4},1.8],
++ school:['School',{wood:12,stone:7,fiber:2},1.55],
+  smith:['Blacksmith',{wood:8,stone:12},1.2],
+  barracks:['Barracks',{wood:13,stone:11},1.2],
+  range:['Archery range',{wood:13,stone:7},1.2],
+@@ -67,10 +68,10 @@
+  farmstead:['Farmstead',{wood:10,stone:6},1.40]
+ };
+ // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
++const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,school:24,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+ export const structureLabor=type=>BUILD_LABOR[type]??16;
+ export const HOUSING=['tent','hovel','house','home'];
+-export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
++export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',school:'Teacher',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+ export const MILITARY={barracks:{line:'melee',arms:['quarterstaff','axe','sword','gauntlet'],armor:['armor','leathers']},
+  range:{line:'ranged',arms:['bow','crossbow'],armor:['leathers','armor']},
+  university:{line:'magic',arms:['wand','spellstaff','book'],armor:['robes','leathers']}};
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,6 +1,6 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+ import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+-import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
++import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+ import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
+@@ -269,14 +269,15 @@
+ }
+ export function familyEligibleBed(s,p,bed=heroBed(s,p)){
+  const spouse=familyMember(s,p?.spouse);
+- return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id;
++ const h=bed&&s.buildings[bed.id];
++ return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id&&dynastySpouseBed(s,p,spouse,h);
+ }
+ function startHeroRest(s,p,mode){
+  const bed=heroBed(s,p);
+  if(!s.retribution||!['dawn','hour','family'].includes(mode))return 'Choose how long to sleep.';
+  if(mode==='family'){
+   const spouse=familyMember(s,p.spouse);
+-  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return 'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
++  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return s.dynasty===1?'Ask your spouse about a child first, then join them at your shared bed after nightfall.':'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
+   if(!familyAvailable(s,spouse))return 'Your spouse cannot leave their duties right now.';
+   p.home=spouse.home=bed.id;
+   if(ownsProperty(s,p,s.buildings[bed.id]))s.buildings[bed.id].reservedHome=p.role;
+@@ -3624,7 +3625,7 @@
+   const sounding=f.familyBellUntil>s.time;
+   f.familyBellUntil=s.time+19;f.familyBellTargets=q.alarm.targets;
+   if(!sounding){eventPoint(s,'townBell',f.x,f.y,f.x,f.y,null,'siege');
+-   log(s,(t.name??'The settlement')+' rings the town bell: a large force approaches.');
++   log(s,(t.name??'The settlement')+(s.dynasty===1?' rings the town bell: a large force approaches. Mothers, take your children home!':' rings the town bell: a large force approaches.'));
+    noteWorld(s,'family.town_bell',{town:t.id,flag:f.id,threat});}
+  }
+  if((q.cryAfter??0)>s.time&&!escalate)return;
+@@ -3870,6 +3871,16 @@
+    else if(b.type==='store'||b.type==='bank')hauler(s,n,b,dt,b.type==='bank');
+    else if(b.type==='market')marketWorker(s,n,b,dt);
+    else if(b.type==='smith')smithWork(s,n,b,dt);
++   else if(b.type==='school'){
++    n.bed=false;
++    if(walk(s,n,schoolRoomPoint(b,-1),dt,2.65)&&n.inside===b.id){
++     const pupils=Object.values(s.people).filter(p=>alive(p)&&p.child&&p.inside===b.id);
++     const pupil=nearest(pupils,n);
++     if(pupil)aimToward(n,pupil.x-n.x,pupil.y-n.y);
++     const day=Math.floor(realmCalendarTime(s)/DAY);
++     if(pupil&&n.taughtDay!==day){n.taughtDay=day;civicWork(s,n);}
++    }
++   }
+    else if(industryStation(b.type))industryWorker(s,n,b,dt);
+    else if(s.directed&&['barracks','range','university'].includes(b.type))walkToWork(s,n,b,dt);
+   }
+@@ -4101,6 +4112,7 @@
+    }
+   }
+   s.time=start+dt;
++  dynastyAging(s);
+   settleOldCorpses(s);
+   // Resolve delayed visual transitions once, not on every renderer frame.
+   if(s.wildernessGrowth!==1&&(s.resourceMaturesAfter??0)<=s.time){
+@@ -4144,6 +4156,7 @@
+    if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
+    directedTick(s,dt,active);
+   }
++  dynastyFinishFalls(s);
+   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
+   if(duels)battleFields.delete(s);
+  }
+@@ -4270,6 +4283,7 @@
+   if(h){h.familyCot=true;n.home=h.id;if(n.role&&ownsProperty(s,n,h))h.reservedHome=n.role;}
+  }
+  log(s,(a.name??'The wayfarer')+' and '+(b.name??'the wayfarer')+' were married.');
++ dynastyRemember(s,a);dynastyRemember(s,b);
+  noteWorld(s,'family.marriage',{first:a.spouse,second:b.spouse,home:h?.id??null});
+ }
+ function familyAvailable(s,n){
+@@ -4282,7 +4296,7 @@
+  if(!familyLocal(s,n)||n.child||n.creature)return null;
+  const partner=familyMember(s,n.spouse),heroPartner=familyMember(s,p.spouse),married=familyBond(p,n);
+  const free=familyAdults(s,p,n)&&!alive(partner)&&!alive(heroPartner),favor=residentFavor(p,n),attracted=free&&favor>=FAMILY_TRUST;
+- return {gender:realmGender(s,n),courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
++ return {gender:realmGender(s,n),canAskChild:married&&s.dynasty===1,courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
+   free,favor,required:FAMILY_TRUST};
+ }
+ function familyPlayerChoice(s,p,n,a){
+@@ -4310,7 +4324,12 @@
+   child:true,bornDay:day,parents:[familyIdentity(mother),familyIdentity(father)],mother:familyIdentity(mother),
+   settled:true,mode:'resident',mealUntil:s.time+40,gender:(familyHash(id+s.seed)&1)?'female':'male'};
+  n.name=familyHeirName(s,n);s.people[id]=n;
+- for(const p of [mother,father]){p.children=[...(p.children??[]),id];if(p.role)p.heirs=[...(p.heirs??[]),id];}
++ if(s.dynasty===1){n.birthFlag=h.flag;n.ageOrigin=dynastyYear(s);dynastyRemember(s,n);}
++ for(const p of [mother,father]){
++  p.children=[...(p.children??[]),id];
++  if(p.role){p.heirs=[...(p.heirs??[]),id];p.lineageRoot??=familyIdentity(p);}
++  dynastyRemember(s,p);
++ }
+  const town=s.director?.towns[n.town];if(town?.roster&&!town.roster.includes(id))town.roster.push(id);
+  log(s,n.name+' was born to '+(mother.name??'the wayfarer')+' and '+(father.name??'the wayfarer')+'.');
+  noteWorld(s,'family.birth',{child:id,mother:n.mother,father:familyIdentity(father),home:h.id});
+@@ -4349,7 +4368,7 @@
+  for(const n of [...npcs,...Object.values(s.players)]){
+   if(!alive(n))continue;
+   if(auditing&&n.court&&!alive(familyMember(s,n.court.to)))delete n.court;
+-  if(n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
++  if(s.dynasty!==1&&n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
+    noteWorld(s,'family.adulthood',{child:n.id,home:n.home});}
+   if(n.spouse&&(!n.role||n.rest?.mode==='family')){
+    const b=familyMember(s,n.spouse);
+@@ -4417,6 +4436,8 @@
+  if(!familyLocal(s,true))return false;
+  const f=s.buildings[n.flag],home=s.buildings[n.home],bell=alive(f)&&f.familyBellUntil>s.time&&(f.familyBellTargets??[]).some(id=>{const e=securityFoeAt(s,id);return alive(e)&&distance(e,f)<SECURITY_THREAT_RADIUS;});
+  if(n.child){
++  if(dynastySchool(s,n,dt))return true;
++  delete n.schooling;
+   const mother=familyMember(s,n.mother),father=familyMember(s,n.parents?.find(p=>p!==n.mother));
+   const parent=[mother,father].find(p=>alive(p)&&!p.offline&&!p.ghost);
+   n.bed=false;
+@@ -4468,6 +4489,17 @@
+   return true;
+  }
+  delete n.familyDefense;
++ if(s.dynasty===1){
++  if(n.familyPlan){
++   const plan=n.familyPlan,guest=familyMember(s,plan.hero),bed=s.buildings[plan.home];
++   if(bell||!alive(guest)||guest.offline||!alive(bed)||plan.day!==familyDay(s)&&!isNight(s))delete n.familyPlan;
++   else if(familyBond(n,guest)&&(timeOf(s)>=114||timeOf(s)<17&&guest.rest?.mode==='family')&&familyAvailable(s,n)){
++    n.bed=walk(s,n,familyBedPoint(s,bed),dt,2.85)&&n.inside===bed.id;
++    return true;
++   }
++  }
++  if(!isNight(s)&&dynastyGraduate(s,n,dt))return true;
++ }
+  if(familyVisitTick(s,n,dt))return true;
+  if(!n.spouse||!isNight(s)||!alive(home)||!familyAvailable(s,n))return false;
+  const spouse=familyMember(s,n.spouse);
+@@ -4482,10 +4514,226 @@
+  return spec&&architectureBed(h,0,spec)?familyBedPoint(s,h):bedPoint(s,n,h);
+ }
+ export function realmHeirs(s,p){
++ if(s.dynasty===1)return familyTree(s,p).filter(n=>n.eligible).map(n=>s.people[n.id]).filter(alive);
+  return (p?.heirs??[]).map(id=>s.people[id]).filter(n=>alive(n)&&n.parents?.includes(familyIdentity(p)));
++}
++
++// Realm years are the sum of four seasons. The season phase is continuous
++// when its duration changes, so adjusting climate never resets a birthday.
++function dynastyYear(s){
++ const a=s.seasonAnchor;
++ return ((a?.phase??0)+(realmCalendarTime(s)/DAY-(a?.day??0))/option(s,'seasonLengthDays'))/4;
++}
++function dynastyInitialAge(s,n){
++ const pick=familyHash(familyIdentity(n)+':birth:'+s.seed);
++ if(n.child)return clamp((familyDay(s)-(n.bornDay??familyDay(s)))*18/FAMILY_ADULT_DAYS,0,17.99);
++ if(n.role)return 23+pick%9;
++ if(n.wild||n.creature&&!n.warKind)return 1+pick%3;
++ return 20+pick%24;
++}
++export function realmAge(s,n){
++ return Math.max(0,Math.floor(Number.isFinite(n?.ageOrigin)?dynastyYear(s)-n.ageOrigin+1e-8:
++  n?dynastyInitialAge(s,n):0));
++}
++function dynastyMarkAge(s,n,year=dynastyYear(s)){
++ if(!Number.isFinite(n.ageOrigin))n.ageOrigin=year-dynastyInitialAge(s,n);
++}
++function dynastyMaxAge(s,n){
++ const roll=familyHash(familyIdentity(n)+':years:'+s.seed);
++ if(n.wild==='slime'||oozeType(n))return 11+roll%13;
++ if(n.warKind==='Orc')return 63+roll%23;
++ if(n.warKind==='Goblin'||n.warKind==='Hobgoblin')return 46+roll%17;
++ if(n.wild||n.creature)return 9+roll%16;
++ return 67+roll%25;
++}
++export function enableDynasty(s){
++ if(!s||s.dynasty===1)return false;
++ s.dynasty=1;s.lineages??={};s.dynastyId??=globalThis.crypto?.randomUUID?.()??(s.seed+'-'+Date.now());
++ const year=dynastyYear(s);
++ for(const n of [...Object.values(s.people),...Object.values(s.foes),...Object.values(s.players)]){
++  dynastyMarkAge(s,n,year);
++  if(n.parents||n.spouse||n.children)dynastyRemember(s,n);
++ }
++ for(const p of Object.values(s.players))if(p.heirs?.length){
++  p.lineageRoot=familyIdentity(p);
++  for(const id of p.heirs){const heir=s.people[id];if(heir)dynastyRemember(s,heir);}
++ }
++ dynastyFinishFalls(s);return true;
++}
++function dynastyRemember(s,n){
++ if(s.dynasty!==1||!n)return;
++ const id=familyIdentity(n),keys=s.lineages??={};
++ const prior=record(keys,id);
++ keys[id]={id,name:n.name??n.creature??'Wayfarer',gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,
++  parents:[...(n.parents??[])],spouse:n.spouse??null,alive:alive(n),...(alive(n)?{}:{ageAtDeath:prior?.ageAtDeath??realmAge(s,n),cause:n.deathCause??prior?.cause??'fallen'})};
++}
++function dynastyRecords(s){
++ const ledger=new Map(Object.entries(s.lineages??{}));
++ for(const n of [...Object.values(s.players),...Object.values(s.people)])if(n.role||n.parents||n.children||n.spouse){
++  const id=familyIdentity(n),prior=ledger.get(id);
++  ledger.set(id,{id,name:n.name??prior?.name??'Wayfarer',parents:n.parents??[],spouse:n.spouse??null,
++   gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,alive:alive(n),actor:n,
++   ageAtDeath:prior?.ageAtDeath});
++ }
++ return ledger;
++}
++export function familyTree(s,p){
++ if(!p)return [];
++ const records=dynastyRecords(s),root=p.lineageRoot??familyIdentity(p),mine=familyIdentity(p);
++ const links=new Map(),desc=new Map([[root,0]]),order=[root];
++ for(const n of records.values())for(const parent of n.parents??[]){
++  let list=links.get(parent);if(!list)links.set(parent,list=[]);list.push(n.id);
++ }
++ for(let i=0;i<order.length;i++)for(const kid of links.get(order[i])??[])if(!desc.has(kid)){
++  desc.set(kid,desc.get(order[i])+1);order.push(kid);
++ }
++ const included=new Set(order);
++ for(const id of order){
++  const n=records.get(id);if(n?.spouse)included.add(n.spouse);
++  for(const parent of n?.parents??[])included.add(parent);
++ }
++ included.add(mine);
++ return [...included].flatMap(id=>{
++  const n=records.get(id);if(!n)return [];
++  const actor=n.actor;
++  const eligible=Boolean(id!==root&&id!==mine&&desc.has(id)&&alive(actor)&&!actor.role&&!actor.ghost);
++  const relation=id===mine?'Current character':id===root?'Founder':desc.has(id)?desc.get(id)===1?'Child':desc.get(id)===2?'Grandchild':'Descendant':'Relative by marriage';
++  return [{id,name:n.name,gender:n.gender,parents:n.parents,spouse:n.spouse,alive:n.alive,eligible,relation,
++   age:n.ageAtDeath??(actor?realmAge(s,actor):Number.isFinite(n.ageOrigin)?Math.max(0,Math.floor(dynastyYear(s)-n.ageOrigin)):null)}];
++ });
++}
++function dynastyBirthOptions(s,n){
++ const flag=s.buildings[n.birthFlag??n.flag];
++ if(!alive(flag))return [];
++ const buildings=buildingsOf(s,null,flag.id);
++ const choices=[...new Set(buildings.map(b=>b.type))].filter(id=>own(JOBS,id)).map(id=>({job:id,label:JOBS[id]}));
++ if(own(s.director?.jobs??{},'planter')&&buildings.some(b=>b.type==='store'))choices.push({job:'planter',label:'Planter'});
++ for(const [id,label] of [['barracks','Soldier'],['range','Archer'],['university','Mage']])
++  if(buildings.some(b=>b.type===id))choices.push({job:id,label});
++ return choices.sort((a,b)=>a.label.localeCompare(b.label));
++}
++function dynastyElder(s,p,n){
++ if(!n?.parents?.length||!alive(n)||!alive(p)||p.child||realmAge(s,p)<=realmAge(s,n))return false;
++ if(p.parents?.some(id=>n.parents.includes(id)))return false;
++ const elder=familyIdentity(p),records=dynastyRecords(s);
++ function ancestry(ids){
++  const queue=[...(ids??[])],seen=new Set();
++  for(let i=0;i<queue.length;i++){
++   const id=queue[i];if(seen.has(id))continue;seen.add(id);
++   queue.push(...(records.get(id)?.parents??[]));
++  }
++  return seen;
++ }
++ const theirs=ancestry(n.parents);
++ if(theirs.has(elder))return true;
++ return [...ancestry(p.parents)].some(id=>theirs.has(id));
++}
++export function heirCareerOptions(s,p,n){
++ return s.dynasty===1&&dynastyElder(s,p,n)?dynastyBirthOptions(s,n):[];
++}
++function dynastyCareer(s,p,n,job){
++ const choice=heirCareerOptions(s,p,n).find(q=>q.job===job);
++ if(!choice)return msg(false,'Only an older relative in your family line can guide you toward a profession available in your birth settlement.');
++ if(n.career===job)return msg(false,'I am already pursuing that profession.');
++ n.career=job;n.careerLabel=choice.label;n.careerPending=true;n.careerCheck=0;
++ noteWorld(s,'family.career',{child:n.id,elder:familyIdentity(p),job});
++ return msg(true,'I’ll pursue the work of a '+choice.label.toLowerCase()+'.');
++}
++function dynastyGraduate(s,n,dt){
++ if(!n.parents?.length||n.child||n.role||n.watch&&n.familyDefense||n.unit?.camp||n.advisor||n.leader||n.event||n.party||n.messenger||n.construction||
++  !alive(n)||!n.settled||(n.careerCheck??0)>s.time||n.sheltering||n.familyDefense)return;
++ const options=dynastyBirthOptions(s,n),f=s.buildings[n.birthFlag??n.flag];
++ if(!options.length||!alive(f)||n.flag!==f.id){n.careerCheck=s.time+28;return;}
++ if(!n.career){const pick=options[familyHash(familyIdentity(n)+':profession:'+s.seed)%options.length];n.career=pick.job;n.careerLabel=pick.label;n.careerPending=true;}
++ if(!n.careerPending){n.careerCheck=s.time+28;return;}
++ const b=buildingsOf(s,n.career,f.id)[0];
++ if(!b&&n.career!=='planter'){n.careerCheck=s.time+28;return;}
++ const assigned=s.people[f.advisor??knownBannerTown(s,f.id)?.advisor],advisor=alive(assigned)&&assigned!==n?assigned:null;
++ if(advisor&&(!inSameSpace(s,n,advisor)||distance(n,advisor)>1.6)){
++  if(distance(n,advisor)>30||advisor.event||advisor.combat){n.careerCheck=s.time+10;return;}
++  walk(s,n,advisor,dt,2.75);return true;
++ }
++ n.careerCheck=s.time+28;
++ const assignment=advisor?.name??'the settlement';
++ const inService=n.unit??null,watch=n.watch??null;
++ if((inService||watch)&&n.combat)return;
++ if(inService||watch){n.unit=null;delete n.watch;}
++ const error=own(MILITARY,n.career)?recruit(s,{role:f.owner??2},b,n.id):assignJob(s,n,n.career);
++ if(error){if(inService)n.unit=inService;if(watch)n.watch=watch;return;}
++ delete n.careerPending;n.careerAssigned=true;if(advisor)citizenExchange(s,n,advisor,1);
++ noteWorld(s,'family.apprenticeship_complete',{child:n.id,flag:f.id,advisor:advisor?.id??null,job:n.career});
++ log(s,n.name+' was assigned to work as '+(n.careerLabel??n.career).toLowerCase()+' by '+assignment+'.');
++}
++function dynastySchool(s,n,dt){
++ if(s.dynasty!==1||n.role||!n.child||!n.parents?.length||timeOf(s)<10||timeOf(s)>=76)return false;
++ const flag=n.birthFlag??n.flag,f=s.buildings[flag];if(f?.familyBellUntil>s.time)return false;
++ const candidates=buildingsOf(s,'school',flag);
++ const b=s.buildings[n.school];const school=alive(b)&&b.flag===flag?b:nearest(candidates,n);
++ if(!school)return false;
++ n.school=school.id;
++ const seat=schoolRoomPoint(school,familyHash(n.id)%8);n.bed=false;
++ n.schooling=walk(s,n,seat,dt,3.15)&&n.inside===school.id;
++ return true;
++}
++function dynastyTryChild(s,p,n){
++ if(!familyBond(p,n)||!familyAvailable(s,n)||!familyAvailable(s,p))return msg(false,'Only an available adult spouse can decide to try for a child.');
++ const time=timeOf(s),day=familyDay(s);
++ if(time<114)return msg(false,'Ask me again when evening comes.');
++ if(n.tryChildDay===day)return msg(false,n.tryChildAccepted?'I already said yes for tonight.':'I already gave you my answer for tonight.');
++ const home=familyBed(s,p,n);
++ if(!home)return msg(false,'We need a private home with a shared bed first.');
++ const count=Math.max(p.children?.length??0,n.children?.length??0),chance=[1,.70,.35,0][Math.min(3,count)];
++ n.tryChildDay=day;n.tryChildAccepted=hash(s.seed,familyHash(familyIdentity(n)),day,6917)<chance;
++ if(!n.tryChildAccepted)return msg(false,count>=3?'Our family is complete. I don’t want another child.':'I don’t want to try for a child tonight.');
++ home.familyCot=true;p.home=n.home=home.id;
++ n.familyPlan={hero:familyIdentity(p),home:home.id,day};
++ return msg(true,'I’d like that. I’ll go to our bed. Come join me there after nightfall.');
++}
++function dynastySpouseBed(s,p,n,h){
++ if(s.dynasty!==1)return true;
++ const plan=n?.familyPlan;
++ return !!h&&plan?.hero===familyIdentity(p)&&plan.day===familyDay(s)&&plan.home===h.id&&n.inside===h.id&&
++  distance(n,familyBedPoint(s,h))<=.45&&!n.sheltering;
++}
++const dynastyTerminalFrames=new WeakMap();
++export function dynastyFallSnapshots(s){return dynastyTerminalFrames.get(s)??{};}
++function dynastyFinishFalls(s){
++ if(s.dynasty!==1||!Object.values(s.players).some(p=>p.role!==1&&p.hp<=0&&!p.runEnded))return;
++ for(const p of Object.values(s.players)){
++  if(alive(p)||p.runEnded||p.role===1||realmHeirs(s,p).length)continue;
++  dynastyRemember(s,p);p.runEnded=true;
++  p.fallDay=familyDay(s);p.fallYear=dynastyYear(s);
++  noteWorld(s,'family.line_ended',{hero:familyIdentity(p),role:p.role,day:p.fallDay,cause:p.deathCause??'fallen'});
++  let set=dynastyTerminalFrames.get(s);if(!set)dynastyTerminalFrames.set(s,set={});
++  set[p.role]=structuredClone(s);
++ }
++}
++function dynastyAging(s){
++ if(s.dynasty!==1)return;
++ const day=familyDay(s);if(s.dynastyAudit===day)return;
++ const first=s.dynastyAudit==null;s.dynastyAudit=day;
++ const year=dynastyYear(s);
++ for(const n of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
++  dynastyMarkAge(s,n,year);
++  if(!alive(n)){if(record(s.lineages??{},familyIdentity(n))?.alive)dynastyRemember(s,n);continue;}
++  if(n.child&&year-n.ageOrigin>=18-1e-8){
++   delete n.child;delete n.schooling;delete n.school;
++   if(!n.role){n.mode='resident';n.workAt=0;n.careerPending=true;}
++   dynastyRemember(s,n);
++   noteWorld(s,'family.adulthood',{child:familyIdentity(n),home:n.home});
++  }
++  if(first||year-n.ageOrigin<dynastyMaxAge(s,n))continue;
++  n.hp=0;n.combat=null;n.guardHeld=false;n.goal=null;n.task=null;n.deathCause='old age';
++  if(n.creature){n.dead=true;n.wildFellDay=day;leaveHostileBody(s,n,false);}
++  if(n.role){endFamilyRest(s,n);delete n.rest;}
++  if(n.parents||n.children||n.spouse||n.role)dynastyRemember(s,n);
++  if(n.role||!n.creature)log(s,(n.name??'A resident')+' died of old age.');
++  noteWorld(s,'life.old_age',{id:familyIdentity(n),age:realmAge(s,n),flag:n.flag??null});
++ }
+ }
+ 
+ export function successionAdvisors(s,p){
++ if(s.dynasty===1)return [];
+  return Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0&&!f.generated&&(f.owner??2)===p.role)
+   .flatMap(f=>{
+    const n=record(s.people,f.advisor);
+@@ -4508,6 +4756,7 @@
+ }
+ function continueAfterDeath(s,p,a){
+  if(p.hp>0)return msg(false,'Your current character is still alive.');
++ if(s.dynasty===1&&(p.runEnded||a.choice!=='heir'))return msg(false,'Only a living heir can continue this run.');
+  const role=p.role;
+  const heir=a.choice==='heir'?realmHeirs(s,p).find(n=>n.id===a.id):null;
+  const advisor=a.choice==='advisor'?successionAdvisors(s,p).find(n=>n.id===a.id):null;
+@@ -4535,6 +4784,13 @@
+   replacement.succeededAdvisor=successor.id;
+   replacement.familyIdentity=familyIdentity(successor);
+   replacement.gender=realmGender(s,successor);
++  if(s.dynasty===1){
++   dynastyRemember(s,p);
++   replacement.ageOrigin=successor.ageOrigin;
++   replacement.lineageRoot=p.lineageRoot??familyIdentity(p);
++   replacement.deathCause=null;
++   for(const k of Object.keys(STATS))replacement.stats[k]=Math.min(10,(successor.stats?.[k]??1)+Math.floor(Math.max(0,(p.stats?.[k]??1)-1)*.35));
++  }
+   if(successor.parents)replacement.parents=[...successor.parents];
+   if(successor.child){replacement.child=true;replacement.bornDay=successor.bornDay;replacement.mother=successor.mother;}
+   if(successor.spouse)replacement.spouse=successor.spouse;
+@@ -4548,7 +4804,7 @@
+   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
+   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
+  }
+- s.players[role]=replacement;
++ s.players[role]=replacement;dynastyRemember(s,replacement);
+  reveal(s,replacement,8);
+  const line=heir?(heir.name??'Your heir')+' carries on your legacy.':advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
+  log(s,line);
+@@ -4559,6 +4815,11 @@
+ export function applyRealm(s,role,a){
+  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
+  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
++ if(type==='endRun'&&s.dynasty===1){
++  if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
++  dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
++ }
++ if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
+  if(type==='succession')return continueAfterDeath(s,p,a);
+  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
+  if(type==='familyGender'){
+@@ -4606,7 +4867,11 @@
+    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
+    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
+   }
+-  if(door.locked){err='Locked. Knock, use a lockpick, or strike the door.';break;}
++  if(door.locked){
++   const partner=familyMember(s,p.spouse);
++   if(s.dynasty===1&&p.home===b.id&&familyBond(p,partner)&&partner.home===b.id){door.locked=false;door.open=true;clearDoorKnock(s,b);return msg(true,'You unlocked your own door.');}
++   err='Locked. Knock, use a lockpick, or strike the door.';break;
++  }
+   if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
+   door.open=!door.open;delete door.closeAt;if(door.open)clearDoorKnock(s,b);
+   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
+@@ -5176,6 +5441,7 @@
+   const trades={farm:['farmstead','gristmill','bakehouse'],village:['joinery','loomhouse','pottery'],town:['bloomery','tannery','dyehouse','gristmill'],city:['bloomery','loomhouse','glassworks','bakehouse']};
+   types.push(...(trades[q.kind]??[]));
+  }
++ if(s.dynasty===1&&s.localDialogue&&s.settlementGen>=6&&(['town','city'].includes(q.kind)||q.kind==='village'&&q.stage==='flourishing'))types.push('school');
+  const houses=[];
+  for(let i=0;i<types.length;i++){
+   const k=types[i],plot=findLot(s,t,k);
+@@ -6435,6 +6701,8 @@
+  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
+   !canSpeakToCitizen(s,p,n))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or wait for someone to answer the door.');
+  if(!a.banner)holdCitizenTalk(s,n,p,35);
++ if(!a.banner&&a.choice==='tryChild'&&s.dynasty===1)return dynastyTryChild(s,p,n);
++ if(!a.banner&&a.choice==='career'&&s.dynasty===1)return dynastyCareer(s,p,n,a.job);
+  if(!a.banner&&(a.choice==='court'||a.choice==='propose'))return familyPlayerChoice(s,p,n,a);
+  if(!a.banner&&n.child)return ['greet','work'].includes(a.choice)?msg(true,'I’m staying with my family.'):msg(false,'Children do not take jobs or offer services.');
+  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
+@@ -6963,6 +7231,8 @@
+  if(unhoused>=2||beds<pop)add(pop>=10?'house':'tent','Residents need housing');
+  if(!type('tavern')&&pop>=15&&type('market'))add('tavern','Support visiting companies');
+  if(!type('bank')&&pop>=18&&type('market'))add('bank','Support a growing market');
++ if(s.dynasty===1&&s.localDialogue&&!type('school')&&Object.values(s.people).some(n=>n.flag===t.flag&&n.child&&alive(n)))
++  add('school','Children need a classroom');
+  if(pop>=10&&freeAt(s,depot,'grain')>=7&&!type('farmstead'))add('farmstead','Turn stored seed into a dependable harvest');
+  return need;
+ }
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,4 +1,5 @@
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
++import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+@@ -23,7 +24,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -546,7 +547,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+@@ -615,6 +616,11 @@
+ }
+ $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
+ $('menuClose').onclick=()=>interactiveMenu(false,true);
++// Keep the family view available on keyboard, touch, and the existing gamepad menu.
++const familyMenu=document.createElement('button');
++familyMenu.type='button';familyMenu.id='familyTree';familyMenu.textContent='Family tree';
++$('quests').after(familyMenu);
++familyMenu.onclick=()=>{if(mode)open('familyTree');};
+ function openTalk(){
+  if(!mode)return;
+  if(mode==='live'&&!SELF){hint('Talk is available on the dedicated host.');return;}
+@@ -1134,7 +1140,7 @@
+  const manual=targetNow(),{eye,aim}=lookingAround();
+  const a=manual&&(keyboardInteraction.has(manual.sel)||manual.sel==='building'&&canReachWell(s,eye,s.buildings[manual.id]))&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
+  const bed=s.retribution&&heroBed(s,eye);
+- if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
++ if(bed&&distance(bed,eye)<=.83&&(familyEligibleBed(s,eye,bed)||!a||distance(bed,eye)<distance(a,eye)))return open('bed');
+  if(!a){hint('Face a door, a person, remains, or a well within reach, then press E.');return;}
+  return useTarget(a);
+ }
+@@ -1148,9 +1154,14 @@
+  return useTarget(a);
+ }
+ async function useTarget(a){
+- if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
++ if(a.sel==='door'){
++  const b=s.buildings[a.id],p=me(),spouse=s.people[p.spouse];
++  const homeKey=s.dynasty===1&&p.home===b?.id&&spouse?.hp>0&&spouse.home===b.id&&familyOptions(s,p,spouse)?.married;
++  if(b?.door?.locked&&b.door.hp>0&&!homeKey)return open('lockedDoor',b.id);
++  return action({action:'door',id:a.id});
++ }
+  if(a.sel==='building'){
+-  if(['tavern','well'].includes(s.buildings[a.id]?.type))return open('building',a.id);
++  if(['tavern','well','school'].includes(s.buildings[a.id]?.type))return open('building',a.id);
+   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
+   return open('building',a.id);
+  }
+@@ -1193,7 +1204,8 @@
+  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+  $('region').textContent=(q?q.name.toUpperCase()+(q.stage?' · '+q.stage.toUpperCase():''):null)??(s.claims[cellKey(cx,cy)]?'CLAIMED FRONTIER':'WILDERNESS')+' · '+cx+' / '+cy;
+  $('heroTitle').textContent=p.name??'Wayfarer';
+- $('heroLevel').textContent='Lv. '+(1+Math.floor((p.xp??0)/50));
++ const years=s.dynasty?ageText(realmAge(s,p)):'';
++ $('heroLevel').textContent='Lv. '+(1+Math.floor((p.xp??0)/50))+(years?' · '+years:'');
+  const room=visualRoom(),plan=room&&houseSpec(s,room),pose=interpolated.get(p.id)??p;
+  $('interior').hidden=!room;
+  $('interior').textContent=plan?.stories>1?'Floor '+(houseLevel(pose)+1)+' / '+plan.stories:'Use room';
+@@ -1206,7 +1218,7 @@
+  const taskHint=placing?.single?'Choose a nearby point · Esc cancels':placing?.type==='marketZone'?'Market zone · '+placing.points.length+'/12 flags · L-click add / R-click undo / E finish / Esc cancel':
+   placing?(['road','wall'].includes(placing.type)?(placing.start?'Choose the '+placing.type+' endpoint':'Choose the '+placing.type+' start'):'Choose a site on the map')+
+    (placing.previewReason?' · '+placing.previewReason:' · Green is buildable')+(cam.scale<12&&placing.type!=='wall'?' · Zoom in for heights':'')+' · Esc cancels':null;
+- $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?'Game over · choose who continues':'');
++ $('focus').textContent=taskHint??(selected?selected.label+' · '+nice(distance(p,targetNow()??p))+' tiles':p.hp<=0?(p.runEnded?'Game over · no surviving heir':'Game over · choose an heir'):'');
+ 
+  $('attack').disabled=mode==null||(s.combatRules!==2&&(!['enemy','door'].includes(selected?.sel)&&!nearbyDoor()));
+  $('block').disabled=!mode||s.combatRules!==2||p.hp<=0;
+@@ -1327,6 +1339,12 @@
+    '<h3>Wall orders</h3><p class="dim">Pick two points along one axis. Sections snap every 2 tiles; keep streets open. Each section costs 1 wood or stone plus labor.</p>'+
+    ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
++ }
++ if(b.type==='school'){
++  const pupils=Object.values(s.people).filter(n=>n.hp>0&&!n.dead&&n.child&&n.inside===b.id);
++  const teacher=n.find(job=>job.hp>0&&!job.dead&&job.job===b.id);
++  return '<p>Children attend in the morning, then return to their families.</p><p>Teacher: '+
++   (teacher?esc(teacher.name??'Assigned'):'Unassigned')+' · Pupils in class: '+pupils.length+'</p>';
+  }
+  if(b.type==='well'){
+   const intake=wellWaterStatus(s,b);
+@@ -1447,6 +1465,15 @@
+  const counsel=n.advisor&&govern?n.counsel:null;
+  const favor=n.royalFavor?.offered&&n.royalFavor.role===p.role&&n.royalFavor.expiry>s.time?n.royalFavor:null;
+  const back='';
++ const career=[...heirCareerOptions(s,p,n)];
++ const track=typeof n.career==='string'?(career.find(o=>o.job===n.career)?.label??JOBS[n.career]??display(n.career)):null;
++ const careerHint=track?'<p class="dim">Pursuing '+esc(track)+'.</p>':n.child?'<p class="dim">No profession chosen yet.</p>':'';
++ const careerButton=career.length?button('Discuss a profession',{act:'talkPage',kind:'heirCareer'}):'';
++ if(scope.page==='heirCareer')return '<h3>Career guidance</h3>'+
++  (career.length?'<p>Choose a profession offered by their birth settlement.</p><div class="replyChoices">'+
++   career.map(o=>choice(o.label,n.id,'career',{job:o.job})).join(' ')+'</div>':
++   '<p>No professions are available to discuss here.</p>')+
++  '<p>'+button('Back to conversation',{act:'talkPage',kind:''})+'</p>';
+  if(mission?.phase==='waiting')return '<h3>'+esc(mission.title)+'</h3><p>'+esc(mission.text)+'</p>'+
+   [choice('Accept the request',n.id,'accept'),choice('Ask for better terms',n.id,'negotiate'),choice('Decline politely',n.id,'decline')].join(' ')+back;
+  if(mission?.phase==='returning')return '<p>I’m on my way home with your answer.</p>'+back;
+@@ -1467,10 +1494,12 @@
+    (items.map(k=>'<div class="row"><span>'+esc(display(k))+' · '+p.pack[k]+'</span>'+button('Give one',{act:'residentGift',id:n.id,item:k})+'</div>').join('')||'<p>No suitable gifts in your pack.</p>')+
+    button('Back to conversation',{act:'talkPage',kind:''});
+  }
+- if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.</p>'+back;
+- const family=familyOptions(s,p,n),gender=realmGender(s,p);
++ if(n.child)return '<p>'+esc(n.name)+' is growing up with their family.'+
++  (ageText(realmAge(s,n))?' Age: '+esc(ageText(realmAge(s,n)))+'.':'')+'</p>'+careerHint+careerButton+back;
++ const family=familyOptions(s,p,n),gender=realmGender(s,p),joinSpouse=family?.married&&familyEligibleBed(s,p);
+  const household=family?'<div class="replyChoices"><small>'+esc((family.gender??'')+(family.married?' · Your spouse':family.partner?' · Married to '+family.partner:''))+'</small> '+
+   (family.attracted?(family.courting?choice('Propose marriage',n.id,'propose'):choice('Begin courtship',n.id,'court')):'')+
++  (joinSpouse?button('Join your spouse',{act:'sleep',mode:'family'}):family.married&&family.canAskChild!==false?choice('I’d like to try for a child',n.id,'tryChild'):'')+
+   (!p.spouse&&!p.children?.length?button('Play as '+(gender==='male'?'female':'male'),{act:'familyGender',value:gender==='male'?'female':'male'}):'')+'</div>':'';
+  const canAssign=(n.home||n.partySettler)&&n.settled&&!n.party&&!n.unit&&!n.leader&&!n.event&&govern;
+  const readiness=residentPartyReadiness(s,p,n);
+@@ -1483,7 +1512,7 @@
+  const royal=(n.adventurer?'<p class="dim">Signed on with a tavern company.</p>':'')+(counsel?'<h3>Morning counsel</h3><p>'+esc(counsel.text)+'</p>':'')+
+   (favor?'<h3>A petition for the crown</h3><p>'+esc(favor.why??'I could use your help.')+' · '+esc(favor.qty+' '+display(favor.item))+'</p><p>'+
+    [choice('Tell me what you need',n.id,'royalFavor'),choice('Grant the request',n.id,'royalFavorHelp'),choice('Decline the request',n.id,'royalFavorDecline')].join(' ')+'</p>':'');
+- return b+trust+household+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
++ return b+trust+household+careerHint+careerButton+royal+civicMarketStock(n,p)+'<div class="replyChoices">'+choice('What do you do?',n.id,'work')+' '+choice('Tell me about this settlement',n.id,'town')+' '+
+   (services[work?.type]||industryStation(work?.type)?button(services[work.type]??'Use the workshop',{act:'residentService',id:work.id,person:n.id})+' ':'')+
+   button('Do you have a quest?',{act:'talkPage',kind:'quests'})+' '+
+   (canAssign?button('I have a job for you',{act:'talkPage',kind:'jobs'})+' ':'')+
+@@ -1536,6 +1565,93 @@
+  const ok=await action({action:'realmOptions',settings});
+  if(ok&&dialogContext?.which==='gameOptions'){dialogContext.line=settings?'Game options saved.':'Default game options restored.';dialogContext.error=false;body();}
+ }
++function ageText(age){
++ if(!Number.isFinite(age))return '';
++ age=Math.max(0,Math.floor(age));return age+' '+(age===1?'year':'years');
++}
++function familyChart(p,fallen=false){
++ const scope=dialogContext,rows=familyTree(s,p)??[];
++ const people=new Map(rows.filter(r=>r&&typeof r.id==='string').map(r=>[r.id,r]));
++ const heirs=new Set(realmHeirs(s,p).map(n=>n.id));
++ const name=id=>people.get(id)?.name??id??'Unnamed';
++ const self=p.familyIdentity??(p.id+'@'+(p.life??0));
++ const current=r=>r.id===self||r.id===p.id;
++ const parentsOf=r=>Array.isArray(r.parents)?[...new Set(r.parents.filter(id=>id!==r.id&&people.has(id)))]:[];
++ const boards=new Map(),children=new Map(),pending=new Map(),rank=new Map(),queue=[];
++ for(const r of people.values()){
++  const parents=parentsOf(r);
++  pending.set(r.id,parents.length);
++  if(!parents.length){queue.push(r.id);rank.set(r.id,0);}
++  for(const id of parents){const branches=children.get(id)??[];branches.push(r.id);children.set(id,branches);}
++ }
++ for(let i=0;i<queue.length;i++){
++  const id=queue[i];
++  for(const child of children.get(id)??[]){
++   rank.set(child,Math.max(rank.get(child)??0,(rank.get(id)??0)+1));
++   const n=pending.get(child)-1;pending.set(child,n);
++   if(n===0)queue.push(child);
++  }
++ }
++ for(const r of people.values()){
++  const g=pending.get(r.id)===0?(rank.get(r.id)??0):-1;
++  const board=boards.get(g)??[];board.push(r);boards.set(g,board);
++ }
++ const card=r=>{
++  const parents=parentsOf(r),offspring=children.get(r.id)??[];
++  const spouse=typeof r.spouse==='string'?people.get(r.spouse):null;
++  const successor=!!r.alive&&(!!r.eligible||heirs.has(r.id));
++  const relation=[current(r)?'Current character':typeof r.relation==='string'?r.relation:'',ageText(r.age),r.gender??''].filter(Boolean).join(' · ');
++  const label=r.alive?(successor?'Living heir':'Living'):'Deceased';
++  return '<article class="family-card" data-family-id="'+esc(r.id)+'" data-family-state="'+(r.alive?(successor?'heir':'alive'):'deceased')+'">'+
++   '<div class="family-card-title"><strong>'+esc(r.name??'Unnamed')+'</strong><span>'+label+'</span></div>'+
++   (relation?'<small>'+esc(relation)+'</small>':'')+
++   (parents.length?'<p><b>Parents:</b> '+esc(parents.map(name).join(', '))+'</p>':'')+
++   (spouse?'<p><b>Spouse:</b> '+esc(spouse.name??'Unnamed')+'</p>':'')+
++   (offspring.length?'<p><b>Children:</b> '+esc(offspring.map(name).join(', '))+'</p>':'')+
++   (fallen&&successor?button('Continue as '+(r.name??'this heir'),{act:'succession',choice:'heir',id:r.id}):'')+'</article>';
++ };
++ const groups=[...boards.entries()].sort(([a],[b])=>(a<0?Infinity:a)-(b<0?Infinity:b));
++ const roster=groups.map(([g,members])=>{
++  const key=String(g),possible=members.filter(r=>r.alive&&(r.eligible||heirs.has(r.id))).length;
++  const shown=scope.familyGroups?.[key]??(g===0||members.some(current)||fallen&&possible>0);
++  return '<details class="family-generation" data-family-group="'+key+'"'+(shown?' open':'')+'><summary>'+
++   '<span>'+(g<0?'Other relatives':'Generation '+(g+1))+'</span><small>'+members.length+' '+(members.length===1?'person':'people')+(possible?' · '+possible+' '+(possible===1?'living heir':'living heirs'):'')+
++   '</small></summary><div class="family-cards">'+members.slice().sort((a,b)=>Number(current(b))-Number(current(a))||String(a.name??'').localeCompare(String(b.name??''))).map(card).join('')+'</div></details>';
++ }).join('');
++ return roster?'<section class="family-chart" aria-label="Family tree by generation">'+roster+'</section>':'<p class="family-empty">No family relationships have been recorded yet.</p>';
++}
++const dynastyArchives=new WeakMap();
++function queueSoloFallArchive(p){
++ if(mode!=='solo'||!p.runEnded||realmHeirs(s,p).length||dynastyArchives.has(s))return;
++ const world=s,seat=role;
++ const state={pending:true,error:false};dynastyArchives.set(world,state);
++ Promise.resolve().then(()=>archiveSoloFall(world,seat)).then(ok=>{
++  state.error=ok===false;
++ },()=>{state.error=true;}).finally(()=>{
++  state.pending=false;
++  if(mode==='solo'&&world===s&&dialogContext?.which==='fallen')body();
++ });
++}
++function showRealmLobby(message=''){
++ changePerspective(false);revealFirst.reset();net?.close();net=null;travel.reset();mode=null;playLayout();
++ $('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
++ if(message)$('lobbyStatus').textContent=message;
++}
++function showFallen(p){
++ const heirs=realmHeirs(s,p),terminal=Boolean(p.runEnded)||!heirs.length,ofAge=p.deathCause==='oldAge'||p.deathCause==='old age';
++ if(terminal)queueSoloFallArchive(p);
++ const archived=dynastyArchives.get(s);
++ const briefing='<p>'+esc(p.name??'Your wayfarer')+(ofAge?' has died of old age.':' has fallen.')+'</p>';
++ if(!terminal)return briefing+'<p>Choose a living heir from your family tree. This life is over, but the realm and your family continue.</p>'+familyChart(p,true);
++ const archiveLine=mode==='solo'?(archived?.pending?'Saving a final snapshot…':archived?.error?'The browser could not archive this world. You can still download a copy below.':
++  p.runEnded?'A final snapshot of the world was saved.':'You can download the world as it stands.'):
++  'The host keeps the final snapshot for this run.';
++ const note='<p class="family-end-status" role="status">'+esc(archiveLine)+'</p>';
++ return briefing+'<p>No living heir remains. Your run has ended.</p>'+note+
++  '<div class="family-end-actions">'+(mode==='solo'?button('Download final world snapshot',{act:'fallExport'})+' ':'')+
++  button('Return to the realm lobby',{act:'endRun'})+'</div>'+familyChart(p,false);
++}
++
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+@@ -1548,16 +1664,16 @@
+   releaseNotices.render(panel);return;
+  }
+  const corpse=which==='corpse'?s.drops[context]:null;
+- const title=which==='corpse'?(corpse?.corpse?.name??'Remains')+' · loot':b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=which==='corpse'?(corpse?.corpse?.name??'Remains')+' · loot':b&&which==='building'?display(b.type):({fallen:'Game over',familyTree:'Family tree',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+- const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
++ const sections={fallen:'Succession',familyTree:'Household',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+   lockedDoor:'Interaction',bed:'Interaction',corpse:'Scavenging',node:'Field notes',terrain:'Field notes',ballista:'Interaction',radio:'Field guide',
+   party:'Campaign',room:'Campaign',saves:'Campaign',talk:'Nearby speech',connections:'Settings',settings:'System',
+   gameOptions:'Settings',display:'Settings',sound:'Settings',help:'System'};
+  const shell=$('dialog');shell.dataset.sheet=which;
+  $('sheetSection').textContent=sections[which]??'New Age Nights';
+- shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party'].includes(which)||
++ shell.classList.toggle('wide-workshop',['pack','spellbook','quests','site','build','ledger','party','fallen','familyTree'].includes(which)||
+   which==='building'&&['market','smith'].includes(b?.type));
+  let out='';
+  if(which==='corpse'){
+@@ -1570,15 +1686,8 @@
+     '</article>').join('')+'</div><p>'+button('Loot all',{act:'corpseLoot',id:context,all:'yes'})+'</p>':'<p class="dim">No belongings remain.</p>')+
+    (c.meat>0?'<p><strong>Meat available: '+c.meat+'</strong></p>'+button('Harvest 1 Meat',{act:'harvestCorpse',id:context}):'');
+  }
+- if(which==='fallen'){
+-  const advisors=successionAdvisors(s,p),heirs=realmHeirs(s,p);
+-  const inheritance=heirs.map(n=>button('Continue as '+n.name,{act:'succession',choice:'heir',id:n.id})).join(' ');
+-  out='<p>'+esc(p.name??'Your wayfarer')+' has fallen. This life and its carried belongings are over. The realm and its settlements remain.</p>'+
+-   (advisors.length?'<p>Take control of a living advisor as they are, or begin with a new character.</p>'+
+-    advisors.map(n=>button('Continue as '+(n.name??'advisor'),{act:'succession',choice:'advisor',id:n.id})).join(' '):
+-    '<p>No living advisor from your settlements is available.</p>')+' '+
+-   inheritance+' '+button('Start a new character',{act:'succession',choice:'new'});
+- }
++ if(which==='familyTree')out='<p class="dim">Follow parents and children across generations. A living heir can carry on your run after your death.</p>'+familyChart(p);
++ if(which==='fallen')out=showFallen(p);
+  if(which==='display'){
+   const d=screenSettings.current(),pick=(value,label,current)=>'<option value="'+value+'"'+(value===current?' selected':'')+'>'+label+'</option>';
+   const status=screenSettings.status();
+@@ -1626,7 +1735,8 @@
+  }
+  if(which==='bed'&&!canUseBed(s,p))out='<p>This bed is not available. Use an unassigned bed you own or a public bed.</p>';
+  else if(which==='bed')out='<p>Rest here to pass time. In co-op the clock speeds up only when everyone is asleep. Press Escape or move to wake early.</p>'+
+-  button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+(familyEligibleBed(s,p)?' '+button('Share bed with spouse',{act:'sleep',mode:'family'}):'');
++  button('Sleep until dawn',{act:'sleep',mode:'dawn'})+' '+button('Nap one hour',{act:'sleep',mode:'hour'})+
++  (familyEligibleBed(s,p)?'<p>When your spouse agrees to try for a child, wait for them at the bed and join them for the night.</p>'+button('Join your spouse',{act:'sleep',mode:'family'}):'');
+  if(which==='construction'){
+   const q=s.retribution?workSite(s,context):s.construction?.[context];
+   if(s.retribution){
+@@ -1731,6 +1841,12 @@
+  if(which==='help')updatePerformanceReadout();
+  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
+ }
++$('body').addEventListener('toggle',e=>{
++ const group=e.target.dataset?.familyGroup;
++ if(group!==undefined&&['familyTree','fallen'].includes(dialogContext?.which)){
++  (dialogContext.familyGroups??={})[group]=e.target.open;
++ }
++},true);
+ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,checkout:a=>action(a)});
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+@@ -1739,6 +1855,24 @@
+   if(act==='guideControls')return open('help');
+   if(mode&&act==='guideQuests')return open('quests');
+   if(mode&&act==='guideLedger')return open('ledger');
++ }
++ if(act==='fallExport'&&mode==='solo'&&dialogContext?.which==='fallen'){
++  b.disabled=true;const context=dialogContext;
++  try{
++   if(await exportSoloFall(s,role)===false)throw Error('Export unavailable');
++   context.line='Final snapshot downloaded.';context.error=false;
++  }catch{context.line='The snapshot could not be downloaded from this browser.';context.error=true;}
++  finally{b.disabled=false;if(context===dialogContext)body();}
++  return;
++ }
++ if(act==='endRun'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
++  const context=dialogContext;context.successionBusy=true;b.disabled=true;
++  try{
++   if(!await action({action:'endRun'}))return;
++   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
++   showRealmLobby('This run has ended. Start a new realm when you’re ready.');
++  }finally{context.successionBusy=false;b.disabled=false;}
++  return;
+  }
+  if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
+   const context=dialogContext;context.successionBusy=true;b.disabled=true;
+@@ -1797,7 +1931,12 @@
+   if(await action({action:'door',id:a.id,mode:a.mode})&&dialogContext===prior&&!s.buildings[a.id]?.door?.locked)$('dialog').close();
+   return;
+  }
+- if(act==='localReply'){if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});return;}
++ if(act==='localReply'){
++  if(a.choice==='declareWar'&&!confirm('Declare war? This faction may send an army against your settlement.'))return;
++  const here=dialogContext,ok=await action({action:'dialogue',id:a.id,banner:a.banner==='yes',choice:a.choice,job:a.job});
++  if(ok&&here===dialogContext&&a.choice==='tryChild')$('dialog').close();
++  return;
++ }
+  if(act==='talkPage'){dialogContext.page=a.kind;dialogContext.line='';body();return;}
+  if(act==='residentService'){
+   const n=s.people[a.person],work=s.buildings[a.id];
+@@ -1890,7 +2029,7 @@
+  }
+  if(act==='lobby'){
+   if(mode==='solo')put(KEY,s);else await action({action:'leave'},true);
+-  changePerspective(false);revealFirst.reset();net?.close();net=null;travel.reset();mode=null;playLayout();$('dialog').close();$('lobby').hidden=false;$('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));return;
++  showRealmLobby();return;
+  }
+  if(act==='loadEarlier'){const row=(get(ARCHIVE)??[])[Number(a.index)];if(!mode&&row?.key){$('dialog').close();await live(row.key);}return;}
+  if(act==='copy'){try{await navigator.clipboard.writeText(invite);hint('Invite copied.');}catch{$('invite').select();}return;}
+@@ -2426,7 +2565,7 @@
+   talkPingAfter=t+12000;void action({action:'keepSpeak',id:talkSession},true);
+  }
+  if(!document.hidden&&real>1&&real<400)fps+=.045*(1000/real-fps);
+- if(mode==='solo'&&!document.hidden){
++ if(mode==='solo'&&!document.hidden&&me().hp>0){
+   // Aim is input to the contact step, not only a renderer update afterwards.
+   const hero=me();
+   setRealmFacing(hero,aimHero(interpolated.get(hero.id)??hero));
+@@ -2439,7 +2578,10 @@
+   }
+   if(t-lastSave>4500){if(!put(KEY,s))hint('This browser is out of space for the solo save.');lastSave=t;}
+  }
+- if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){pageTrail.length=0;open('fallen',null,true);}
++ if(mode&&me().hp<=0&&dialogContext?.which!=='fallen'){
++  if(mode==='solo')put(KEY,s);
++  pageTrail.length=0;open('fallen',null,true);
++ }
+  pollRealmGamepad(t);
+  sample(t);
+  if(t-renderAt>=1000/72){
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -338,3 +338,27 @@
+ .minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
+ .minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
+ @media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}
++
++/* Household record: branch headings stay legible with keyboard, touch and pad. */
++.family-chart{display:grid;gap:.6rem}
++.family-generation{min-width:0;border:1px solid #52635c;border-radius:7px;background:#202b2e}
++.family-generation>summary{cursor:pointer;list-style:none;min-height:44px;display:flex;align-items:center;gap:.6rem;padding:.55rem .8rem;color:#efe3c4}
++.family-generation>summary::-webkit-details-marker{display:none}
++.family-generation>summary::before{content:'▸';color:var(--gold)}
++.family-generation[open]>summary::before{content:'▾'}
++.family-generation>summary:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
++.family-generation>summary small{margin-left:auto;text-align:end;color:#c1c7bb}
++.family-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.55rem;padding:.2rem .7rem .7rem}
++.family-card{border:1px solid #52645d;border-radius:6px;background:#162126;min-width:0;padding:.6rem;overflow-wrap:anywhere}
++.family-card[data-family-state=heir]{border-color:#b28e54}
++.family-card[data-family-state=deceased]{border-color:#5c5d58}
++.family-card-title{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
++.family-card-title span{flex:none;font-size:.75rem;color:#d6ceb9}
++.family-card[data-family-state=heir] .family-card-title span{color:var(--gold)}
++.family-card small{color:#c0c5bb;margin:.25rem 0}
++.family-card p{margin:.25rem 0;font-size:.84rem;color:#d8ddd0}
++.family-card p b{color:#e5d6b6;font-weight:600}
++.family-card button{min-height:44px;width:100%;margin:.45rem 0 .05rem;color:#ffe4b0;border-color:#b8915b}
++.family-end-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.8rem}
++.family-end-actions button{min-height:44px}
++.family-end-status,.family-empty{color:#cecabd}
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,11 +2,11 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/local-host.mjs
++++ b/host/worker/local-host.mjs
+@@ -79,6 +79,9 @@
+ const sqlite=new DatabaseSync(join(directory,'worlds.sqlite'));
+ sqlite.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+ sqlite.exec(readFileSync('drizzle/0000_live.sql','utf8').replace('CREATE TABLE ','CREATE TABLE IF NOT EXISTS ').replace('CREATE INDEX ','CREATE INDEX IF NOT EXISTS '));
++sqlite.exec('CREATE TABLE IF NOT EXISTS dynasty_snapshots (room TEXT NOT NULL, role INTEGER NOT NULL, life INTEGER NOT NULL, saved INTEGER NOT NULL, state TEXT NOT NULL, PRIMARY KEY (room,role,life));');
++const putDynastySnapshot=sqlite.prepare('INSERT OR IGNORE INTO dynasty_snapshots(room,role,life,saved,state) VALUES (?,?,?,?,?)');
++const updateDynastyRoom=sqlite.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?');
+ const backupPath=join(directory,'github-backup.json');
+ function configuredBackup(){
+  if(!existsSync(backupPath))return process.env;
+@@ -109,7 +112,14 @@
+ else {
+ execFileSync(process.execPath,['worker/build.mjs']);
+ const {default:handler}=await import('../dist/server/index.js');
+-const DB={prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>{const meta=sqlite.prepare(sql).run(...a);metrics.saved+=Number(meta.changes);return {meta};}}}}}};
++const DB={async writeDynasty(now,save,room,revision,snapshots){
++ sqlite.exec('BEGIN IMMEDIATE');
++ try{
++  const meta=updateDynastyRoom.run(now,save,room,revision);
++  if(meta.changes)for(const [role,life,state] of snapshots)putDynastySnapshot.run(room,role,life,now,state);
++  sqlite.exec('COMMIT');metrics.saved+=Number(meta.changes);return {meta};
++ }catch(err){sqlite.exec('ROLLBACK');throw err;}
++},prepare(sql){return{bind(...a){return{first:async()=>sqlite.prepare(sql).get(...a)??null,run:async()=>{const meta=sqlite.prepare(sql).run(...a);metrics.saved+=Number(meta.changes);return {meta};}}}}}};
+ // Preserve the existing SQLite gzip format. Fast native compression keeps
+ // local action acknowledgments out of the browser-style stream pipeline.
+ const localCodec={encode(raw){
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -13,17 +13,17 @@
+  eligible.add(self.id);
+  return realmSpeech.view(room,now,id=>eligible.has(id));
+ }
+-const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
++const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','lineages','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+- const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,hostileBirth,hostileKills,nextEliteSurvey,familyFavor,familyVisit,familyVisitDay,sharedNight,lastFamilyNight,lastBirthDay,familyEscape,...publicActor}=n;
++ const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,hostileBirth,hostileKills,nextEliteSurvey,familyFavor,familyVisit,familyVisitDay,sharedNight,lastFamilyNight,lastBirthDay,familyEscape,tryChildDay,tryChildAccepted,...publicActor}=n;
+  // Needs tick at full precision on the server. Do not resend every actor
+  // every frame just because their water fell by a fraction of a percent.
+  if(field==='foes')for(const need of ['food','water'])if(Number.isFinite(publicActor[need]))publicActor[need]=Math.ceil(publicActor[need]);
+  return [k,publicActor];
+ })):row;
+ function worldView(s,g,role){
+- const {director:full,hostileRankAt:internalRankAudit,grassSurveyAt:internalGrassSurvey,grassCheckAt:internalGrassCheck,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,yardWorks:internalYardWork,yardSurveyAt:internalYardSurvey,familyAudit:internalFamilyAudit,...view}=s;
++ const {director:full,hostileRankAt:internalRankAudit,grassSurveyAt:internalGrassSurvey,grassCheckAt:internalGrassCheck,hostileBands:internalHostileBands,treads:internalTracks,voxelFlow:internalTerrainFlow,plateTileOffsets:internalPlateTileOffsets,waterCycle:internalWaterCycle,riverChart:internalRiverChart,waterWaves:internalWaveSolver,sedimentLoad:internalSediment,erosion:internalErosion,waterDetail:internalWaterDetail,yardWorks:internalYardWork,yardSurveyAt:internalYardSurvey,familyAudit:internalFamilyAudit,dynastyAudit:internalDynastyAudit,...view}=s;
+  view.sprintVersion=1;view.autoSprintVersion=1;
+  // A reinforcement call has no public cue until that player has charted
+  // the source location. The host still processes every call normally.
+@@ -139,6 +139,12 @@
+   if(captured)rememberRealmFrame(id,role,revision,captured);
+  }
+  return {ok:true,...state,revision,role,active,ack:g.motion?.[role]?.id??null,...(id&&role>=2&&g.party?{speech:realmSpeechView(g,role,now,id)}:{}),...more,...(role===1?{}:{party:partyView(g,role,now,identity)})};
++}
++async function saveRealmRevision(db,world,room,revision,now,save,codec){
++ const snapshots=Object.entries(Realms.dynastyFallSnapshots(world));
++ if(snapshots.length&&db.writeDynasty)return db.writeDynasty(now,save,room,revision,await Promise.all(
++  snapshots.map(async ([seat,snapshot])=>[Number(seat),snapshot.players[seat].life??0,await saveRealmState(snapshot,codec)])));
++ return db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,room,revision).run();
+ }
+ async function saveRealmState(value,codec){
+  const raw=JSON.stringify(value);if(raw.length<100_000)return raw;
+@@ -203,7 +209,7 @@
+    if(!adjusted.ok)return {ok:false,error:adjusted.message};
+    Realms.applyRealmCreationOptions(g.world);
+   }
+-  if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[2]);
++  if(env?.ASHEN_SELF_HOSTED){Realms.enableDynasty(g.world);Realms.reveal(g.world,g.world.players[2]);}
+   if(identity)g.party={owner:identity,room:id,members:{},invites:[],next:3};
+   await db.prepare('INSERT INTO rooms (id,p1,p2,revision,updated,state) VALUES (?,?,?,0,?,?)').bind(id,p1,p2,now,await saveRealmState(g,codec)).run();
+   return view(g,2,now,{key:p2,...(!env?.ASHEN_SELF_HOSTED?{invite:p1}:{}),modelReady:false},0,null,identity,id);
+@@ -230,7 +236,8 @@
+   const growthPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableWildernessGrowth(g.world);
+   const placementPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableFloatObjects(g.world);
+   const resourcePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableBountifulResources(g.world);
+-  const basePatched=resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
++  const basePatched=dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
+@@ -238,7 +245,7 @@
+     if(env?.ASHEN_SELF_HOSTED)Realms.reveal(g.world,g.world.players[result.role]);
+     const saved=await saveRealmState(g,codec);
+     if(saved.length>1_600_000)return {ok:false,error:'Realm save capacity reached.'};
+-    const updated=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,saved,row.id,row.revision).run();
++    const updated=await saveRealmRevision(db,g.world,row.id,row.revision,now,saved,codec);
+     if(!updated.meta.changes)continue;
+     return view(g,result.role,now,{result,modelReady:false},row.revision+1,null,identity,row.id);
+    }
+@@ -326,7 +333,7 @@
+   timing('sim',stepping);
+   const saving=clock(),save=await saveRealmState(g,codec);
+   if(save.length>1_600_000)return {ok:false,error:'This realm has reached the current persistent save size limit.'};
+-  const res=await db.prepare('UPDATE rooms SET revision=revision+1,updated=?,state=? WHERE id=? AND revision=?').bind(now,save,row.id,row.revision).run();
++  const res=await saveRealmRevision(db,g.world,row.id,row.revision,now,save,codec);
+   timing('save',saving);
+   if(res.meta.changes){
+    return view(g,role,now,{...result,...motionFeedback,modelReady:false},row.revision+1,baseline,identity,row.id);

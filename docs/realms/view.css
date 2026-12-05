@@ -338,3 +338,27 @@ html[data-pad-nav="true"] .minimal-shell :is(dialog,#gameMenu,#lobby) :is(button
 .minimal-shell .lobby-patch[data-release-state="outdated"] :is(.lobby-patch-version,.release-note-state){color:#ffaaa1;border-color:#a75f57}
 .minimal-shell .lobby-patch[data-release-state="available"] :is(.lobby-patch-version,.release-note-state){color:#9de2ab;border-color:#578b63}
 @media(max-width:690px){.minimal-shell .patch-notice{top:calc(var(--safe-top) + 49px);min-height:38px;}}
+
+/* Household record: branch headings stay legible with keyboard, touch and pad. */
+.family-chart{display:grid;gap:.6rem}
+.family-generation{min-width:0;border:1px solid #52635c;border-radius:7px;background:#202b2e}
+.family-generation>summary{cursor:pointer;list-style:none;min-height:44px;display:flex;align-items:center;gap:.6rem;padding:.55rem .8rem;color:#efe3c4}
+.family-generation>summary::-webkit-details-marker{display:none}
+.family-generation>summary::before{content:'▸';color:var(--gold)}
+.family-generation[open]>summary::before{content:'▾'}
+.family-generation>summary:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.family-generation>summary small{margin-left:auto;text-align:end;color:#c1c7bb}
+.family-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:.55rem;padding:.2rem .7rem .7rem}
+.family-card{border:1px solid #52645d;border-radius:6px;background:#162126;min-width:0;padding:.6rem;overflow-wrap:anywhere}
+.family-card[data-family-state=heir]{border-color:#b28e54}
+.family-card[data-family-state=deceased]{border-color:#5c5d58}
+.family-card-title{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
+.family-card-title span{flex:none;font-size:.75rem;color:#d6ceb9}
+.family-card[data-family-state=heir] .family-card-title span{color:var(--gold)}
+.family-card small{color:#c0c5bb;margin:.25rem 0}
+.family-card p{margin:.25rem 0;font-size:.84rem;color:#d8ddd0}
+.family-card p b{color:#e5d6b6;font-weight:600}
+.family-card button{min-height:44px;width:100%;margin:.45rem 0 .05rem;color:#ffe4b0;border-color:#b8915b}
+.family-end-actions{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:.8rem}
+.family-end-actions button{min-height:44px}
+.family-end-status,.family-empty{color:#cecabd}

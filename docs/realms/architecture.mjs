@@ -15,6 +15,7 @@ const architectureStyles=Object.freeze({
  market:['Market','pavilion',.36,'#cbad8b','#b17250'],
  bank:['Bank','buttress',.29,'#a6a192','#876f56'],
  tavern:['Tavern','hall',.16,'#c49a70','#874931'],
+ school:['School','schoolbell',.16,'#c6aa78','#42625d'],
  smith:['Blacksmith','forge',.19,'#9b8a79','#645866'],
  builder:['Construction Hut','shed',.16,'#aa8b64','#746244'],
  barracks:['Barracks','hall',0,'#a49b8c','#964f45'],
@@ -100,6 +101,18 @@ export function residenceLayout(b,story,plan){
   return furnishing;
  }
  return layout;
+}
+// Normalized positions leave the center aisle and the doorway clear.
+export const SCHOOL_SEATS=Object.freeze([
+ [-.24,-.55],[-.24,.55],[.13,-.55],[.13,.55],
+ [.50,-.55],[.50,.55]
+].map(Object.freeze));
+export const SCHOOL_TEACHER=Object.freeze([-.48,0]);
+export function schoolRoomPoint(b,index=0){
+ const points=index<0?SCHOOL_TEACHER:SCHOOL_SEATS[Math.max(0,Math.floor(index)||0)%SCHOOL_SEATS.length];
+ const {w,h}=architectureBounds(b),u=points[0]*w,v=points[1]*h;
+ const a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2,c=Math.cos(a),s=Math.sin(a);
+ return {x:b.x+u*c-v*s,y:b.y+u*s+v*c};
 }
 export const TAVERN_COTS=Object.freeze([[-.70,.58],[-.70,-.58],[-.30,.63],[-.30,-.64]].map(Object.freeze));
 export function architectureBed(b,story,plan){

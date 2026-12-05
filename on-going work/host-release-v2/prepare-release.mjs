@@ -87,7 +87,9 @@ if(mode==='test'){
   for(const test of ['test-band-ecology.mjs','test-oozes.mjs','test-orc-frontier.mjs','test-succession.mjs'])
    for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
     execFileSync(process.execPath,[join(tests,test),rooms],{cwd:app,stdio:'inherit',timeout:45000});
-  execFileSync(process.execPath,[join(tests,'test-hosted-succession.mjs')],{cwd:app,stdio:'inherit',timeout:45000});
+  // 070 replaces the live advisor/new-character rules. Earlier engine
+  // fixtures still check the legacy format; the new hosted test checks the actual migration.
+  if(c.sequence<70)execFileSync(process.execPath,[join(tests,'test-hosted-succession.mjs')],{cwd:app,stdio:'inherit',timeout:45000});
  }
  if(c.sequence>=41){
   const tests=join(root,'on-going work','041-sprint');
@@ -254,6 +256,13 @@ if(mode==='test'){
   const test=join(tests,'test-households.mjs');
   execFileSync(process.execPath,[join(tests,'test-household-host.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=70){
+  const tests=join(root,'on-going work','070-dynasties-and-schools');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   for(const name of ['test-dynasty.mjs','test-schools.mjs'])
+    execFileSync(process.execPath,[join(tests,name),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-hosted-dynasty.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){

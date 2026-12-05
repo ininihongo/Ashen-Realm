@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=resolve(process.argv[2]),load=k=>import(pathToFileURL(resolve(root,k+'.mjs')));
+const {createRealm,advanceRealm,enableDirector,enableRetribution,applyRealm,inspectStructurePlacement,buildingsOf,blocked,roomAt,doorPoint}=await load('sim');
+const {cellKey,wetPlacementTile,setRealmOptions}=await load('world');
+const {SCHOOL_SEATS,schoolRoomPoint,architectureStyle,entranceSign}=await load('architecture');
+const {addBuildingModel,architectureFurnishings}=await load('assets3d');
+const {RealmMesh}=await load('render3d');
+const {BUILD,JOBS,structureLabor}=await load('rules');
+const {describeRealmBuilding}=await load('field-buildings');
+const ticks=(s,n,active=[])=>{for(let i=0;i<n;i++)advanceRealm(s,.2,active);};
+const s=createRealm(404,6),d=enableDirector(s,{combat:true});
+s.localDialogue=true;s.dynasty=1;enableRetribution(s);
+for(const k of ['lastSurvey','nextCampSeed','nextPioneers','nextEvent','nextWildSurvey','nextEvolution'])d[k]=1e6;
+assert(setRealmOptions(s,{hunger:0,thirst:0,hazards:0,worldEvents:0,weatherIntensity:0,raidFrequency:0,
+ townGrowth:0,diplomacy:0,expeditions:0,foundationTilt:.6,workSpeed:4,voxelDynamics:0,visitorRate:0}).ok);
+s.time=56;s.voxelWater={};
+for(let y=-40;y<=40;y++)for(let x=-40;x<=40;x++)s.nodes[cellKey(x,y)]={kind:'clear'};
+const f={type:'flag',id:'f',x:7.5,y:7.5,radius:1,hp:100,owner:2,flag:'f',stock:{},queue:[],qualities:{},nextVisitor:1e6};
+s.buildings[f.id]=f;
+for(let j=-3;j<=3;j++)for(let i=-3;i<=3;i++)s.claims[cellKey(i,j)]=f.id;
+const p=s.players[2],eligible=[];
+for(let y=3;y<=13;y++)for(let x=0;x<=13;x++)if(!wetPlacementTile(s,x,y)&&inspectStructurePlacement(s,p,'school',x+.5,y+.5).ok)eligible.push({x:x+.5,y:y+.5});
+assert(eligible.length);
+const site=eligible.find(o=>o.x>=4&&o.y>=7)??eligible[0];
+p.x=site.x+1;p.y=site.y;
+p.pack={...BUILD.school[1]};
+const order=applyRealm(s,2,{action:'build',type:'school',...site});assert(order.ok,order.message);
+const job=Object.values(s.construction).find(j=>j.type==='school');
+assert(job&&!buildingsOf(s,'school').length);
+assert.equal(job.labor,24);assert.equal(job.labor,structureLabor('school'));
+assert(applyRealm(s,2,{action:'deliverConstruction',id:job.id}).ok);
+assert.deepEqual(p.pack,{});
+ticks(s,40,[2]);
+const school=buildingsOf(s,'school').find(b=>b.flag===f.id);
+assert(school&&!s.construction[job.id]);
+assert.equal(school.type,'school');
+assert.equal(architectureStyle(school).roof,'schoolbell');
+assert.equal(entranceSign(school).label,'School');
+assert.equal(JOBS.school,'Teacher');
+assert(describeRealmBuilding(s,'school',school).description.includes('morning'));
+const furniture=architectureFurnishings(school,0);
+assert(furniture.some(a=>a.kind==='slate')&&furniture.filter(a=>a.kind==='desk').length===4);
+for(const idx of [-1,...SCHOOL_SEATS.keys()]){
+ const pt=schoolRoomPoint(school,idx);
+ assert(roomAt(s,pt.x,pt.y)?.id===school.id);
+ assert.equal(blocked(s,pt.x,pt.y),false);
+}
+{
+ const exterior=new RealmMesh(),interior=new RealmMesh();
+ addBuildingModel(exterior,school,0);
+ addBuildingModel(interior,school,0,0);
+ assert(exterior.values.length>100&&interior.values.length>100);
+ assert.notEqual(exterior.values.length,interior.values.length);
+}
+const out=doorPoint(school,.46);
+Object.assign(p,out,{inside:null});
+const teacher=s.people.teacher={id:'teacher',name:'Tutor',x:out.x,y:out.y,flag:f.id,home:'teacher-home',settled:true,mode:'resident',hp:100,pack:{},quality:{},food:100,water:100,mealUntil:1e10};
+const assign=applyRealm(s,2,{action:'dialogue',choice:'job',id:teacher.id,job:'school'});
+assert(assign.ok,assign.message);
+assert.equal(teacher.job,school.id);
+teacher.talking=null;s.players[2].offline=true;
+ticks(s,160);
+assert.equal(teacher.inside,school.id,JSON.stringify({site:school,teacher}));
+const q=schoolRoomPoint(school,-1);
+assert(Math.hypot(teacher.x-q.x,teacher.y-q.y)<.2);
+console.log('PASS: School blueprint, real material delivery/construction, working door, assigned Teacher entering classroom, six clear pupil positions and distinct Classic/3D assets.');

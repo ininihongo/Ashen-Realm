@@ -1,0 +1,11 @@
+# Preview 070: Dynasties & Schools
+
+- Get married, then choose **I’d like to try for a child** when speaking to your spouse in the evening. If they agree, they walk to your shared private bed. Join them there after nightfall. A completed shared night gives the same 31% chance of a birth at dawn. Your spouse is increasingly unlikely to agree after each birth and will always decline once they have three children. Multiplayer time acceleration still requires all active players to be asleep.
+- Build a **School** with 12 wood, 7 stone, 2 fiber and 24 worker-seconds of labor. Children walk into class during the first half of daylight. They return to their mother in the afternoon. A teacher can be assigned to the school; a classroom does not stop being available during a teacher vacancy.
+- An older family member can speak to a descendant and select a profession offered by the descendant’s birth settlement. Siblings cannot assign careers. At 18, descendants take that job (random available profession if no preference was given). A lost workplace puts that profession on hold until it is available again.
+- Everybody ages with the seasons, including hostiles. Non-oozes have a gender; oozes do not. Lifespans differ by species and individual.
+- Open **Family tree** in the Field Menu. Any living descendant in the lineage is a potential successor, including a grandchild, but another player's current character cannot be possessed. An heir keeps their own age and inherits 35% of the fallen character’s earned SPECIAL increases, rounded down, subject to the existing stat cap.
+- Advisors and unrelated new characters can no longer continue a fallen character’s run. If no living descendants are available, the final world is archived: solo stores a separate browser snapshot with JSON export, and dedicated hosting stores an immutable snapshot in the host's local save database. Other multiplayer seats keep their realm.
+- The town bell broadcasts the order for mothers to take their children home, interrupts school, and mobilizes the usual defenders and fathers. Shelter locks only after the children are inside.
+
+Reload the online browser build or relaunch the existing **Start Multiplayer Host.exe**.

@@ -421,6 +421,7 @@ const furnishingSets=Object.freeze({
  store:[['crate',-.61,-.57],['crate',-.50,.52],['sack',-.14,-.60],['sack',.15,-.60],['shelf',-.13,.67],['barrel',.52,.57]],
  market:[['counter',-.59,-.51],['basket',-.52,.55],['basket',-.14,.62],['sack',.13,.62],['scales',-.58,-.48,.48]],
  bank:[['counter',-.49,-.52],['scales',-.49,-.50,.48],['chest',-.60,.56],['table',.28,.59],['ledger',.29,.59,.36],['shelf',-.68,.04]],
+ school:[['slate',-.79,0],['shelf',-.67,-.58],['books',-.69,.58],['desk',-.19,-.55],['desk',-.19,.55],['desk',.21,-.55],['desk',.21,.55],['bench',.61,-.55],['bench',.61,.55]],
  tavern:[['counter',.10,-.55],['barrel',.58,-.51],['hearth',-.66,0],['table',.21,.48],['bench',.57,.48],...TAVERN_COTS.map(([x,y])=>['cot',x,y])],
  smith:[['forge',-.57,-.49],['anvil',-.17,.47],['barrel',.45,-.56],['rack',.19,.63],['bench',-.64,.52]],
  builder:[['table',-.55,-.44],['ledger',-.55,-.44,.36],['cart',-.40,.48],['rack',.19,-.63],['crate',.28,.60]],
@@ -441,6 +442,7 @@ const furnishingSets=Object.freeze({
 });
 const catalog={
  basket:[.24,.22,.18,'#ad8b53','#c5a668'],barrel:[.25,.25,.32,'#826144','#b4966f'],shelf:[.49,.19,.55,'#6c513b','#c49e71'],bowl:[.22,.20,.12,'#886c5b','#ab8847'],
+ slate:[.075,.68,.96,'#7f6941','#526568'],desk:[.31,.32,.38,'#82583c','#b29760'],
  bench:[.54,.24,.34,'#886046','#c29a70'],logs:[.50,.32,.23,'#936643','#caab70'],log:[.34,.18,.15,'#7c5b43','#b78e64'],rack:[.40,.17,.58,'#775644','#aaa095'],
  mine:[.52,.50,.11,'#2f2826','#9a8068'],cart:[.34,.21,.28,'#805e3f','#ac8863'],ore:[.24,.22,.21,'#706e75','#9f9397'],
  crate:[.30,.28,.27,'#95704d','#bd976d'],sack:[.21,.20,.27,'#b59d7b','#d6bf98'],counter:[.56,.30,.48,'#845b42','#be9163'],
@@ -473,7 +475,12 @@ function drawFixture(box,o){
   box(x,y,z+t*.61,w*.77,d*.77,Math.max(.028,top-t*.60),shade(ink,.08),Math.PI/4);
   box(x,y,z+top*.90,w*.64,d*.64,.033,trim,Math.PI/4);
   if(kind==='kiln')box(x+w*.14,y,z+.085,w*.80,d*.41,.14,'#3a2d2c');
- }else if(['table','bench','counter','cot','anvil','lectern'].includes(kind)){
+ }else if(kind==='slate'){
+  box(x,y,z+.17,w,d,t*.83,ink);
+  box(x+w*.52,y,z+.27,.027,d*.88,t*.63,trim);
+  box(x+w*.59,y,z+.29,.039,d*.84,.05,'#b69763');
+  for(let i=0;i<3;i++)box(x+w*.70,y+d*(i-1)*.20,z+t*(.62+(i%2)*.10),.014,d*.14,.019,'#d9d0ac');
+ }else if(['table','bench','counter','cot','anvil','lectern','desk'].includes(kind)){
   const foot=Math.min(.075,w*.22,d*.24);
   for(const a of [-1,1])for(const b of [-1,1])box(x+a*w*.32,y+b*d*.32,z,foot,foot,t*.78,ink);
   box(x,y,z+t*.72,w,d,t*.22,ink);
@@ -563,7 +570,7 @@ function shell(box,poly,story,h,t,wall,timber,v,cutaway=false){
 const roofCourses={
  thatch:[.98,.80,.56,.27,.10],cruck:[.98,.77,.53,.30,.09],turf:[1,.91,.72,.48,.25],
  gable:[1,.79,.55,.30,.10],jetty:[1,.79,.55,.30,.10],shed:[1,.99,.99,.99],
- lean:[1,.94,.86,.76],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
+ lean:[1,.94,.86,.76],schoolbell:[1,.80,.62,.38,.12],hall:[1,.9,.72,.47,.17],barn:[1,.89,.63,.32,.13],hayloft:[1,.94,.83,.54,.18],
  forge:[1,.88,.62,.35,.12],buttress:[1,.78,.54,.31,.12],pavilion:[1,.77,.51,.25,.05],
  clerestory:[1,.86,.57,.53,.26],kiln:[1,.83,.65,.44,.26],mill:[1,.83,.64,.43,.20]
 };
@@ -592,6 +599,17 @@ function roofModel(mesh,at,box,poly,w,d,z,style,snow,v){
   const vx=(v.index&1?.49:-.49)*w,high=roof==='kiln'?.70:.55;
   box(vx,-d*.34,z+step*2,.25,.24,high,shade(wall,-.29));
   box(vx,-d*.34,z+step*2+high,.32,.31,.082,shade(wall,.16));
+ }
+ if(roof==='schoolbell'){
+  // Small open timber belfry above the front gable.
+  const u=w*.64,z0=z+.50;
+  box(u,0,z0,.43,.36,.08,'#6c5142');
+  for(const a of [-1,1])for(const b of [-1,1])box(u+a*.16,b*.13,z0+.07,.047,.047,.35,'#8b704f');
+  box(u,0,z0+.09,.16,.16,.155,'#b99a53');
+  box(u,0,z0+.08,.22,.22,.058,'#d0aa56');
+  box(u,0,z0+.40,.49,.41,.072,shade(roofColor,-.1));
+  box(u,0,z0+.46,.36,.29,.085,roofColor);
+  box(u,0,z0+.54,.21,.15,.085,shade(roofColor,.12));
  }
  if(roof==='hayloft'){
   box(-.18*w,.99*d,z-.51,w*1.45,.10,.75,'#644a35');

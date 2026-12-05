@@ -1,6 +1,6 @@
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
 import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
-import {architectureBounds,architectureContains,architectureWallAt,architectureBed} from './architecture.mjs';
+import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
 import {designateAdvisor,revokeAdvisor,advisorWelcomes,advisorTick,royalCounsel,resolveRoyalFavor} from './advisor.mjs';
@@ -271,14 +271,15 @@ function canRestAt(s,p,bed){
 }
 export function familyEligibleBed(s,p,bed=heroBed(s,p)){
  const spouse=familyMember(s,p?.spouse);
- return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id;
+ const h=bed&&s.buildings[bed.id];
+ return !!bed&&bed.floor===0&&alive(spouse)&&!spouse.role&&familyBond(p,spouse)&&familyBed(s,p,spouse)?.id===bed.id&&dynastySpouseBed(s,p,spouse,h);
 }
 function startHeroRest(s,p,mode){
  const bed=heroBed(s,p);
  if(!s.retribution||!['dawn','hour','family'].includes(mode))return 'Choose how long to sleep.';
  if(mode==='family'){
   const spouse=familyMember(s,p.spouse);
-  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return 'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
+  if(!familyEligibleBed(s,p,bed)||!isNight(s)||timeOf(s)<140)return s.dynasty===1?'Ask your spouse about a child first, then join them at your shared bed after nightfall.':'At nightfall, stand beside the ground-floor bed in your private household. Your spouse must be available.';
   if(!familyAvailable(s,spouse))return 'Your spouse cannot leave their duties right now.';
   p.home=spouse.home=bed.id;
   if(ownsProperty(s,p,s.buildings[bed.id]))s.buildings[bed.id].reservedHome=p.role;
@@ -3503,7 +3504,7 @@ function securitySight(s,n,f,t,dt,urgent=false){
   const sounding=f.familyBellUntil>s.time;
   f.familyBellUntil=s.time+19;f.familyBellTargets=q.alarm.targets;
   if(!sounding){eventPoint(s,'townBell',f.x,f.y,f.x,f.y,null,'siege');
-   log(s,(t.name??'The settlement')+' rings the town bell: a large force approaches.');
+   log(s,(t.name??'The settlement')+(s.dynasty===1?' rings the town bell: a large force approaches. Mothers, take your children home!':' rings the town bell: a large force approaches.'));
    noteWorld(s,'family.town_bell',{town:t.id,flag:f.id,threat});}
  }
  if((q.cryAfter??0)>s.time&&!escalate)return;
@@ -3749,6 +3750,16 @@ function peopleTick(s,dt){
    else if(b.type==='store'||b.type==='bank')hauler(s,n,b,dt,b.type==='bank');
    else if(b.type==='market')marketWorker(s,n,b,dt);
    else if(b.type==='smith')smithWork(s,n,b,dt);
+   else if(b.type==='school'){
+    n.bed=false;
+    if(walk(s,n,schoolRoomPoint(b,-1),dt,2.65)&&n.inside===b.id){
+     const pupils=Object.values(s.people).filter(p=>alive(p)&&p.child&&p.inside===b.id);
+     const pupil=nearest(pupils,n);
+     if(pupil)aimToward(n,pupil.x-n.x,pupil.y-n.y);
+     const day=Math.floor(realmCalendarTime(s)/DAY);
+     if(pupil&&n.taughtDay!==day){n.taughtDay=day;civicWork(s,n);}
+    }
+   }
    else if(industryStation(b.type))industryWorker(s,n,b,dt);
    else if(s.directed&&['barracks','range','university'].includes(b.type))walkToWork(s,n,b,dt);
   }
@@ -3980,6 +3991,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    }
   }
   s.time=start+dt;
+  dynastyAging(s);
   settleOldCorpses(s);
   // Resolve delayed visual transitions once, not on every renderer frame.
   if((s.resourceMaturesAfter??0)<=s.time){
@@ -4023,6 +4035,7 @@ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null
    if(s.waterCycle&&(!s.waterWaves||s.time+1e-7>=s.waterWaves.next))advanceVoxelWaves(s,active,realmClimate(s));
    directedTick(s,dt,active);
   }
+  dynastyFinishFalls(s);
   if(s.fx.length)s.fx=s.fx.filter(e=>e.t+1>s.time);
   if(duels)battleFields.delete(s);
  }
@@ -4149,6 +4162,7 @@ function familyMarry(s,a,b){
   if(h){h.familyCot=true;n.home=h.id;if(n.role&&ownsProperty(s,n,h))h.reservedHome=n.role;}
  }
  log(s,(a.name??'The wayfarer')+' and '+(b.name??'the wayfarer')+' were married.');
+ dynastyRemember(s,a);dynastyRemember(s,b);
  noteWorld(s,'family.marriage',{first:a.spouse,second:b.spouse,home:h?.id??null});
 }
 function familyAvailable(s,n){
@@ -4161,7 +4175,7 @@ export function familyOptions(s,p,n){
  if(!familyLocal(s,n)||n.child||n.creature)return null;
  const partner=familyMember(s,n.spouse),heroPartner=familyMember(s,p.spouse),married=familyBond(p,n);
  const free=familyAdults(s,p,n)&&!alive(partner)&&!alive(heroPartner),favor=residentFavor(p,n),attracted=free&&favor>=FAMILY_TRUST;
- return {gender:realmGender(s,n),courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
+ return {gender:realmGender(s,n),canAskChild:married&&s.dynasty===1,courting:n.court?.to===familyIdentity(p),married,partner:alive(partner)?partner.name??'the wayfarer':null,attracted,
   free,favor,required:FAMILY_TRUST};
 }
 function familyPlayerChoice(s,p,n,a){
@@ -4189,7 +4203,12 @@ function familyBirth(s,mother,father,h,day){
   child:true,bornDay:day,parents:[familyIdentity(mother),familyIdentity(father)],mother:familyIdentity(mother),
   settled:true,mode:'resident',mealUntil:s.time+40,gender:(familyHash(id+s.seed)&1)?'female':'male'};
  n.name=familyHeirName(s,n);s.people[id]=n;
- for(const p of [mother,father]){p.children=[...(p.children??[]),id];if(p.role)p.heirs=[...(p.heirs??[]),id];}
+ if(s.dynasty===1){n.birthFlag=h.flag;n.ageOrigin=dynastyYear(s);dynastyRemember(s,n);}
+ for(const p of [mother,father]){
+  p.children=[...(p.children??[]),id];
+  if(p.role){p.heirs=[...(p.heirs??[]),id];p.lineageRoot??=familyIdentity(p);}
+  dynastyRemember(s,p);
+ }
  const town=s.director?.towns[n.town];if(town?.roster&&!town.roster.includes(id))town.roster.push(id);
  log(s,n.name+' was born to '+(mother.name??'the wayfarer')+' and '+(father.name??'the wayfarer')+'.');
  noteWorld(s,'family.birth',{child:id,mother:n.mother,father:familyIdentity(father),home:h.id});
@@ -4228,7 +4247,7 @@ function familyChronicle(s,npcs,dt){
  for(const n of [...npcs,...Object.values(s.players)]){
   if(!alive(n))continue;
   if(auditing&&n.court&&!alive(familyMember(s,n.court.to)))delete n.court;
-  if(n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
+  if(s.dynasty!==1&&n.child&&day-n.bornDay>=FAMILY_ADULT_DAYS){delete n.child;n.mode='resident';n.workAt=0;
    noteWorld(s,'family.adulthood',{child:n.id,home:n.home});}
   if(n.spouse&&(!n.role||n.rest?.mode==='family')){
    const b=familyMember(s,n.spouse);
@@ -4296,6 +4315,8 @@ function familyPersonTick(s,n,dt){
  if(!familyLocal(s,true))return false;
  const f=s.buildings[n.flag],home=s.buildings[n.home],bell=alive(f)&&f.familyBellUntil>s.time&&(f.familyBellTargets??[]).some(id=>{const e=securityFoeAt(s,id);return alive(e)&&distance(e,f)<SECURITY_THREAT_RADIUS;});
  if(n.child){
+  if(dynastySchool(s,n,dt))return true;
+  delete n.schooling;
   const mother=familyMember(s,n.mother),father=familyMember(s,n.parents?.find(p=>p!==n.mother));
   const parent=[mother,father].find(p=>alive(p)&&!p.offline&&!p.ghost);
   n.bed=false;
@@ -4347,6 +4368,17 @@ function familyPersonTick(s,n,dt){
   return true;
  }
  delete n.familyDefense;
+ if(s.dynasty===1){
+  if(n.familyPlan){
+   const plan=n.familyPlan,guest=familyMember(s,plan.hero),bed=s.buildings[plan.home];
+   if(bell||!alive(guest)||guest.offline||!alive(bed)||plan.day!==familyDay(s)&&!isNight(s))delete n.familyPlan;
+   else if(familyBond(n,guest)&&(timeOf(s)>=114||timeOf(s)<17&&guest.rest?.mode==='family')&&familyAvailable(s,n)){
+    n.bed=walk(s,n,familyBedPoint(s,bed),dt,2.85)&&n.inside===bed.id;
+    return true;
+   }
+  }
+  if(!isNight(s)&&dynastyGraduate(s,n,dt))return true;
+ }
  if(familyVisitTick(s,n,dt))return true;
  if(!n.spouse||!isNight(s)||!alive(home)||!familyAvailable(s,n))return false;
  const spouse=familyMember(s,n.spouse);
@@ -4361,10 +4393,226 @@ function familyBedPointSafe(s,n,h){
  return spec&&architectureBed(h,0,spec)?familyBedPoint(s,h):bedPoint(s,n,h);
 }
 export function realmHeirs(s,p){
+ if(s.dynasty===1)return familyTree(s,p).filter(n=>n.eligible).map(n=>s.people[n.id]).filter(alive);
  return (p?.heirs??[]).map(id=>s.people[id]).filter(n=>alive(n)&&n.parents?.includes(familyIdentity(p)));
 }
 
+// Realm years are the sum of four seasons. The season phase is continuous
+// when its duration changes, so adjusting climate never resets a birthday.
+function dynastyYear(s){
+ const a=s.seasonAnchor;
+ return ((a?.phase??0)+(realmCalendarTime(s)/DAY-(a?.day??0))/option(s,'seasonLengthDays'))/4;
+}
+function dynastyInitialAge(s,n){
+ const pick=familyHash(familyIdentity(n)+':birth:'+s.seed);
+ if(n.child)return clamp((familyDay(s)-(n.bornDay??familyDay(s)))*18/FAMILY_ADULT_DAYS,0,17.99);
+ if(n.role)return 23+pick%9;
+ if(n.wild||n.creature&&!n.warKind)return 1+pick%3;
+ return 20+pick%24;
+}
+export function realmAge(s,n){
+ return Math.max(0,Math.floor(Number.isFinite(n?.ageOrigin)?dynastyYear(s)-n.ageOrigin+1e-8:
+  n?dynastyInitialAge(s,n):0));
+}
+function dynastyMarkAge(s,n,year=dynastyYear(s)){
+ if(!Number.isFinite(n.ageOrigin))n.ageOrigin=year-dynastyInitialAge(s,n);
+}
+function dynastyMaxAge(s,n){
+ const roll=familyHash(familyIdentity(n)+':years:'+s.seed);
+ if(n.wild==='slime'||oozeType(n))return 11+roll%13;
+ if(n.warKind==='Orc')return 63+roll%23;
+ if(n.warKind==='Goblin'||n.warKind==='Hobgoblin')return 46+roll%17;
+ if(n.wild||n.creature)return 9+roll%16;
+ return 67+roll%25;
+}
+export function enableDynasty(s){
+ if(!s||s.dynasty===1)return false;
+ s.dynasty=1;s.lineages??={};s.dynastyId??=globalThis.crypto?.randomUUID?.()??(s.seed+'-'+Date.now());
+ const year=dynastyYear(s);
+ for(const n of [...Object.values(s.people),...Object.values(s.foes),...Object.values(s.players)]){
+  dynastyMarkAge(s,n,year);
+  if(n.parents||n.spouse||n.children)dynastyRemember(s,n);
+ }
+ for(const p of Object.values(s.players))if(p.heirs?.length){
+  p.lineageRoot=familyIdentity(p);
+  for(const id of p.heirs){const heir=s.people[id];if(heir)dynastyRemember(s,heir);}
+ }
+ dynastyFinishFalls(s);return true;
+}
+function dynastyRemember(s,n){
+ if(s.dynasty!==1||!n)return;
+ const id=familyIdentity(n),keys=s.lineages??={};
+ const prior=record(keys,id);
+ keys[id]={id,name:n.name??n.creature??'Wayfarer',gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,
+  parents:[...(n.parents??[])],spouse:n.spouse??null,alive:alive(n),...(alive(n)?{}:{ageAtDeath:prior?.ageAtDeath??realmAge(s,n),cause:n.deathCause??prior?.cause??'fallen'})};
+}
+function dynastyRecords(s){
+ const ledger=new Map(Object.entries(s.lineages??{}));
+ for(const n of [...Object.values(s.players),...Object.values(s.people)])if(n.role||n.parents||n.children||n.spouse){
+  const id=familyIdentity(n),prior=ledger.get(id);
+  ledger.set(id,{id,name:n.name??prior?.name??'Wayfarer',parents:n.parents??[],spouse:n.spouse??null,
+   gender:realmGender(s,n),ageOrigin:n.ageOrigin??prior?.ageOrigin,alive:alive(n),actor:n,
+   ageAtDeath:prior?.ageAtDeath});
+ }
+ return ledger;
+}
+export function familyTree(s,p){
+ if(!p)return [];
+ const records=dynastyRecords(s),root=p.lineageRoot??familyIdentity(p),mine=familyIdentity(p);
+ const links=new Map(),desc=new Map([[root,0]]),order=[root];
+ for(const n of records.values())for(const parent of n.parents??[]){
+  let list=links.get(parent);if(!list)links.set(parent,list=[]);list.push(n.id);
+ }
+ for(let i=0;i<order.length;i++)for(const kid of links.get(order[i])??[])if(!desc.has(kid)){
+  desc.set(kid,desc.get(order[i])+1);order.push(kid);
+ }
+ const included=new Set(order);
+ for(const id of order){
+  const n=records.get(id);if(n?.spouse)included.add(n.spouse);
+  for(const parent of n?.parents??[])included.add(parent);
+ }
+ included.add(mine);
+ return [...included].flatMap(id=>{
+  const n=records.get(id);if(!n)return [];
+  const actor=n.actor;
+  const eligible=Boolean(id!==root&&id!==mine&&desc.has(id)&&alive(actor)&&!actor.role&&!actor.ghost);
+  const relation=id===mine?'Current character':id===root?'Founder':desc.has(id)?desc.get(id)===1?'Child':desc.get(id)===2?'Grandchild':'Descendant':'Relative by marriage';
+  return [{id,name:n.name,gender:n.gender,parents:n.parents,spouse:n.spouse,alive:n.alive,eligible,relation,
+   age:n.ageAtDeath??(actor?realmAge(s,actor):Number.isFinite(n.ageOrigin)?Math.max(0,Math.floor(dynastyYear(s)-n.ageOrigin)):null)}];
+ });
+}
+function dynastyBirthOptions(s,n){
+ const flag=s.buildings[n.birthFlag??n.flag];
+ if(!alive(flag))return [];
+ const buildings=buildingsOf(s,null,flag.id);
+ const choices=[...new Set(buildings.map(b=>b.type))].filter(id=>own(JOBS,id)).map(id=>({job:id,label:JOBS[id]}));
+ if(own(s.director?.jobs??{},'planter')&&buildings.some(b=>b.type==='store'))choices.push({job:'planter',label:'Planter'});
+ for(const [id,label] of [['barracks','Soldier'],['range','Archer'],['university','Mage']])
+  if(buildings.some(b=>b.type===id))choices.push({job:id,label});
+ return choices.sort((a,b)=>a.label.localeCompare(b.label));
+}
+function dynastyElder(s,p,n){
+ if(!n?.parents?.length||!alive(n)||!alive(p)||p.child||realmAge(s,p)<=realmAge(s,n))return false;
+ if(p.parents?.some(id=>n.parents.includes(id)))return false;
+ const elder=familyIdentity(p),records=dynastyRecords(s);
+ function ancestry(ids){
+  const queue=[...(ids??[])],seen=new Set();
+  for(let i=0;i<queue.length;i++){
+   const id=queue[i];if(seen.has(id))continue;seen.add(id);
+   queue.push(...(records.get(id)?.parents??[]));
+  }
+  return seen;
+ }
+ const theirs=ancestry(n.parents);
+ if(theirs.has(elder))return true;
+ return [...ancestry(p.parents)].some(id=>theirs.has(id));
+}
+export function heirCareerOptions(s,p,n){
+ return s.dynasty===1&&dynastyElder(s,p,n)?dynastyBirthOptions(s,n):[];
+}
+function dynastyCareer(s,p,n,job){
+ const choice=heirCareerOptions(s,p,n).find(q=>q.job===job);
+ if(!choice)return msg(false,'Only an older relative in your family line can guide you toward a profession available in your birth settlement.');
+ if(n.career===job)return msg(false,'I am already pursuing that profession.');
+ n.career=job;n.careerLabel=choice.label;n.careerPending=true;n.careerCheck=0;
+ noteWorld(s,'family.career',{child:n.id,elder:familyIdentity(p),job});
+ return msg(true,'I’ll pursue the work of a '+choice.label.toLowerCase()+'.');
+}
+function dynastyGraduate(s,n,dt){
+ if(!n.parents?.length||n.child||n.role||n.watch&&n.familyDefense||n.unit?.camp||n.advisor||n.leader||n.event||n.party||n.messenger||n.construction||
+  !alive(n)||!n.settled||(n.careerCheck??0)>s.time||n.sheltering||n.familyDefense)return;
+ const options=dynastyBirthOptions(s,n),f=s.buildings[n.birthFlag??n.flag];
+ if(!options.length||!alive(f)||n.flag!==f.id){n.careerCheck=s.time+28;return;}
+ if(!n.career){const pick=options[familyHash(familyIdentity(n)+':profession:'+s.seed)%options.length];n.career=pick.job;n.careerLabel=pick.label;n.careerPending=true;}
+ if(!n.careerPending){n.careerCheck=s.time+28;return;}
+ const b=buildingsOf(s,n.career,f.id)[0];
+ if(!b&&n.career!=='planter'){n.careerCheck=s.time+28;return;}
+ const assigned=s.people[f.advisor??knownBannerTown(s,f.id)?.advisor],advisor=alive(assigned)&&assigned!==n?assigned:null;
+ if(advisor&&(!inSameSpace(s,n,advisor)||distance(n,advisor)>1.6)){
+  if(distance(n,advisor)>30||advisor.event||advisor.combat){n.careerCheck=s.time+10;return;}
+  walk(s,n,advisor,dt,2.75);return true;
+ }
+ n.careerCheck=s.time+28;
+ const assignment=advisor?.name??'the settlement';
+ const inService=n.unit??null,watch=n.watch??null;
+ if((inService||watch)&&n.combat)return;
+ if(inService||watch){n.unit=null;delete n.watch;}
+ const error=own(MILITARY,n.career)?recruit(s,{role:f.owner??2},b,n.id):assignJob(s,n,n.career);
+ if(error){if(inService)n.unit=inService;if(watch)n.watch=watch;return;}
+ delete n.careerPending;n.careerAssigned=true;if(advisor)citizenExchange(s,n,advisor,1);
+ noteWorld(s,'family.apprenticeship_complete',{child:n.id,flag:f.id,advisor:advisor?.id??null,job:n.career});
+ log(s,n.name+' was assigned to work as '+(n.careerLabel??n.career).toLowerCase()+' by '+assignment+'.');
+}
+function dynastySchool(s,n,dt){
+ if(s.dynasty!==1||n.role||!n.child||!n.parents?.length||timeOf(s)<10||timeOf(s)>=76)return false;
+ const flag=n.birthFlag??n.flag,f=s.buildings[flag];if(f?.familyBellUntil>s.time)return false;
+ const candidates=buildingsOf(s,'school',flag);
+ const b=s.buildings[n.school];const school=alive(b)&&b.flag===flag?b:nearest(candidates,n);
+ if(!school)return false;
+ n.school=school.id;
+ const seat=schoolRoomPoint(school,familyHash(n.id)%8);n.bed=false;
+ n.schooling=walk(s,n,seat,dt,3.15)&&n.inside===school.id;
+ return true;
+}
+function dynastyTryChild(s,p,n){
+ if(!familyBond(p,n)||!familyAvailable(s,n)||!familyAvailable(s,p))return msg(false,'Only an available adult spouse can decide to try for a child.');
+ const time=timeOf(s),day=familyDay(s);
+ if(time<114)return msg(false,'Ask me again when evening comes.');
+ if(n.tryChildDay===day)return msg(false,n.tryChildAccepted?'I already said yes for tonight.':'I already gave you my answer for tonight.');
+ const home=familyBed(s,p,n);
+ if(!home)return msg(false,'We need a private home with a shared bed first.');
+ const count=Math.max(p.children?.length??0,n.children?.length??0),chance=[1,.70,.35,0][Math.min(3,count)];
+ n.tryChildDay=day;n.tryChildAccepted=hash(s.seed,familyHash(familyIdentity(n)),day,6917)<chance;
+ if(!n.tryChildAccepted)return msg(false,count>=3?'Our family is complete. I don’t want another child.':'I don’t want to try for a child tonight.');
+ home.familyCot=true;p.home=n.home=home.id;
+ n.familyPlan={hero:familyIdentity(p),home:home.id,day};
+ return msg(true,'I’d like that. I’ll go to our bed. Come join me there after nightfall.');
+}
+function dynastySpouseBed(s,p,n,h){
+ if(s.dynasty!==1)return true;
+ const plan=n?.familyPlan;
+ return !!h&&plan?.hero===familyIdentity(p)&&plan.day===familyDay(s)&&plan.home===h.id&&n.inside===h.id&&
+  distance(n,familyBedPoint(s,h))<=.45&&!n.sheltering;
+}
+const dynastyTerminalFrames=new WeakMap();
+export function dynastyFallSnapshots(s){return dynastyTerminalFrames.get(s)??{};}
+function dynastyFinishFalls(s){
+ if(s.dynasty!==1||!Object.values(s.players).some(p=>p.role!==1&&p.hp<=0&&!p.runEnded))return;
+ for(const p of Object.values(s.players)){
+  if(alive(p)||p.runEnded||p.role===1||realmHeirs(s,p).length)continue;
+  dynastyRemember(s,p);p.runEnded=true;
+  p.fallDay=familyDay(s);p.fallYear=dynastyYear(s);
+  noteWorld(s,'family.line_ended',{hero:familyIdentity(p),role:p.role,day:p.fallDay,cause:p.deathCause??'fallen'});
+  let set=dynastyTerminalFrames.get(s);if(!set)dynastyTerminalFrames.set(s,set={});
+  set[p.role]=structuredClone(s);
+ }
+}
+function dynastyAging(s){
+ if(s.dynasty!==1)return;
+ const day=familyDay(s);if(s.dynastyAudit===day)return;
+ const first=s.dynastyAudit==null;s.dynastyAudit=day;
+ const year=dynastyYear(s);
+ for(const n of [...Object.values(s.players),...Object.values(s.people),...Object.values(s.foes)]){
+  dynastyMarkAge(s,n,year);
+  if(!alive(n)){if(record(s.lineages??{},familyIdentity(n))?.alive)dynastyRemember(s,n);continue;}
+  if(n.child&&year-n.ageOrigin>=18-1e-8){
+   delete n.child;delete n.schooling;delete n.school;
+   if(!n.role){n.mode='resident';n.workAt=0;n.careerPending=true;}
+   dynastyRemember(s,n);
+   noteWorld(s,'family.adulthood',{child:familyIdentity(n),home:n.home});
+  }
+  if(first||year-n.ageOrigin<dynastyMaxAge(s,n))continue;
+  n.hp=0;n.combat=null;n.guardHeld=false;n.goal=null;n.task=null;n.deathCause='old age';
+  if(n.creature){n.dead=true;n.wildFellDay=day;leaveHostileBody(s,n,false);}
+  if(n.role){endFamilyRest(s,n);delete n.rest;}
+  if(n.parents||n.children||n.spouse||n.role)dynastyRemember(s,n);
+  if(n.role||!n.creature)log(s,(n.name??'A resident')+' died of old age.');
+  noteWorld(s,'life.old_age',{id:familyIdentity(n),age:realmAge(s,n),flag:n.flag??null});
+ }
+}
+
 export function successionAdvisors(s,p){
+ if(s.dynasty===1)return [];
  return Object.values(s.buildings).filter(f=>f.type==='flag'&&f.hp>0&&!f.generated&&(f.owner??2)===p.role)
   .flatMap(f=>{
    const n=record(s.people,f.advisor);
@@ -4387,6 +4635,7 @@ function freshArrival(s,role){
 }
 function continueAfterDeath(s,p,a){
  if(p.hp>0)return msg(false,'Your current character is still alive.');
+ if(s.dynasty===1&&(p.runEnded||a.choice!=='heir'))return msg(false,'Only a living heir can continue this run.');
  const role=p.role;
  const heir=a.choice==='heir'?realmHeirs(s,p).find(n=>n.id===a.id):null;
  const advisor=a.choice==='advisor'?successionAdvisors(s,p).find(n=>n.id===a.id):null;
@@ -4414,6 +4663,13 @@ function continueAfterDeath(s,p,a){
   replacement.succeededAdvisor=successor.id;
   replacement.familyIdentity=familyIdentity(successor);
   replacement.gender=realmGender(s,successor);
+  if(s.dynasty===1){
+   dynastyRemember(s,p);
+   replacement.ageOrigin=successor.ageOrigin;
+   replacement.lineageRoot=p.lineageRoot??familyIdentity(p);
+   replacement.deathCause=null;
+   for(const k of Object.keys(STATS))replacement.stats[k]=Math.min(10,(successor.stats?.[k]??1)+Math.floor(Math.max(0,(p.stats?.[k]??1)-1)*.35));
+  }
   if(successor.parents)replacement.parents=[...successor.parents];
   if(successor.child){replacement.child=true;replacement.bornDay=successor.bornDay;replacement.mother=successor.mother;}
   if(successor.spouse)replacement.spouse=successor.spouse;
@@ -4427,7 +4683,7 @@ function continueAfterDeath(s,p,a){
   replacement.hp=maxHealth(s,replacement);replacement.food=replacement.water=option(s,'heroNeeds');
   replacement.pack={...realmCost(s,{food:2,water:2},'startingSupplies'),quarterstaff:1};
  }
- s.players[role]=replacement;
+ s.players[role]=replacement;dynastyRemember(s,replacement);
  reveal(s,replacement,8);
  const line=heir?(heir.name??'Your heir')+' carries on your legacy.':advisor?(advisor.name??'Your advisor')+' takes up the mantle. A new advisor can now be appointed.':'A new wayfarer has arrived. The realm continues.';
  log(s,line);
@@ -4438,6 +4694,11 @@ function continueAfterDeath(s,p,a){
 export function applyRealm(s,role,a){
  if(!a||typeof a!=='object'||!s.players[role])return msg(false,'Invalid action.');
  const p=s.players[role],b=record(s.buildings,a.id),type=String(a.action??'');let err=null;
+ if(type==='endRun'&&s.dynasty===1){
+  if(alive(p)||realmHeirs(s,p).length)return msg(false,'This campaign can still continue.');
+  dynastyFinishFalls(s);return msg(true,'Your line has ended. The final world has been archived.');
+ }
+ if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
  if(type==='succession')return continueAfterDeath(s,p,a);
  if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type)){endFamilyRest(s,p);delete p.rest;}
  if(type==='familyGender'){
@@ -4485,7 +4746,11 @@ export function applyRealm(s,role,a){
    if(!door.hp){door.open=true;door.locked=false;noteWorld(s,'door.broken',{building:b.id,town:b.flag});}
    return msg(true,door.hp?'Door health: '+door.hp:'The door breaks.');
   }
-  if(door.locked){err='Locked. Knock, use a lockpick, or strike the door.';break;}
+  if(door.locked){
+   const partner=familyMember(s,p.spouse);
+   if(s.dynasty===1&&p.home===b.id&&familyBond(p,partner)&&partner.home===b.id){door.locked=false;door.open=true;clearDoorKnock(s,b);return msg(true,'You unlocked your own door.');}
+   err='Locked. Knock, use a lockpick, or strike the door.';break;
+  }
   if(door.open&&[p,...Object.values(s.people)].some(o=>inJamb(b,o))){err='Someone is in the doorway.';break;}
   door.open=!door.open;delete door.closeAt;if(door.open)clearDoorKnock(s,b);
   return msg(true,door.open?'Door opened. Walk through.':'Door closed.');
@@ -5049,6 +5314,7 @@ function materializeTown(s,q,regional=false){
   const trades={farm:['farmstead','gristmill','bakehouse'],village:['joinery','loomhouse','pottery'],town:['bloomery','tannery','dyehouse','gristmill'],city:['bloomery','loomhouse','glassworks','bakehouse']};
   types.push(...(trades[q.kind]??[]));
  }
+ if(s.dynasty===1&&s.localDialogue&&s.settlementGen>=6&&(['town','city'].includes(q.kind)||q.kind==='village'&&q.stage==='flourishing'))types.push('school');
  const houses=[];
  for(let i=0;i<types.length;i++){
   const k=types[i],plot=findLot(s,t,k);
@@ -6308,6 +6574,8 @@ function chooseDialogue(s,p,a){
  if(a.banner?(!flag?.generated||flag.type!=='flag'||flag.hp<=0||distance(p,flag)>2.4):
   !canSpeakToCitizen(s,p,n))return msg(false,a.banner?'Stand beside the foreign banner.':'Talk face to face or wait for someone to answer the door.');
  if(!a.banner)holdCitizenTalk(s,n,p,35);
+ if(!a.banner&&a.choice==='tryChild'&&s.dynasty===1)return dynastyTryChild(s,p,n);
+ if(!a.banner&&a.choice==='career'&&s.dynasty===1)return dynastyCareer(s,p,n,a.job);
  if(!a.banner&&(a.choice==='court'||a.choice==='propose'))return familyPlayerChoice(s,p,n,a);
  if(!a.banner&&n.child)return ['greet','work'].includes(a.choice)?msg(true,'I’m staying with my family.'):msg(false,'Children do not take jobs or offer services.');
  const home=record(s.buildings,n.flag),work=record(s.buildings,n.job),town=t??d.towns[n.town];
@@ -6833,6 +7101,8 @@ function growthNeeds(s,t,buildings,people,depot){
  if(unhoused>=2||beds<pop)add(pop>=10?'house':'tent','Residents need housing');
  if(!type('tavern')&&pop>=15&&type('market'))add('tavern','Support visiting companies');
  if(!type('bank')&&pop>=18&&type('market'))add('bank','Support a growing market');
+ if(s.dynasty===1&&s.localDialogue&&!type('school')&&Object.values(s.people).some(n=>n.flag===t.flag&&n.child&&alive(n)))
+  add('school','Children need a classroom');
  if(pop>=10&&freeAt(s,depot,'grain')>=7&&!type('farmstead'))add('farmstead','Turn stored seed into a dependable harvest');
  return need;
 }

@@ -87,6 +87,7 @@ export const WORLD_JOBS={
  bank:{label:'Banker',aliases:['banker','bank','collect gold']},
  market:{label:'Merchant',aliases:['merchant','trader','market']},
  smith:{label:'Blacksmith',aliases:['blacksmith','smith','forge']},
+ school:{label:'Teacher',aliases:['teacher','school','teach children']},
 };
 export const PLANT_LOOP=['take-seeds','find-woodland','plant-seed','repeat'];
 export function validateJob(o){

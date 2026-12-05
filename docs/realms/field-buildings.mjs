@@ -17,6 +17,7 @@ const buildingPurpose=Object.freeze({
  builder:'Assign Builders here. They can haul supplies from the storehouse to staked projects and work at the site.',
  market:'Buy and sell goods at a trading counter, or assign a Merchant and place a caravan order for another settlement.',
  bank:'Stores the settlement’s gold and funds caravan purchases. Bankers handle civic pay and collections.',
+ school:'Children in this settlement attend lessons here in the morning, then return to their families. A Teacher can be assigned to the classroom.',
  tavern:'Serves food and drink when stocked. An Innkeeper brings provisions from storage, and traveling companies can lodge here.',
  smith:'Forge and repair equipment, order supplies for town workers and recruits, or process iron at the workshop.',
  barracks:'Enlist and equip melee recruits for this settlement.',
