@@ -153,7 +153,7 @@ export function mergeWildWarbands(s,orc,goblin){
  tail.mergedInto=lead.id;
  return true;
 }
-const WAR_BAND_INFLUENCE=23,WAR_BAND_BOUNDS=33,WAR_BAND_PATIENCE=58;
+const WAR_BAND_INFLUENCE=23,WAR_BAND_BOUNDS=33,WAR_BAND_PATIENCE=58,GOBLIN_MORALE_LOSSES=2;
 const bandActor=n=>n?.hp>0&&!n.dead&&!n.camp&&!n.flag&&!n.event&&!!smartHostileKin(n);
 function roamingBand(s,n){
  const band=n?.bandId&&s.hostileBands?.[n.bandId];
@@ -215,6 +215,11 @@ export function wildBandDamage(s,source,target,lethal,log=()=>{}){
  if(rivalWildWarbands(s,attacker,target)){
   losing.clash.lastHit=s.time;
   s.hostileBands[attacker.bandId].clash.lastHit=s.time;
+  // Count only real Goblin casualties inflicted by this rival in this clash.
+  // Hunger, unrelated battles, and losses before issuing the challenge do not count.
+  if(lethal&&losing.kind==='goblin'&&smartHostileKin(target)==='Goblin'){
+   losing.clash.goblinLosses=Math.min(GOBLIN_MORALE_LOSSES,(losing.clash.goblinLosses??0)+1);
+  }
  }
  if(!lethal||!target.chieftain||smartHostileKin(target)!=='Orc'||target.camp||target.flag||target.event)return;
  const winning=roamingBand(s,attacker);
@@ -266,8 +271,15 @@ function bandVitality(units){
  return units.reduce((sum,n)=>sum+(smartHostileKin(n)==='Orc'?1.4:1)*
   Math.max(.25,Math.min(1,n.hp/Math.max(1,n.maxHp??n.hp))),0);
 }
-function viableSubmission(loser,winner,state){
- if(!loser.length||!winner.length||winner.length<=loser.length)return false;
+function viableSubmission(s,loserBand,loser,winner,chief){
+ const state=loserBand.clash;
+ if(!loser.length||!winner.length)return false;
+ // Goblins can yield to a nearby living chief before losing a majority.
+ // Orc-led rivals still use the older strength/attrition rules.
+ if(loserBand.kind==='goblin'&&state.goblinLosses>=GOBLIN_MORALE_LOSSES&&
+    loser.every(n=>smartHostileKin(n)==='Goblin')&&
+    loser.some(n=>distance(n,chief)<=12&&sameRealmLand(s,chief,n)))return true;
+ if(winner.length<=loser.length)return false;
  const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
  return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
 }
@@ -300,10 +312,10 @@ export function advanceWildWarbands(s,nearby,log=()=>{}){
   band.clash.x=pair.b.x;band.clash.y=pair.b.y;
   peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
   if(pair.gap>6)continue;
-  if(chief&&viableSubmission(peer.units,units,peer.band.clash)){
+  if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
    takeBandSurvivors(s,band,peer.band,chief);
    bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
-  }else if(peer.chief&&viableSubmission(units,peer.units,band.clash)){
+  }else if(peer.chief&&viableSubmission(s,band,units,peer.units,peer.chief)){
    takeBandSurvivors(s,peer.band,band,peer.chief);
    bannerWords(s,peer.chief,'A weakened warband yielded and joined the Orc chief.',log);
   }
