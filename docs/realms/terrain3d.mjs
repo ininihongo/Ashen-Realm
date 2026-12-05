@@ -366,6 +366,50 @@ function clipWaterPoly(points,distance){
  }
  return result;
 }
+// Four water diamonds across a single terrain tile. The fine lattice
+// samples the existing water and terrain planes; it has no stored volume.
+export const WATER_VOXELS_PER_TILE=4;
+export const WATER_VOXEL_LIGHT=Object.freeze([1.035,1.09,.99,.925]);
+const waterDetailFaces=Array.from({length:4},()=>[]);
+for(let y=0;y<WATER_VOXELS_PER_TILE;y++)for(let x=0;x<WATER_VOXELS_PER_TILE;x++){
+ const n=WATER_VOXELS_PER_TILE;
+ const points=[[x,y],[x+1,y],[x+1,y+1],[x,y+1],[x+.5,y+.5]].map(([u,v])=>[u/n,v/n]);
+ for(let i=0;i<4;i++){
+  const tri=[points[i],points[(i+1)%4],points[4]];
+  const u=(tri[0][0]+tri[1][0]+tri[2][0])/3-.5,v=(tri[0][1]+tri[1][1]+tri[2][1])/3-.5;
+  const face=Math.abs(u)>Math.abs(v)?(u>0?1:3):(v>0?2:0);
+  const weights=tri.map(([u,v])=>{
+   if(face===0)return [1-u-v,u-v,2*v];
+   if(face===1)return [u-v,u+v-1,2*(1-u)];
+   if(face===2)return [u+v-1,v-u,2*(1-v)];
+   return [v-u,1-u-v,2*u];
+  });
+  waterDetailFaces[face].push({tri,weights,light:WATER_VOXEL_LIGHT[i]});
+ }
+}
+function emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feather,detail){
+ const rgb=[1,3,5].map(k=>parseInt(tint.slice(k,k+2),16));
+ let count=0;
+ for(const {tri,weights,light} of waterDetailFaces[i]){
+  const points=tri.map(([u,v],j)=>{
+   let z=0,bed=0;
+   for(let k=0;k<3;k++){
+    z+=water[face[k]][2]*weights[j][k];
+    bed+=ground[face[k]][2]*weights[j][k];
+   }
+   return [x+u,y+v,z+.012,(z-bed)/vertical];
+  });
+  if(points.every(p=>p[3]<=0))continue;
+  const wet=points.every(p=>p[3]>0)?points:clipWaterPoly(points,p=>p[3]);
+  if(wet.length<3)continue;
+  const shade='#'+rgb.map(v=>Math.min(255,Math.round(v*mix(1,light,detail))).toString(16).padStart(2,'0')).join('');
+  for(let j=1;j+1<wet.length;j++){
+   const a=wet[0],b=wet[j],c=wet[j+1],coverage=feather?Math.min(1,(a[3]+b[3]+c[3])*vertical/.13):1;
+   mesh.tri(a.slice(0,3),b.slice(0,3),c.slice(0,3),shade,opacity*coverage);count++;
+  }
+ }
+ return count;
+}
 const foamShades=['#98c8c5','#afd6d0','#c1e0d8','#d5ebe2','#e3f3eb','#eef8f1'];
 export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,foam=true){
  if(!surface&&kind!==undefined)surface=(u,v)=>waterRenderHead(s,u,v,undefined,u===x&&v===y?kind:undefined);
@@ -374,7 +418,7 @@ export function reliefWater(mesh,s,x,y,kind=undefined,surface=null,corner=null,f
  const bed=tileElevation(s,x,y),storedDepth=(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed;
  return waterFacets(mesh,x,y,water,ground,storedDepth,bands,reliefVertical(s));
 }
-export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL){
+export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=RELIEF_VERTICAL,feather=false,detail=0){
  // Color follows the fluid column, not the height of its crest.
  const tint=waterColor(storedDepth),opacity=waterOpacity(storedDepth);
  let count=0;
@@ -388,7 +432,8 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
    if(da>0)wet.push(drape(water[a],water[a],0,da/vertical));
    if((da>0)!==(db>0))wet.push(drape(water[a],water[b],da/(da-db),0));
   }
-  for(let j=1;j+1<wet.length;j++){
+  if(detail>0&&wet.length>=3)count+=emitFineWater(mesh,x,y,face,water,ground,i,tint,opacity,vertical,feather,detail);
+  else for(let j=1;j+1<wet.length;j++){
    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
   }
   if(wet.length<3)continue;
