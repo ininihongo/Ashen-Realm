@@ -5,6 +5,25 @@ import {syncGrassWater,SIDE,cellKey,groundHeight,groundCornerHeight,tidalCell,te
 // names layers that differ from the locally generated substrate.
 export const VOXEL_HAND_LIMIT=32,VOXEL_FRONT_MAX=480,VOXEL_EDIT_MAX=20_000;
 const vsStep=.42,vsBudget=42,vsEps=1e-8,vsSpillHops=48,vsSpillBudget=144;
+// Keep the same ceiling per round, but split ordinary work into three
+// short slices. Real dam-break overflow still bypasses this scheduler.
+export const WATER_FLOW_SLICE=vsStep/3,WATER_FLOW_SLICE_CAP=vsBudget/3;
+const RETURN_MEMORY=5.2;
+export function initializeSteadyWater(s){
+ if(s.steadyWater===1)return false;
+ s.steadyWater=1;
+ return true;
+}
+function rememberArrival(s,x,y,u,v){
+ if(s.steadyWater!==1)return;
+ const f=s.voxelFlow,id=cellKey(u,v);
+ if(!f?.front[id])return;
+ const routes=f.arrivals??={};
+ (routes[id]??={})[cellKey(x,y)]=s.time+RETURN_MEMORY;
+}
+function isReturnRoute(s,a,b){
+ return s.steadyWater===1&&(s.voxelFlow?.arrivals?.[a.id]?.[b.id]??-1)>s.time;
+}
 const vsCardinal=[[0,-1],[-1,0],[1,0],[0,1]];
 const voxelOffsets=[...vsCardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
 // Sub-tenth discharge is carried as a work credit, not as water. On a
@@ -27,7 +46,7 @@ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
 const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
 const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
 const vsMarkMap=s=>s.mapRevision=(s.mapRevision??0)+1;
-const vsStructures=new WeakMap(),vsFrontCounts=new WeakMap();
+const vsStructures=new WeakMap(),vsFrontCounts=new WeakMap(),vsLooseCounts=new WeakMap();
 function vsFrontCount(front){
  let n=vsFrontCounts.get(front);
  if(n===undefined){n=Object.keys(front).length;vsFrontCounts.set(front,n);}
@@ -118,11 +137,21 @@ export function exchangeVoxel(s,x,y,u,v,n,material){
  return true;
 }
 export function placeLooseWater(s,x,y,count,splash=true){
- const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0;
- if(!Number.isInteger(count)||n+count<0||n+count>MOBILE_WATER_LIMIT||n===0&&count>0&&Object.keys(water).length>=VOXEL_EDIT_MAX)return false;
- if(n+count)water[k]=n+count;else delete water[k];
+ const k=cellKey(x,y),water=s.voxelWater??={},n=water[k]??0,after=n+count;
+ if(!Number.isInteger(count)||after<0||after>MOBILE_WATER_LIMIT)return false;
+ const revision=s.waterRevision??0;
+ let census=vsLooseCounts.get(water);
+ if(census?.revision!==revision)census=null;
+ if((n===0)!==(after===0)){
+  const size=census?.size??Object.keys(water).length;
+  if(!n&&size>=VOXEL_EDIT_MAX)return false;
+  census={size:size+(after?1:-1)};
+ }
+ if(after)water[k]=after;
+ else{delete water[k];if(s.voxelFlow?.arrivals)delete s.voxelFlow.arrivals[k];}
  if((n===0)!==(n+count===0))syncGrassWater(s,x,y);
  wakeVoxel(s,x,y);markWaterChanged(s);
+ if(census){census.revision=s.waterRevision;vsLooseCounts.set(water,census);}
  if(splash&&count>0){
   splashWave(s,x,y,count);
   if(n+count>=2&&s.waterCycle&&realmOption(s,'voxelDynamics'))instantOverflowAt(s,x,y);
@@ -221,6 +250,7 @@ function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  else placeLooseWater(s,x,y,-n);
  erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
  if(sink&&!returnOceanWater(s,n))return false;
+ if(!sink)rememberArrival(s,x,y,u,v);
  carryWaterFlow(s,x,y,u,v,drop,sink,terrain(s,x,y)==='river'&&(sink||terrain(s,u,v)==='river'),n);
  return true;
 }
@@ -271,19 +301,25 @@ function cascadeVoxelSpill(s,a,b,stock,budget){
  for(;step<vsSpillHops&&budget.left>0&&stock>0&&!b.sea;step++){
   if(seen.has(b.id)||voxelObstruction(s,b.x,b.y,null,false))return;
   seen.add(b.id);
-  const from=spillColumn(s,b.x,b.y);let best=null;
+  const from=spillColumn(s,b.x,b.y);let best=null,back=null;
   for(const [dx,dy] of vsCardinal){
    const to=spillColumn(s,from.x+dx,from.y+dy);
-   if(seen.has(to.id))continue;
-   const e=spillEdge(s,from,to);
-   if(e&&(!best||e.drop>best.drop+vsEps))best=e;
+   const returning=isReturnRoute(s,from,to);
+   if(seen.has(to.id)&&!(returning&&to.id===a.id))continue;
+   const e=spillEdge(s,from,to);if(!e)continue;
+   if(returning){if(!back||e.drop>back.drop+vsEps)back=e;}
+   else if(!best||e.drop>best.drop+vsEps)best=e;
   }
+  const returning=!best&&!!back;
+  best??=back;
   if(!best)return;
   const above=Math.max(0,1+Math.floor((from.head-bankHead(from,best.b,best.rim)-vsEps)/VOXEL_HEIGHT));
   const n=Math.min(stock,looseWaterAt(s,from.x,from.y),best.b.sea?stock:MOBILE_WATER_LIMIT-looseWaterAt(s,best.b.x,best.b.y),
    best.b.bed>from.bed+.006?above:stock,Math.max(1,Math.ceil((best.drop-VOXEL_HEIGHT)/(VOXEL_HEIGHT*(best.b.sea?1:2)))),budget.left);
   if(n<1||!transferVoxelWater(s,from.x,from.y,best.b.x,best.b.y,n,false,best.drop))return;
-  budget.left-=n;stock=n;a=from;b=best.b;
+  budget.left-=n;
+  if(returning)return; // An open cul-de-sac drains once, not in a same-tick cycle.
+  stock=n;a=from;b=best.b;
  }
  if(stock>0&&!b.sea&&(step>=vsSpillHops||budget.left<=0))postponeVoxelSpill(s,a,b,stock);
 }
@@ -306,11 +342,13 @@ function instantOverflowAt(s,x,y){
  const budget={left:vsSpillBudget};let n=0;
  for(;n<4&&budget.left>0;n++){
   const from=n?spillColumn(s,x,y):a;if(from.head===null)break;
-  let best=null;
+  let best=null,back=null;
   for(const [dx,dy] of vsCardinal){
-   const e=spillEdge(s,from,spillColumn(s,x+dx,y+dy));
-   if(e&&(!best||e.drop>best.drop+vsEps))best=e;
+   const b=spillColumn(s,x+dx,y+dy),e=spillEdge(s,from,b);if(!e)continue;
+   if(isReturnRoute(s,from,b)){if(!back||e.drop>back.drop+vsEps)back=e;}
+   else if(!best||e.drop>best.drop+vsEps)best=e;
   }
+  best??=back;
   if(!best?.raised||!transferVoxelWater(s,x,y,best.b.x,best.b.y,1,false,best.drop))break;
   budget.left--;cascadeVoxelSpill(s,a,best.b,1,budget);
  }
@@ -383,13 +421,14 @@ function vsWaterPass(s,cells,budget){
   const stock=loose||nativeWaterAt(s,x,y);
   if(!stock)continue;
   const crest=waveDisplacement(s,x,y),beach=s.waterWaves?.beach?.[id];
+  let backwash=null;
   if(beach&&loose){
    const {x:u,y:v}=beach,dx=u-x,dy=v-y;
    if(Math.abs(dx)+Math.abs(dy)===1){
     const b=water(u,v),lift=waterKineticHead(s,x,y,dx,dy);
     if(b.sea&&b.bed<=bed+vsEps&&b.head!==null&&head>b.head+.035&&head+lift>vsSill(s,a,b)+vsEps&&voxelBorder(s,x,y,u,v,false)){
-     reserve(a,b,head-b.head,false,false,true);
-     continue;
+     if(s.steadyWater===1)backwash=b;
+     else{reserve(a,b,head-b.head,false,false,true);continue;}
     }
    }
   }
@@ -398,7 +437,7 @@ function vsWaterPass(s,cells,budget){
   // Equal-height ground can spread water; a lower bed can keep the
   // last tenth moving. A flat one-tenth head difference rests instead
   // of swapping back and forth forever at the ledger's precision.
-  const candidates=[];
+  let candidates=[];
   for(const [dx,dy] of voxelOffsets){
    const b=water(x+dx,y+dy),arriving=incoming.get(b.id)??0;
    if(b.loose+arriving>=MOBILE_WATER_LIMIT&&!b.sea)continue;
@@ -406,11 +445,15 @@ function vsWaterPass(s,cells,budget){
    if(head<=sill+vsEps||b.bed>bed+.006&&head<=bankHead(a,b,Math.max(sill,b.bed))+vsEps)continue;
    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
    const downhill=riverGrade(a,b);
-   if(head-target<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)continue;
+   const beachReturn=backwash===b,minDrop=beachReturn?.035:downhill?VS_RIVER_HEAD:VOXEL_HEIGHT;
+   if(head-target<=minDrop+vsEps)continue;
    const lift=waterKineticHead(s,x,y,dx,dy);
    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
-   candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy)});
+   candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy),minDrop,beachReturn,returning:beachReturn||isReturnRoute(s,a,b)});
   }
+  // Only evaluate against passable destinations that can actually accept
+  // volume. A wall, higher water head, or full stack isn't an alternative.
+  if(s.steadyWater===1&&candidates.some(z=>!z.returning))candidates=candidates.filter(z=>!z.returning);
   // Low flow follows the channel. A backed-up stack also needs routes
   // to lower *surfaces* on its sides. Keep those routes independent of
   // the friction budget of the downstream face, but only under real head.
@@ -432,17 +475,17 @@ function vsWaterPass(s,cells,budget){
   let sent=0,channelSent=0;
   const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
   const send=(z)=>{
-   const {b,sill,diagonal,downhill}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
+   const {b,sill,diagonal,downhill,minDrop,beachReturn}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
    const drop=from-target,rim=Math.max(sill,b.bed);
    // Flood overflow must still clear the bank and one whole packet. It
    // does not become an artificial side entrance at low-flow heights.
    const decompress=relief&&!downhill&&from-Math.max(rim,target)>2*VOXEL_HEIGHT+vsEps;
    if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
-   if(sent>=stock||!decompress&&channelSent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
+   if(sent>=stock||!decompress&&channelSent>=quota||drop<=minDrop+vsEps||from<=sill+vsEps||
       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
    const clears=from>bankHead(a,b,rim)+vsEps;
    if(b.bed>bed+.006&&!clears)return false;
-   reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035);
+   reserve(a,b,drop,!loose,!diagonal&&clears&&rim>bed+.035,beachReturn);
    sent++;if(!decompress)channelSent++;
    return true;
   };
@@ -478,7 +521,7 @@ function vsWaterPass(s,cells,budget){
  const spills=[];
  for(const {a,b,n,drop,native,beach,spill} of edges){
   if(n&&transferVoxelWater(s,a.x,a.y,b.x,b.y,n,native,drop)){
-   if(beach)delete s.waterWaves.beach[a.id];else if(spill&&!b.sea)spills.push({a,b,n});touched.add(a.id);
+   if(beach&&s.waterWaves?.beach)delete s.waterWaves.beach[a.id];else if(spill&&!b.sea)spills.push({a,b,n});touched.add(a.id);
   }
  }
  if(spills.length)markVoxelSpill(s);
@@ -541,9 +584,15 @@ export function advanceTidalWater(s,w){
  for(const row of Object.values(w.fronts??{}).slice(0,64)){
   const a=census(row.x,row.y),energy=row.energy;
   if(energy<.035||!looseWaterAt(s,a.x,a.y)&&!nativeWaterAt(s,a.x,a.y))continue;
-  const targets=vsCardinal.map(([dx,dy])=>({b:census(a.x+dx,a.y+dy),along:dx*row.dx+dy*row.dy})).filter(v=>
-   !v.b.sea&&Math.hypot(v.b.x+.5-w.x,v.b.y+.5-w.y)<28&&v.along>=0).sort((u,v)=>
-   (u.b.head-u.along*.014)-(v.b.head-v.along*.014));
+  let targets=vsCardinal.map(([dx,dy])=>({b:census(a.x+dx,a.y+dy),along:dx*row.dx+dy*row.dy})).filter(v=>
+   !v.b.sea&&Math.hypot(v.b.x+.5-w.x,v.b.y+.5-w.y)<28&&(s.steadyWater===1||v.along>=0));
+  if(s.steadyWater===1){
+   targets=targets.filter(({b})=>!seen.has(b.id)&&looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT&&
+    a.head+energy>=Math.max(vsSill(s,a,b),b.head)+.056&&b.floor-a.floor<=.105&&voxelBorder(s,a.x,a.y,b.x,b.y,false));
+   const forward=targets.filter(v=>v.along>=0&&!isReturnRoute(s,a,v.b));
+   if(forward.length)targets=forward;
+  }
+  targets.sort((u,v)=>(u.b.head-u.along*.014)-(v.b.head-v.along*.014));
   const before=moved.length;let allowance=3;
   for(const v of targets){
    if(allowance<=0||seen.has(v.b.id))continue;
@@ -564,10 +613,55 @@ export function advanceTidalWater(s,w){
  w.fronts=next;
  return moved;
 }
+function steadyWaterSlice(s,f){
+ const slice=f.slice??=0;
+ f.next=Math.max(f.next+WATER_FLOW_SLICE,s.time+WATER_FLOW_SLICE*.25);
+ f.slice=(slice+1)%3;
+ if(!slice){
+  f.tick++;
+  if(f.tick%5===0)for(const [id,list] of Object.entries(f.arrivals??{})){
+   for(const [source,until] of Object.entries(list))if(until<=s.time)delete list[source];
+   if(!Object.keys(list).length)delete f.arrivals[id];
+  }
+  if(f.tick%12===0)for(const [id,q] of Object.entries(f.riverCredits??{}))if(!Object.hasOwn(f.front,id)||f.tick-q.tick>36)delete f.riverCredits[id];
+  f.processed={};
+ }
+ const processed=f.processed??={},work=[],keys=Object.keys(f.front),urgent=f.urgent??={};
+ for(const [key,expiry] of Object.entries(urgent)){
+  if(expiry<f.tick||!Object.hasOwn(f.front,key)){delete urgent[key];continue;}
+  if(work.length>=WATER_FLOW_SLICE_CAP)break;
+  if(processed[key])continue;
+  const [x,y]=key.split(',').map(Number);work.push({key,x,y});processed[key]=1;
+ }
+ let i=0;
+ const start=(f.cursor??0)%Math.max(1,keys.length);
+ // Bound even the bookkeeping on a stale or recently resized front.
+ for(;i<Math.min(keys.length,WATER_FLOW_SLICE_CAP*2)&&work.length<WATER_FLOW_SLICE_CAP;i++){
+  const key=keys[(start+i)%keys.length],expiry=f.front[key];
+  if(expiry<f.tick){
+   const count=vsFrontCount(f.front);delete f.front[key];vsFrontCounts.set(f.front,count-1);
+   if(f.fault)delete f.fault[key];
+   continue;
+  }
+  if(processed[key])continue;
+  const [x,y]=key.split(',').map(Number);work.push({key,x,y});processed[key]=1;
+ }
+ f.cursor=(start+i)%Math.max(1,keys.length);
+ const budget={left:vsSpillBudget/3},before=budget.left;
+ resumeVoxelSpills(s,f,budget);if(budget.left<before)markVoxelSpill(s);
+ if(!work.length)return {water:0,solid:0};
+ work.sort((a,b)=>a.y-b.y||a.x-b.x);
+ const water=vsWaterPass(s,work,budget),earth=new Set();
+ let solid=0;
+ if(f.tick%2===0)for(const {key,x,y} of work)if((f.fault?.[key]??0)>=f.tick&&!earth.has(key)&&advanceVoxelSolid(s,x,y,earth))solid++;
+ if(solid)vsMarkMap(s);
+ return {water,solid};
+}
 export function tickVoxelTerrain(s){
  settleSediment(s);
  const f=s.voxelFlow;
  if(!f||!realmOption(s,'voxelDynamics')||s.time+vsEps<f.next)return {water:0,solid:0};
+ if(s.steadyWater===1)return steadyWaterSlice(s,f);
  const dt=Math.min(3,Math.max(1,Math.floor((s.time-f.next)/vsStep)+1));
  f.next+=dt*vsStep;
  const budget={left:vsSpillBudget},before=budget.left;
@@ -602,7 +696,11 @@ export function tickVoxelTerrain(s){
 }
 
 export function advanceVoxelWaves(s,active,climate){
- return tickWaterWaves(s,active,climate,{writeWater:placeLooseWater,blocked:(x,y,from)=>
+ return tickWaterWaves(s,active,climate,{writeWater:(state,x,y,n,splash,origin)=>{
+  if(!placeLooseWater(state,x,y,n,splash))return false;
+  if(origin)rememberArrival(state,origin.x,origin.y,x,y);
+  return true;
+ },blocked:(x,y,from)=>
   from?(voxelObstruction(s,x,y,from,false)||!sameRealmLand(s,vsPoint(from.x,from.y),vsPoint(x,y))&&
     !(marineWaterAt(s,from.x,from.y)&&marineWaterAt(s,x,y))):voxelObstruction(s,x,y,null,false)});
 }

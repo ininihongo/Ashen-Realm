@@ -357,7 +357,7 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
    a.head+q.h>Math.max(geometry.sill(a,b),b.head??b.floor)+VOXEL_HEIGHT+WAVE_EPS&&
    looseWaterAt(s,b.x,b.y)<MOBILE_WATER_LIMIT).sort((b,c)=>(b.head??b.floor)-(c.head??c.floor))[0];
   if(!toward||!drawOceanWater(s,1))continue;
-  if(!writeWater(s,toward.x,toward.y,1,false)){returnOceanWater(s,1);continue;}
+  if(!writeWater(s,toward.x,toward.y,1,false,a)){returnOceanWater(s,1);continue;}
   q.h-=VOXEL_HEIGHT;w.retired+=VOXEL_HEIGHT;cache.delete(toward.id);
   foamAt(w,toward,toward.x-a.x,toward.y-a.y,.56);moved++;
  }
