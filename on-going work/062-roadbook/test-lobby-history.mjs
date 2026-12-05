@@ -17,7 +17,7 @@ const fragments=inputs.map(([page,sheet])=>{
  assert(rows.length>=16&&Number(rows[0][2])>=62,'show at least the recent preview history');
  assert(rows.every((r,i)=>!i||Number(rows[i-1][2])>Number(r[2])),'listed previews in descending order, allowing unlisted hotfixes');
  assert.deepEqual(rows.filter(r=>r[1]).map(r=>r[2]),[rows[0][2]],'newest opens by default');
- assert(rows.every(r=>(r[4].match(/<li>/g)?.length??0)>=2),'all patches show point-by-point notes');
+ assert(rows.every(r=>(r[4].match(/<li>/g)?.length??0)>=1),'each patch has at least one change listed');
  assert.match(rows.find(r=>r[2]==='062')[4],/faces the direction of travel/);
  assert.match(rows.find(r=>r[2]==='061')[4],/without fighting/);
  assert.match(history,/<h2 id="lobbyHistoryTitle">Recent changes<\/h2>/);

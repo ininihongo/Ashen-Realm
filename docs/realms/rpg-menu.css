@@ -163,13 +163,6 @@
 }
 
 /* Public feedback uses the game's normal dialog, never an embedded sign-in. */
-.realm-feedback form,.realm-feedback section:not([hidden]){display:grid;gap:.7rem;}
-.realm-feedback label{display:grid;gap:.25rem;}
-.realm-feedback :is(input,textarea){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#111a1d;border:1px solid var(--ui-line);border-radius:.3rem;padding:.55rem;}
-.realm-feedback textarea{resize:vertical;}
-.realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
-.realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
-.realm-feedback [role=status]:empty{display:none;}
 
 /* Character creation is a title-screen modal, not a live-game editor. */
 .minimal-shell .character-create {

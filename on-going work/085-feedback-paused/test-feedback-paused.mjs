@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import {join} from 'node:path';
+const [html,rooms]=process.argv.slice(2);
+const page=readFileSync(html,'utf8');
+const field=page.match(/<nav[^>]*id="gameMenu"[\s\S]+?<\/nav>/)?.[0];
+assert(field,'Field Menu is available');
+assert.match(field,/For bug reports, visit the game’s itch\.io project page/);
+assert.doesNotMatch(field,/bugReport|recommendation|<form/);
+const client=readFileSync(join(rooms,'ui.mjs'),'utf8');
+assert.doesNotMatch(client,/makeFeedbackPanel|open\('feedback'|feedback\.mjs|web3forms/i);
+assert(!existsSync(join(rooms,'feedback.mjs')));
+assert.match(page,/aria-label="Preview 085">085<\/span><span>Feedback Pause/);
+console.log('PASS: Field Menu points to itch.io; both in-game forms and transport are absent.');

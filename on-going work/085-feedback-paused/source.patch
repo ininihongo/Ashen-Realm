@@ -1,0 +1,329 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 085">085</span><span>Feedback Pause</span></summary>
++<ul><li>In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
+ <ul><li>Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.</li><li>Goblins start clearing when the party arrives and tackle new building plots together.</li><li>Natural bodies of water hold about 20% more water. Each bucket still draws the same amount.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
+ <ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
+@@ -115,7 +117,7 @@
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
+- <div class="menu-section"><h2>Feedback</h2><div><button id="bugReport" type="button">Bug report</button><button id="recommendation" type="button">Recommendation</button></div></div>
++ <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- a/docs/realms/feedback.mjs
++++ /dev/null
+@@ -1,85 +0,0 @@
+-// Players approve all outgoing feedback themselves; this module only
+-// prepares a public GitHub issue. It does not access the realm or auth state.
+-export const FEEDBACK_REPO='https://github.com/ininihongo/New-Age-Nights--Death-of-Retribution';
+-const ISSUE_URL=FEEDBACK_REPO+'/issues/new';
+-export const FEEDBACK_FORMS=Object.freeze({
+- bug:Object.freeze({title:'Bug report',fields:[
+-  {name:'type',label:'What type of bug was it?',max:64,required:true},
+-  {name:'where',label:'Where did you run into the bug?',max:130,required:true},
+-  {name:'detail',label:'What happened to cause the bug? (if you know)',max:380,required:false,multiline:true}
+- ]}),
+- recommendation:Object.freeze({title:'Recommendation',fields:[
+-  {name:'type',label:'What type of recommendation are you giving?',max:64,required:true},
+-  {name:'detail',label:'What is your recommendation?',max:430,required:true,multiline:true},
+-  {name:'name',label:'In-game name for recognition? (optional)',max:48,required:false}
+- ]})
+-});
+-function safeField(value,max){
+- return String(value??'').replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim().slice(0,max);
+-}
+-function literal(value){
+- const run=Math.max(2,...Array.from(value.matchAll(/~+/g),m=>m[0].length));
+- const fence='~'.repeat(run+1);
+- return fence+'\n'+value+'\n'+fence;
+-}
+-export function feedbackDraft(kind,values){
+- if(!Object.hasOwn(FEEDBACK_FORMS,kind))return null;
+- const spec=FEEDBACK_FORMS[kind],clean=Object.fromEntries(spec.fields.map(f=>[f.name,safeField(values?.[f.name],f.max)]));
+- if(spec.fields.some(f=>f.required&&!clean[f.name]))return null;
+- const title=spec.title+': '+clean.type.replace(/\s+/g,' ');
+- const body=spec.fields.filter(f=>clean[f.name]).map(f=>'### '+f.label+'\n'+literal(clean[f.name])).join('\n\n');
+- const url=new URL(ISSUE_URL);
+- url.search=new URLSearchParams({title,body}).toString();
+- const manual=url.href.length>3400;
+- return {title,body,href:manual?ISSUE_URL:url.href,manual};
+-}
+-export function makeFeedbackPanel(owner,kind){
+- const spec=FEEDBACK_FORMS[kind];
+- const make=(tag,text='',klass='')=>{
+-  const node=owner.createElement(tag);if(text)node.textContent=text;if(klass)node.className=klass;return node;
+- };
+- const panel=make('section','','realm-feedback'),form=make('form'),fields=Object.create(null);
+- panel.append(make('p','Nothing is sent as you type. Continue opens a draft in this game’s public GitHub Issues. Sign in to GitHub if prompted, review the draft and choose Create to post it. Your GitHub username and the submitted text will be public.','dim'));
+- panel.append(make('p','The game attaches no save, logs, device location, screenshot, or account data. Only the answers you enter are included. Please leave out private information.','dim'));
+- for(const field of spec.fields){
+-  const wrap=make('label',field.label),input=make(field.multiline?'textarea':'input');
+-  input.name=field.name;input.maxLength=field.max;input.required=field.required;
+-  if(field.multiline)input.rows=4;else input.type='text';
+-  wrap.append(input);form.append(wrap);fields[field.name]=input;
+- }
+- const prepare=make('button','Prepare GitHub draft','prim');
+- prepare.type='submit';
+- const review=make('section');review.hidden=true;
+- const explainer=make('p'),draftText=make('textarea');draftText.readOnly=true;draftText.rows=7;
+- draftText.setAttribute('aria-label','Exact title and content for GitHub');
+- const link=make('a','Continue to GitHub ↗');
+- link.target='_blank';link.rel='noopener noreferrer';link.className='feedback-link';
+- const copy=make('button','Copy draft');copy.type='button';
+- const status=make('p');status.setAttribute('role','status');
+- review.append(explainer,draftText,link,copy,status);
+- form.append(prepare);
+- form.addEventListener('submit',e=>{
+-  e.preventDefault();
+-  const draft=feedbackDraft(kind,Object.fromEntries(Object.entries(fields).map(([name,input])=>[name,input.value])));
+-  if(!draft){
+-   const missing=spec.fields.find(f=>f.required&&!fields[f.name].value.trim());
+-   if(missing){fields[missing.name].setCustomValidity('Please enter an answer.');fields[missing.name].reportValidity();}
+-   return;
+-  }
+-  explainer.textContent=draft.manual?
+-   'This draft is too long for a prefilled link. Copy the text below, open GitHub, and paste the first line into the title and the rest into the description. Nothing has been posted.':
+-   'This is exactly what the game will pass to GitHub. Nothing has been posted.';
+-  draftText.value=draft.title+'\n\n'+draft.body;
+-  link.href=draft.href;
+-  review.hidden=false;status.textContent='';link.focus({preventScroll:false});
+- });
+- form.addEventListener('input',e=>{
+-  e.target.setCustomValidity?.('');
+-  review.hidden=true;link.removeAttribute('href');
+- });
+- copy.onclick=async()=>{
+-  try{await owner.defaultView.navigator.clipboard.writeText(draftText.value);status.textContent='Draft copied. Nothing posted.';}
+-  catch{draftText.focus();draftText.select();status.textContent='Copy the selected draft text. Nothing posted.';}
+- };
+- panel.append(form,review);return panel;
+-}
+--- a/docs/realms/rpg-menu.css
++++ b/docs/realms/rpg-menu.css
+@@ -163,13 +163,6 @@
+ }
+ 
+ /* Public feedback uses the game's normal dialog, never an embedded sign-in. */
+-.realm-feedback form,.realm-feedback section:not([hidden]){display:grid;gap:.7rem;}
+-.realm-feedback label{display:grid;gap:.25rem;}
+-.realm-feedback :is(input,textarea){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#111a1d;border:1px solid var(--ui-line);border-radius:.3rem;padding:.55rem;}
+-.realm-feedback textarea{resize:vertical;}
+-.realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
+-.realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
+-.realm-feedback [role=status]:empty{display:none;}
+ 
+ /* Character creation is a title-screen modal, not a live-game editor. */
+ .minimal-shell .character-create {
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,6 +1,5 @@
+ import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
+ import {enableRoyalRealms} from './sim.mjs';
+-import {makeFeedbackPanel} from './feedback.mjs';
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+@@ -627,8 +626,6 @@
+ $('help').onclick=()=>open('radio');
+ const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
+ $('recentChanges').onclick=()=>open('releaseNotes');
+-$('bugReport').onclick=()=>open('feedback','bug');
+-$('recommendation').onclick=()=>open('feedback','recommendation');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1596,14 +1593,6 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- if(which==='feedback'){
+-  const shell=$('dialog');
+-  $('title').textContent=context==='bug'?'Bug report':'Recommendation';
+-  $('sheetSection').textContent='Feedback';shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
+-  const panel=dialogContext.feedbackPanel??=makeFeedbackPanel(document,context);
+-  if(h.firstElementChild!==panel){delete h.dataset.rendered;h.replaceChildren(panel);}
+-  return;
+- }
+  if(which==='releaseNotes'){
+   const shell=$('dialog');
+   $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
+--- a/host/public/realms/feedback.mjs
++++ /dev/null
+@@ -1,85 +0,0 @@
+-// Players approve all outgoing feedback themselves; this module only
+-// prepares a public GitHub issue. It does not access the realm or auth state.
+-export const FEEDBACK_REPO='https://github.com/ininihongo/New-Age-Nights--Death-of-Retribution';
+-const ISSUE_URL=FEEDBACK_REPO+'/issues/new';
+-export const FEEDBACK_FORMS=Object.freeze({
+- bug:Object.freeze({title:'Bug report',fields:[
+-  {name:'type',label:'What type of bug was it?',max:64,required:true},
+-  {name:'where',label:'Where did you run into the bug?',max:130,required:true},
+-  {name:'detail',label:'What happened to cause the bug? (if you know)',max:380,required:false,multiline:true}
+- ]}),
+- recommendation:Object.freeze({title:'Recommendation',fields:[
+-  {name:'type',label:'What type of recommendation are you giving?',max:64,required:true},
+-  {name:'detail',label:'What is your recommendation?',max:430,required:true,multiline:true},
+-  {name:'name',label:'In-game name for recognition? (optional)',max:48,required:false}
+- ]})
+-});
+-function safeField(value,max){
+- return String(value??'').replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g,'').trim().slice(0,max);
+-}
+-function literal(value){
+- const run=Math.max(2,...Array.from(value.matchAll(/~+/g),m=>m[0].length));
+- const fence='~'.repeat(run+1);
+- return fence+'\n'+value+'\n'+fence;
+-}
+-export function feedbackDraft(kind,values){
+- if(!Object.hasOwn(FEEDBACK_FORMS,kind))return null;
+- const spec=FEEDBACK_FORMS[kind],clean=Object.fromEntries(spec.fields.map(f=>[f.name,safeField(values?.[f.name],f.max)]));
+- if(spec.fields.some(f=>f.required&&!clean[f.name]))return null;
+- const title=spec.title+': '+clean.type.replace(/\s+/g,' ');
+- const body=spec.fields.filter(f=>clean[f.name]).map(f=>'### '+f.label+'\n'+literal(clean[f.name])).join('\n\n');
+- const url=new URL(ISSUE_URL);
+- url.search=new URLSearchParams({title,body}).toString();
+- const manual=url.href.length>3400;
+- return {title,body,href:manual?ISSUE_URL:url.href,manual};
+-}
+-export function makeFeedbackPanel(owner,kind){
+- const spec=FEEDBACK_FORMS[kind];
+- const make=(tag,text='',klass='')=>{
+-  const node=owner.createElement(tag);if(text)node.textContent=text;if(klass)node.className=klass;return node;
+- };
+- const panel=make('section','','realm-feedback'),form=make('form'),fields=Object.create(null);
+- panel.append(make('p','Nothing is sent as you type. Continue opens a draft in this game’s public GitHub Issues. Sign in to GitHub if prompted, review the draft and choose Create to post it. Your GitHub username and the submitted text will be public.','dim'));
+- panel.append(make('p','The game attaches no save, logs, device location, screenshot, or account data. Only the answers you enter are included. Please leave out private information.','dim'));
+- for(const field of spec.fields){
+-  const wrap=make('label',field.label),input=make(field.multiline?'textarea':'input');
+-  input.name=field.name;input.maxLength=field.max;input.required=field.required;
+-  if(field.multiline)input.rows=4;else input.type='text';
+-  wrap.append(input);form.append(wrap);fields[field.name]=input;
+- }
+- const prepare=make('button','Prepare GitHub draft','prim');
+- prepare.type='submit';
+- const review=make('section');review.hidden=true;
+- const explainer=make('p'),draftText=make('textarea');draftText.readOnly=true;draftText.rows=7;
+- draftText.setAttribute('aria-label','Exact title and content for GitHub');
+- const link=make('a','Continue to GitHub ↗');
+- link.target='_blank';link.rel='noopener noreferrer';link.className='feedback-link';
+- const copy=make('button','Copy draft');copy.type='button';
+- const status=make('p');status.setAttribute('role','status');
+- review.append(explainer,draftText,link,copy,status);
+- form.append(prepare);
+- form.addEventListener('submit',e=>{
+-  e.preventDefault();
+-  const draft=feedbackDraft(kind,Object.fromEntries(Object.entries(fields).map(([name,input])=>[name,input.value])));
+-  if(!draft){
+-   const missing=spec.fields.find(f=>f.required&&!fields[f.name].value.trim());
+-   if(missing){fields[missing.name].setCustomValidity('Please enter an answer.');fields[missing.name].reportValidity();}
+-   return;
+-  }
+-  explainer.textContent=draft.manual?
+-   'This draft is too long for a prefilled link. Copy the text below, open GitHub, and paste the first line into the title and the rest into the description. Nothing has been posted.':
+-   'This is exactly what the game will pass to GitHub. Nothing has been posted.';
+-  draftText.value=draft.title+'\n\n'+draft.body;
+-  link.href=draft.href;
+-  review.hidden=false;status.textContent='';link.focus({preventScroll:false});
+- });
+- form.addEventListener('input',e=>{
+-  e.target.setCustomValidity?.('');
+-  review.hidden=true;link.removeAttribute('href');
+- });
+- copy.onclick=async()=>{
+-  try{await owner.defaultView.navigator.clipboard.writeText(draftText.value);status.textContent='Draft copied. Nothing posted.';}
+-  catch{draftText.focus();draftText.select();status.textContent='Copy the selected draft text. Nothing posted.';}
+- };
+- panel.append(form,review);return panel;
+-}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 085">085</span><span>Feedback Pause</span></summary>
++<ul><li>In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 084">084</span><span>Guarded Camps</span></summary>
+ <ul><li>Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.</li><li>Goblins start clearing when the party arrives and tackle new building plots together.</li><li>Natural bodies of water hold about 20% more water. Each bucket still draws the same amount.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
+ <ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
+@@ -115,7 +117,7 @@
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button></div></div>
+- <div class="menu-section"><h2>Feedback</h2><div><button id="bugReport" type="button">Bug report</button><button id="recommendation" type="button">Recommendation</button></div></div>
++ <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- a/host/public/realms/rpg-menu.css
++++ b/host/public/realms/rpg-menu.css
+@@ -168,13 +168,6 @@
+ .minimal-shell .rpg-invite-output button {justify-self:start;}
+ 
+ /* Public feedback uses the game's normal dialog, never an embedded sign-in. */
+-.realm-feedback form,.realm-feedback section:not([hidden]){display:grid;gap:.7rem;}
+-.realm-feedback label{display:grid;gap:.25rem;}
+-.realm-feedback :is(input,textarea){box-sizing:border-box;width:100%;font:inherit;color:inherit;background:#111a1d;border:1px solid var(--ui-line);border-radius:.3rem;padding:.55rem;}
+-.realm-feedback textarea{resize:vertical;}
+-.realm-feedback section:not([hidden]){margin-top:1rem;padding-top:.8rem;border-top:1px solid var(--ui-line);}
+-.realm-feedback .feedback-link{display:block;width:max-content;max-width:100%;padding:.55rem .8rem;background:#394130;color:#ffe0aa;border:1px solid #958059;border-radius:.35rem;}
+-.realm-feedback [role=status]:empty{display:none;}
+ 
+ /* Character creation is a title-screen modal, not a live-game editor. */
+ .minimal-shell .character-create {
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,6 +1,5 @@
+ import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
+ import {enableRoyalRealms} from './sim.mjs';
+-import {makeFeedbackPanel} from './feedback.mjs';
+ import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+@@ -711,8 +710,6 @@
+ $('help').onclick=()=>open('radio');
+ const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
+ $('recentChanges').onclick=()=>open('releaseNotes');
+-$('bugReport').onclick=()=>open('feedback','bug');
+-$('recommendation').onclick=()=>open('feedback','recommendation');
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+@@ -1691,14 +1688,6 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- if(which==='feedback'){
+-  const shell=$('dialog');
+-  $('title').textContent=context==='bug'?'Bug report':'Recommendation';
+-  $('sheetSection').textContent='Feedback';shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
+-  const panel=dialogContext.feedbackPanel??=makeFeedbackPanel(document,context);
+-  if(h.firstElementChild!==panel){delete h.dataset.rendered;h.replaceChildren(panel);}
+-  return;
+- }
+  if(which==='releaseNotes'){
+   const shell=$('dialog');
+   $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['civic-ranks.mjs','royal-regiments.mjs','royal-campaigns.mjs','royal-succession.mjs','appearance.mjs','character-create.mjs','world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','feedback.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['civic-ranks.mjs','royal-regiments.mjs','royal-campaigns.mjs','royal-succession.mjs','appearance.mjs','character-create.mjs','world.mjs','dynasty-saves.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gamepad.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','road-surfaces.mjs','release-notices.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['appearance','factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-ranks','civic-economy','royal-regiments','royal-campaigns','royal-succession','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

@@ -29,8 +29,7 @@ try{
   const html=await (await fetch(url)).text();
   assert.match(html,/class="lobby-build">PREVIEW 084</);
   assert.match(html,/aria-label="Preview 084">084<\/span><span>Guarded Camps</);
-  assert.doesNotMatch(html,/aria-label="Preview 085"/);
-  assert.match(html,/\?host=085/);
+   assert.match(html,/\?host=085/);
   console.log('PASS: hosted lobby says 084 and retains cache separation from the earlier build.');
  }
  const ownerCookie=await seat(),guestCookie=await seat();

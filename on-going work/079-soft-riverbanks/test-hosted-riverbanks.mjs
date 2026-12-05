@@ -90,10 +90,11 @@ try{
  const mass=s=>[s.voxelWater,s.waterFeeds,s.snowWater].reduce((n,row)=>n+Object.values(row??{}).reduce((a,b)=>a+b,0),0)-(s.waterCycle.taken-s.waterCycle.returned);
  assert.equal(mass(saved),0);
  if(packed){assert.equal(saved.waterPacking,packing);assert.equal(saved.riverChart['3,-9'],fine?6:5);}
- for(const file of ['feedback.mjs','hydrology.mjs']){
-  const res=await fetch(url+'/realms/'+file);assert(res.ok);
-  assert((await res.text()).includes(file==='feedback.mjs'?'feedbackDraft':'prepareDeepRiverChunk'));
- }
+ const hydrologyAsset=await fetch(url+'/realms/hydrology.mjs');
+ assert(hydrologyAsset.ok&&(await hydrologyAsset.text()).includes('prepareDeepRiverChunk'));
+ const feedbackAsset=await fetch(url+'/realms/feedback.mjs');
+ if(Number(process.argv[4]??release)>=86)assert.equal(feedbackAsset.status,404,'disabled feedback module is not served');
+ else assert(feedbackAsset.ok&&(await feedbackAsset.text()).includes('feedbackDraft'));
  console.log('PASS hosted migration: both seats receive the water update; finite stock and edited terrain preserved.');
 }finally{
  db?.close();const end=new Promise(r=>child.once('exit',r));child.kill('SIGINT');await Promise.race([end,sleep(2000)]);rmSync(temp,{recursive:true,force:true});

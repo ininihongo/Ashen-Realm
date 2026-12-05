@@ -1,6 +1,5 @@
 import {civicRankLevel,isCivicCaptain} from './civic-ranks.mjs';
 import {enableRoyalRealms} from './sim.mjs';
-import {makeFeedbackPanel} from './feedback.mjs';
 import {canReachWell,wellWaterStatus} from './sim.mjs';
 import {archiveSoloFall,exportSoloFall} from './dynasty-saves.mjs';
 import {installReleaseNotices} from './release-notices.mjs';
@@ -627,8 +626,6 @@ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.d
 $('help').onclick=()=>open('radio');
 const releaseNotices=installReleaseNotices({onOpen:()=>open('releaseNotes')});
 $('recentChanges').onclick=()=>open('releaseNotes');
-$('bugReport').onclick=()=>open('feedback','bug');
-$('recommendation').onclick=()=>open('feedback','recommendation');
 for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
 $('options').onclick=()=>open('settings');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
@@ -1596,14 +1593,6 @@ function showFallen(p){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- if(which==='feedback'){
-  const shell=$('dialog');
-  $('title').textContent=context==='bug'?'Bug report':'Recommendation';
-  $('sheetSection').textContent='Feedback';shell.dataset.sheet=which;shell.classList.remove('wide-workshop');
-  const panel=dialogContext.feedbackPanel??=makeFeedbackPanel(document,context);
-  if(h.firstElementChild!==panel){delete h.dataset.rendered;h.replaceChildren(panel);}
-  return;
- }
  if(which==='releaseNotes'){
   const shell=$('dialog');
   $('title').textContent='Recent changes';$('sheetSection').textContent='New Age Nights';
