@@ -1335,7 +1335,7 @@ function buildingPane(b){
  if(b.hp<=0)return '<p>This building has been demolished or destroyed.</p>';
  const mayBuild=canBuildProperty(s,me(),b),mayUse=canUseFactionService(s,me(),b);
  let top='<p class="dim">Health '+Math.ceil(b.hp)+' · '+n.length+' assigned or resident</p>';
- if(!mayUse&&!['flag','tavern','school'].includes(b.type)&&!HOUSING.includes(b.type))
+ if(!mayUse&&!['flag','tavern','school','well'].includes(b.type)&&!HOUSING.includes(b.type))
   return top+'<p>This faction has not given you Interaction permission.</p>';
  if(b.type==='flag'){
   const style=factionVisuals(s).banner(b.id);

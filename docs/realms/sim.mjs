@@ -5611,7 +5611,6 @@ export function applyRealm(s,role,a){
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
  case 'drawWell':{
-  if(!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
   if(!canReachWell(s,p,b))return msg(false,'Stand beside an intact well, outdoors.');
   if(!drawWell(s,p,b))return msg(false,'This well has run dry. It needs nearby freshwater to recharge.');
   grant(s,p,2);eventPoint(s,'gather',p.x,p.y,b.x,b.y,null,'gather',true,'water');
