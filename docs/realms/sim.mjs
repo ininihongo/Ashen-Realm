@@ -1065,6 +1065,129 @@ export function inspectStructurePlacement(s,p,type,x,y){
  // red. The HUD/action reports materials separately.
  return {ok:!reason,reason};
 }
+// Finalizing a foundation is a single transaction. Find dry, empty places
+// before committing the structure, then clear the entire collision envelope
+// without changing inventory, corpse identity, ownership, or work assignments.
+const clearanceDirections=Array.from({length:24},(_,i)=>[Math.cos(i*Math.PI/12),Math.sin(i*Math.PI/12)]);
+const clearanceCardinal=clearanceDirections.filter((_,i)=>i%6===0),clearanceProbe=clearanceDirections.filter((_,i)=>i%2===0);
+const clearanceGap=.46;
+function clearSurface(s,q,room=null,floor=0){
+ if(!Number.isFinite(q.x+q.y)||blocked(s,q.x,q.y))return false;
+ const inside=roomAt(s,q.x,q.y);
+ if(!room)return !inside&&!wetPlacementTile(s,Math.floor(q.x),Math.floor(q.y))&&terrain(s,Math.floor(q.x),Math.floor(q.y))!=='peak';
+ if(inside?.id!==room.id)return false;
+ const here=roomLocal(room,q.x,q.y),plan=houseSpec(s,room),screen=plan?.screen;
+ if(screen&&Math.abs(here.u-screen.u)<.10&&here.v>screen.v0-.03&&here.v<screen.v1+.03)return false;
+ return !plan?.ramps.some(r=>(r.lower===floor||r.lower+1===floor)&&here.u>Math.min(r.from,r.to)&&here.u<Math.max(r.from,r.to)&&Math.abs(here.v-r.v)<r.half+.05);
+}
+function clearanceLane(s,from,to,{except=null,room=null,footprint=null}={}){
+ const d=distance(from,to),n=Math.ceil(d/.14);
+ let open=!footprint&&!blocked(s,from.x,from.y,except);
+ for(let i=1;i<=n;i++){
+  const x=from.x+(to.x-from.x)*i/n,y=from.y+(to.y-from.y)*i/n;
+  // Only the completed foundation or the initial overlap can be escaped.
+  // Do not let either operation jump a second wall or a neighbor's house.
+  if(footprint&&distance(footprint,{x,y})<=footprint.clearance)continue;
+  if(blocked(s,x,y,except)){if(open)return false;continue;}
+  const inside=roomAt(s,x,y);
+  if(inside&&inside.id!==room?.id&&inside.id!==except)return false;
+  open=true;
+ }
+ return open;
+}
+function moveClearOccupant(s,p,q,{actor=false,room=null,floor=0}={}){
+ p.x=q.x;p.y=q.y;
+ if(room){p.inside=room.id;if(floor)p.houseHeight=floor;else delete p.houseHeight;}
+ else{delete p.inside;delete p.houseHeight;}
+ delete p.houseRamp;delete p.bridgeUnder;
+ if(actor){
+  if(p.bodyCart)haltBodyCart(s,p);
+  if(p.role){stopRealmRest(s,p);stopRealmStride(p);p.goal=null;p.task=null;p.guardHeld=false;}
+  else if(p.bed)delete p.bed;
+  delete p.nav;delete p.workApproach;delete p.workApproachAt;waypointCache.delete(p);
+  p.clearanceMove=(p.clearanceMove??0)+1;
+ }
+}
+function clearanceObjects(s,center,limit,omit=null){
+ const near=p=>p&&p!==omit&&Number.isFinite(p.x+p.y)&&distance(p,center)<limit;
+ const items=[];
+ for(const set of [s.players,s.people,s.foes])for(const p of Object.values(set??{}))
+  if(alive(p)&&near(p))items.push({p,kind:'actor',r:.24});
+ for(const p of Object.values(s.drops??{}))if(corpseOnGround(p)&&near(p))items.push({p,kind:'drop',r:p.corpse?.45:.23});
+ for(const p of Object.values(s.ballistae??{}))if(near(p))items.push({p,kind:'item',r:.42});
+ for(const p of bodyCartViews(s))if(near(p))items.push({p,kind:'cart',r:.66});
+ for(const owner of Object.values(s.buildings)){
+  if(!owner.yardClutter||owner.yardClutter.kind==='handcart'||distance(owner,center)>limit+6)continue;
+  const p=yardPropAt(owner);if(near(p))items.push({p,owner,kind:'yard',r:.40});
+ }
+ return items;
+}
+function constructionClearance(s,b){
+ if(b.type==='flag')return [];
+ const clearance=b.type==='well'?b.radius*.72+.18:b.radius*1.09+.24;
+ const lot={...b,clearance};
+ const items=clearanceObjects(s,lot,clearance+7.3);
+ const moving=items.filter(o=>distance(lot,o.p)<clearance+o.r),parked=items.filter(o=>!moving.includes(o));
+ if(!moving.length)return [];
+ const open=new Map(),plan=[];
+ const sites=Object.values(s.construction??{}).filter(j=>distance(j,lot)>.25&&distance(j,lot)<clearance+12);
+ for(const row of moving){
+  const {p,r}=row,opts=[];
+  for(let shell=0;shell<8;shell++)for(const [dx,dy] of clearanceDirections){
+   const reach=clearance+r+.12+shell*.55,q={x:b.x+dx*reach,y:b.y+dy*reach};
+   opts.push(q);
+  }
+  opts.sort((a,b)=>distance(a,p)-distance(b,p));
+  const target=opts.find(q=>{
+   if(parked.some(o=>distance(o.p,q)<o.r+r+.08)||sites.some(j=>distance(j,q)<j.radius*1.09+r+.18))return false;
+   const k=q.x+','+q.y;let ok=open.get(k);
+   if(ok===undefined){
+    ok=sameRealmLand(s,lot,q)&&clearSurface(s,q)&&clearanceCardinal.some(([dx,dy])=>
+     clearSurface(s,{x:q.x+dx*.24,y:q.y+dy*.24})&&gradeAllows(s,q.x,q.y,q.x+dx*.24,q.y+dy*.24));
+    open.set(k,ok);
+   }
+   return ok&&clearanceLane(s,p,q,{except:b.id,footprint:lot});
+  });
+  if(!target)return null;
+  parked.push({p:target,r});plan.push({...row,target});
+ }
+ return plan;
+}
+function applyConstructionClearance(s,plan){
+ for(const {p,target,kind,owner} of plan){
+  if(kind==='yard'){
+   const at=roomLocal(owner,target.x,target.y);owner.yardClutter.u=at.u;owner.yardClutter.v=at.v;
+  }else if(kind==='cart'){
+   const cart=(s.bodyCarts??={})[p.id]??={...p};
+   if(cart.driverRole&&s.players[cart.driverRole]?.bodyCart===cart.id)haltBodyCart(s,s.players[cart.driverRole]);
+   delete cart.driverRole;moveClearOccupant(s,cart,target);
+  }else moveClearOccupant(s,p,target,{actor:kind==='actor'});
+ }
+}
+function unstuckHero(s,p){
+ if(!alive(p)||p.ghost)return msg(false,'Only a living character can use Unstuck.');
+ // Probe the real walking rules on copies, including stairs, cliffs,
+ // closed doors and a hitched cart. The check never spends stamina.
+ for(const [dx,dy] of clearanceProbe){
+  const probe={...p,rest:null,guardHeld:false};
+  for(let i=0;i<24&&distance(p,probe)<.085;i++)predictRealmStep(s,probe,dx,dy,.02*REALM_PLAY_RATE);
+  if(distance(p,probe)>=.085)return msg(false,'You can still move here. Unstuck did not move you.');
+ }
+ const room=s.buildings[p.inside],inside=room?.hp>0&&(inRoom(room,p.x,p.y)||distance(p,room)<room.radius*1.09+.16)?room:null;
+ const floor=inside?houseLevel(p):0;
+ const items=clearanceObjects(s,p,6.4,p);
+ for(let r=.30;r<=5.15;r+=.24)for(const [dx,dy] of clearanceDirections){
+  const q={x:p.x+dx*r,y:p.y+dy*r};
+  if(!sameRealmLand(s,p,q)||!clearSurface(s,q,inside,floor)||!clearanceLane(s,p,q,{room:inside})||
+    items.some(o=>distance(o.p,q)<o.r+clearanceGap))continue;
+  if(!clearanceCardinal.some(([u,v])=>clearSurface(s,{x:q.x+u*.22,y:q.y+v*.22},inside,floor)&&
+     (inside||gradeAllows(s,q.x,q.y,q.x+u*.22,q.y+v*.22))))continue;
+  moveClearOccupant(s,p,q,{actor:true,room:inside,floor});
+  return msg(true,'Moved to the nearest clear space.');
+ }
+ return msg(false,'No safe, empty space was found close by. You were not moved.');
+}
+
 function plot(s,p,type,x,y,project=null,choice=null){
  const reason=plotSiteError(s,p,type,x,y,project);if(reason)return reason;
  const def=BUILD[type],flag=sector(s,x,y);
@@ -1075,10 +1198,11 @@ function plot(s,p,type,x,y,project=null,choice=null){
  const payment=project?[]:constructionPayment(s,p,flag,{x,y},price);
  if(!payment)return 'Not enough materials in the settlement storehouses and your pack.';
  const id=next(s,'b'),b={id,x,y,type,flag:flag??id,owner:flag?propertyOwner(s,s.buildings[flag])??p.role:p.role,radius:def[2],hp:type==='tower'?160:100,stock:{},qualities:{},queue:[]};
+ const clearing=constructionClearance(s,b);if(!clearing)return 'Clear a safe space beside the foundation before finishing.';
  s.buildings[id]=b;resetBuildingQueries(s);
  if(heraldry?.faction&&!playerFactionStyle(s,p.role))(s.factionStyles??={})[playerFactionKey(p.role)]=heraldry.faction;
  if(s.directed&&!attachStreet(s,b)){delete s.buildings[id];resetBuildingQueries(s);return 'No open route from this door to a town road. Leave clear ground for an entrance or lay a street first.';}
- commitConstructionPayment(payment);claim(s,b,1);if(s.directed&&b.type==='flag')participantTown(s,b);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(s,p,10);log(s,display(type)+' built.');return null;
+ applyConstructionClearance(s,clearing);commitConstructionPayment(payment);claim(s,b,1);if(s.directed&&b.type==='flag')participantTown(s,b);if(s.directed)noteWorld(s,'structure.placed',{id,type,town:b.flag,x,y});grant(s,p,10);log(s,display(type)+' built.');return null;
 }
 
 const profiles={
@@ -1559,8 +1683,10 @@ function upgradeStructure(s,p,b,project=null){
  if(usesConstruction(s)&&!project)return stakeConstruction(s,p,{x:b.x,y:b.y,type:t,flag:b.flag,target:b.id,radius:def[2]},cost);
  const payment=project?[]:constructionPayment(s,p,b.flag,b,cost);
  if(!payment)return 'Not enough upgrade materials in the settlement storehouses and your pack.';
+ const clearing=constructionClearance(s,{...b,type:t,radius:def[2]});
+ if(!clearing)return 'Clear a safe space beside the foundation before finishing the upgrade.';
  commitConstructionPayment(payment);
- b.type=t;b.radius=def[2];resetBuildingQueries(s);if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(s,p,10);return null;
+ b.type=t;b.radius=def[2];applyConstructionClearance(s,clearing);resetBuildingQueries(s);if(s.directed)attachStreet(s,b,{keep:true});claim(s,b,1);grant(s,p,10);return null;
 }
 function pendingHaul(s,j,point){
  if(!j.haul)return true;
@@ -5397,7 +5523,7 @@ export function applyRealm(s,role,a){
  }
  if(p.runEnded)return msg(false,'Your line has ended. This campaign snapshot cannot be resumed.');
  if(type==='succession')return continueAfterDeath(s,p,a);
- if(p.rest&&!['sleep','wake','keepSpeak','endSpeak'].includes(type))stopRealmRest(s,p);
+ if(p.rest&&!['sleep','wake','unstuck','keepSpeak','endSpeak'].includes(type))stopRealmRest(s,p);
  if(['familyGender','appearance','setAppearance','changeAppearance'].includes(type))
   return msg(false,'A character’s base appearance and gender are permanent.');
  if(type==='guard'&&a.held===false){p.guardHeld=false;return msg(true,'');}
@@ -5513,6 +5639,7 @@ export function applyRealm(s,role,a){
  case 'sleep':err=startHeroRest(s,p,a.mode);if(!err)dialogue=msg(true,a.mode==='family'&&familyMember(s,p.spouse)?.role?
   'Resting. Both spouses must share this bed through the night for a chance of a child.':'Resting. In multiplayer, time speeds up when everyone is asleep.');break;
  case 'wake':stopRealmRest(s,p);return msg(true,'You are awake.');
+ case 'unstuck':return unstuckHero(s,p);
  case 'move':{
   if(p.bodyCart)return msg(false,'Walk with the hitched handcart.');
   const x=Number(a.x),y=Number(a.y);
@@ -5926,11 +6053,13 @@ function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
  const r=townBody(s,kind);if(wetBuildingFootprint(s,x,y,r))return null;
  const id='g'+t.id+':'+(++t.count);
  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
+ const clearing=constructionClearance(s,b);if(!clearing)return null;
  s.buildings[id]=b;resetBuildingQueries(s);t.structures.push(id);if(kind==='flag'){t.flag=id;b.flag=id;b.nextVisitor=Infinity;}
  if(s.directed&&kind!=='flag'){
   if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];resetBuildingQueries(s);t.structures.pop();return null;}
  }
+ applyConstructionClearance(s,clearing);
  if(!unableToClaim(s,t))claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
 }
 // The continental atlas remains untouched. The local frontier adds a compact

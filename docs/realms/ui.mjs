@@ -170,6 +170,7 @@ function receive(v,a={}){
  if(Array.isArray(v.speech))overheadSpeech.receive(v.speech,performance.now());
  if(v.world||v.patch){
   const t=s.time,lives=new Map(Object.values(s.players).map(p=>[p.id,p.life??0]));
+  const clearances=new Map(Object.values(s.players).map(p=>[p.id,p.clearanceMove??0]));
   if(v.patch){
    if(v.from!==revision){revision=null;return false;}
    for(const k of v.patch.unset??[])delete s[k];
@@ -183,6 +184,14 @@ function receive(v,a={}){
   const changed=Object.values(s.players).filter(o=>lives.has(o.id)&&lives.get(o.id)!==(o.life??0));
   if(t>s.time||changed.length){history=[];worldPlayback.reset();interpolated.clear();}
   if(changed.some(o=>o.id===me().id))presentNewLife();
+  for(const p of Object.values(s.players))if(clearances.has(p.id)&&clearances.get(p.id)!==(p.clearanceMove??0)){
+   for(const frame of history)frame.actors.delete(p.id);
+   interpolated.delete(p.id);
+   if(p===me()){
+    travel.reset();localPose={...p};correction=null;clickPrediction=null;strideX=strideY=0;lastVisualStride=null;pan=false;
+    guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+   }
+  }
   if(!history.length||history.at(-1).time<s.time){
    if(arrival)averageArrival=.87*averageArrival+.13*Math.min(900,mark-arrival);
    arrival=mark;worldPlayback.sample(s.time,mark);history.push({time:s.time,actors:realmActorSamples(s,cam,me())});
@@ -610,6 +619,12 @@ function playLayout(){
 }
 $('openMenu').onclick=()=>interactiveMenu($('gameMenu').hidden);
 $('menuClose').onclick=()=>interactiveMenu(false,true);
+ $('unstuck').onclick=async()=>{
+  if(!mode||layoutEditor.active())return;
+  const b=$('unstuck');b.disabled=true;
+  try{if(await action({action:'unstuck'}))interactiveMenu(false,true);}
+  finally{b.disabled=false;}
+ };
 $('friendsMenu').onclick=()=>{if(mode==='live')open('social');};
 // Keep the family view available on keyboard, touch, and the existing gamepad menu.
 const carryMenu=document.createElement('button');
@@ -2637,7 +2652,7 @@ function frame(t){
    seen.add(o.id);
    const prev=interpolated.get(o.id);
    const target=mode==='live'&&o.id===p.id?liveLocal:mode==='live'?realmActorAtPair(o.id,prevSample,nextSample,history,w,o):o;
-   if(!prev)interpolated.set(o.id,{x:target.x,y:target.y,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
+   if(!prev||prev.clearanceMove!==o.clearanceMove)interpolated.set(o.id,{x:target.x,y:target.y,clearanceMove:o.clearanceMove,houseHeight:target.houseHeight??0,inside:target.inside??null,gait:0,aimX:o.aimX,aimY:o.aimY,face:o.face});
    else{
     const blend=o.id===p.id?1:1-Math.exp(-renderDt*(mode==='solo'?22:o.role?(SELF?39:29):16));
     const x=(target.x-prev.x)*blend,y=(target.y-prev.y)*blend;

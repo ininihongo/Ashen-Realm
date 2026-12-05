@@ -131,6 +131,7 @@ export function realmPeerDelay(average,local,fight){
 // an older one when their first sample finally reaches the display clock.
 export function realmActorAtPair(id,a,b,history,w,fallback){
  const left=a?.actors.get(id),right=b?.actors.get(id);
+ if(fallback?.clearanceMove!=null&&(left&&left.clearanceMove!==fallback.clearanceMove||right&&right.clearanceMove!==fallback.clearanceMove))return fallback;
  if(!left||!right){
   if(left||right)return left??right;
   for(const frame of history){const first=frame.actors.get(id);if(first)return first;}
@@ -147,7 +148,7 @@ export function realmActorSamples(s,cam,hero){
   // The player may snap the camera back from a free pan on the next input.
   if(o!==hero&&(Math.abs(o.x-cam.x)>r||Math.abs(o.y-cam.y)>r)&&
    !(hero&&Math.abs(o.x-hero.x)<32&&Math.abs(o.y-hero.y)<32))continue;
-  samples.set(o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0});
+  samples.set(o.id,{x:o.x,y:o.y,inside:o.inside??null,houseHeight:o.houseHeight??0,clearanceMove:o.clearanceMove});
  }
  return samples;
 }
