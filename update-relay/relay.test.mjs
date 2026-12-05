@@ -90,6 +90,27 @@ test('announcement waits for matching live browser and signed artifacts, then po
  await assert.rejects(()=>announcePatch({...options,maxChecks:1}),/not all public yet/);
  assert.equal(calls.length,4);
  assert(!calls.some(([,method])=>method==='POST'));
- await assert.rejects(()=>announcePatch({...options,sequence:sequence+1}),/same sequence/);
+ await assert.rejects(()=>announcePatch({...options,sequence:sequence+1}),/pinned release numbers/);
  await assert.rejects(()=>announcePatch({...options,relayUrl:'https://relay-alt.example'}),/must match/);
+});
+
+test('an unlisted maintenance build can be followed by a lower public notes number',async()=>{
+ const signedBytes=readFileSync(new URL('../on-going work/host-release-v2/feed/latest.json',import.meta.url));
+ const sequence=verifyEnvelope(signedBytes).sequence,notesSequence=sequence-1;
+ const notesBytes=Buffer.from(JSON.stringify(patch(notesSequence)));
+ const configBytes=Buffer.from(JSON.stringify({url:origin}));
+ const shellBytes=Buffer.from('current shell');
+ const relay=createPatchRelay({store:store(),token});
+ const network=async(url,options)=>{
+  if(options.method==='POST'){
+   assert.deepEqual(JSON.parse(options.body),normalize(patch(notesSequence)));
+   return relay.fetch(new Request(url,options));
+  }
+  if(url.endsWith('/patch-history.json'))return new Response(notesBytes);
+  if(url.endsWith('/patch-stream.json'))return new Response(configBytes);
+  if(url.endsWith('/sw.js'))return new Response(shellBytes);
+  if(url.endsWith('/latest.json'))return new Response(signedBytes);
+  throw Error('Unexpected request');
+ };
+ assert.deepEqual(await announcePatch({notesBytes,configBytes,shellBytes,signedBytes,sequence,notesSequence,relayUrl:origin,token,maxChecks:1,network}),{version:notesSequence,accepted:true});
 });
