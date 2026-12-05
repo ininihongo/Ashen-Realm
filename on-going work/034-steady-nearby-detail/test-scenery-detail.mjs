@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const {sceneryDetail,sceneryRanges,sceneryAnchor}=await import(pathToFileURL(resolve(process.argv[2],'render3d.mjs')));
+const {sceneryDetail,sceneryRanges,sceneryAnchor,SCENERY_LOD_MARGIN=3}=await import(pathToFileURL(resolve(process.argv[2],'render3d.mjs')));
 for(const [low,soft] of [[false,false],[true,false],[false,true],[true,true]]){
  const {rich,detail,outer,extra,drop}=sceneryRanges(low,soft,true);
  assert(rich>=8&&detail>=13&&outer>=19&&extra>0&&drop>=14);
@@ -29,6 +29,6 @@ for(const [low,soft] of [[false,false],[true,false],[false,true],[true,true]]){
  assert.equal(sceneryDetail((detail+6)**2,2,rich,detail,5),0);
  assert.equal(sceneryDetail(drop**2,0,0,drop),1);
  assert.equal(sceneryDetail((drop+2)**2,1,0,drop),1);
- assert.equal(sceneryDetail((drop+4)**2,1,0,drop),0);
+ assert.equal(sceneryDetail((drop+SCENERY_LOD_MARGIN+1)**2,1,0,drop),0);
 }
 console.log('PASS: nearby scenery stays detailed across positive and negative chunk seams, with hysteresis, reduced low-power ranges, and distant LOD.');

@@ -35,18 +35,18 @@ export function renderModularPack(p,tab){
  if(tab==='parts'){
   const cards=forgeParts(p);
   return '<p class="dim">Craft and assemble these at a forge. A part is used up only when the complete item is assembled.</p>'+
-   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
+   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="part:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
  }
  if(tab==='runes'){
   const runes=Object.entries(p.gearRunes??{}).filter(([k,n])=>n>0&&GEAR_RUNES[k]);
   return '<p class="dim">Runes are made and installed at a forge.</p>'+
-   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
+   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
  }
  const items=forgeItems(p),ids=new Set(Object.values(p.gearEquipped??{}));
  return '<p class="dim">Assembled gear has its own durability, parts and sockets. Visit a forge for repairs and runes.</p>'+
   (items.length?'<div class="loot-grid">'+items.map(g=>{
    const slot=GEAR[g.kind]?.slot??'weapon';
-   return '<article class="loot-card"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+   return '<article class="loot-card" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
     '<details><summary>Components</summary>'+Object.values(g.parts??{}).map(v=>typeof v==='object'?'<small>'+forgeEscape(partCaption(v))+'</small>':'').join('')+'</details>'+
     (g.kind==='ballista'?forgeButton('Deploy','deploy',{gear:g.id}):ids.has(g.id)?forgeButton('Unequip','gearUnequip',{slot:slot==='tool'?g.kind:slot}):forgeButton('Equip','gearEquip',{gear:g.id}))+ '</article>';
   }).join('')+'</div>':emptyForge('No assembled gear. Craft components at a forge first.'));
@@ -85,9 +85,9 @@ export function renderRealmForge(s,p,b,state){
  if(tab==='runes'){
   const items=forgeItems(p),g=items.find(v=>v.id===state.gearFocus)??items[0];
   const selector=g?'<label class="forge-select">Equipment <select data-gear-change="gearFocus">'+items.map(item=>'<option value="'+forgeEscape(item.id)+'"'+(item===g?' selected':'')+'>'+forgeEscape(forgeLabel(item)+' · '+rarityName(item.rarity)+' · '+item.id)+'</option>').join('')+'</select></label>':'';
-  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
+  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
    forgeButton('Craft '+r.name,'gearRune',{id:b.id,rune:k})+'</article>').join('')+'</div><h3>Socket or repair</h3>'+selector+
-   (g?'<article class="loot-card forge-focus"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+   (g?'<article class="loot-card forge-focus" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
      (g.sockets??[]).map((socket,i)=>'<div class="socket-row"><b>Slot '+(i+1)+'</b>'+ (socket?forgeEscape(GEAR_RUNES[socket]?.name??socket):
       Object.entries(p.gearRunes??{}).filter(([r,n])=>n>0&&compatibleRune(r,g)).map(([r])=>forgeButton('Set '+GEAR_RUNES[r].name,'gearSocket',{id:b.id,gear:g.id,rune:r,socket:i})).join('')||'<small>No compatible crafted rune.</small>')+'</div>').join('')+
       (g.durability<g.maxDurability?forgeButton('Repair · '+forgeQty(gearRepairCost(s,g)),'gearRepair',{id:b.id,gear:g.id}):'')+

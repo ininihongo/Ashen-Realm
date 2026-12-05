@@ -83,7 +83,7 @@ export function renderRpgDossier(entries,selected,{section,empty='Nothing record
   '<span><b>'+rpgEsc(v.name)+'</b><small>'+rpgEsc(v.label??'')+'</small></span>'+
   (v.marked?'<span class="rpg-equipped" aria-hidden="true">◆</span>':'')+
   (v.tag?'<span class="rpg-entry-tag"'+(v.rarity!=null?' data-rarity="'+Number(v.rarity)+'"':'')+'>'+rpgEsc(v.tag)+'</span>':'')+'</button>').join('')+
-  '</div><section class="rpg-detail" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
+  '</div><section class="rpg-detail" data-tip-kind="'+rpgEsc(section)+'" data-tip-id="'+rpgEsc(item.id)+'" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
   '<div class="rpg-kicker">'+rpgEsc(item.label??'')+'</div><h3>'+rpgEsc(item.name)+'</h3>'+
   (item.marked?'<p class="rpg-equipped">◆ '+rpgEsc(item.markLabel??'Equipped')+'</p>':'')+
   (item.info?.length?'<dl class="rpg-stats">'+item.info.map(([k,v])=>'<div><dt>'+rpgEsc(k)+'</dt><dd>'+rpgEsc(v)+'</dd></div>').join('')+'</dl>':'')+

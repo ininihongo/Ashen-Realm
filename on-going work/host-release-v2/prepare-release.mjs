@@ -152,6 +152,14 @@ if(mode==='test'){
    for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
     execFileSync(process.execPath,[join(tests,fixture),rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=51){
+  const tests=join(root,'on-going work','051-field-guide');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[join(tests,'test-field-guide.mjs'),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  const test=join(app,'test-double-lod.mjs');
+  writeFileSync(test,readFileSync(join(tests,'test-double-lod.mjs')));
+  execFileSync(process.execPath,[test],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

@@ -1,0 +1,1618 @@
+--- /dev/null
++++ b/docs/realms/field-buildings.mjs
+@@ -0,0 +1,116 @@
++import {BUILD,HOUSING,JOBS,MILITARY,structureLabor,display} from './rules.mjs';
++import {realmOption,realmCost} from './world.mjs';
++import {usesConstruction,REALM_PLAY_RATE} from './sim.mjs';
++import {industryRecipes} from './industry.mjs';
++
++const buildingPurpose=Object.freeze({
++ flag:'Claims nearby neutral land for a settlement. Use the banner to manage roads, walls and military formations.',
++ tent:'Basic shelter for one resident. A settlement with food and water can use vacant housing to attract visitors.',
++ hovel:'A permanent dwelling with room for two residents. Upgrade an existing Tent on suitable ground.',
++ house:'A two-story dwelling. Upgrade an existing Hovel on suitable ground.',
++ home:'The largest residential upgrade, with three stories. Upgrade an existing House on suitable ground.',
++ gatherer:'A Gatherer brings food and water to the settlement from nearby sources.',
++ lumber:'A Forester cuts nearby trees and delivers timber. Stumps that remain in the ground can regrow.',
++ mine:'A Miner extracts stone and ore for construction and metalwork.',
++ store:'A Porter collects supply piles and brings them here. The settlement draws on this stock for construction, trade and daily work.',
++ builder:'Assign Builders here. They can haul supplies from the storehouse to staked projects and work at the site.',
++ market:'Buy and sell goods at a trading counter, or assign a Merchant and place a caravan order for another settlement.',
++ bank:'Stores the settlement’s gold and funds caravan purchases. Bankers handle civic pay and collections.',
++ tavern:'Serves food and drink when stocked. An Innkeeper brings provisions from storage, and traveling companies can lodge here.',
++ smith:'Forge and repair equipment, order supplies for town workers and recruits, or process iron at the workshop.',
++ barracks:'Enlist and equip melee recruits for this settlement.',
++ range:'Enlist and equip ranged recruits for this settlement.',
++ university:'Enlist and equip magic recruits for this settlement.',
++ tower:'A defensive position for ranged and magic units. Its walls protect the defenders while they fire.',
++ bloomery:'Turns wood into ash or charcoal and smelts ore into iron blooms for the Blacksmith.',
++ joinery:'Saws wood into boards and makes barrels, wheels and tannin bark for other workshops.',
++ tannery:'Steeps tannin bark, tans raw hides and cuts finished leather into straps.',
++ loomhouse:'Spins fiber into yarn and weaves it into cloth or canvas.',
++ dyehouse:'Makes dyestuff, dyes woven cloth and fulls cloth into a denser fabric.',
++ pottery:'Fires clay into construction bricks or earthenware pots.',
++ glassworks:'Melts sand into glass and shapes glass into bottles.',
++ gristmill:'Grinds grain into flour or coarse meal for the Bakehouse.',
++ bakehouse:'Mixes dough, bakes bread and cooks pottage for the settlement.',
++ farmstead:'Uses grain and water to sow and harvest a larger batch of grain.'
++});
++const buildingQuantity=stock=>Object.entries(stock??{}).filter(([,n])=>Number.isFinite(n)&&n>0)
++ .map(([k,n])=>n+' '+display(k)).join(', ')||'None';
++const buildingDuration=seconds=>{
++ if(seconds>0&&seconds<1)return '<1 s';
++ const rounded=Math.ceil(seconds*10-1e-8)/10;
++ return rounded+' s';
++};
++const buildingEstimate=(s,labor)=>buildingDuration(labor/Math.max(.1,realmOption(s,'workSpeed'))/REALM_PLAY_RATE);
++const buildingWorkTime=(s,labor)=>buildingEstimate(s,labor)+' of active work with 1 builder';
++
++/**
++ * Describes a catalog entry, or a placed building/site when entity is given.
++ * Values are plain text: callers own escaping and all presentation.
++ */
++export function describeRealmBuilding(world,key,entity=null){
++ if(typeof key!=='string'||!Object.hasOwn(BUILD,key))return null;
++ const def=BUILD[key],stats=[],s=world??{},title=def[0];
++ const stage=Number.isFinite(entity?.labor)&&entity.labor>0;
++ const timed=usesConstruction(s)||stage;
++ if(stage){
++  const required=entity.required??realmCost(s,def[1],'constructionCost'),delivered=entity.materials??{};
++  const remaining=Object.fromEntries(Object.entries(required).map(([k,n])=>[k,n-(delivered[k]??0)]));
++  const done=Number.isFinite(entity.work)?Math.max(0,Math.min(entity.labor,entity.work)):0;
++  stats.push(['Required materials',buildingQuantity(required)],['Delivered',buildingQuantity(delivered)],
++   ['Still needed on site',buildingQuantity(remaining)],['Progress',Math.floor(done/entity.labor*100)+'%']);
++  if(entity.state)stats.push(['Status',String(entity.state)]);
++  if(done<entity.labor)stats.push(['Active work remaining',buildingWorkTime(s,entity.labor-done)]);
++ }else{
++  stats.push(['Materials',buildingQuantity(realmCost(s,def[1],'constructionCost'))]);
++  if(timed)stats.push(['Labor',structureLabor(key)+' worker-seconds'],
++   ['Estimated build time',buildingWorkTime(s,structureLabor(key))]);
++  else stats.push(['Build time','Immediate once the site and materials are approved']);
++ }
++ if(timed){
++  const qualifier=s.retribution
++   ?'Starts once materials arrive and a hero or builder works at the site; time excludes travel and deliveries.'
++   :'Excludes travel and waiting for labor. Working alongside a resident can finish it sooner.';
++  stats.push(['Timing',stage&&entity.autonomous?'Excludes planning, travel and delivery; a crew on site can finish sooner.':qualifier]);
++ }
++ const people=entity?.id&&!stage?Object.values(s.people??{}).filter(n=>n.hp>0&&!n.dead):[];
++ if(entity&&!stage&&Number.isFinite(entity.hp))stats.push(['Condition',entity.hp>0?Math.ceil(entity.hp)+' HP':'Ruined']);
++ if(HOUSING.includes(key)){
++  const previous=HOUSING[HOUSING.indexOf(key)-1],next=HOUSING[HOUSING.indexOf(key)+1];
++  stats.push(['Resident capacity',String(def[3])]);
++  if(previous&&!entity)stats.push(['Placement','Upgrade a '+display(previous)+' in place']);
++  if(entity?.id&&!stage){
++   stats.push(['Residents',people.filter(n=>n.home===entity.id).length+' / '+def[3]]);
++   if(entity.reservedHome!=null)stats.push(['Reservation','Reserved for a player']);
++   if(next){
++    const waiting=Object.values(s.construction??{}).find(q=>q.target===entity.id);
++    stats.push(['Next upgrade',display(next)]);
++    if(waiting){
++     const left=Math.max(0,waiting.labor-(waiting.work??0));
++     stats.push(['Upgrade status',waiting.state??'Queued'],['Upgrade materials',buildingQuantity(waiting.required??realmCost(s,BUILD[next][1],'constructionCost'))]);
++     if(Number.isFinite(left)&&left>0)stats.push(['Upgrade work remaining',buildingWorkTime(s,left)]);
++    }else{
++     stats.push(['Upgrade materials',buildingQuantity(realmCost(s,BUILD[next][1],'constructionCost'))]);
++     if(timed)stats.push(['Upgrade estimate',buildingWorkTime(s,structureLabor(next))]);
++    }
++   }
++  }
++ }else if(Object.hasOwn(JOBS,key)){
++  stats.push(['Job',JOBS[key]]);
++  if(entity?.id&&!stage)stats.push(['Assigned workers',String(people.filter(n=>n.job===entity.id).length)]);
++ }
++ if(Object.hasOwn(MILITARY,key)){
++  const {line}=MILITARY[key];
++  stats.push(['Recruit class',line[0].toUpperCase()+line.slice(1)]);
++  if(entity?.id&&!stage)stats.push(['Recruits',String(people.filter(n=>n.unit?.base===entity.id).length)]);
++ }
++ if(key==='flag'&&entity?.id&&!stage)stats.push(['Claimed chunks',String(Object.values(s.claims??{}).filter(id=>id===entity.id).length)]);
++ if(key==='bank'&&entity&&!stage&&entity.stock)stats.push(['Gold in bank',String(entity.stock.gold??0)]);
++ const recipes=industryRecipes(key);
++ if(recipes.length){
++  stats.push(['Workshop outputs',recipes.map(recipe=>recipe.name).join(', ')]);
++  const seconds=recipes.map(recipe=>recipe.seconds);
++  const min=Math.min(...seconds),max=Math.max(...seconds);
++  stats.push(['Batch time',min===max?buildingDuration(max/REALM_PLAY_RATE):Math.round(min/REALM_PLAY_RATE)+'–'+Math.round(max/REALM_PLAY_RATE)+' s']);
++ }
++ return {title,description:buildingPurpose[key],stats};
++}
+--- /dev/null
++++ b/docs/realms/field-guide.mjs
+@@ -0,0 +1,198 @@
++import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
++import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
++import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
++import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
++import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
++import {describeRealmBuilding} from './field-buildings.mjs';
++import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
++
++const number=(x,d=1)=>Number.isFinite(x)?Math.round(x*10**d)/10**d:null;
++const quantities=pack=>Object.entries(pack??{}).filter(([,n])=>Number.isFinite(n)&&n>0).map(([k,n])=>n+' '+display(k)).join(' · ');
++const range=(v,max)=>v!=null?v+(max!=null?' / '+max:''):null;
++const caption=(title,description,stats=[])=>title?{title,description,stats:stats.filter(([,v])=>v!=null&&v!=='')}:null;
++const own=(o,k)=>o&&Object.hasOwn(o,k)?o[k]:null;
++const withRows=(card,...rows)=>card?{...card,stats:[...(card.stats??[]),...rows.filter(([,v])=>v!==null&&v!==undefined&&v!=='')]}:null;
++const notes={
++ hp:['Health','Reaching zero ends this character’s life. Food, rest, and healing can help you recover.'],
++ mana:['Mana','Casting uses mana. It gradually regenerates when spent.'],
++ stamina:['Stamina','Sprint, block, and swing with stamina. Walking recovers it; standing still recovers it faster.'],
++ food:['Food','Eat when hungry. Running out can damage your health.'],
++ water:['Water','Drink to stay hydrated. Running out can damage your health.'],
++ xp:['Experience','Earn experience through play. Every 50 XP advances your level.']
++};
++const buttonHelp={
++ live:'Create a realm on this host for multiplayer.',solo:'Start a new single-player world in this browser.',resume:'Continue the most recent realm saved in this browser.',
++ interact:'Talk to someone, use a nearby door, or use the selected object.',block:'Hold to guard against incoming attacks. Blocking consumes stamina.',attack:'Attack in the direction you face with your equipped weapon.',
++ touchSprint:'Toggle automatic sprinting. It starts again at 25 stamina and stops at zero.',fullscreen:'Switch between full-screen and windowed play.',
++ openMenu:'Open inventory, building, quests, and game settings.',menuClose:'Close the field menu.',menuBack:'Go back to the previous page.',close:'Close this window.',
++ pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
++ special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
++ build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
++ talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Review your controls and keyboard shortcuts.',
++ zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
++ undoFlag:'Remove the last point from your planned market boundary.',cancelAction:'Cancel the current action or wake from rest.',touchInspect:'Inspect the next tile you tap without using it.'
++};
++const actionHelp={
++ placement:'Choose where to stake out this structure.',upgrade:'Improve an existing structure in place.',road:'Choose the route for a road or bridge.',wall:'Place a modular wall section.',
++ gearEquip:'Equip this gear.',gearRepair:'Restore this gear’s durability at the forge.',gearSalvage:'Break this gear down at the forge.',
++ deploy:'Place the mini-ballista on suitable ground.',readySpell:'Use this spell for your primary attack.',learnSpell:'Learn the spell written on this scroll.',
++ deposit:'Move goods into this building’s storage.',withdraw:'Take goods out of this building’s storage.',party:'Invite this resident or release your companion.',
++ goto:'Set a walking destination to this spot.',residentGift:'Give this resident one item to earn favor.',packForage:'Turn this edible wild resource into ordinary food provisions.',
++ forge:'Order equipment at the forge.',gearPart:'Make one component at the forge.',gearRune:'Craft a rune that can be installed in compatible equipment.',
++ move:'Move this stack into or out of the trade basket.',commit:'Confirm the staged transactions and exchange the goods and gold.',
++ inspect:'Inspect the next tile you tap.',h:'Cast Heal with an equipped magical weapon.',r:'Cast a ward with an equipped magical weapon.'
++};
++function label(el){
++ const inner=el.querySelector?.('b,strong,.shop-stack-name')?.textContent;
++ return (inner||el.getAttribute('aria-label')||el.textContent||el.id).trim().replace(/\s+/g,' ').slice(0,100);
++}
++function itemCard(s,p,key,instance=null){return describeRealmItem(s,key,p,instance);}
++function recipeCard(s,p,k){
++ const r=own(INDUSTRY_RECIPES,k);
++ if(!r)return itemCard(s,p,k);
++ const base=itemCard(s,p,k);
++ return caption(r.name,k==='lockpick'?LOCKPICK_SKILL_TEXT:base?.description||'Process these ingredients into a finished batch.',
++  [['Output',r.count+' × '+r.name],['Workshop',display(r.station)],['Ingredients',quantities(r.inputs)],['Batch time',number(r.seconds/REALM_PLAY_RATE)+' sec active play'],['In your pack',p.pack?.[k]??0]]);
++}
++export function realmControlCard(s,p,el,context={}){
++ const a=el.dataset??{},act=a.act,id=a.tipId??a.id,section=a.tipKind??a.section,t=label(el);
++ if(a.meter&&own(notes,a.meter)){
++  const [title,details]=notes[a.meter],bar=el.querySelector('[role=meter]');
++  return caption(title,details,[['Current',range(bar?.getAttribute('aria-valuenow'),bar?.getAttribute('aria-valuemax'))]]);
++ }
++ if(['phase','climate'].includes(el.id)){
++  const c=realmClimate(s);
++  return caption(el.id==='climate'?'Weather and seasons':'Realm clock',el.id==='climate'?'Conditions change with the season and local weather.':'The realm clock drives daylight, work, and resource growth.',
++   [['Season',c.season+' · day '+c.day+' of '+c.length],['Weather',c.weather],['Temperature',c.temperature+'°C'],['Current time',context.clock]]);
++ }
++ if(el.id==='region')return caption('Current region','Your location and the settlement or wilderness around you.',[['Region',el.textContent.trim()]]);
++ if(el.id==='heroTitle'||el.id==='heroLevel')return caption(p.name??'Wayfarer','Your character in this realm.',[['Level',1+Math.floor((p.xp??0)/50)],['Experience',p.xp??0]]);
++ if(el.id==='zoomLabel')return caption('Map view','The map changes detail with zoom. Scroll or use the arrow keys.',[['Current',el.textContent.trim()]]);
++ const field=a.ruleKey??el.querySelector('[name]')?.name??el.name;
++ if(a.ruleSearch&&own(REALM_OPTIONS,field)){
++  const r=REALM_OPTIONS[field],v=el.querySelector('[name]')??el;
++  return caption(r.label,r.description,[['Current',v.value??realmOption(s,field)],['Default',r.default],['Range',r.min+' to '+r.max]]);
++ }
++ const ability=a.special??a.stat??a.statTip??a.spell;
++ if(ability){
++  const key=el.querySelector("kbd")?.textContent;
++  return withRows(describeRealmAbility(s,ability,p),["Shortcut",a.special&&key?"Shift+"+key:null],["Status",a.cooling==="true"?"Recovering":null]);
++ }
++ if(a.touchAction==='h'||a.touchAction==='r')return describeRealmAbility(s,a.touchAction==='h'?'heal':'shield',p);
++ if(a.rshopItem){
++  const base=itemCard(s,p,a.rshopItem);
++  return withRows(base,['At this counter',el.querySelector('.shop-stack-count')?.textContent],
++   ['Price',el.querySelector('small')?.textContent]);
++ }
++ if(section==='inventory'&&id){
++  const [kind,...split]=id.split(':'),key=split.join(':');
++  if(kind==='gear'||kind==='part'){
++   const g=own(kind==='gear'?p.gearItems:p.gearParts,key);
++   return g?itemCard(s,p,g.kind,g):null;
++  }
++  return itemCard(s,p,kind==='rune'?'rune:'+key:key);
++ }
++ if(section==='recipe'||act==='industry'&&a.item)return recipeCard(s,p,a.item??id);
++ if(section==='build'||act==='placement')return describeRealmBuilding(s,a.type??id);
++ if(['road','wall'].includes(act)&&['dirt','wood','stone'].includes(a.kind)){
++  const labor=a.kind==='stone'?4:2.5,material=a.kind==='dirt'?'Labor only':a.kind==='wood'?'1 wood':'1 stone';
++  return caption(display(a.kind)+' '+act,a.kind==='dirt'?'Choose dry ground for this route.':act==='road'?'This route can include eligible bridge crossings.':'Place along a clear boundary, leaving a gate for paths.',
++   [['Per segment',material],['Work per segment','~'+number(labor/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of active work']]);
++ }
++
++ if(section==='spellbook')return describeRealmAbility(s,id,p);
++ if(['storage','forgeParts'].includes(section))return itemCard(s,p,id);
++ if(section==='quests'){
++  const q=own(p.quests,id);
++  return q?caption(q.name,q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item)+'.':q.kind==='hunt'?'Defeat the foe at the marked location.':'Visit the marked survey point.'),[['Status',display(q.state)],['Distance',q.target?number(distance(q.target,p))+' tiles':null]]):
++   caption(t,'An exploration lead to a nearby settlement.');
++ }
++ const gear=own(p.gearItems,a.gear)||(act==='gearUnequip'?own(p.gearItems,p.gearEquipped?.[a.slot]):null);
++ if(gear)return withRows(itemCard(s,p,gear.kind,gear),['Action',own(actionHelp,act)]);
++ const personId=['converse','residentService','party','assign','npcQuest'].includes(act)?id:null;
++ const npc=own(s.people,personId);
++ if(npc)return personCard(s,p,npc);
++ const building=own(s.buildings,id);
++ if(building&&['upgrade','building','viewBuilding','muster','zoning'].includes(act))return describeRealmBuilding(s,building.type,building);
++ const item=a.item??(a.part?'part:'+a.part:null)??(a.rune?'rune:'+a.rune:null)??(act==='gearCommission'?a.kind:null)??(act==='deploy'?'ballista':null);
++ if(item)return withRows(itemCard(s,p,item),['Action',own(actionHelp,act)]);
++ if(el.classList.contains('loot-card')){
++  const btn=el.querySelector('[data-act][data-item],[data-tip-id],[data-gear],[data-part],[data-rune]');
++  const precise=btn&&realmControlCard(s,p,btn,context);if(precise)return precise;
++ }
++ if(el.classList.contains('rpg-balance'))return itemCard(s,p,'gold');
++ const native=a.tipNative,child=el.querySelector('.dim,small')?.textContent.trim();
++ const orders={charge:'Advance and engage nearby enemies.',hold:'Hold this position.',follow:'Follow the player in formation.'};
++ const kindHelp={melee:'Select close-combat troops.',ranged:'Select bow and crossbow troops.',magic:'Select spellcasters.'};
++ const description=own(buttonHelp,el.id)??own(actionHelp,act)??own(actionHelp,a.rshopCommand)??own(actionHelp,a.touchAction)??own(orders,a.order)??own(kindHelp,a.kind)??native??child;
++ const hotkey=el.querySelector('kbd')?.textContent;
++ if(description&&t)return caption(t,description,[['Shortcut',hotkey],['State',el.disabled?'Unavailable':null]]);
++ return null;
++}
++function personCard(s,p,n){
++ const party=n.party===p.role?'Your companion':n.event?'On an expedition':n.adventurer?'Tavern adventurer':n.watch||n.unit?'Town guard':n.advisor?'Settlement advisor':null;
++ const work=s.buildings?.[n.job];
++ return caption(n.name??'Resident',party??(n.settled?'A resident you can speak with.':'A visitor in the area.'),
++  [['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
++}
++function groundCard(s,x,y){
++ const t=terrain(s,x,y),b=REALM_BIOMES[realmBiomeAt(s,x,y)],road=roadAt(s,x,y),tier=roadTier(s,x,y);
++ const desc={grass:'Open land suitable for travel and building where flat.',forest:'Wooded ground with trees and forage.',hill:'Higher, sloping ground. A foundation may need leveling.',peak:'Steep high ground. It is not a build site.',sand:'Loose shoreline soil.',river:'A river channel that can carry water.',ocean:'The sea. Tides change its level.'};
++ return caption(tier?display(road??tier)+' '+(tier==='foot'?'path':'road'):b?.name??display(t),tier?
++  'A traveled route. Built roads and adequate bridges provide easier travel.':desc[t],
++  [['Terrain',display(t)],['Location',x+', '+y],['Ground height',number(groundHeight(s,x+.5,y+.5),2)],['Road class',tier?display(tier):null]]);
++}
++export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
++ if(!o){
++  const x=Math.floor(tile.x),y=Math.floor(tile.y),b=roomAt(s,tile.x,tile.y);
++  if(b){const card=describeRealmBuilding(s,b.type,b);return card?{...card,key:'building:'+b.id}:null;}
++  return {...groundCard(s,x,y),key:'terrain:'+x+','+y};
++ }
++ const {sel,id}=o,b=own(s.buildings,id);
++ let card;
++ if(sel==='building')card=describeRealmBuilding(s,b?.type??o.type,b);
++ if(sel==='door'){
++  const condition=b?.door?.hp!=null?b.door.hp<=0?'Broken':b.door.locked?'Locked':b.door.open?'Open':'Closed':null;
++  card=caption(display(b?.type??'Building')+' door',condition==='Locked'?'Knock, use a lockpick, or break it down.':'Interact to open or close this entrance.',
++   [['State',condition],['Door health',number(b?.door?.hp)],['Building',b?display(b.type):null]]);
++ }
++ if(sel==='person')card=personCard(s,p,own(s.people,id)??o);
++ if(sel==='partner'||sel==='hero'){
++  const n=own(s.players,o.role)??o;
++  card=caption(n.name??'Wayfarer',sel==='hero'?'Your character.':'Another player in this realm.',
++   [['Health',range(number(n.hp),realmOption(s,'heroHealth'))],['Weapon',n.weapon?display(n.weapon):null],['Armor',n.armor?display(n.armor):null]]);
++ }
++ if(sel==='project'){
++  const q=workSite(s,id)??o,raw=own(s.construction,id),cardBuilding=raw?.type?describeRealmBuilding(s,raw.type,raw):null;
++  card=cardBuilding??caption(q.label??o.label??'Work site','Supply the materials and complete the work on site.',
++   [['Status',q.state],['Required',quantities(q.required)||'Labor only'],['Delivered',quantities(q.materials)||'None'],
++    ['Labor',Number.isFinite(q.labor)?number(q.work??0)+' / '+q.labor:null],
++    ['Time remaining',q.labor!=null?'~'+number(Math.max(0,q.labor-(q.work??0))/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of work':null]]);
++ }
++ if(sel==='node'){
++  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=q?.kind??o.kind??nodeAt(s,x,y);
++  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
++   tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
++   bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
++   spring:'Collect water while the source has a supply.',water:'Collect water if there is enough here.'};
++  card=caption(species?.name??display(q?.deposit??k),desc[k]??'A wild resource.',
++   [['Available',Number.isFinite(q?.amount)?range(q.amount,q.cap):['water','spring'].includes(k)?waterAt(s,x,y):null],
++    ['Food',q?.food],['Fiber',k==='grass'?q?.amount:q?.fiber],['Yield',q?.deposit?display(q.deposit):null],
++    ['Growth',q?.growth!=null?Math.round(q.growth*100)+'%':null]]);
++ }
++ if(sel==='enemy'){
++  const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
++  const hints=[[/Chieftain/i,'Attracts nearby rival warbands and can take command of their survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
++   [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
++  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
++   ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
++ }
++ if(sel==='drop'){
++  const drop=own(s.drops,id)??o;
++  card=caption('Dropped supplies',canTakeDrop(s,p,drop)?'Gather the supplies if you are within reach.':'These supplies belong to someone else.',[['Contents',quantities(drop.pack)]]);
++ }
++ if(sel==='ballista')card=itemCard(s,p,'ballista',o.gearItem);
++ if(sel==='bed')card=caption('Bed',canUseBed(s,p,o)?'Rest here and let time pass.':'You cannot use this bed. Stay somewhere you have permission.');
++ if(sel==='site')card=caption(o.name??o.label??'Settlement','Explore the settlement to discover residents, trade, and quests.',[['Type',display(o.kind)],['Distance',number(distance(p,o))+' tiles']]);
++ return card?{...card,key:sel+':'+(id??[o.x,o.y].join(','))}:null;
++}
+--- /dev/null
++++ b/docs/realms/field-items.mjs
+@@ -0,0 +1,165 @@
++// Read-only tooltip descriptors for both realm editions. Stats are label/value pairs.
++import {display,GEAR,WEAPONS,REALM_SPELLS,STATS} from './rules.mjs';
++import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearCraftRank,gearStats,gearEquippedItem,gearRefinedPartCost} from './gear.mjs';
++import {INDUSTRY_ITEMS,INDUSTRY_FOOD,INDUSTRY_RECIPES,REALM_FORAGE,LOCKPICK_SKILL_TEXT} from './industry.mjs';
++import {realmOption,realmCost} from './world.mjs';
++
++const read=(object,key)=>object&&Object.hasOwn(object,key)?object[key]:null;
++const opt=(world,key)=>realmOption(world,key)??1;
++const fmt=n=>String(Math.round(n*100)/100);
++const duration=n=>fmt(n)+' s';
++const quantities=counts=>Object.entries(counts??{}).map(([k,n])=>n+' × '+display(k)).join(', ')||'None';
++const spellCost=(s,n)=>Math.round(n*opt(s,'spellCost'));
++const description=(title,text,stats=[])=>({title,description:text,stats});
++const effects=s=>opt(s,'healingPower');
++const nameStat=k=>read(STATS,k)?.[0]??display(k);
++const weaponTime=(s,t,line)=>duration(opt(s,'attackRecovery')*(s?.combatRules===2?Math.max(.87,t)*1.4*(line==='melee'?.5:1):t));
++
++const ordinary={
++ wood:'A basic material for construction and crafting, and fuel for several workshops.',
++ stone:'Used in buildings, stone roads, walls, and crafting.',
++ dirt:'Use it to raise terrain, fill excavations, or shape a building site.',
++ ore:'Raw metal ore. Smelt it at a bloomery or use it in basic forge recipes.',
++ crystal:'A magical material for spell implements and forge runes.',
++ fiber:'Used for binding gear, making arrows, and spinning yarn.',
++ food:'A ration you can eat, cook with, or stock in a settlement.',
++ water:'Drink it to restore thirst, or use it in recipes and farming.',
++ seed:'Plant a tree on suitable open ground outdoors.',
++ gold:'Currency for market purchases and paid services.',
++ arrows:'Ammunition fired by longbows.',
++ bolts:'Ammunition fired by crossbows and deployed mini-ballistae.',
++ sand:'Melt it with ash and charcoal at a glassworks.',
++ clay:'Fire it into bricks or pots at a potter’s kiln.',
++ hide:'Take it to a tannery to make leather.',
++ lockpick:'Use it at a locked door to try opening the lock.'
++};
++const arms={
++ quarterstaff:'A two-handed melee staff with a longer reach than most hand weapons.',
++ axe:'A melee weapon with a hard hit. For forestry, use a hatchet instead.',
++ sword:'A forged melee blade with a sweeping strike.',
++ gauntlet:'Iron knuckle plates for close-range melee.',
++ bow:'Fires arrows in the direction you aim.',
++ crossbow:'Fires bolts and takes longer to ready again than a longbow.',
++ ballista:'Deploy it on clear, dry ground; stand beside it to aim and fire bolts.',
++ wand:'A magic implement that can cast learned spells, Heal, and Shield.',
++ spellstaff:'A magic staff with a stronger primary attack and a longer reach than a wand.',
++ book:'A spellcasting grimoire, not a consumable scroll.',
++ armor:'Mail protects you from damage when equipped.',
++ leathers:'Leather armor reduces damage when equipped.',
++ robes:'Runespun robes grant a small amount of armor defense.',
++ hatchet:'A forestry tool. Equipping a modular hatchet can improve wood yield where batch harvesting applies.',
++ pick:'A mining tool. Equipping a modular pick can improve stone yield where batch mining applies.',
++ shovel:'Equip a working modular shovel to reduce the stamina cost of excavating terrain.'
++};
++
++function spell(s,key,p){
++ const def=read(REALM_SPELLS,key),int=p?.stats?.intelligence??1;
++ if(key==='heal')return description('Heal','Restore health to yourself or an injured living ally nearby. Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,17)],['Healing',fmt((27+int*2)*effects(s))+' HP'],['Range','6 tiles'],['Recovery',duration(1.6*opt(s,'attackRecovery'))]]);
++ if(key==='shield')return description('Shield','Give yourself a ward that absorbs missile hits until depleted. Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,21)],['Ward strength',fmt((28+int*3)*effects(s))+' HP'],['Recovery',duration(1.6*opt(s,'attackRecovery'))]]);
++ if(!def)return null;
++ const base=read(WEAPONS,p?.weapon),gear=p&&gearEquippedItem(p,'weapon');
++ const d=base?.line==='magic'&&(!gear||gear.durability>0)?Math.max(1,(gear?gearStats(gear)?.damage??base.damage:base.damage)+def.damage-WEAPONS.wand.damage):null;
++ return description(def.name,def.description+' Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,def.mana)],['Range',fmt(def.range)+' tiles'],
++  [d===null?'Base damage (wand)':'Base damage (equipped)',fmt(d??def.damage)],
++  ['Recovery',weaponTime(s,def.time,'magic')],...(def.blast?[['Impact radius',fmt(def.blast)+' tiles']]:[]),
++  ['Learned',p?.learnedSpells?.includes(key)?'Yes':p?'No':'From its scroll']]);
++}
++
++function equipment(s,k,data,item){
++ const value=item&&gearStats(item),stats=[];
++ if(data.line){
++  stats.push(['Type',display(data.line)],['Base damage',fmt(value?value.damage:data.damage)],
++   ['Reach',fmt(value?value.reach:data.range)+' tiles'],['Damage stat',nameStat(data.stat)]);
++  if(!value||value.durability>0)stats.push(['Recovery',weaponTime(s,data.time,data.line)]);
++  if(data.ammo)stats.push(['Ammo per shot',opt(s,'ammoUse')+' '+display(data.ammo).toLowerCase()]);
++  if(data.line==='magic') stats.push(['Primary attack mana',spellCost(s,s?.combatRules===2?Math.max(8,data.mana??10):data.mana??0)]);
++  if(data.line==='melee')stats.push(['Stamina per attack',s?.combatRules===2?7:4]);
++ }else if(data.defense) stats.push(['Defense',fmt(value?value.defense:data.defense)]);
++ if(value){
++  stats.push(['Grade',GEAR_RARITIES[item.rarity]??'Common'],
++   ['Durability',value.durability+' / '+value.maxDurability],['Condition',value.condition+'%']);
++  if(data.slot==='tool'&&k!=='shovel')stats.push(['Tool yield rating',value.yield]);
++  if(k==='shovel'&&value.durability>0)stats.push(['Excavation stamina',Math.max(1,5-value.yield)]);
++  if(item.sockets?.length)stats.push(['Rune slots',item.sockets.map(x=>read(GEAR_RUNES,x)?.name??'Empty').join(' · ')]);
++ }else if(data.cost){
++  stats.push(['Basic craft',quantities(realmCost(s,data.cost,'gearCost'))]);
++  const slots=read(GEAR_BLUEPRINTS,k)?.slots;
++  if(slots?.length)stats.push(['Forge parts',slots.map(x=>GEAR_PARTS[x].name).join(', ')]);
++ }
++ return description(data.name,(arms[k]??'Equipment for your character.')+(value?.durability===0?' Broken; repair it at a forge.':''),stats);
++}
++
++export function describeRealmItem(s,key,p=null,instance=null){
++ if(key&&typeof key==='object'){instance=key;key=key.kind??key.id;}
++ key=String(key??'');
++ const [prefix,id]=key.includes(':')?key.split(/:(.*)/s,2):['',key];
++ if(prefix==='spell')return describeRealmAbility(s,id,p);
++ if(prefix==='stat'||prefix==='special'||prefix==='ability')return describeRealmAbility(s,id,p);
++ const gearInstance=read(p?.gearItems,id),partInstance=read(p?.gearParts,id);
++ if(typeof instance==='string')instance=read(p?.gearItems,instance)??read(p?.gearParts,instance);
++ const obj=instance??gearInstance??partInstance,k=obj?.kind??id;
++ const part=read(GEAR_PARTS,k),rune=read(GEAR_RUNES,k),gear=read(GEAR,k);
++ if(prefix==='rune'&&rune||!part&&!gear&&rune&&(!read(REALM_SPELLS,k)||prefix==='rune')){
++  const extra=k==='reach'?[['Reach bonus','+0.18 tiles melee / +1.3 tiles ranged or magic']]:[];
++  return description(rune.name,rune.description+'. Fit it to a compatible socket at a forge.',[
++   ['Fits',rune.slot==='any'?'Any equipment':display(rune.slot)],...extra,['Forge materials',quantities(realmCost(s,rune.cost,'gearCost'))]]);
++ }
++ if(prefix==='part'||part&&!gear&&!read(INDUSTRY_ITEMS,k)||obj&&part&&!obj.parts){
++  if(!part)return description(display(k),'Forge component.');
++  const refined=gearRefinedPartCost(k),stats=[['Crafting stat',nameStat(part.stat)]];
++  if(obj)stats.push(['Grade',GEAR_RARITIES[obj.rarity]??'Common'],['Potency',fmt(obj.potency)],['Durability contribution',obj.durability]);
++  else if(p)stats.push(['Current crafting rank',gearCraftRank(p,k)+' / 10']);
++  stats.push(['Forge materials',quantities(realmCost(s,part.cost,'gearCost'))]);
++  if(refined)stats.push(['Refined alternative',quantities(realmCost(s,refined,'gearCost'))]);
++  return description(part.name,'Assemble this component into compatible gear at a forge. Its quality helps determine the finished item’s stats.',stats);
++ }
++ if(gear)return equipment(s,k,gear,obj);
++ const knownSpell=Object.keys(REALM_SPELLS).find(x=>REALM_SPELLS[x].scroll===k);
++ if(knownSpell){
++  const info=spell(s,knownSpell,p);
++  return description(info.title+' scroll','Use once to permanently learn '+info.title+'. '+info.description,info.stats);
++ }
++ if(read(REALM_SPELLS,k)||k==='heal'||k==='shield')return describeRealmAbility(s,k,p);
++ const rec=read(INDUSTRY_RECIPES,k),meal=read(INDUSTRY_FOOD,k),nutrient=k==='water'?'Thirst':k==='food'||meal?'Food':null,stats=[];
++ if(nutrient)stats.push([nutrient+' restored',fmt((meal??36)*opt(s,k==='water'?'waterRestore':'foodRestore'))]);
++ if(rec){
++  stats.push(['Workshop',display(rec.station)],['Batch',rec.count+' × '+rec.name],
++   ['Ingredients',quantities(rec.inputs)],['Work time',duration(rec.seconds)]);
++  if(k==='lockpick')stats.push(['Forge requirement',LOCKPICK_SKILL_TEXT]);
++ }
++ const inPack=read(p?.pack,k);if(Number.isFinite(inPack))stats.push(['In pack',inPack]);
++ const text=read(ordinary,k)??(read(REALM_FORAGE,k)?'Eat this fruit or pack it into a ration for cooking, trade, or town stores.':meal?'Eat it to replenish food.':rec?'A workshop product that can be stored or traded.':read(INDUSTRY_ITEMS,k)?'A material for workshops, storage, and trade.':'Inventory item.');
++ return description(display(k),text,stats);
++}
++
++const passive={
++ strength:'Boosts damage for equipment that uses Strength.',
++ perception:'At rank 4, uncovers more terrain while exploring. Also boosts the damage of weapons that use Perception.',
++ endurance:'At rank 4, reduces hunger and thirst drain by 20%. Also boosts weapons that use Endurance.',
++ charisma:'Rally helps nearby party members and other heroes.',
++ intelligence:'Improves Heal and Shield, and the damage of weapons that use Intelligence.',
++ agility:'At rank 4, adds 10% regular movement speed. Also boosts damage for weapons that use Agility.',
++ luck:'Fortune empowers your next attack. In legacy combat, rank also increases natural critical chance.'
++};
++export function describeRealmAbility(s,key,p=null){
++ const k=String(key??'').replace(/^(special|ability|stat|spell):/,'');
++ const sp=spell(s,k,p);if(sp)return sp;
++ const def=read(STATS,k);if(!def)return description(display(k),'Character ability.');
++ const [title,ability]=def,scale=effects(s),duels=s?.combatRules===2;
++ const details={
++  strength:['A stronger melee strike.',[['Effect',duels?'1.30× weapon damage and a wider arc':'Targeted heavy attack']]],
++  perception:['Extends sight and ranged reach while active.',[['Ranged reach','+4 tiles'],['Duration','22 s']]],
++  endurance:['Recover health and stamina, and temporarily take less combat damage.',[['Healing',fmt(30*scale)+' HP'],['Stamina','+40'],['Protection','10 s']]],
++  charisma:['Heal and hasten nearby party members and allied heroes.',[
++   ['Party healing',fmt(40*scale)+' HP within 10 tiles'],['Hero healing',fmt(15*scale)+' HP within 8 tiles'],['Haste','20 s for party; 12 s for heroes']]],
++  intelligence:['Restore mana and empower your next magic attack.',[['Mana','+40'],['Damage bonus',duels?'1.30× weapon damage':'1.50× weapon damage'],['Expires after','25 s']]],
++  agility:['Move faster temporarily.',[['Movement','+35%'],['Duration','18 s']]],
++  luck:['Make your next attack a critical hit.',[['Critical bonus',duels?'1.55× weapon damage':'1.75× weapon damage'],['Expires after','35 s']]]
++ }[k];
++ return description(ability,details[0]+' '+passive[k],[
++  ['S.P.E.C.I.A.L.',title],['Unlocks at',title+' 4'],...(p?[['Current rank',(p.stats?.[k]??1)+' / 7']]:[]),
++  ...details[1],['Ability cooldown','35 s']]);
++}
+--- a/docs/realms/gear-ui.mjs
++++ b/docs/realms/gear-ui.mjs
+@@ -35,18 +35,18 @@
+  if(tab==='parts'){
+   const cards=forgeParts(p);
+   return '<p class="dim">Craft and assemble these at a forge. A part is used up only when the complete item is assembled.</p>'+
+-   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
++   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="part:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
+  }
+  if(tab==='runes'){
+   const runes=Object.entries(p.gearRunes??{}).filter(([k,n])=>n>0&&GEAR_RUNES[k]);
+   return '<p class="dim">Runes are made and installed at a forge.</p>'+
+-   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
++   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
+  }
+  const items=forgeItems(p),ids=new Set(Object.values(p.gearEquipped??{}));
+  return '<p class="dim">Assembled gear has its own durability, parts and sockets. Visit a forge for repairs and runes.</p>'+
+   (items.length?'<div class="loot-grid">'+items.map(g=>{
+    const slot=GEAR[g.kind]?.slot??'weapon';
+-   return '<article class="loot-card"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
++   return '<article class="loot-card" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+     '<details><summary>Components</summary>'+Object.values(g.parts??{}).map(v=>typeof v==='object'?'<small>'+forgeEscape(partCaption(v))+'</small>':'').join('')+'</details>'+
+     (g.kind==='ballista'?forgeButton('Deploy','deploy',{gear:g.id}):ids.has(g.id)?forgeButton('Unequip','gearUnequip',{slot:slot==='tool'?g.kind:slot}):forgeButton('Equip','gearEquip',{gear:g.id}))+ '</article>';
+   }).join('')+'</div>':emptyForge('No assembled gear. Craft components at a forge first.'));
+@@ -85,9 +85,9 @@
+  if(tab==='runes'){
+   const items=forgeItems(p),g=items.find(v=>v.id===state.gearFocus)??items[0];
+   const selector=g?'<label class="forge-select">Equipment <select data-gear-change="gearFocus">'+items.map(item=>'<option value="'+forgeEscape(item.id)+'"'+(item===g?' selected':'')+'>'+forgeEscape(forgeLabel(item)+' · '+rarityName(item.rarity)+' · '+item.id)+'</option>').join('')+'</select></label>':'';
+-  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
++  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
+    forgeButton('Craft '+r.name,'gearRune',{id:b.id,rune:k})+'</article>').join('')+'</div><h3>Socket or repair</h3>'+selector+
+-   (g?'<article class="loot-card forge-focus"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
++   (g?'<article class="loot-card forge-focus" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+      (g.sockets??[]).map((socket,i)=>'<div class="socket-row"><b>Slot '+(i+1)+'</b>'+ (socket?forgeEscape(GEAR_RUNES[socket]?.name??socket):
+       Object.entries(p.gearRunes??{}).filter(([r,n])=>n>0&&compatibleRune(r,g)).map(([r])=>forgeButton('Set '+GEAR_RUNES[r].name,'gearSocket',{id:b.id,gear:g.id,rune:r,socket:i})).join('')||'<small>No compatible crafted rune.</small>')+'</div>').join('')+
+       (g.durability<g.maxDurability?forgeButton('Repair · '+forgeQty(gearRepairCost(s,g)),'gearRepair',{id:b.id,gear:g.id}):'')+
+--- /dev/null
++++ b/docs/realms/hover-card.mjs
+@@ -0,0 +1,127 @@
++export const REALM_HOVER_DELAY=2200;
++const pointerSlop=5;
++const interactive='button,summary,a[href],select,output,[data-meter],[data-tip-id],[data-stat-tip],[data-rule-search],.loot-card,.rpg-balance,.rpg-entry,.rpg-detail,#phase,#climate,#region,#heroTitle,#heroLevel,#zoomLabel';
++export function hoverCardPosition(point,size,viewport){
++ const gap=14,edge=8;
++ const clamp=(x,low,high)=>Math.min(Math.max(low,high),Math.max(low,x));
++ let x=point.x+gap,y=point.y+gap;
++ if(x+size.width>viewport.right-edge&&point.x-gap-size.width>=viewport.left+edge)x=point.x-gap-size.width;
++ if(y+size.height>viewport.bottom-edge&&point.y-gap-size.height>=viewport.top+edge)y=point.y-gap-size.height;
++ return {left:clamp(x,viewport.left+edge,viewport.right-edge-size.width),top:clamp(y,viewport.top+edge,viewport.bottom-edge-size.height)};
++}
++const tipText=n=>String(n??'').trim().slice(0,420);
++export function createRealmHover({canvas,dialog,control,map}){
++ const d=canvas.ownerDocument,w=d.defaultView,tag=d.createElement('aside');
++ tag.id='realmHoverCard';tag.className='realm-hover-card';tag.setAttribute('role','tooltip');tag.hidden=true;
++ d.body.append(tag);
++ let pending=null,armed=null,open=null,signature='',keyboard=false,generation=0;
++ const appendDesc=(e,on)=>{
++  if(!e||e===canvas)return;
++  const tokens=(e.getAttribute('aria-describedby')??'').split(/\s+/).filter(k=>k&&k!==tag.id);
++  if(on)tokens.push(tag.id);
++  if(tokens.length)e.setAttribute('aria-describedby',tokens.join(' '));else e.removeAttribute('aria-describedby');
++ };
++ function stop(){
++  generation++;
++  if(pending!=null)w.clearTimeout(pending);pending=null;
++  if(open){w.clearTimeout(open.timer);appendDesc(open.el,false);}
++  open=null;armed=null;tag.hidden=true;signature='';
++ }
++ const match=(e)=>e===canvas?canvas:e?.closest?.(interactive)??null;
++ const ident=e=>{
++  if(e===canvas)return 'world';
++  if(!e)return null;
++  const a=e.dataset;
++  // Rendered inventory lists and HUD rows may be replaced while the
++  // pointer stands still. Use their action and stable data, not identity.
++  const key=[e.id,a.act,a.section,a.id,a.tipId,a.tipKind,a.statTip,a.special,a.stat,a.rshopItem,a.rshopSide,a.meter,a.item,a.type,a.kind,a.rshopCommand,a.touchAction,e.name];
++  return key.some(Boolean)?key.join('|'):(e.getAttribute('aria-label')??e.textContent)?.trim().slice(0,90);
++ };
++ const inside=e=>!!dialog?.open&&dialog.contains(e);
++ function eligible(e){return !!e?.isConnected&&(!dialog?.open||inside(e))&&!e.closest('[hidden]');}
++ function render(card,el,x,y){
++  const info=(card.stats??[]).filter(pair=>Array.isArray(pair)&&pair[1]!=null&&pair[1]!=='').slice(0,10).map(pair=>pair.map(tipText));
++  const key=JSON.stringify([card.title,card.description,info]);
++  const root=inside(el)?dialog:d.fullscreenElement??d.body;
++  if(tag.parentNode!==root)root.append(tag);
++  if(key!==signature){
++   signature=key;
++   const header=d.createElement('strong');header.textContent=tipText(card.title);
++   tag.replaceChildren(header);
++   if(card.description){const p=d.createElement('p');p.textContent=tipText(card.description);tag.append(p);}
++   if(info.length){
++    const dl=d.createElement('dl');
++    for(const [label,value] of info){
++     const row=d.createElement('div'),dt=d.createElement('dt'),dd=d.createElement('dd');
++     dt.textContent=label;dd.textContent=value;row.append(dt,dd);dl.append(row);
++    }
++    tag.append(dl);
++   }
++  }
++  tag.hidden=false;
++  const vv=w.visualViewport,area={left:vv?.offsetLeft??0,top:vv?.offsetTop??0,right:(vv?.offsetLeft??0)+(vv?.width??w.innerWidth),
++   bottom:(vv?.offsetTop??0)+(vv?.height??w.innerHeight)};
++  const pos=hoverCardPosition({x,y},tag.getBoundingClientRect(),area);
++  tag.style.left=pos.left+'px';tag.style.top=pos.top+'px';
++ }
++ function lookup(e){
++  const native=e.getAttribute('title');
++  if(native){e.dataset.tipNative=native;e.removeAttribute('title');}
++  return e;
++ }
++ function pointTarget(q){
++  if(q.focus)return match(d.activeElement);
++  return match(d.elementFromPoint(q.x,q.y));
++ }
++ function show(q,serial,review=false){
++  if(generation!==serial)return;
++  const el=pointTarget(q);
++  if(!eligible(el)||ident(el)!==q.key){stop();return;}
++  let x=q.x,y=q.y;
++  if(q.focus){const r=el.getBoundingClientRect();x=r.left+Math.min(r.width,100)*.6;y=r.bottom;}
++  const card=el===canvas?map(x,y):control(lookup(el));
++  if(!card?.title){stop();return;}
++  // If a character walks out from under a stationary cursor, don't silently
++  // substitute a different object that the player has not hovered yet.
++  if(review&&el===canvas&&open?.key!==card.key){arm(el,q.x,q.y);return;}
++  if(open?.el!==el){appendDesc(open?.el,false);appendDesc(el,true);}
++  render(card,el,x,y);
++  open={el,key:card.key,timer:w.setTimeout(()=>show(q,serial,true),680)};
++ }
++ function arm(el,x,y,focus=false){
++  stop();
++  if(!eligible(el))return;
++  const key=ident(el);if(!key)return;
++  lookup(el);
++  armed={el,key,x,y,focus,baseX:x,baseY:y};
++  const q=armed,serial=generation;
++  pending=w.setTimeout(()=>{pending=null;show(q,serial);},REALM_HOVER_DELAY);
++ }
++ function point(e){
++  if(e.pointerType!=='mouse'&&e.pointerType!=='pen')return;
++  keyboard=false;
++  const el=match(e.target);
++  if(!el||!eligible(el)||e.buttons){stop();return;}
++  if(!armed||armed.focus||armed.key!==ident(el)||el===canvas&&Math.hypot(armed.baseX-e.clientX,armed.baseY-e.clientY)>pointerSlop)
++   arm(el,e.clientX,e.clientY);
++  else{armed.x=e.clientX;armed.y=e.clientY;}
++ }
++ function focus(e){
++  if(!keyboard)return;
++  const el=match(e.target);
++  if(el&&el!==canvas)arm(el,0,0,true);
++ }
++ d.addEventListener('pointermove',point,{passive:true,capture:true});
++ d.addEventListener('pointerover',point,{passive:true,capture:true});
++ d.addEventListener('pointerout',e=>{
++  const next=match(e.relatedTarget);if(armed&&(!next||ident(next)!==armed.key))stop();
++ },true);
++ for(const event of ['pointerdown','dragstart','wheel','scroll','pointercancel','visibilitychange'])d.addEventListener(event,stop,{passive:true,capture:true});
++ d.addEventListener('focusin',focus,true);
++ d.addEventListener('focusout',()=>{if(armed?.focus)stop();},true);
++ d.addEventListener('keydown',e=>{keyboard=true;stop();if(e.key!=='Escape'&&e.key!=='Tab'&&e.key.startsWith('Arrow'))focus(e);},true);
++ dialog?.addEventListener('close',stop);
++ w.addEventListener('blur',stop);
++ w.addEventListener('resize',stop,{passive:true});
++ return {hide:stop};
++}
+--- a/docs/realms/hud-ui.mjs
++++ b/docs/realms/hud-ui.mjs
+@@ -33,7 +33,7 @@
+   bar.dataset.moves=fingerprint;
+   bar.innerHTML=moves.map(o=>{
+    const [tone,path]=glyphs[o.stat];
+-   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" title="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
++   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" data-tip-native="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
+   }).join('');
+  }
+  for(const o of moves){
+--- a/docs/realms/industry-ui.mjs
++++ b/docs/realms/industry-ui.mjs
+@@ -14,7 +14,7 @@
+  }
+  out+='<p class="dim">A batch uses the listed goods from your pack. Bring raw hides and grain from farm markets; dig sand or clay from suitable ground.</p>';
+  if(b.type==='farmstead')out+='<p class="dim">Reserve a grain from your previous harvest for seed.</p>';
+- return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
++ return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card" data-tip-kind="recipe" data-tip-id="'+esc(r.item)+'"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
+   esc(Object.entries(r.inputs).map(([k,n])=>n+' '+display(k)+' ('+(p.pack[k]??0)+' in pack)').join(' · ')+' · '+r.seconds+' s')+'</small>'+
+   (r.item==='lockpick'?'<small>'+esc(LOCKPICK_SKILL_TEXT)+'</small>':'')+
+   (r.item!=='lockpick'||lockpickCraftReady(p)?button(r.label,{act:'industry',id:b.id,mode:'start',item:r.item}):'')+'</article>').join('')+'</div>';
+--- a/docs/realms/rpg-menu.mjs
++++ b/docs/realms/rpg-menu.mjs
+@@ -83,7 +83,7 @@
+   '<span><b>'+rpgEsc(v.name)+'</b><small>'+rpgEsc(v.label??'')+'</small></span>'+
+   (v.marked?'<span class="rpg-equipped" aria-hidden="true">◆</span>':'')+
+   (v.tag?'<span class="rpg-entry-tag"'+(v.rarity!=null?' data-rarity="'+Number(v.rarity)+'"':'')+'>'+rpgEsc(v.tag)+'</span>':'')+'</button>').join('')+
+-  '</div><section class="rpg-detail" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
++  '</div><section class="rpg-detail" data-tip-kind="'+rpgEsc(section)+'" data-tip-id="'+rpgEsc(item.id)+'" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
+   '<div class="rpg-kicker">'+rpgEsc(item.label??'')+'</div><h3>'+rpgEsc(item.name)+'</h3>'+
+   (item.marked?'<p class="rpg-equipped">◆ '+rpgEsc(item.markLabel??'Equipped')+'</p>':'')+
+   (item.info?.length?'<dl class="rpg-stats">'+item.info.map(([k,v])=>'<div><dt>'+rpgEsc(k)+'</dt><dd>'+rpgEsc(v)+'</dd></div>').join('')+'</dl>':'')+
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,3 +1,5 @@
++import {createRealmHover} from './hover-card.mjs';
++import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+ import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
+ import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+@@ -697,6 +699,20 @@
+  if(!explored(me(),x,y))return null;
+  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
+ }
++createRealmHover({
++ canvas,dialog:$('dialog'),
++ control:el=>realmControlCard(s,me(),el,{clock:$('phase')?.textContent}),
++ map:(clientX,clientY)=>{
++  if(!mode||!s||!me()||$('dialog').open||drag||placing||cam.fp&&document.pointerLockElement!==canvas)return null;
++  const pt=screen({clientX,clientY});
++  if(!Number.isFinite(pt.x+pt.y)||cam.fp&&!pt.hit||!fogShown(cam.mist,pt.x,pt.y,1)||!explored(me(),pt.x,pt.y))return null;
++  const eye={...me(),...interpolated.get(me().id)};
++  const projected=mapPoint(eye.x,eye.y,.54);
++  const hit=targetAt(pt)??(!cam.fp&&Math.hypot(pt.px-projected.x,pt.py-projected.y)<Math.max(5,cam.scale*.28)?{...eye,sel:'hero'}:null);
++  if(hit&&!fogShown(cam.mist,hit.x,hit.y,1))return null;
++  return realmWorldCard(s,me(),hit,pt,{resourceNodeAt});
++ }
++});
+ function mapPress(e,isPointer=false){
+  if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
+  if(cam.fp){
+@@ -1019,7 +1035,7 @@
+  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
+  const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
+  if(biome)climateElement.textContent+=' · '+biome.name;
+- climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
++ climateElement.dataset.tipNative='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
+  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
+  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+@@ -1061,7 +1077,7 @@
+ }
+ function special(p){
+  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
+- Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
++ Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row" data-stat-tip="'+k+'"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
+   (p.points&&p.stats[k]<7?button('+1 point',{act:'stat',stat:k}):'')+
+   (p.stats[k]>=4?'<span class=unlocked-label>On action bar</span>':'')+'</div>').join('');
+ }
+@@ -1323,7 +1339,7 @@
+   return '<details data-option-group="'+esc(name)+'"'+(opened?' open':'')+'><summary>'+esc(name)+' · '+fields.length+'</summary>'+
+    fields.map(([key,f])=>{
+     const value=realmOption(source,key);
+-    return '<label class="rule-field" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
++    return '<label class="rule-field" data-rule-key="'+esc(key)+'" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
+      (edit?'<input aria-label="'+esc(f.label)+'" name="'+esc(key)+'" type="number" required min="'+f.min+'" max="'+f.max+'" step="'+f.step+'" value="'+value+'">':'<output>'+esc(value)+'</output>')+'</label>';
+    }).join('')+'</details>';
+  }).join('');
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -242,3 +242,19 @@
+ .minimal-shell .talk-compose{display:flex;gap:7px;align-items:center}
+ .minimal-shell .talk-compose input{min-width:0;flex:1}
+ .minimal-shell .talk-status:empty{display:none}
++
++.realm-hover-card {
++ position:fixed; z-index:2147483000; pointer-events:none; box-sizing:border-box;
++ width:max-content; max-width:min(22.5rem,calc(100vw - 1rem)); max-height:calc(100dvh - 1rem);
++ overflow:hidden; margin:0; padding:.68rem .78rem .72rem;
++ border:1px solid #a28758; border-radius:8px; background:#171c1cf5; color:#eee7d8;
++ box-shadow:0 .38rem 1.15rem #0009; font: .84rem/1.32 system-ui,sans-serif; text-align:left;
++ overflow-wrap:anywhere; white-space:normal;
++}
++.realm-hover-card[hidden] { display:none!important; }
++.realm-hover-card strong { display:block; color:#f1cd88; font-size:.95rem; }
++.realm-hover-card p { margin:.32rem 0 0; color:#ddd6c8; }
++.realm-hover-card dl { margin:.4rem 0 0; padding-top:.35rem; border-top:1px solid #82714975; }
++.realm-hover-card dl div { display:grid; grid-template-columns:minmax(4rem, 1fr) minmax(5.2rem, 1.4fr); gap:.55rem; padding:.055rem 0; }
++.realm-hover-card dt { color:#c2b394; }
++.realm-hover-card dd { margin:0; color:#f5eedf; text-align:right; }
+--- /dev/null
++++ b/host/public/realms/field-buildings.mjs
+@@ -0,0 +1,116 @@
++import {BUILD,HOUSING,JOBS,MILITARY,structureLabor,display} from './rules.mjs';
++import {realmOption,realmCost} from './world.mjs';
++import {usesConstruction,REALM_PLAY_RATE} from './sim.mjs';
++import {industryRecipes} from './industry.mjs';
++
++const buildingPurpose=Object.freeze({
++ flag:'Claims nearby neutral land for a settlement. Use the banner to manage roads, walls and military formations.',
++ tent:'Basic shelter for one resident. A settlement with food and water can use vacant housing to attract visitors.',
++ hovel:'A permanent dwelling with room for two residents. Upgrade an existing Tent on suitable ground.',
++ house:'A two-story dwelling. Upgrade an existing Hovel on suitable ground.',
++ home:'The largest residential upgrade, with three stories. Upgrade an existing House on suitable ground.',
++ gatherer:'A Gatherer brings food and water to the settlement from nearby sources.',
++ lumber:'A Forester cuts nearby trees and delivers timber. Stumps that remain in the ground can regrow.',
++ mine:'A Miner extracts stone and ore for construction and metalwork.',
++ store:'A Porter collects supply piles and brings them here. The settlement draws on this stock for construction, trade and daily work.',
++ builder:'Assign Builders here. They can haul supplies from the storehouse to staked projects and work at the site.',
++ market:'Buy and sell goods at a trading counter, or assign a Merchant and place a caravan order for another settlement.',
++ bank:'Stores the settlement’s gold and funds caravan purchases. Bankers handle civic pay and collections.',
++ tavern:'Serves food and drink when stocked. An Innkeeper brings provisions from storage, and traveling companies can lodge here.',
++ smith:'Forge and repair equipment, order supplies for town workers and recruits, or process iron at the workshop.',
++ barracks:'Enlist and equip melee recruits for this settlement.',
++ range:'Enlist and equip ranged recruits for this settlement.',
++ university:'Enlist and equip magic recruits for this settlement.',
++ tower:'A defensive position for ranged and magic units. Its walls protect the defenders while they fire.',
++ bloomery:'Turns wood into ash or charcoal and smelts ore into iron blooms for the Blacksmith.',
++ joinery:'Saws wood into boards and makes barrels, wheels and tannin bark for other workshops.',
++ tannery:'Steeps tannin bark, tans raw hides and cuts finished leather into straps.',
++ loomhouse:'Spins fiber into yarn and weaves it into cloth or canvas.',
++ dyehouse:'Makes dyestuff, dyes woven cloth and fulls cloth into a denser fabric.',
++ pottery:'Fires clay into construction bricks or earthenware pots.',
++ glassworks:'Melts sand into glass and shapes glass into bottles.',
++ gristmill:'Grinds grain into flour or coarse meal for the Bakehouse.',
++ bakehouse:'Mixes dough, bakes bread and cooks pottage for the settlement.',
++ farmstead:'Uses grain and water to sow and harvest a larger batch of grain.'
++});
++const buildingQuantity=stock=>Object.entries(stock??{}).filter(([,n])=>Number.isFinite(n)&&n>0)
++ .map(([k,n])=>n+' '+display(k)).join(', ')||'None';
++const buildingDuration=seconds=>{
++ if(seconds>0&&seconds<1)return '<1 s';
++ const rounded=Math.ceil(seconds*10-1e-8)/10;
++ return rounded+' s';
++};
++const buildingEstimate=(s,labor)=>buildingDuration(labor/Math.max(.1,realmOption(s,'workSpeed'))/REALM_PLAY_RATE);
++const buildingWorkTime=(s,labor)=>buildingEstimate(s,labor)+' of active work with 1 builder';
++
++/**
++ * Describes a catalog entry, or a placed building/site when entity is given.
++ * Values are plain text: callers own escaping and all presentation.
++ */
++export function describeRealmBuilding(world,key,entity=null){
++ if(typeof key!=='string'||!Object.hasOwn(BUILD,key))return null;
++ const def=BUILD[key],stats=[],s=world??{},title=def[0];
++ const stage=Number.isFinite(entity?.labor)&&entity.labor>0;
++ const timed=usesConstruction(s)||stage;
++ if(stage){
++  const required=entity.required??realmCost(s,def[1],'constructionCost'),delivered=entity.materials??{};
++  const remaining=Object.fromEntries(Object.entries(required).map(([k,n])=>[k,n-(delivered[k]??0)]));
++  const done=Number.isFinite(entity.work)?Math.max(0,Math.min(entity.labor,entity.work)):0;
++  stats.push(['Required materials',buildingQuantity(required)],['Delivered',buildingQuantity(delivered)],
++   ['Still needed on site',buildingQuantity(remaining)],['Progress',Math.floor(done/entity.labor*100)+'%']);
++  if(entity.state)stats.push(['Status',String(entity.state)]);
++  if(done<entity.labor)stats.push(['Active work remaining',buildingWorkTime(s,entity.labor-done)]);
++ }else{
++  stats.push(['Materials',buildingQuantity(realmCost(s,def[1],'constructionCost'))]);
++  if(timed)stats.push(['Labor',structureLabor(key)+' worker-seconds'],
++   ['Estimated build time',buildingWorkTime(s,structureLabor(key))]);
++  else stats.push(['Build time','Immediate once the site and materials are approved']);
++ }
++ if(timed){
++  const qualifier=s.retribution
++   ?'Starts once materials arrive and a hero or builder works at the site; time excludes travel and deliveries.'
++   :'Excludes travel and waiting for labor. Working alongside a resident can finish it sooner.';
++  stats.push(['Timing',stage&&entity.autonomous?'Excludes planning, travel and delivery; a crew on site can finish sooner.':qualifier]);
++ }
++ const people=entity?.id&&!stage?Object.values(s.people??{}).filter(n=>n.hp>0&&!n.dead):[];
++ if(entity&&!stage&&Number.isFinite(entity.hp))stats.push(['Condition',entity.hp>0?Math.ceil(entity.hp)+' HP':'Ruined']);
++ if(HOUSING.includes(key)){
++  const previous=HOUSING[HOUSING.indexOf(key)-1],next=HOUSING[HOUSING.indexOf(key)+1];
++  stats.push(['Resident capacity',String(def[3])]);
++  if(previous&&!entity)stats.push(['Placement','Upgrade a '+display(previous)+' in place']);
++  if(entity?.id&&!stage){
++   stats.push(['Residents',people.filter(n=>n.home===entity.id).length+' / '+def[3]]);
++   if(entity.reservedHome!=null)stats.push(['Reservation','Reserved for a player']);
++   if(next){
++    const waiting=Object.values(s.construction??{}).find(q=>q.target===entity.id);
++    stats.push(['Next upgrade',display(next)]);
++    if(waiting){
++     const left=Math.max(0,waiting.labor-(waiting.work??0));
++     stats.push(['Upgrade status',waiting.state??'Queued'],['Upgrade materials',buildingQuantity(waiting.required??realmCost(s,BUILD[next][1],'constructionCost'))]);
++     if(Number.isFinite(left)&&left>0)stats.push(['Upgrade work remaining',buildingWorkTime(s,left)]);
++    }else{
++     stats.push(['Upgrade materials',buildingQuantity(realmCost(s,BUILD[next][1],'constructionCost'))]);
++     if(timed)stats.push(['Upgrade estimate',buildingWorkTime(s,structureLabor(next))]);
++    }
++   }
++  }
++ }else if(Object.hasOwn(JOBS,key)){
++  stats.push(['Job',JOBS[key]]);
++  if(entity?.id&&!stage)stats.push(['Assigned workers',String(people.filter(n=>n.job===entity.id).length)]);
++ }
++ if(Object.hasOwn(MILITARY,key)){
++  const {line}=MILITARY[key];
++  stats.push(['Recruit class',line[0].toUpperCase()+line.slice(1)]);
++  if(entity?.id&&!stage)stats.push(['Recruits',String(people.filter(n=>n.unit?.base===entity.id).length)]);
++ }
++ if(key==='flag'&&entity?.id&&!stage)stats.push(['Claimed chunks',String(Object.values(s.claims??{}).filter(id=>id===entity.id).length)]);
++ if(key==='bank'&&entity&&!stage&&entity.stock)stats.push(['Gold in bank',String(entity.stock.gold??0)]);
++ const recipes=industryRecipes(key);
++ if(recipes.length){
++  stats.push(['Workshop outputs',recipes.map(recipe=>recipe.name).join(', ')]);
++  const seconds=recipes.map(recipe=>recipe.seconds);
++  const min=Math.min(...seconds),max=Math.max(...seconds);
++  stats.push(['Batch time',min===max?buildingDuration(max/REALM_PLAY_RATE):Math.round(min/REALM_PLAY_RATE)+'–'+Math.round(max/REALM_PLAY_RATE)+' s']);
++ }
++ return {title,description:buildingPurpose[key],stats};
++}
+--- /dev/null
++++ b/host/public/realms/field-guide.mjs
+@@ -0,0 +1,198 @@
++import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
++import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
++import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
++import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
++import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
++import {describeRealmBuilding} from './field-buildings.mjs';
++import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
++
++const number=(x,d=1)=>Number.isFinite(x)?Math.round(x*10**d)/10**d:null;
++const quantities=pack=>Object.entries(pack??{}).filter(([,n])=>Number.isFinite(n)&&n>0).map(([k,n])=>n+' '+display(k)).join(' · ');
++const range=(v,max)=>v!=null?v+(max!=null?' / '+max:''):null;
++const caption=(title,description,stats=[])=>title?{title,description,stats:stats.filter(([,v])=>v!=null&&v!=='')}:null;
++const own=(o,k)=>o&&Object.hasOwn(o,k)?o[k]:null;
++const withRows=(card,...rows)=>card?{...card,stats:[...(card.stats??[]),...rows.filter(([,v])=>v!==null&&v!==undefined&&v!=='')]}:null;
++const notes={
++ hp:['Health','Reaching zero ends this character’s life. Food, rest, and healing can help you recover.'],
++ mana:['Mana','Casting uses mana. It gradually regenerates when spent.'],
++ stamina:['Stamina','Sprint, block, and swing with stamina. Walking recovers it; standing still recovers it faster.'],
++ food:['Food','Eat when hungry. Running out can damage your health.'],
++ water:['Water','Drink to stay hydrated. Running out can damage your health.'],
++ xp:['Experience','Earn experience through play. Every 50 XP advances your level.']
++};
++const buttonHelp={
++ live:'Create a realm on this host for multiplayer.',solo:'Start a new single-player world in this browser.',resume:'Continue the most recent realm saved in this browser.',
++ interact:'Talk to someone, use a nearby door, or use the selected object.',block:'Hold to guard against incoming attacks. Blocking consumes stamina.',attack:'Attack in the direction you face with your equipped weapon.',
++ touchSprint:'Toggle automatic sprinting. It starts again at 25 stamina and stops at zero.',fullscreen:'Switch between full-screen and windowed play.',
++ openMenu:'Open inventory, building, quests, and game settings.',menuClose:'Close the field menu.',menuBack:'Go back to the previous page.',close:'Close this window.',
++ pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
++ special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
++ build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
++ talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Review your controls and keyboard shortcuts.',
++ zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
++ undoFlag:'Remove the last point from your planned market boundary.',cancelAction:'Cancel the current action or wake from rest.',touchInspect:'Inspect the next tile you tap without using it.'
++};
++const actionHelp={
++ placement:'Choose where to stake out this structure.',upgrade:'Improve an existing structure in place.',road:'Choose the route for a road or bridge.',wall:'Place a modular wall section.',
++ gearEquip:'Equip this gear.',gearRepair:'Restore this gear’s durability at the forge.',gearSalvage:'Break this gear down at the forge.',
++ deploy:'Place the mini-ballista on suitable ground.',readySpell:'Use this spell for your primary attack.',learnSpell:'Learn the spell written on this scroll.',
++ deposit:'Move goods into this building’s storage.',withdraw:'Take goods out of this building’s storage.',party:'Invite this resident or release your companion.',
++ goto:'Set a walking destination to this spot.',residentGift:'Give this resident one item to earn favor.',packForage:'Turn this edible wild resource into ordinary food provisions.',
++ forge:'Order equipment at the forge.',gearPart:'Make one component at the forge.',gearRune:'Craft a rune that can be installed in compatible equipment.',
++ move:'Move this stack into or out of the trade basket.',commit:'Confirm the staged transactions and exchange the goods and gold.',
++ inspect:'Inspect the next tile you tap.',h:'Cast Heal with an equipped magical weapon.',r:'Cast a ward with an equipped magical weapon.'
++};
++function label(el){
++ const inner=el.querySelector?.('b,strong,.shop-stack-name')?.textContent;
++ return (inner||el.getAttribute('aria-label')||el.textContent||el.id).trim().replace(/\s+/g,' ').slice(0,100);
++}
++function itemCard(s,p,key,instance=null){return describeRealmItem(s,key,p,instance);}
++function recipeCard(s,p,k){
++ const r=own(INDUSTRY_RECIPES,k);
++ if(!r)return itemCard(s,p,k);
++ const base=itemCard(s,p,k);
++ return caption(r.name,k==='lockpick'?LOCKPICK_SKILL_TEXT:base?.description||'Process these ingredients into a finished batch.',
++  [['Output',r.count+' × '+r.name],['Workshop',display(r.station)],['Ingredients',quantities(r.inputs)],['Batch time',number(r.seconds/REALM_PLAY_RATE)+' sec active play'],['In your pack',p.pack?.[k]??0]]);
++}
++export function realmControlCard(s,p,el,context={}){
++ const a=el.dataset??{},act=a.act,id=a.tipId??a.id,section=a.tipKind??a.section,t=label(el);
++ if(a.meter&&own(notes,a.meter)){
++  const [title,details]=notes[a.meter],bar=el.querySelector('[role=meter]');
++  return caption(title,details,[['Current',range(bar?.getAttribute('aria-valuenow'),bar?.getAttribute('aria-valuemax'))]]);
++ }
++ if(['phase','climate'].includes(el.id)){
++  const c=realmClimate(s);
++  return caption(el.id==='climate'?'Weather and seasons':'Realm clock',el.id==='climate'?'Conditions change with the season and local weather.':'The realm clock drives daylight, work, and resource growth.',
++   [['Season',c.season+' · day '+c.day+' of '+c.length],['Weather',c.weather],['Temperature',c.temperature+'°C'],['Current time',context.clock]]);
++ }
++ if(el.id==='region')return caption('Current region','Your location and the settlement or wilderness around you.',[['Region',el.textContent.trim()]]);
++ if(el.id==='heroTitle'||el.id==='heroLevel')return caption(p.name??'Wayfarer','Your character in this realm.',[['Level',1+Math.floor((p.xp??0)/50)],['Experience',p.xp??0]]);
++ if(el.id==='zoomLabel')return caption('Map view','The map changes detail with zoom. Scroll or use the arrow keys.',[['Current',el.textContent.trim()]]);
++ const field=a.ruleKey??el.querySelector('[name]')?.name??el.name;
++ if(a.ruleSearch&&own(REALM_OPTIONS,field)){
++  const r=REALM_OPTIONS[field],v=el.querySelector('[name]')??el;
++  return caption(r.label,r.description,[['Current',v.value??realmOption(s,field)],['Default',r.default],['Range',r.min+' to '+r.max]]);
++ }
++ const ability=a.special??a.stat??a.statTip??a.spell;
++ if(ability){
++  const key=el.querySelector("kbd")?.textContent;
++  return withRows(describeRealmAbility(s,ability,p),["Shortcut",a.special&&key?"Shift+"+key:null],["Status",a.cooling==="true"?"Recovering":null]);
++ }
++ if(a.touchAction==='h'||a.touchAction==='r')return describeRealmAbility(s,a.touchAction==='h'?'heal':'shield',p);
++ if(a.rshopItem){
++  const base=itemCard(s,p,a.rshopItem);
++  return withRows(base,['At this counter',el.querySelector('.shop-stack-count')?.textContent],
++   ['Price',el.querySelector('small')?.textContent]);
++ }
++ if(section==='inventory'&&id){
++  const [kind,...split]=id.split(':'),key=split.join(':');
++  if(kind==='gear'||kind==='part'){
++   const g=own(kind==='gear'?p.gearItems:p.gearParts,key);
++   return g?itemCard(s,p,g.kind,g):null;
++  }
++  return itemCard(s,p,kind==='rune'?'rune:'+key:key);
++ }
++ if(section==='recipe'||act==='industry'&&a.item)return recipeCard(s,p,a.item??id);
++ if(section==='build'||act==='placement')return describeRealmBuilding(s,a.type??id);
++ if(['road','wall'].includes(act)&&['dirt','wood','stone'].includes(a.kind)){
++  const labor=a.kind==='stone'?4:2.5,material=a.kind==='dirt'?'Labor only':a.kind==='wood'?'1 wood':'1 stone';
++  return caption(display(a.kind)+' '+act,a.kind==='dirt'?'Choose dry ground for this route.':act==='road'?'This route can include eligible bridge crossings.':'Place along a clear boundary, leaving a gate for paths.',
++   [['Per segment',material],['Work per segment','~'+number(labor/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of active work']]);
++ }
++
++ if(section==='spellbook')return describeRealmAbility(s,id,p);
++ if(['storage','forgeParts'].includes(section))return itemCard(s,p,id);
++ if(section==='quests'){
++  const q=own(p.quests,id);
++  return q?caption(q.name,q.description??(q.kind==='supplies'?'Bring '+q.qty+' '+display(q.item)+'.':q.kind==='hunt'?'Defeat the foe at the marked location.':'Visit the marked survey point.'),[['Status',display(q.state)],['Distance',q.target?number(distance(q.target,p))+' tiles':null]]):
++   caption(t,'An exploration lead to a nearby settlement.');
++ }
++ const gear=own(p.gearItems,a.gear)||(act==='gearUnequip'?own(p.gearItems,p.gearEquipped?.[a.slot]):null);
++ if(gear)return withRows(itemCard(s,p,gear.kind,gear),['Action',own(actionHelp,act)]);
++ const personId=['converse','residentService','party','assign','npcQuest'].includes(act)?id:null;
++ const npc=own(s.people,personId);
++ if(npc)return personCard(s,p,npc);
++ const building=own(s.buildings,id);
++ if(building&&['upgrade','building','viewBuilding','muster','zoning'].includes(act))return describeRealmBuilding(s,building.type,building);
++ const item=a.item??(a.part?'part:'+a.part:null)??(a.rune?'rune:'+a.rune:null)??(act==='gearCommission'?a.kind:null)??(act==='deploy'?'ballista':null);
++ if(item)return withRows(itemCard(s,p,item),['Action',own(actionHelp,act)]);
++ if(el.classList.contains('loot-card')){
++  const btn=el.querySelector('[data-act][data-item],[data-tip-id],[data-gear],[data-part],[data-rune]');
++  const precise=btn&&realmControlCard(s,p,btn,context);if(precise)return precise;
++ }
++ if(el.classList.contains('rpg-balance'))return itemCard(s,p,'gold');
++ const native=a.tipNative,child=el.querySelector('.dim,small')?.textContent.trim();
++ const orders={charge:'Advance and engage nearby enemies.',hold:'Hold this position.',follow:'Follow the player in formation.'};
++ const kindHelp={melee:'Select close-combat troops.',ranged:'Select bow and crossbow troops.',magic:'Select spellcasters.'};
++ const description=own(buttonHelp,el.id)??own(actionHelp,act)??own(actionHelp,a.rshopCommand)??own(actionHelp,a.touchAction)??own(orders,a.order)??own(kindHelp,a.kind)??native??child;
++ const hotkey=el.querySelector('kbd')?.textContent;
++ if(description&&t)return caption(t,description,[['Shortcut',hotkey],['State',el.disabled?'Unavailable':null]]);
++ return null;
++}
++function personCard(s,p,n){
++ const party=n.party===p.role?'Your companion':n.event?'On an expedition':n.adventurer?'Tavern adventurer':n.watch||n.unit?'Town guard':n.advisor?'Settlement advisor':null;
++ const work=s.buildings?.[n.job];
++ return caption(n.name??'Resident',party??(n.settled?'A resident you can speak with.':'A visitor in the area.'),
++  [['Work',work?display(work.type):null],['Duty',party],['Health',range(number(n.hp),n.maxHp)],['Favor',residentFavor(p,n)+' / 100'],['Equipment',n.weapon?display(n.weapon):n.watch?.issued?display(n.watch.issued):null]]);
++}
++function groundCard(s,x,y){
++ const t=terrain(s,x,y),b=REALM_BIOMES[realmBiomeAt(s,x,y)],road=roadAt(s,x,y),tier=roadTier(s,x,y);
++ const desc={grass:'Open land suitable for travel and building where flat.',forest:'Wooded ground with trees and forage.',hill:'Higher, sloping ground. A foundation may need leveling.',peak:'Steep high ground. It is not a build site.',sand:'Loose shoreline soil.',river:'A river channel that can carry water.',ocean:'The sea. Tides change its level.'};
++ return caption(tier?display(road??tier)+' '+(tier==='foot'?'path':'road'):b?.name??display(t),tier?
++  'A traveled route. Built roads and adequate bridges provide easier travel.':desc[t],
++  [['Terrain',display(t)],['Location',x+', '+y],['Ground height',number(groundHeight(s,x+.5,y+.5),2)],['Road class',tier?display(tier):null]]);
++}
++export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
++ if(!o){
++  const x=Math.floor(tile.x),y=Math.floor(tile.y),b=roomAt(s,tile.x,tile.y);
++  if(b){const card=describeRealmBuilding(s,b.type,b);return card?{...card,key:'building:'+b.id}:null;}
++  return {...groundCard(s,x,y),key:'terrain:'+x+','+y};
++ }
++ const {sel,id}=o,b=own(s.buildings,id);
++ let card;
++ if(sel==='building')card=describeRealmBuilding(s,b?.type??o.type,b);
++ if(sel==='door'){
++  const condition=b?.door?.hp!=null?b.door.hp<=0?'Broken':b.door.locked?'Locked':b.door.open?'Open':'Closed':null;
++  card=caption(display(b?.type??'Building')+' door',condition==='Locked'?'Knock, use a lockpick, or break it down.':'Interact to open or close this entrance.',
++   [['State',condition],['Door health',number(b?.door?.hp)],['Building',b?display(b.type):null]]);
++ }
++ if(sel==='person')card=personCard(s,p,own(s.people,id)??o);
++ if(sel==='partner'||sel==='hero'){
++  const n=own(s.players,o.role)??o;
++  card=caption(n.name??'Wayfarer',sel==='hero'?'Your character.':'Another player in this realm.',
++   [['Health',range(number(n.hp),realmOption(s,'heroHealth'))],['Weapon',n.weapon?display(n.weapon):null],['Armor',n.armor?display(n.armor):null]]);
++ }
++ if(sel==='project'){
++  const q=workSite(s,id)??o,raw=own(s.construction,id),cardBuilding=raw?.type?describeRealmBuilding(s,raw.type,raw):null;
++  card=cardBuilding??caption(q.label??o.label??'Work site','Supply the materials and complete the work on site.',
++   [['Status',q.state],['Required',quantities(q.required)||'Labor only'],['Delivered',quantities(q.materials)||'None'],
++    ['Labor',Number.isFinite(q.labor)?number(q.work??0)+' / '+q.labor:null],
++    ['Time remaining',q.labor!=null?'~'+number(Math.max(0,q.labor-(q.work??0))/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of work':null]]);
++ }
++ if(sel==='node'){
++  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=q?.kind??o.kind??nodeAt(s,x,y);
++  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
++   tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
++   bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
++   spring:'Collect water while the source has a supply.',water:'Collect water if there is enough here.'};
++  card=caption(species?.name??display(q?.deposit??k),desc[k]??'A wild resource.',
++   [['Available',Number.isFinite(q?.amount)?range(q.amount,q.cap):['water','spring'].includes(k)?waterAt(s,x,y):null],
++    ['Food',q?.food],['Fiber',k==='grass'?q?.amount:q?.fiber],['Yield',q?.deposit?display(q.deposit):null],
++    ['Growth',q?.growth!=null?Math.round(q.growth*100)+'%':null]]);
++ }
++ if(sel==='enemy'){
++  const n=own(s.foes,id)??o,name=n.creature??o.label??'Hostile';
++  const hints=[[/Chieftain/i,'Attracts nearby rival warbands and can take command of their survivors.'],[/Goblin/i,'Quick and lightly built. Nearby allies may answer a shout.'],[/Orc/i,'A strong fighter. Nearby warband members can rally to it.'],
++   [/ooze/i,'Attacks on contact and can absorb another ooze it defeats.'],[/raptor/i,'Often moves and hunts in a group.']];
++  card=caption(name,hints.find(([re])=>re.test(name))?.[1]??'A hostile creature. Watch its movement before engaging.',[['Health',range(number(n.hp),n.maxHp)],
++   ['Fighting style',n.tier===1?'Melee':n.tier===2?'Ranged':n.tier===3?'Magic':null],['Distance',number(distance(p,o))+' tiles']]);
++ }
++ if(sel==='drop'){
++  const drop=own(s.drops,id)??o;
++  card=caption('Dropped supplies',canTakeDrop(s,p,drop)?'Gather the supplies if you are within reach.':'These supplies belong to someone else.',[['Contents',quantities(drop.pack)]]);
++ }
++ if(sel==='ballista')card=itemCard(s,p,'ballista',o.gearItem);
++ if(sel==='bed')card=caption('Bed',canUseBed(s,p,o)?'Rest here and let time pass.':'You cannot use this bed. Stay somewhere you have permission.');
++ if(sel==='site')card=caption(o.name??o.label??'Settlement','Explore the settlement to discover residents, trade, and quests.',[['Type',display(o.kind)],['Distance',number(distance(p,o))+' tiles']]);
++ return card?{...card,key:sel+':'+(id??[o.x,o.y].join(','))}:null;
++}
+--- /dev/null
++++ b/host/public/realms/field-items.mjs
+@@ -0,0 +1,165 @@
++// Read-only tooltip descriptors for both realm editions. Stats are label/value pairs.
++import {display,GEAR,WEAPONS,REALM_SPELLS,STATS} from './rules.mjs';
++import {GEAR_BLUEPRINTS,GEAR_PARTS,GEAR_RUNES,GEAR_RARITIES,gearCraftRank,gearStats,gearEquippedItem,gearRefinedPartCost} from './gear.mjs';
++import {INDUSTRY_ITEMS,INDUSTRY_FOOD,INDUSTRY_RECIPES,REALM_FORAGE,LOCKPICK_SKILL_TEXT} from './industry.mjs';
++import {realmOption,realmCost} from './world.mjs';
++
++const read=(object,key)=>object&&Object.hasOwn(object,key)?object[key]:null;
++const opt=(world,key)=>realmOption(world,key)??1;
++const fmt=n=>String(Math.round(n*100)/100);
++const duration=n=>fmt(n)+' s';
++const quantities=counts=>Object.entries(counts??{}).map(([k,n])=>n+' × '+display(k)).join(', ')||'None';
++const spellCost=(s,n)=>Math.round(n*opt(s,'spellCost'));
++const description=(title,text,stats=[])=>({title,description:text,stats});
++const effects=s=>opt(s,'healingPower');
++const nameStat=k=>read(STATS,k)?.[0]??display(k);
++const weaponTime=(s,t,line)=>duration(opt(s,'attackRecovery')*(s?.combatRules===2?Math.max(.87,t)*1.4*(line==='melee'?.5:1):t));
++
++const ordinary={
++ wood:'A basic material for construction and crafting, and fuel for several workshops.',
++ stone:'Used in buildings, stone roads, walls, and crafting.',
++ dirt:'Use it to raise terrain, fill excavations, or shape a building site.',
++ ore:'Raw metal ore. Smelt it at a bloomery or use it in basic forge recipes.',
++ crystal:'A magical material for spell implements and forge runes.',
++ fiber:'Used for binding gear, making arrows, and spinning yarn.',
++ food:'A ration you can eat, cook with, or stock in a settlement.',
++ water:'Drink it to restore thirst, or use it in recipes and farming.',
++ seed:'Plant a tree on suitable open ground outdoors.',
++ gold:'Currency for market purchases and paid services.',
++ arrows:'Ammunition fired by longbows.',
++ bolts:'Ammunition fired by crossbows and deployed mini-ballistae.',
++ sand:'Melt it with ash and charcoal at a glassworks.',
++ clay:'Fire it into bricks or pots at a potter’s kiln.',
++ hide:'Take it to a tannery to make leather.',
++ lockpick:'Use it at a locked door to try opening the lock.'
++};
++const arms={
++ quarterstaff:'A two-handed melee staff with a longer reach than most hand weapons.',
++ axe:'A melee weapon with a hard hit. For forestry, use a hatchet instead.',
++ sword:'A forged melee blade with a sweeping strike.',
++ gauntlet:'Iron knuckle plates for close-range melee.',
++ bow:'Fires arrows in the direction you aim.',
++ crossbow:'Fires bolts and takes longer to ready again than a longbow.',
++ ballista:'Deploy it on clear, dry ground; stand beside it to aim and fire bolts.',
++ wand:'A magic implement that can cast learned spells, Heal, and Shield.',
++ spellstaff:'A magic staff with a stronger primary attack and a longer reach than a wand.',
++ book:'A spellcasting grimoire, not a consumable scroll.',
++ armor:'Mail protects you from damage when equipped.',
++ leathers:'Leather armor reduces damage when equipped.',
++ robes:'Runespun robes grant a small amount of armor defense.',
++ hatchet:'A forestry tool. Equipping a modular hatchet can improve wood yield where batch harvesting applies.',
++ pick:'A mining tool. Equipping a modular pick can improve stone yield where batch mining applies.',
++ shovel:'Equip a working modular shovel to reduce the stamina cost of excavating terrain.'
++};
++
++function spell(s,key,p){
++ const def=read(REALM_SPELLS,key),int=p?.stats?.intelligence??1;
++ if(key==='heal')return description('Heal','Restore health to yourself or an injured living ally nearby. Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,17)],['Healing',fmt((27+int*2)*effects(s))+' HP'],['Range','6 tiles'],['Recovery',duration(1.6*opt(s,'attackRecovery'))]]);
++ if(key==='shield')return description('Shield','Give yourself a ward that absorbs missile hits until depleted. Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,21)],['Ward strength',fmt((28+int*3)*effects(s))+' HP'],['Recovery',duration(1.6*opt(s,'attackRecovery'))]]);
++ if(!def)return null;
++ const base=read(WEAPONS,p?.weapon),gear=p&&gearEquippedItem(p,'weapon');
++ const d=base?.line==='magic'&&(!gear||gear.durability>0)?Math.max(1,(gear?gearStats(gear)?.damage??base.damage:base.damage)+def.damage-WEAPONS.wand.damage):null;
++ return description(def.name,def.description+' Requires an equipped magic implement.',[
++  ['Mana',spellCost(s,def.mana)],['Range',fmt(def.range)+' tiles'],
++  [d===null?'Base damage (wand)':'Base damage (equipped)',fmt(d??def.damage)],
++  ['Recovery',weaponTime(s,def.time,'magic')],...(def.blast?[['Impact radius',fmt(def.blast)+' tiles']]:[]),
++  ['Learned',p?.learnedSpells?.includes(key)?'Yes':p?'No':'From its scroll']]);
++}
++
++function equipment(s,k,data,item){
++ const value=item&&gearStats(item),stats=[];
++ if(data.line){
++  stats.push(['Type',display(data.line)],['Base damage',fmt(value?value.damage:data.damage)],
++   ['Reach',fmt(value?value.reach:data.range)+' tiles'],['Damage stat',nameStat(data.stat)]);
++  if(!value||value.durability>0)stats.push(['Recovery',weaponTime(s,data.time,data.line)]);
++  if(data.ammo)stats.push(['Ammo per shot',opt(s,'ammoUse')+' '+display(data.ammo).toLowerCase()]);
++  if(data.line==='magic') stats.push(['Primary attack mana',spellCost(s,s?.combatRules===2?Math.max(8,data.mana??10):data.mana??0)]);
++  if(data.line==='melee')stats.push(['Stamina per attack',s?.combatRules===2?7:4]);
++ }else if(data.defense) stats.push(['Defense',fmt(value?value.defense:data.defense)]);
++ if(value){
++  stats.push(['Grade',GEAR_RARITIES[item.rarity]??'Common'],
++   ['Durability',value.durability+' / '+value.maxDurability],['Condition',value.condition+'%']);
++  if(data.slot==='tool'&&k!=='shovel')stats.push(['Tool yield rating',value.yield]);
++  if(k==='shovel'&&value.durability>0)stats.push(['Excavation stamina',Math.max(1,5-value.yield)]);
++  if(item.sockets?.length)stats.push(['Rune slots',item.sockets.map(x=>read(GEAR_RUNES,x)?.name??'Empty').join(' · ')]);
++ }else if(data.cost){
++  stats.push(['Basic craft',quantities(realmCost(s,data.cost,'gearCost'))]);
++  const slots=read(GEAR_BLUEPRINTS,k)?.slots;
++  if(slots?.length)stats.push(['Forge parts',slots.map(x=>GEAR_PARTS[x].name).join(', ')]);
++ }
++ return description(data.name,(arms[k]??'Equipment for your character.')+(value?.durability===0?' Broken; repair it at a forge.':''),stats);
++}
++
++export function describeRealmItem(s,key,p=null,instance=null){
++ if(key&&typeof key==='object'){instance=key;key=key.kind??key.id;}
++ key=String(key??'');
++ const [prefix,id]=key.includes(':')?key.split(/:(.*)/s,2):['',key];
++ if(prefix==='spell')return describeRealmAbility(s,id,p);
++ if(prefix==='stat'||prefix==='special'||prefix==='ability')return describeRealmAbility(s,id,p);
++ const gearInstance=read(p?.gearItems,id),partInstance=read(p?.gearParts,id);
++ if(typeof instance==='string')instance=read(p?.gearItems,instance)??read(p?.gearParts,instance);
++ const obj=instance??gearInstance??partInstance,k=obj?.kind??id;
++ const part=read(GEAR_PARTS,k),rune=read(GEAR_RUNES,k),gear=read(GEAR,k);
++ if(prefix==='rune'&&rune||!part&&!gear&&rune&&(!read(REALM_SPELLS,k)||prefix==='rune')){
++  const extra=k==='reach'?[['Reach bonus','+0.18 tiles melee / +1.3 tiles ranged or magic']]:[];
++  return description(rune.name,rune.description+'. Fit it to a compatible socket at a forge.',[
++   ['Fits',rune.slot==='any'?'Any equipment':display(rune.slot)],...extra,['Forge materials',quantities(realmCost(s,rune.cost,'gearCost'))]]);
++ }
++ if(prefix==='part'||part&&!gear&&!read(INDUSTRY_ITEMS,k)||obj&&part&&!obj.parts){
++  if(!part)return description(display(k),'Forge component.');
++  const refined=gearRefinedPartCost(k),stats=[['Crafting stat',nameStat(part.stat)]];
++  if(obj)stats.push(['Grade',GEAR_RARITIES[obj.rarity]??'Common'],['Potency',fmt(obj.potency)],['Durability contribution',obj.durability]);
++  else if(p)stats.push(['Current crafting rank',gearCraftRank(p,k)+' / 10']);
++  stats.push(['Forge materials',quantities(realmCost(s,part.cost,'gearCost'))]);
++  if(refined)stats.push(['Refined alternative',quantities(realmCost(s,refined,'gearCost'))]);
++  return description(part.name,'Assemble this component into compatible gear at a forge. Its quality helps determine the finished item’s stats.',stats);
++ }
++ if(gear)return equipment(s,k,gear,obj);
++ const knownSpell=Object.keys(REALM_SPELLS).find(x=>REALM_SPELLS[x].scroll===k);
++ if(knownSpell){
++  const info=spell(s,knownSpell,p);
++  return description(info.title+' scroll','Use once to permanently learn '+info.title+'. '+info.description,info.stats);
++ }
++ if(read(REALM_SPELLS,k)||k==='heal'||k==='shield')return describeRealmAbility(s,k,p);
++ const rec=read(INDUSTRY_RECIPES,k),meal=read(INDUSTRY_FOOD,k),nutrient=k==='water'?'Thirst':k==='food'||meal?'Food':null,stats=[];
++ if(nutrient)stats.push([nutrient+' restored',fmt((meal??36)*opt(s,k==='water'?'waterRestore':'foodRestore'))]);
++ if(rec){
++  stats.push(['Workshop',display(rec.station)],['Batch',rec.count+' × '+rec.name],
++   ['Ingredients',quantities(rec.inputs)],['Work time',duration(rec.seconds)]);
++  if(k==='lockpick')stats.push(['Forge requirement',LOCKPICK_SKILL_TEXT]);
++ }
++ const inPack=read(p?.pack,k);if(Number.isFinite(inPack))stats.push(['In pack',inPack]);
++ const text=read(ordinary,k)??(read(REALM_FORAGE,k)?'Eat this fruit or pack it into a ration for cooking, trade, or town stores.':meal?'Eat it to replenish food.':rec?'A workshop product that can be stored or traded.':read(INDUSTRY_ITEMS,k)?'A material for workshops, storage, and trade.':'Inventory item.');
++ return description(display(k),text,stats);
++}
++
++const passive={
++ strength:'Boosts damage for equipment that uses Strength.',
++ perception:'At rank 4, uncovers more terrain while exploring. Also boosts the damage of weapons that use Perception.',
++ endurance:'At rank 4, reduces hunger and thirst drain by 20%. Also boosts weapons that use Endurance.',
++ charisma:'Rally helps nearby party members and other heroes.',
++ intelligence:'Improves Heal and Shield, and the damage of weapons that use Intelligence.',
++ agility:'At rank 4, adds 10% regular movement speed. Also boosts damage for weapons that use Agility.',
++ luck:'Fortune empowers your next attack. In legacy combat, rank also increases natural critical chance.'
++};
++export function describeRealmAbility(s,key,p=null){
++ const k=String(key??'').replace(/^(special|ability|stat|spell):/,'');
++ const sp=spell(s,k,p);if(sp)return sp;
++ const def=read(STATS,k);if(!def)return description(display(k),'Character ability.');
++ const [title,ability]=def,scale=effects(s),duels=s?.combatRules===2;
++ const details={
++  strength:['A stronger melee strike.',[['Effect',duels?'1.30× weapon damage and a wider arc':'Targeted heavy attack']]],
++  perception:['Extends sight and ranged reach while active.',[['Ranged reach','+4 tiles'],['Duration','22 s']]],
++  endurance:['Recover health and stamina, and temporarily take less combat damage.',[['Healing',fmt(30*scale)+' HP'],['Stamina','+40'],['Protection','10 s']]],
++  charisma:['Heal and hasten nearby party members and allied heroes.',[
++   ['Party healing',fmt(40*scale)+' HP within 10 tiles'],['Hero healing',fmt(15*scale)+' HP within 8 tiles'],['Haste','20 s for party; 12 s for heroes']]],
++  intelligence:['Restore mana and empower your next magic attack.',[['Mana','+40'],['Damage bonus',duels?'1.30× weapon damage':'1.50× weapon damage'],['Expires after','25 s']]],
++  agility:['Move faster temporarily.',[['Movement','+35%'],['Duration','18 s']]],
++  luck:['Make your next attack a critical hit.',[['Critical bonus',duels?'1.55× weapon damage':'1.75× weapon damage'],['Expires after','35 s']]]
++ }[k];
++ return description(ability,details[0]+' '+passive[k],[
++  ['S.P.E.C.I.A.L.',title],['Unlocks at',title+' 4'],...(p?[['Current rank',(p.stats?.[k]??1)+' / 7']]:[]),
++  ...details[1],['Ability cooldown','35 s']]);
++}
+--- a/host/public/realms/gear-ui.mjs
++++ b/host/public/realms/gear-ui.mjs
+@@ -35,18 +35,18 @@
+  if(tab==='parts'){
+   const cards=forgeParts(p);
+   return '<p class="dim">Craft and assemble these at a forge. A part is used up only when the complete item is assembled.</p>'+
+-   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
++   (cards.length?'<div class="loot-grid">'+cards.map(g=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="part:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(GEAR_PARTS[g.kind]?.name??g.kind)+'</strong>'+forgeGrade(g.rarity)+'<small>Power '+fmt(g.potency)+' · Durability '+fmt(g.durability)+'</small></article>').join('')+'</div>':emptyForge('No crafted parts yet.'));
+  }
+  if(tab==='runes'){
+   const runes=Object.entries(p.gearRunes??{}).filter(([k,n])=>n>0&&GEAR_RUNES[k]);
+   return '<p class="dim">Runes are made and installed at a forge.</p>'+
+-   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
++   (runes.length?'<div class="loot-grid">'+runes.map(([k,n])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(GEAR_RUNES[k].name)+'</strong><b>×'+n+'</b><small>'+forgeEscape(GEAR_RUNES[k].description)+'</small></article>').join('')+'</div>':emptyForge('No runes in your pack.'));
+  }
+  const items=forgeItems(p),ids=new Set(Object.values(p.gearEquipped??{}));
+  return '<p class="dim">Assembled gear has its own durability, parts and sockets. Visit a forge for repairs and runes.</p>'+
+   (items.length?'<div class="loot-grid">'+items.map(g=>{
+    const slot=GEAR[g.kind]?.slot??'weapon';
+-   return '<article class="loot-card"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
++   return '<article class="loot-card" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+     '<details><summary>Components</summary>'+Object.values(g.parts??{}).map(v=>typeof v==='object'?'<small>'+forgeEscape(partCaption(v))+'</small>':'').join('')+'</details>'+
+     (g.kind==='ballista'?forgeButton('Deploy','deploy',{gear:g.id}):ids.has(g.id)?forgeButton('Unequip','gearUnequip',{slot:slot==='tool'?g.kind:slot}):forgeButton('Equip','gearEquip',{gear:g.id}))+ '</article>';
+   }).join('')+'</div>':emptyForge('No assembled gear. Craft components at a forge first.'));
+@@ -85,9 +85,9 @@
+  if(tab==='runes'){
+   const items=forgeItems(p),g=items.find(v=>v.id===state.gearFocus)??items[0];
+   const selector=g?'<label class="forge-select">Equipment <select data-gear-change="gearFocus">'+items.map(item=>'<option value="'+forgeEscape(item.id)+'"'+(item===g?' selected':'')+'>'+forgeEscape(forgeLabel(item)+' · '+rarityName(item.rarity)+' · '+item.id)+'</option>').join('')+'</select></label>':'';
+-  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
++  return tabs+'<h3>Runes</h3><div class="loot-grid">'+Object.entries(GEAR_RUNES).map(([k,r])=>'<article class="loot-card" data-tip-kind="inventory" data-tip-id="rune:'+forgeEscape(k)+'"><strong>'+forgeEscape(r.name)+'</strong><small>'+forgeEscape(r.description??'')+'</small><small>'+forgeEscape(forgeCost(s,r.cost))+' · In pack '+(p.gearRunes?.[k]??0)+'</small>'+
+    forgeButton('Craft '+r.name,'gearRune',{id:b.id,rune:k})+'</article>').join('')+'</div><h3>Socket or repair</h3>'+selector+
+-   (g?'<article class="loot-card forge-focus"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
++   (g?'<article class="loot-card forge-focus" data-tip-kind="inventory" data-tip-id="gear:'+forgeEscape(g.id)+'"><strong>'+forgeEscape(forgeLabel(g))+'</strong>'+forgeGrade(g.rarity)+gearCaption(g)+
+      (g.sockets??[]).map((socket,i)=>'<div class="socket-row"><b>Slot '+(i+1)+'</b>'+ (socket?forgeEscape(GEAR_RUNES[socket]?.name??socket):
+       Object.entries(p.gearRunes??{}).filter(([r,n])=>n>0&&compatibleRune(r,g)).map(([r])=>forgeButton('Set '+GEAR_RUNES[r].name,'gearSocket',{id:b.id,gear:g.id,rune:r,socket:i})).join('')||'<small>No compatible crafted rune.</small>')+'</div>').join('')+
+       (g.durability<g.maxDurability?forgeButton('Repair · '+forgeQty(gearRepairCost(s,g)),'gearRepair',{id:b.id,gear:g.id}):'')+
+--- /dev/null
++++ b/host/public/realms/hover-card.mjs
+@@ -0,0 +1,127 @@
++export const REALM_HOVER_DELAY=2200;
++const pointerSlop=5;
++const interactive='button,summary,a[href],select,output,[data-meter],[data-tip-id],[data-stat-tip],[data-rule-search],.loot-card,.rpg-balance,.rpg-entry,.rpg-detail,#phase,#climate,#region,#heroTitle,#heroLevel,#zoomLabel';
++export function hoverCardPosition(point,size,viewport){
++ const gap=14,edge=8;
++ const clamp=(x,low,high)=>Math.min(Math.max(low,high),Math.max(low,x));
++ let x=point.x+gap,y=point.y+gap;
++ if(x+size.width>viewport.right-edge&&point.x-gap-size.width>=viewport.left+edge)x=point.x-gap-size.width;
++ if(y+size.height>viewport.bottom-edge&&point.y-gap-size.height>=viewport.top+edge)y=point.y-gap-size.height;
++ return {left:clamp(x,viewport.left+edge,viewport.right-edge-size.width),top:clamp(y,viewport.top+edge,viewport.bottom-edge-size.height)};
++}
++const tipText=n=>String(n??'').trim().slice(0,420);
++export function createRealmHover({canvas,dialog,control,map}){
++ const d=canvas.ownerDocument,w=d.defaultView,tag=d.createElement('aside');
++ tag.id='realmHoverCard';tag.className='realm-hover-card';tag.setAttribute('role','tooltip');tag.hidden=true;
++ d.body.append(tag);
++ let pending=null,armed=null,open=null,signature='',keyboard=false,generation=0;
++ const appendDesc=(e,on)=>{
++  if(!e||e===canvas)return;
++  const tokens=(e.getAttribute('aria-describedby')??'').split(/\s+/).filter(k=>k&&k!==tag.id);
++  if(on)tokens.push(tag.id);
++  if(tokens.length)e.setAttribute('aria-describedby',tokens.join(' '));else e.removeAttribute('aria-describedby');
++ };
++ function stop(){
++  generation++;
++  if(pending!=null)w.clearTimeout(pending);pending=null;
++  if(open){w.clearTimeout(open.timer);appendDesc(open.el,false);}
++  open=null;armed=null;tag.hidden=true;signature='';
++ }
++ const match=(e)=>e===canvas?canvas:e?.closest?.(interactive)??null;
++ const ident=e=>{
++  if(e===canvas)return 'world';
++  if(!e)return null;
++  const a=e.dataset;
++  // Rendered inventory lists and HUD rows may be replaced while the
++  // pointer stands still. Use their action and stable data, not identity.
++  const key=[e.id,a.act,a.section,a.id,a.tipId,a.tipKind,a.statTip,a.special,a.stat,a.rshopItem,a.rshopSide,a.meter,a.item,a.type,a.kind,a.rshopCommand,a.touchAction,e.name];
++  return key.some(Boolean)?key.join('|'):(e.getAttribute('aria-label')??e.textContent)?.trim().slice(0,90);
++ };
++ const inside=e=>!!dialog?.open&&dialog.contains(e);
++ function eligible(e){return !!e?.isConnected&&(!dialog?.open||inside(e))&&!e.closest('[hidden]');}
++ function render(card,el,x,y){
++  const info=(card.stats??[]).filter(pair=>Array.isArray(pair)&&pair[1]!=null&&pair[1]!=='').slice(0,10).map(pair=>pair.map(tipText));
++  const key=JSON.stringify([card.title,card.description,info]);
++  const root=inside(el)?dialog:d.fullscreenElement??d.body;
++  if(tag.parentNode!==root)root.append(tag);
++  if(key!==signature){
++   signature=key;
++   const header=d.createElement('strong');header.textContent=tipText(card.title);
++   tag.replaceChildren(header);
++   if(card.description){const p=d.createElement('p');p.textContent=tipText(card.description);tag.append(p);}
++   if(info.length){
++    const dl=d.createElement('dl');
++    for(const [label,value] of info){
++     const row=d.createElement('div'),dt=d.createElement('dt'),dd=d.createElement('dd');
++     dt.textContent=label;dd.textContent=value;row.append(dt,dd);dl.append(row);
++    }
++    tag.append(dl);
++   }
++  }
++  tag.hidden=false;
++  const vv=w.visualViewport,area={left:vv?.offsetLeft??0,top:vv?.offsetTop??0,right:(vv?.offsetLeft??0)+(vv?.width??w.innerWidth),
++   bottom:(vv?.offsetTop??0)+(vv?.height??w.innerHeight)};
++  const pos=hoverCardPosition({x,y},tag.getBoundingClientRect(),area);
++  tag.style.left=pos.left+'px';tag.style.top=pos.top+'px';
++ }
++ function lookup(e){
++  const native=e.getAttribute('title');
++  if(native){e.dataset.tipNative=native;e.removeAttribute('title');}
++  return e;
++ }
++ function pointTarget(q){
++  if(q.focus)return match(d.activeElement);
++  return match(d.elementFromPoint(q.x,q.y));
++ }
++ function show(q,serial,review=false){
++  if(generation!==serial)return;
++  const el=pointTarget(q);
++  if(!eligible(el)||ident(el)!==q.key){stop();return;}
++  let x=q.x,y=q.y;
++  if(q.focus){const r=el.getBoundingClientRect();x=r.left+Math.min(r.width,100)*.6;y=r.bottom;}
++  const card=el===canvas?map(x,y):control(lookup(el));
++  if(!card?.title){stop();return;}
++  // If a character walks out from under a stationary cursor, don't silently
++  // substitute a different object that the player has not hovered yet.
++  if(review&&el===canvas&&open?.key!==card.key){arm(el,q.x,q.y);return;}
++  if(open?.el!==el){appendDesc(open?.el,false);appendDesc(el,true);}
++  render(card,el,x,y);
++  open={el,key:card.key,timer:w.setTimeout(()=>show(q,serial,true),680)};
++ }
++ function arm(el,x,y,focus=false){
++  stop();
++  if(!eligible(el))return;
++  const key=ident(el);if(!key)return;
++  lookup(el);
++  armed={el,key,x,y,focus,baseX:x,baseY:y};
++  const q=armed,serial=generation;
++  pending=w.setTimeout(()=>{pending=null;show(q,serial);},REALM_HOVER_DELAY);
++ }
++ function point(e){
++  if(e.pointerType!=='mouse'&&e.pointerType!=='pen')return;
++  keyboard=false;
++  const el=match(e.target);
++  if(!el||!eligible(el)||e.buttons){stop();return;}
++  if(!armed||armed.focus||armed.key!==ident(el)||el===canvas&&Math.hypot(armed.baseX-e.clientX,armed.baseY-e.clientY)>pointerSlop)
++   arm(el,e.clientX,e.clientY);
++  else{armed.x=e.clientX;armed.y=e.clientY;}
++ }
++ function focus(e){
++  if(!keyboard)return;
++  const el=match(e.target);
++  if(el&&el!==canvas)arm(el,0,0,true);
++ }
++ d.addEventListener('pointermove',point,{passive:true,capture:true});
++ d.addEventListener('pointerover',point,{passive:true,capture:true});
++ d.addEventListener('pointerout',e=>{
++  const next=match(e.relatedTarget);if(armed&&(!next||ident(next)!==armed.key))stop();
++ },true);
++ for(const event of ['pointerdown','dragstart','wheel','scroll','pointercancel','visibilitychange'])d.addEventListener(event,stop,{passive:true,capture:true});
++ d.addEventListener('focusin',focus,true);
++ d.addEventListener('focusout',()=>{if(armed?.focus)stop();},true);
++ d.addEventListener('keydown',e=>{keyboard=true;stop();if(e.key!=='Escape'&&e.key!=='Tab'&&e.key.startsWith('Arrow'))focus(e);},true);
++ dialog?.addEventListener('close',stop);
++ w.addEventListener('blur',stop);
++ w.addEventListener('resize',stop,{passive:true});
++ return {hide:stop};
++}
+--- a/host/public/realms/hud-ui.mjs
++++ b/host/public/realms/hud-ui.mjs
+@@ -33,7 +33,7 @@
+   bar.dataset.moves=fingerprint;
+   bar.innerHTML=moves.map(o=>{
+    const [tone,path]=glyphs[o.stat];
+-   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" title="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
++   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" data-tip-native="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
+   }).join('');
+  }
+  for(const o of moves){
+--- a/host/public/realms/industry-ui.mjs
++++ b/host/public/realms/industry-ui.mjs
+@@ -14,7 +14,7 @@
+  }
+  out+='<p class="dim">A batch uses the listed goods from your pack. Bring raw hides and grain from farm markets; dig sand or clay from suitable ground.</p>';
+  if(b.type==='farmstead')out+='<p class="dim">Reserve a grain from your previous harvest for seed.</p>';
+- return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
++ return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card" data-tip-kind="recipe" data-tip-id="'+esc(r.item)+'"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
+   esc(Object.entries(r.inputs).map(([k,n])=>n+' '+display(k)+' ('+(p.pack[k]??0)+' in pack)').join(' · ')+' · '+r.seconds+' s')+'</small>'+
+   (r.item==='lockpick'?'<small>'+esc(LOCKPICK_SKILL_TEXT)+'</small>':'')+
+   (r.item!=='lockpick'||lockpickCraftReady(p)?button(r.label,{act:'industry',id:b.id,mode:'start',item:r.item}):'')+'</article>').join('')+'</div>';
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -304,6 +304,12 @@
+  layer.putImageData(pixels,0,0);
+  ctx.imageSmoothingEnabled=true;ctx.drawImage(surface,ox,oy,w*scale/n,h*scale/n);ctx.restore();
+  return true;
++}
++// Classic art is selected by projected size rather than a world-space
++// radius. Half the old pixel threshold keeps sprites detailed twice as
++// far into zoom-out without changing explored tiles or scenery presence.
++export function classicRichArt(scale,lowPower=false,drop=false){
++ return scale>=(drop?8:lowPower?11.5:7);
+ }
+ function mapArt(ctx,s,p,cam,c,owner,falls,bridges,heraldry){
+  const width=cam.w,height=cam.h,z=cam.scale;
+@@ -386,7 +392,7 @@
+      if(node){
+       const art=(kind,size,hasFruit,deposit)=>{
+        const plant=REALM_FLORA[node.species],variation=hash(s.seed,x,y,82);
+-       if(kind!=='grass'&&z>=(cam.mist?.mode==='low'?23:14)&&drawResourceSprite(ctx,kind,X(rx),Y(ry),size,variation,c,plant,hasFruit,deposit))return;
++       if(kind!=='grass'&&classicRichArt(z,cam.mist?.mode==='low')&&drawResourceSprite(ctx,kind,X(rx),Y(ry),size,variation,c,plant,hasFruit,deposit))return;
+        nodeDraw(ctx,kind==='drySpring'?'stone':kind,X(rx),Y(ry),size,t,plants,snow,plant,hasFruit,deposit);
+       };
+       if(n!=='sapling'||node.growth==null)art(n==='spring'&&s.directed&&!waterAt(s,x,y)?'drySpring':n,z*resourceVisualScale(node),!node.species||node.food>0,node.deposit);
+@@ -762,7 +768,7 @@
+   ctx.restore();
+  }
+  for(const d of Object.values(s.drops))if(visible(d)&&visibleActor(d)){
+-  const raw=z>=16&&!d.reserved&&resourceBundle(d.pack);
++  const raw=classicRichArt(z,cam.mist?.mode==='low',true)&&!d.reserved&&resourceBundle(d.pack);
+   if(raw&&drawResourceSprite(ctx,'bundle',X(d.x),Y(d.y),z,hash(s.seed,Math.floor(d.x),Math.floor(d.y),901),{},null,true,null,raw))continue;
+   ellipse(ctx,X(d.x),Y(d.y),Math.max(2,z*.18),Math.max(1,z*.10),d.reserved?'#bca37c':'#e6c38c');
+  }
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -442,7 +442,8 @@
+ // Use player-centred distance bands, not a ranking that can demote a
+ // nearby tree when another batch of forest is loaded. The buffer stops
+ // models toggling back and forth at the edge of a band.
+-export function sceneryDetail(gap2,prior,rich,detail,margin=3){
++export const SCENERY_LOD_MARGIN=6;
++export function sceneryDetail(gap2,prior,rich,detail,margin=SCENERY_LOD_MARGIN){
+  if(rich>0&&gap2<=(rich+(prior===2?margin:0))**2)return 2;
+  return gap2<=(detail+(prior>0?margin:0))**2?1:0;
+ }
+@@ -451,7 +452,12 @@
+ }
+ export function sceneryRanges(lowPower,software,richArt){
+  const modest=lowPower||software;
+- return {rich:richArt?(modest?8:10):0,detail:modest?13:16,outer:modest?19:26,extra:modest?18:36,drop:modest?14:20};
++ // Both 3D cameras use these world units. Double the transition
++ // distances, never the visibility bounds or the outer model quota.
++ return {rich:richArt?(modest?16:20):0,detail:modest?26:32,outer:modest?38:52,extra:modest?18:36,drop:modest?28:40};
++}
++export function sceneryOuterEligible(gap2,prior,outer){
++ return gap2<=(outer+(prior===3?SCENERY_LOD_MARGIN:0))**2;
+ }
+ function paintLand(s,p,cam,climate,region,art,priorLevels){
+  const model=new RealmMesh(),native=[],falls=[],plants=[];
+@@ -497,7 +503,7 @@
+   if(!waterTile(t)&&(!tier||tier==='foot')){
+    const node=resourceNodeAt(s,x,y),n=node?.kind;
+    if(n==='spring')native.push({x,y,t});
+-   if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)&&(n!=='grass'||(x-art.x)**2+(y-art.y)**2<=(art.outer+3)**2)){
++   if(n&&n!=='clear'&&(n!=='spring'||s.floatObjects===1)&&(n!=='grass'||(x-art.x)**2+(y-art.y)**2<=(art.outer+SCENERY_LOD_MARGIN)**2)){
+     const rx=node.x??x+.5,ry=node.y??y+.5;
+     plants.push({node,n,rx,ry,x,y,v});
+    }
+@@ -517,7 +523,7 @@
+   if(level)levels.set(key,level);
+   // Only the farther band uses a budget. Nearby objects never compete
+   // with a new cluster. Prefer to keep already detailed outer objects.
+-  else if(gap2<=(art.outer+(prior===3?3:0))**2)outer.push({key,rank:gap2-(prior===3?art.outer*5:0)});
++  else if(sceneryOuterEligible(gap2,prior,art.outer))outer.push({key,rank:gap2-(prior===3?art.outer*10:0)});
+  }
+  outer.sort((a,b)=>a.rank-b.rank);
+  for(const q of outer.slice(0,art.extra))levels.set(q.key,3); // outer rank, renders as tier 1
+--- a/host/public/realms/rpg-menu.mjs
++++ b/host/public/realms/rpg-menu.mjs
+@@ -83,7 +83,7 @@
+   '<span><b>'+rpgEsc(v.name)+'</b><small>'+rpgEsc(v.label??'')+'</small></span>'+
+   (v.marked?'<span class="rpg-equipped" aria-hidden="true">◆</span>':'')+
+   (v.tag?'<span class="rpg-entry-tag"'+(v.rarity!=null?' data-rarity="'+Number(v.rarity)+'"':'')+'>'+rpgEsc(v.tag)+'</span>':'')+'</button>').join('')+
+-  '</div><section class="rpg-detail" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
++  '</div><section class="rpg-detail" data-tip-kind="'+rpgEsc(section)+'" data-tip-id="'+rpgEsc(item.id)+'" aria-label="Selected entry details">'+(art?'<div class="rpg-sigil">'+rpgGlyph(item.icon??'journal')+'</div>':'')+
+   '<div class="rpg-kicker">'+rpgEsc(item.label??'')+'</div><h3>'+rpgEsc(item.name)+'</h3>'+
+   (item.marked?'<p class="rpg-equipped">◆ '+rpgEsc(item.markLabel??'Equipped')+'</p>':'')+
+   (item.info?.length?'<dl class="rpg-stats">'+item.info.map(([k,v])=>'<div><dt>'+rpgEsc(k)+'</dt><dd>'+rpgEsc(v)+'</dd></div>').join('')+'</dl>':'')+
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,3 +1,5 @@
++import {createRealmHover} from './hover-card.mjs';
++import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+ import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
+ import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+@@ -782,6 +784,20 @@
+  if(!explored(me(),x,y))return null;
+  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
+ }
++createRealmHover({
++ canvas,dialog:$('dialog'),
++ control:el=>realmControlCard(s,me(),el,{clock:$('phase')?.textContent}),
++ map:(clientX,clientY)=>{
++  if(!mode||!s||!me()||$('dialog').open||drag||placing||cam.fp&&document.pointerLockElement!==canvas)return null;
++  const pt=screen({clientX,clientY});
++  if(!Number.isFinite(pt.x+pt.y)||cam.fp&&!pt.hit||!fogShown(cam.mist,pt.x,pt.y,1)||!explored(me(),pt.x,pt.y))return null;
++  const eye={...me(),...interpolated.get(me().id)};
++  const projected=mapPoint(eye.x,eye.y,.54);
++  const hit=targetAt(pt)??(!cam.fp&&Math.hypot(pt.px-projected.x,pt.py-projected.y)<Math.max(5,cam.scale*.28)?{...eye,sel:'hero'}:null);
++  if(hit&&!fogShown(cam.mist,hit.x,hit.y,1))return null;
++  return realmWorldCard(s,me(),hit,pt,{resourceNodeAt});
++ }
++});
+ function mapPress(e,isPointer=false){
+  if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
+  if(cam.fp){
+@@ -1113,7 +1129,7 @@
+  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
+  const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
+  if(biome)climateElement.textContent+=' · '+biome.name;
+- climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
++ climateElement.dataset.tipNative='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
+  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
+  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
+@@ -1155,7 +1171,7 @@
+ }
+ function special(p){
+  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
+- Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
++ Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row" data-stat-tip="'+k+'"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
+   (p.points&&p.stats[k]<7?button('+1 point',{act:'stat',stat:k}):'')+
+   (p.stats[k]>=4?'<span class=unlocked-label>On action bar</span>':'')+'</div>').join('');
+ }
+@@ -1417,7 +1433,7 @@
+   return '<details data-option-group="'+esc(name)+'"'+(opened?' open':'')+'><summary>'+esc(name)+' · '+fields.length+'</summary>'+
+    fields.map(([key,f])=>{
+     const value=realmOption(source,key);
+-    return '<label class="rule-field" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
++    return '<label class="rule-field" data-rule-key="'+esc(key)+'" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
+      (edit?'<input aria-label="'+esc(f.label)+'" name="'+esc(key)+'" type="number" required min="'+f.min+'" max="'+f.max+'" step="'+f.step+'" value="'+value+'">':'<output>'+esc(value)+'</output>')+'</label>';
+    }).join('')+'</details>';
+  }).join('');
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -242,3 +242,19 @@
+ .minimal-shell .talk-compose{display:flex;gap:7px;align-items:center}
+ .minimal-shell .talk-compose input{min-width:0;flex:1}
+ .minimal-shell .talk-status:empty{display:none}
++
++.realm-hover-card {
++ position:fixed; z-index:2147483000; pointer-events:none; box-sizing:border-box;
++ width:max-content; max-width:min(22.5rem,calc(100vw - 1rem)); max-height:calc(100dvh - 1rem);
++ overflow:hidden; margin:0; padding:.68rem .78rem .72rem;
++ border:1px solid #a28758; border-radius:8px; background:#171c1cf5; color:#eee7d8;
++ box-shadow:0 .38rem 1.15rem #0009; font: .84rem/1.32 system-ui,sans-serif; text-align:left;
++ overflow-wrap:anywhere; white-space:normal;
++}
++.realm-hover-card[hidden] { display:none!important; }
++.realm-hover-card strong { display:block; color:#f1cd88; font-size:.95rem; }
++.realm-hover-card p { margin:.32rem 0 0; color:#ddd6c8; }
++.realm-hover-card dl { margin:.4rem 0 0; padding-top:.35rem; border-top:1px solid #82714975; }
++.realm-hover-card dl div { display:grid; grid-template-columns:minmax(4rem, 1fr) minmax(5.2rem, 1.4fr); gap:.55rem; padding:.055rem 0; }
++.realm-hover-card dt { color:#c2b394; }
++.realm-hover-card dd { margin:0; color:#f5eedf; text-align:right; }
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

@@ -33,7 +33,7 @@ export function presentAbilities(bar,p,time){
   bar.dataset.moves=fingerprint;
   bar.innerHTML=moves.map(o=>{
    const [tone,path]=glyphs[o.stat];
-   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" title="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
+   return '<button type="button" class="ability-slot" data-special="'+o.stat+'" aria-label="'+safe(o.name)+'" data-tip-native="'+safe(o.name+' · Shift+'+o.hotkey+' · '+o.description)+'" style="--tone:'+tone+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><kbd>'+o.hotkey+'</kbd><span class="cool" aria-hidden="true"></span></button>';
   }).join('');
  }
  for(const o of moves){

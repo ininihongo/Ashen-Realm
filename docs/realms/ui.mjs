@@ -1,3 +1,5 @@
+import {createRealmHover} from './hover-card.mjs';
+import {realmControlCard,realmWorldCard} from './field-guide.mjs';
 import {factionVisuals,playerFactionStyle,playerFactionKey,cleanFactionName,cleanFactionColor} from './factions.mjs';
 import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOverlay} from './speech.mjs';
 import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
@@ -697,6 +699,20 @@ function targetAt(pt){
  if(!explored(me(),x,y))return null;
  return candidates.filter(o=>distance(o,pt)<=o.r).sort((a,b)=>distance(a,pt)/a.r-distance(b,pt)/b.r)[0]??null;
 }
+createRealmHover({
+ canvas,dialog:$('dialog'),
+ control:el=>realmControlCard(s,me(),el,{clock:$('phase')?.textContent}),
+ map:(clientX,clientY)=>{
+  if(!mode||!s||!me()||$('dialog').open||drag||placing||cam.fp&&document.pointerLockElement!==canvas)return null;
+  const pt=screen({clientX,clientY});
+  if(!Number.isFinite(pt.x+pt.y)||cam.fp&&!pt.hit||!fogShown(cam.mist,pt.x,pt.y,1)||!explored(me(),pt.x,pt.y))return null;
+  const eye={...me(),...interpolated.get(me().id)};
+  const projected=mapPoint(eye.x,eye.y,.54);
+  const hit=targetAt(pt)??(!cam.fp&&Math.hypot(pt.px-projected.x,pt.py-projected.y)<Math.max(5,cam.scale*.28)?{...eye,sel:'hero'}:null);
+  if(hit&&!fogShown(cam.mist,hit.x,hit.y,1))return null;
+  return realmWorldCard(s,me(),hit,pt,{resourceNodeAt});
+ }
+});
 function mapPress(e,isPointer=false){
  if(!mode||$('dialog').open||e.button!==0&&e.button!==1)return;
  if(cam.fp){
@@ -1019,7 +1035,7 @@ function hud(force=false){
  $('climate').textContent=climate.season+' '+climate.day+'/'+climate.length+' · '+climate.weather+' · '+climate.temperature+'°C';
  const front=climate.front,climateElement=$('climate'),biome=REALM_BIOMES[realmBiomeAt(s,Math.floor(p.x),Math.floor(p.y))];
  if(biome)climateElement.textContent+=' · '+biome.name;
- climateElement.title='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
+ climateElement.dataset.tipNative='Year '+climate.year+' · '+climate.season+' · Day '+climate.day+' of '+climate.length+
   (front&&front.kind!=='clear'?' · '+front.name+' front'+(front.severity==='severe'?' · severe':''):'');
  climateElement.classList.toggle('weather-warning',front?.severity==='severe');
  const [cx,cy]=chunkAt(p.x,p.y),site=sitesFor(s,cx,cy,s.settlementGen),q=s.director?.towns?.[site?.id]??site;
@@ -1061,7 +1077,7 @@ function realmSpellbook(p){
 }
 function special(p){
  return '<p>Unspent points: <strong>'+p.points+'</strong>. Gain points as you level. Raise a stat to 4 to add its move to the action bar. Maximum: 7.</p>'+
- Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
+ Object.entries(STATS).map(([k,[name,ability,desc]])=>'<div class="row" data-stat-tip="'+k+'"><span><b>'+name+' · '+p.stats[k]+'</b><small>'+ability+': '+desc+'</small></span>'+
   (p.points&&p.stats[k]<7?button('+1 point',{act:'stat',stat:k}):'')+
   (p.stats[k]>=4?'<span class=unlocked-label>On action bar</span>':'')+'</div>').join('');
 }
@@ -1323,7 +1339,7 @@ function gameOptionsPanel(){
   return '<details data-option-group="'+esc(name)+'"'+(opened?' open':'')+'><summary>'+esc(name)+' · '+fields.length+'</summary>'+
    fields.map(([key,f])=>{
     const value=realmOption(source,key);
-    return '<label class="rule-field" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
+    return '<label class="rule-field" data-rule-key="'+esc(key)+'" data-rule-search="'+esc((name+' '+f.label+' '+f.description).toLowerCase())+'"><span><b>'+esc(f.label)+'</b><small>'+esc(f.description)+' Default: '+esc(f.default)+' · Range '+esc(f.min)+' to '+esc(f.max)+'.</small></span>'+
      (edit?'<input aria-label="'+esc(f.label)+'" name="'+esc(key)+'" type="number" required min="'+f.min+'" max="'+f.max+'" step="'+f.step+'" value="'+value+'">':'<output>'+esc(value)+'</output>')+'</label>';
    }).join('')+'</details>';
  }).join('');

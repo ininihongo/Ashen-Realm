@@ -14,7 +14,7 @@ export function industryPane(s,p,b,{button,esc,display}){
  }
  out+='<p class="dim">A batch uses the listed goods from your pack. Bring raw hides and grain from farm markets; dig sand or clay from suitable ground.</p>';
  if(b.type==='farmstead')out+='<p class="dim">Reserve a grain from your previous harvest for seed.</p>';
- return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
+ return out+'<div class="loot-grid">'+plans.map(r=>'<article class="loot-card" data-tip-kind="recipe" data-tip-id="'+esc(r.item)+'"><strong>'+esc(r.count+' × '+r.name)+'</strong><small>'+
   esc(Object.entries(r.inputs).map(([k,n])=>n+' '+display(k)+' ('+(p.pack[k]??0)+' in pack)').join(' · ')+' · '+r.seconds+' s')+'</small>'+
   (r.item==='lockpick'?'<small>'+esc(LOCKPICK_SKILL_TEXT)+'</small>':'')+
   (r.item!=='lockpick'||lockpickCraftReady(p)?button(r.label,{act:'industry',id:b.id,mode:'start',item:r.item}):'')+'</article>').join('')+'</div>';
