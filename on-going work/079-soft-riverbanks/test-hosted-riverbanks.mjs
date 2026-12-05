@@ -25,6 +25,14 @@ async function seat(){
 }
 try{
  for(let i=0;i<70;i++){try{if((await fetch(url)).ok)break;}catch{}await sleep(90);}
+ if(release===84){
+  const html=await (await fetch(url)).text();
+  assert.match(html,/class="lobby-build">PREVIEW 083</);
+  assert.match(html,/aria-label="Preview 083">083<\/span><span>Bridge Routes</);
+  assert.doesNotMatch(html,/aria-label="Preview 084"/);
+  assert.match(html,/\?host=084/);
+  console.log('PASS: hosted lobby says 083 and retains cache separation from the earlier build.');
+ }
  const ownerCookie=await seat(),guestCookie=await seat();
  const start=await call({action:'create'},ownerCookie);assert(start.ok,start.error);
  const owner=a=>call({...a,key:start.key},ownerCookie);

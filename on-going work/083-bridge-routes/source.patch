@@ -1,0 +1,269 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
++<ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
+ <ul><li>The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.</li><li>Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 081">081</span><span>Captains and Crowns</span></summary>
+ <ul><li>Settlement residents earn levels from life, work, and combat. Soldiers who reach level 10 become Captains and can lead regiments.</li><li>Regiments escort caravans, hunt nearby threats, and build guarded field camps. Kings muster every regiment before marching and wait for the siege line before ordering a charge.</li><li>Living heirs inherit a fallen king’s realm. A rival faction can take the lands and troops if there is no heir. Captured towns can be governed by Captains and advisors.</li></ul></details>
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -486,14 +486,23 @@
+ }
+ const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+ const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
+-function legPath(s,start,target,wagon){
+- const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
++const swimsFast=n=>!n.role&&n.wild==='slime'&&n.oozeColor==='blue';
++const NPC_WADE_COST=6.5;
++function navWet(s,x,y){
++ const k=cellKey(x,y),kind=terrain(s,x,y);
++ // Skip the surface/bed query for the overwhelmingly common dry tiles.
++ if(!s.voxelWater?.[k]&&!s.waterFeeds?.[k]&&kind!=='ocean'&&kind!=='sand'&&kind!=='river')return false;
++ return waterSurfaceLevel(s,x,y)!==null;
++}
++const tileDeckAt=(s,x,y,under)=>!under&&roadSurfaceHeight(s,x,y)!==null;
++function legPath(s,start,target,wagon,max=950){
++ const foot=!wagon&&!start.role,aquatic=foot&&swimsFast(start),layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
+  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
+- const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
++ const h=(x,y)=>Math.hypot(tx-x,ty-y)*(aquatic?.5:.63);
+  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
+  const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
+  let best=zero;
+- for(let n=0;n<950&&open.a.length;n++){
++ for(let n=0;n<max&&open.a.length;n++){
+   const cur=open.pop();
+   if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
+   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
+@@ -503,13 +512,16 @@
+    let tile=tiles.get(k);
+    if(!tile){
+     const rd=roadAt(s,x,y),tier=s.directed?roadTier(s,x,y):null;
+-    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),
++    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),wet:foot&&s.directed&&navWet(s,x,y),deck:foot&&s.directed&&!!rd&&tileDeckAt(s,x+.5,y+.5,false),
+      stop:wagon&&wagonWaterBarrier(s,x,y)||!(x===tx&&y===ty)&&blocked(s,x+.5,y+.5)};
+     tiles.set(k,tile);
+    }
+    if(tile.stop)continue;
+-   const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
+-   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
++   const span=dx&&dy?Math.SQRT2:1,higher=seen.get(k)??Infinity,lower=seen.get(layer(x,y,true))??Infinity;
++   const floor=tile.wet?(aquatic?.5:tile.pace*NPC_WADE_COST):tile.pace;
++   // Avoid another grade query when neither layer can improve.
++   const early=cur.g+span*Math.min(tile.pace,floor);
++   if(early>=higher&&(!foot||early>=lower))continue;
+    let under=false;
+    if(s.directed){
+     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
+@@ -527,6 +539,7 @@
+     if(pass<0)continue;
+     under=pass===1;
+    }
++   const g=cur.g+span*(under||!tile.deck?floor:tile.pace);
+    const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
+    seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
+   }
+@@ -563,12 +576,15 @@
+   waypointCache.delete(p);return distance(p,d)<.18;
+  }
+  const terminalObject=buildingAt(s,d.x,d.y,0);
+- let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
++ const aquatic=swimsFast(p),preferDry=s.directed&&!p.role&&!wagon&&!aquatic;
++ // The new key naturally discards waypoints made before this routing rule.
++ let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon+(preferDry?':bridge':aquatic?':swim':'');
+  const step=(target,tm)=>{
+   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
+   if(dd<.045)return;
+-  const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
+-  let rate=speed*((s.directed?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
++  const x=Math.floor(p.x),y=Math.floor(p.y),rd=p.bridgeUnder?null:roadAt(s,x,y),
++   wet=aquatic&&!p.inside&&navWet(s,x,y)&&!tileDeckAt(s,p.x,p.y,p.bridgeUnder);
++  let rate=speed*(wet?2:(s.directed&&!p.bridgeUnder?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
+   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+   if(p.stats?.agility>=4)rate*=1.10;
+   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+@@ -588,7 +604,8 @@
+  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
+   const cap=Math.min(1,18/remaining);
+   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
+-  let straight=true,under=!!p.bridgeUnder;
++  let straight=true,under=!!p.bridgeUnder,waterCrossing=false;
++  const wetMemo=new Map();
+   const checks=Math.ceil(distance(p,end)*5);
+   for(let q=1;q<=checks;q++){
+    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
+@@ -596,11 +613,18 @@
+    const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
+    if(surface<0){straight=false;break;}
+    under=surface===1;
++   if(preferDry&&!waterCrossing){
++    const a=Math.floor(x),b=Math.floor(y),id=cellKey(a,b);
++    let wet=wetMemo.get(id);if(wet===undefined){wet=navWet(s,a,b);wetMemo.set(id,wet);}
++    // Consider a deck detour even when straight wading technically works.
++    if(q<checks&&wet&&!tileDeckAt(s,x,y,under))waterCrossing=true;
++   }
+    if(q===checks)break;
+    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+   }
+   if(wagon&&remaining>3)straight=false;
+-  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
++  const route=!straight||waterCrossing?legPath(s,p,end,wagon,straight?384:950):null;
++  plan={key,path:!route||straight&&route.at(-1)!==end?[end]:route,expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
+  }
+  while(plan.path.length&&distance(p,plan.path[0])<.13)plan.path.shift();
+  if(plan.path.length){
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 083">083</span><span>Bridge Routes</span></summary>
++<ul><li>NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.</li><li>Blue oozes can take the water route and swim at twice their base speed.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 082">082</span><span>Finer Water</span></summary>
+ <ul><li>The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.</li><li>Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 081">081</span><span>Captains and Crowns</span></summary>
+ <ul><li>Settlement residents earn levels from life, work, and combat. Soldiers who reach level 10 become Captains and can lead regiments.</li><li>Regiments escort caravans, hunt nearby threats, and build guarded field camps. Kings muster every regiment before marching and wait for the siege line before ordering a charge.</li><li>Living heirs inherit a fallen king’s realm. A rival faction can take the lands and troops if there is no heir. Captured towns can be governed by Captains and advisors.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -501,14 +501,23 @@
+ }
+ const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+ const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
+-function legPath(s,start,target,wagon){
+- const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
++const swimsFast=n=>!n.role&&n.wild==='slime'&&n.oozeColor==='blue';
++const NPC_WADE_COST=6.5;
++function navWet(s,x,y){
++ const k=cellKey(x,y),kind=terrain(s,x,y);
++ // Skip the surface/bed query for the overwhelmingly common dry tiles.
++ if(!s.voxelWater?.[k]&&!s.waterFeeds?.[k]&&kind!=='ocean'&&kind!=='sand'&&kind!=='river')return false;
++ return waterSurfaceLevel(s,x,y)!==null;
++}
++const tileDeckAt=(s,x,y,under)=>!under&&roadSurfaceHeight(s,x,y)!==null;
++function legPath(s,start,target,wagon,max=950){
++ const foot=!wagon&&!start.role,aquatic=foot&&swimsFast(start),layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
+  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
+- const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
++ const h=(x,y)=>Math.hypot(tx-x,ty-y)*(aquatic?.5:.63);
+  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
+  const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
+  let best=zero;
+- for(let n=0;n<950&&open.a.length;n++){
++ for(let n=0;n<max&&open.a.length;n++){
+   const cur=open.pop();
+   if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
+   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
+@@ -518,13 +527,16 @@
+    let tile=tiles.get(k);
+    if(!tile){
+     const rd=roadAt(s,x,y),tier=s.directed?roadTier(s,x,y):null;
+-    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),
++    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),wet:foot&&s.directed&&navWet(s,x,y),deck:foot&&s.directed&&!!rd&&tileDeckAt(s,x+.5,y+.5,false),
+      stop:wagon&&wagonWaterBarrier(s,x,y)||!(x===tx&&y===ty)&&blocked(s,x+.5,y+.5)};
+     tiles.set(k,tile);
+    }
+    if(tile.stop)continue;
+-   const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
+-   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
++   const span=dx&&dy?Math.SQRT2:1,higher=seen.get(k)??Infinity,lower=seen.get(layer(x,y,true))??Infinity;
++   const floor=tile.wet?(aquatic?.5:tile.pace*NPC_WADE_COST):tile.pace;
++   // Avoid another grade query when neither layer can improve.
++   const early=cur.g+span*Math.min(tile.pace,floor);
++   if(early>=higher&&(!foot||early>=lower))continue;
+    let under=false;
+    if(s.directed){
+     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
+@@ -542,6 +554,7 @@
+     if(pass<0)continue;
+     under=pass===1;
+    }
++   const g=cur.g+span*(under||!tile.deck?floor:tile.pace);
+    const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
+    seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
+   }
+@@ -578,12 +591,15 @@
+   waypointCache.delete(p);return distance(p,d)<.18;
+  }
+  const terminalObject=buildingAt(s,d.x,d.y,0);
+- let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
++ const aquatic=swimsFast(p),preferDry=s.directed&&!p.role&&!wagon&&!aquatic;
++ // The new key naturally discards waypoints made before this routing rule.
++ let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon+(preferDry?':bridge':aquatic?':swim':'');
+  const step=(target,tm)=>{
+   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
+   if(dd<.045)return;
+-  const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
+-  let rate=speed*((s.directed?roadPace(s,p.x,p.y):0)||(!s.directed&&rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
++  const x=Math.floor(p.x),y=Math.floor(p.y),rd=p.bridgeUnder?null:roadAt(s,x,y),
++   wet=aquatic&&!p.inside&&navWet(s,x,y)&&!tileDeckAt(s,p.x,p.y,p.bridgeUnder);
++  let rate=speed*(wet?2:(s.directed&&!p.bridgeUnder?roadPace(s,p.x,p.y):0)||(!s.directed&&rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
+   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+   if(p.stats?.agility>=4)rate*=1.10;
+   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+@@ -603,7 +619,8 @@
+  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
+   const cap=Math.min(1,18/remaining);
+   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
+-  let straight=true,under=!!p.bridgeUnder;
++  let straight=true,under=!!p.bridgeUnder,waterCrossing=false;
++  const wetMemo=new Map();
+   const checks=Math.ceil(distance(p,end)*5);
+   for(let q=1;q<=checks;q++){
+    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
+@@ -611,11 +628,18 @@
+    const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
+    if(surface<0){straight=false;break;}
+    under=surface===1;
++   if(preferDry&&!waterCrossing){
++    const a=Math.floor(x),b=Math.floor(y),id=cellKey(a,b);
++    let wet=wetMemo.get(id);if(wet===undefined){wet=navWet(s,a,b);wetMemo.set(id,wet);}
++    // Consider a deck detour even when straight wading technically works.
++    if(q<checks&&wet&&!tileDeckAt(s,x,y,under))waterCrossing=true;
++   }
+    if(q===checks)break;
+    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+   }
+   if(wagon&&remaining>3)straight=false;
+-  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
++  const route=!straight||waterCrossing?legPath(s,p,end,wagon,straight?384:950):null;
++  plan={key,path:!route||straight&&route.at(-1)!==end?[end]:route,expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
+  }
+  while(plan.path.length&&distance(p,plan.path[0])<.13)plan.path.shift();
+  if(plan.path.length){
+--- a/host/worker/local-host.mjs
++++ b/host/worker/local-host.mjs
+@@ -19,6 +19,8 @@
+ }
+ const release=process.env.ASHEN_HOST_RELEASE??'027';
+ if(!/^[0-9]{3,6}$/.test(release))throw Error('Invalid host release version.');
++// Sequence 083 shipped without notes. Its successor owns the public 083 label.
++const previewLabel=release==='084'?'083':release;
+ const internet=arg.includes('--direct'),lan=arg.includes('--lan')||internet,syncOnly=arg.includes('--sync-now'),port=Number(process.env.ASHEN_PORT??4182);
+ if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Choose a port between 1024 and 65535.');
+ const loopback=v=>['127.0.0.1','::ffff:127.0.0.1','::1'].includes(v);
+@@ -321,7 +323,7 @@
+   if(render){out['Cache-Control']='no-store';out['Content-Security-Policy']="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";}
+   res.writeHead(result.status,out);
+   if(!render)return res.end(payload??Buffer.from(await result.arrayBuffer()));
+-  const html=(await result.text()).replace('PREVIEW 012','PREVIEW '+release).replace('Preview 012','Preview '+release)
++  const html=(await result.text()).replace('PREVIEW 012','PREVIEW '+previewLabel).replace('Preview 012','Preview '+previewLabel)
+    .replace(/(src|href)="(\/realms\/[^"]+\.(?:mjs|css))"/g,(_,kind,url)=>kind+'="'+url+'?host='+release+'"').replace('<html lang="en">','<html lang="en" data-edition="self-hosted" data-preview-storage="'+(external?publicCookie:seatCookie)+'"'+(external?' data-internet-guest="true"':onHost&&internet?' data-internet-host="true"':'')+'>')
+    .replace('Start cloud realm','Host a local realm').replace('Earlier cloud realms','Earlier hosted realms')
+    .replace('Your own cloud resume code','Resume or staged transfer code')
+@@ -333,7 +335,7 @@
+ const hostListener=makeListener((req,res)=>route(req,res));
+ hostListener.on('error',err=>{if(err.code==='EADDRINUSE')process.send?.({failure:'port-in-use'});console.error('Could not start the local host: '+err.message+' Close any other copy using this port.');process.exitCode=1;});
+ hostListener.listen(port,lan?'0.0.0.0':'127.0.0.1',()=>{
+- console.log('New Age Nights Dedicated Server Preview '+release+' at http://localhost:'+port);
++ console.log('New Age Nights Dedicated Server Preview '+previewLabel+' at http://localhost:'+port);
+  process.send?.({ready:true,release});
+  if(arg.includes('--open-browser')&&process.platform==='win32')execFile('rundll32.exe',['url.dll,FileProtocolHandler','http://localhost:'+port],()=>{});
+  if(lan)for(const {name,address} of lanAddresses())console.log('LAN address ('+name+'): http://'+address+':'+port);

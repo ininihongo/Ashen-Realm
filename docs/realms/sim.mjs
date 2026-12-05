@@ -486,14 +486,23 @@ class PathQueue {
 }
 const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
-function legPath(s,start,target,wagon){
- const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
+const swimsFast=n=>!n.role&&n.wild==='slime'&&n.oozeColor==='blue';
+const NPC_WADE_COST=6.5;
+function navWet(s,x,y){
+ const k=cellKey(x,y),kind=terrain(s,x,y);
+ // Skip the surface/bed query for the overwhelmingly common dry tiles.
+ if(!s.voxelWater?.[k]&&!s.waterFeeds?.[k]&&kind!=='ocean'&&kind!=='sand'&&kind!=='river')return false;
+ return waterSurfaceLevel(s,x,y)!==null;
+}
+const tileDeckAt=(s,x,y,under)=>!under&&roadSurfaceHeight(s,x,y)!==null;
+function legPath(s,start,target,wagon,max=950){
+ const foot=!wagon&&!start.role,aquatic=foot&&swimsFast(start),layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
- const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
+ const h=(x,y)=>Math.hypot(tx-x,ty-y)*(aquatic?.5:.63);
  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
  const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
  let best=zero;
- for(let n=0;n<950&&open.a.length;n++){
+ for(let n=0;n<max&&open.a.length;n++){
   const cur=open.pop();
   if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
@@ -503,13 +512,16 @@ function legPath(s,start,target,wagon){
    let tile=tiles.get(k);
    if(!tile){
     const rd=roadAt(s,x,y),tier=s.directed?roadTier(s,x,y):null;
-    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),
+    tile={pace:tier?NAV_PACE[tier]:rd?.76:costTile(s,x,y)*(wagon?2.1:1),wet:foot&&s.directed&&navWet(s,x,y),deck:foot&&s.directed&&!!rd&&tileDeckAt(s,x+.5,y+.5,false),
      stop:wagon&&wagonWaterBarrier(s,x,y)||!(x===tx&&y===ty)&&blocked(s,x+.5,y+.5)};
     tiles.set(k,tile);
    }
    if(tile.stop)continue;
-   const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
-   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
+   const span=dx&&dy?Math.SQRT2:1,higher=seen.get(k)??Infinity,lower=seen.get(layer(x,y,true))??Infinity;
+   const floor=tile.wet?(aquatic?.5:tile.pace*NPC_WADE_COST):tile.pace;
+   // Avoid another grade query when neither layer can improve.
+   const early=cur.g+span*Math.min(tile.pace,floor);
+   if(early>=higher&&(!foot||early>=lower))continue;
    let under=false;
    if(s.directed){
     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
@@ -527,6 +539,7 @@ function legPath(s,start,target,wagon){
     if(pass<0)continue;
     under=pass===1;
    }
+   const g=cur.g+span*(under||!tile.deck?floor:tile.pace);
    const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
    seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
   }
@@ -563,12 +576,15 @@ export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   waypointCache.delete(p);return distance(p,d)<.18;
  }
  const terminalObject=buildingAt(s,d.x,d.y,0);
- let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon;
+ const aquatic=swimsFast(p),preferDry=s.directed&&!p.role&&!wagon&&!aquatic;
+ // The new key naturally discards waypoints made before this routing rule.
+ let plan=waypointCache.get(p)??(!p.role?p.nav:null),key=cellKey(d.x.toFixed(1),d.y.toFixed(1))+':'+wagon+(preferDry?':bridge':aquatic?':swim':'');
  const step=(target,tm)=>{
   const dx=target.x-p.x,dy=target.y-p.y,dd=Math.hypot(dx,dy);
   if(dd<.045)return;
-  const x=Math.floor(p.x),y=Math.floor(p.y),rd=roadAt(s,x,y);
-  let rate=speed*((s.directed?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
+  const x=Math.floor(p.x),y=Math.floor(p.y),rd=p.bridgeUnder?null:roadAt(s,x,y),
+   wet=aquatic&&!p.inside&&navWet(s,x,y)&&!tileDeckAt(s,p.x,p.y,p.bridgeUnder);
+  let rate=speed*(wet?2:(s.directed&&!p.bridgeUnder?roadPace(s,x,y):0)||(rd?({stone:1.38,wood:1.22,dirt:1.12}[rd]??1):1/costTile(s,x,y)));
   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
   if(p.stats?.agility>=4)rate*=1.10;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
@@ -588,7 +604,8 @@ export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
   const cap=Math.min(1,18/remaining);
   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
-  let straight=true,under=!!p.bridgeUnder;
+  let straight=true,under=!!p.bridgeUnder,waterCrossing=false;
+  const wetMemo=new Map();
   const checks=Math.ceil(distance(p,end)*5);
   for(let q=1;q<=checks;q++){
    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
@@ -596,11 +613,18 @@ export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
    const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
    if(surface<0){straight=false;break;}
    under=surface===1;
+   if(preferDry&&!waterCrossing){
+    const a=Math.floor(x),b=Math.floor(y),id=cellKey(a,b);
+    let wet=wetMemo.get(id);if(wet===undefined){wet=navWet(s,a,b);wetMemo.set(id,wet);}
+    // Consider a deck detour even when straight wading technically works.
+    if(q<checks&&wet&&!tileDeckAt(s,x,y,under))waterCrossing=true;
+   }
    if(q===checks)break;
    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
   }
   if(wagon&&remaining>3)straight=false;
-  plan={key,path:straight?[end]:legPath(s,p,end,wagon),expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
+  const route=!straight||waterCrossing?legPath(s,p,end,wagon,straight?384:950):null;
+  plan={key,path:!route||straight&&route.at(-1)!==end?[end]:route,expires:s.time+12,retry:s.time+.5};waypointCache.set(p,plan);if(!p.role&&s.directed)p.nav=plan;
  }
  while(plan.path.length&&distance(p,plan.path[0])<.13)plan.path.shift();
  if(plan.path.length){

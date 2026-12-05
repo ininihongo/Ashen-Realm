@@ -15,7 +15,7 @@ const cleanOrigin = value => {
 };
 
 export async function announcePatch({
- notesBytes,configBytes,shellBytes,signedBytes,sequence,relayUrl,token,
+ notesBytes,configBytes,shellBytes,signedBytes,sequence,notesSequence=sequence,relayUrl,token,
  network=fetch,pause=wait,maxChecks=24,
 }){
  const origin=cleanOrigin(relayUrl);
@@ -23,7 +23,7 @@ export async function announcePatch({
  const config=JSON.parse(configBytes.toString('utf8'));
  if(typeof config.url!=='string'||cleanOrigin(config.url)!==origin) throw Error('PATCH_RELAY_URL must match the URL in docs/patch-stream.json.');
  const note=normalizePatchAnnouncement(JSON.parse(notesBytes.toString('utf8')));
- if(!note||note.version!==sequence||verifyEnvelope(signedBytes).sequence!==sequence)throw Error('Patch notes and the signed build must have the same sequence.');
+ if(!Number.isSafeInteger(notesSequence)||notesSequence<1||notesSequence>sequence||!note||note.version!==notesSequence||verifyEnvelope(signedBytes).sequence!==sequence)throw Error('Patch notes or signed build do not match the pinned release numbers.');
  const artifacts=[
   [pages+'patch-history.json',notesBytes],
   [pages+'patch-stream.json',configBytes],
@@ -51,7 +51,7 @@ export async function announcePatch({
  });
  if(!response.ok)throw Error('The relay rejected the release notification (HTTP '+response.status+').');
  const result=await response.json();
- if(!result?.ok||!Number.isSafeInteger(result.version)||result.version<sequence)throw Error('The relay did not acknowledge this release.');
+ if(!result?.ok||!Number.isSafeInteger(result.version)||result.version<notesSequence)throw Error('The relay did not acknowledge this release.');
  return {version:result.version,accepted:result.accepted===true};
 }
 
@@ -60,14 +60,14 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const [notesBytes,configBytes,shellBytes,signedBytes,release]=await Promise.all([
    'docs/patch-history.json','docs/patch-stream.json','docs/sw.js',feedPath,'on-going work/host-release-v2/release.json',
   ].map(path=>readFile(new URL(path,root))));
-  const {sequence,quiet}=JSON.parse(release.toString());
+  const {sequence,notesSequence,quiet}=JSON.parse(release.toString());
   if(quiet===true){
    if(verifyEnvelope(signedBytes).sequence!==sequence)throw Error('Quiet release does not match the signed host build.');
    console.log('This release has no public patch announcement.');
    process.exit(0);
   }
   const result=await announcePatch({
-   notesBytes,configBytes,shellBytes,signedBytes,sequence,
+   notesBytes,configBytes,shellBytes,signedBytes,sequence,notesSequence,
    relayUrl:process.env.PATCH_RELAY_URL,token:process.env.PATCH_RELAY_TOKEN,
   });
   console.log(result.accepted?'Live patch alert published.':'The relay already has this or a newer patch.');
