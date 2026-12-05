@@ -1,5 +1,5 @@
 import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
-import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
 import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
 import {TAVERN_COTS} from './architecture.mjs';
 import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
@@ -3024,6 +3024,7 @@ function warbandAllies(s,n,peer){
  }
  // No calls between ownerless actors with an explicit conflicting origin.
  if(n.flag||peer.flag)return !!n.flag&&n.flag===peer.flag&&!isEnemyOf(s,n,peer);
+ if(s.goblinBands===1&&n.bandId&&peer.bandId&&n.bandId!==peer.bandId)return false;
  return !isEnemyOf(s,n,peer);
 }
 function seenWarEnemy(s,n,enemy){
@@ -3183,6 +3184,107 @@ function oozeTick(s,e,dt){
  }
  if(e.wanderGoal&&(s.time>=e.wanderLimit||walk(s,e,e.wanderGoal,dt,type.speed)))delete e.wanderGoal;
 }
+function goblinCaution(s,n,foes,dt,noticed){
+ if(s.goblinBands!==1||smartHostileKin(n)!=='Goblin'||!n.goblinFear&&!noticed)return false;
+ const old=n.goblinFear,band=s.hostileBands?.[n.bandId],mixed=band?.mixed||band?.kind==='orc'||s.director?.towns[n.camp]?.warKind==='Orc';
+ const threat=nearest(foes.filter(o=>battleVisible(s,n,o,8.2)&&seenWarEnemy(s,n,o)),n);
+ const range=threat?distance(n,threat):Infinity;
+ const ratio=battleHealth(s,n),fighters=old||range>4?null:foes.filter(o=>battleVisible(s,n,o,5.5)&&seenWarEnemy(s,n,o));
+ const allies=fighters?.length>=2?foes.filter(o=>o!==n&&alive(o)&&distance(n,o)<5.5&&warbandAllies(s,n,o)&&
+  (n.bandId?o.bandId===n.bandId:n.camp&&o.camp===n.camp)).length:0;
+ const pressured=fighters?.length>=Math.max(2,Math.ceil((allies+1)*(mixed?1.85:1.38)));
+ const fleeingRaid=band?.harass?.phase==='withdraw';
+ if(!old&&!(range<8.2&&(ratio<=(mixed?.50:.63)||pressured||fleeingRaid)))return false;
+ const panic=n.goblinFear??={safeAt:s.time+4.5,repath:0};
+ delete n.battleRally;delete n.battleRetreat;
+ if(range<7.1){
+  panic.safeAt=s.time+(mixed?3.5:5);
+  if(s.time>=panic.repath||!panic.dest||distance(n,panic.dest)<.45){
+   const a=Math.atan2(n.y-threat.y,n.x-threat.x);
+   const turns=[0,.48,-.48,.99,-.99,1.45,-1.45,2.03,-2.03],base=range<2.6?4.7:3.8;
+   const friends=band?.members?.map(id=>s.foes[id]).filter(o=>o!==n&&alive(o)&&distance(n,o)<10)??[];
+   const pick=turns.flatMap(o=>[base,base*.52].map(r=>({x:n.x+Math.cos(a+o)*r,y:n.y+Math.sin(a+o)*r})))
+    .filter(p=>!blocked(s,p.x,p.y)&&!wetPlacementTile(s,p.x,p.y)&&sameRealmLand(s,n,p)&&distance(p,threat)>range+.5)
+    .sort((a,b)=>distance(b,threat)-distance(a,threat)+(friends.length?
+      (Math.min(...friends.map(f=>distance(f,a)))-Math.min(...friends.map(f=>distance(f,b))))*-.21:0))[0];
+   panic.dest=pick??null;panic.repath=s.time+(pick?.x==null?.35:1);
+  }
+ }
+ if(panic.dest&&distance(n,panic.dest)>.37){walk(s,n,panic.dest,dt,3.70);return true;}
+ if(s.time>=panic.safeAt){delete n.goblinFear;return false;}
+ return true;
+}
+function goblinOnlyTown(t){return !!t&&(t.warKind==='Goblin'||t.faction==='Mossfang');}
+function unableToClaim(s,t,actors=[]){
+ return s.goblinBands===1&&(goblinOnlyTown(t)||actors.length>0&&actors.every(n=>smartHostileKin(n)==='Goblin'));
+}
+function goblinRaidAudit(s){
+ const d=s.director;if(s.goblinBands!==1||!d||(d.goblinRaidAt??0)>s.time)return;
+ d.goblinRaidAt=s.time+1.7;
+ const bands=Object.values(s.hostileBands??{}).filter(b=>b.kind==='goblin'&&!b.mixed&&!b.settled&&!b.mergedInto);
+ if(!bands.length)return;
+ const hostileFlags=new Set(Object.values(d.towns).filter(t=>t.kind==='warcamp').map(t=>t.flag));
+ const towns=buildingsOf(s,'flag').filter(b=>!hostileFlags.has(b.id));
+ const raidCount=bands.filter(b=>b.harass&&b.harass.phase!=='withdraw').length;
+ let allowed=Math.max(0,3-raidCount);
+ const start=(d.goblinRaidCursor??0)%bands.length;d.goblinRaidCursor=start+6;
+ for(let i=0;i<bands.length;i++){
+  const band=bands[(i+start)%bands.length];
+  if(i>=6&&!band.harass)continue;
+  const live=goblinBandMembers(s,band),lead=live[0];
+  const retreat=reason=>{
+   const r=band.harass;r.phase='withdraw';r.point={...r.home};r.until=s.time+24;
+   noteWorld(s,'goblin.harass_withdrawn',{band:band.id,town:r.flag,reason,loot:r.looted??0});
+  };
+  if(!lead||live.some(n=>smartHostileKin(n)!=='Goblin')||band.clash||band.founding){delete band.harass;continue;}
+  const r=band.harass;
+  if(r){
+   const flag=s.buildings[r.flag];
+   if(r.phase==='withdraw'){
+    if(r.until<=s.time||live.every(n=>distance(n,r.home)<5)){
+     delete band.harass;band.goal=null;band.moveAt=s.time;band.harassAfter=s.time+55;
+    }
+    continue;
+   }
+   if(!alive(flag)||live.length<r.initial||live.some(n=>n.goblinFear)||r.until<=s.time){retreat('the band would not risk staying');continue;}
+   if(r.phase==='approach'){
+    if(live.some(n=>distance(n,r.point)<3.4)){
+     r.phase='skirmish';r.until=s.time+8;
+     noteWorld(s,'goblin.harass_reached',{band:band.id,town:r.flag,members:live.length});
+    }
+    continue;
+   }
+   const carry=live.find(n=>n.bandJob==='forager'&&!n.combat)??lead;
+   if(!carry.combat&&!carry.inside){
+    const drops=Object.values(s.drops).filter(o=>!o.corpse&&!o.inside&&!o.reserved&&
+     (o.flag===flag.id||sector(s,o.x,o.y)===flag.id)&&distance(carry,o)<9&&
+     ['food','water','gold'].some(k=>(o.pack?.[k]??0)>0));
+    const crate=nearest(drops,carry);
+    if(crate&&distance(carry,crate)<1.35&&(r.looted??0)<3){
+     const k=['food','water','gold'].find(k=>crate.pack[k]>0);
+     r.looted=(r.looted??0)+shift(crate.pack,carry.pack,k,1);
+     if(!count(crate.pack))delete s.drops[crate.id];
+     if(r.looted>=2){retreat('they carried off exposed supplies');continue;}
+    }else if(crate&&distance(crate,flag)<8&&!blocked(s,crate.x,crate.y))r.point={x:crate.x,y:crate.y};
+   }
+   continue;
+  }
+  if(!allowed||!option(s,'raidFrequency')||live.length<3||(band.harassAfter??0)>s.time||
+     live.some(n=>n.goblinFear||n.combat)||!towns.length)continue;
+  band.harassAfter=s.time+12;
+  const town=nearest(towns.filter(b=>distance(b,lead)>=6&&distance(b,lead)<=43&&sameRealmLand(s,b,lead)),lead);
+  if(!town)continue;
+  const dir=Math.atan2(lead.y-town.y,lead.x-town.x),home={x:lead.x,y:lead.y};
+  const point=[0,.35,-.35,.7,-.7].map((q,i)=>({x:town.x+Math.cos(dir+q)*(5+i*.7),y:town.y+Math.sin(dir+q)*(5+i*.7)}))
+   .find(o=>!wetPlacementTile(s,o.x,o.y)&&!blocked(s,o.x,o.y)&&!roomAt(s,o.x,o.y)&&sameRealmLand(s,lead,o));
+  if(!point)continue;
+  // Closed, isolated stock never moves. They must physically get to loose
+  // supplies, and the band leaves the settlement banner untouched.
+  band.harass={flag:town.id,home,point,phase:'approach',initial:live.length,looted:0,until:s.time+32};allowed--;
+  noteWorld(s,'goblin.harass_departed',{band:band.id,town:town.id,members:live.length});
+ }
+}
+
 function duelFoes(s,dt){
  for(const e of Object.values(s.foes)){
   if(e.dead||e.hp<=0)continue;
@@ -3212,6 +3314,11 @@ function duelFoes(s,dt){
   }
   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
   if(danger&&kin)warnWarband(s,e,danger,true);
+  if(goblinCaution(s,e,nearby,dt,danger)){foeDrivenAt.set(e,s.time);continue;}
+  const harass=s.goblinBands===1&&kin==='Goblin'?s.hostileBands?.[e.bandId]?.harass:null;
+  if(harass&&(harass.phase==='withdraw'||danger&&distance(danger,harass.point)>(harass.phase==='approach'?9:7))){
+   if(hostileBandWalk(s,e,dt,blocked,walk)){foeDrivenAt.set(e,s.time);continue;}
+  }
   // A nearby fight takes priority over the campaign route. The later
   // campaign pass may move members without a local combat assignment.
   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
@@ -3915,6 +4022,7 @@ function foesTick(s,dt){
   advanceWildAlphaPacks(s,n=>nearCombat(s,n.x,n.y,13));
   for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
   advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
+  goblinRaidAudit(s);
  }
  if(usesDuels(s)){duelFoes(s,dt);return;}
  for(const e of Object.values(s.foes)){
@@ -3972,6 +4080,7 @@ export function advanceRealmCombatMotion(s,seconds,active,role,path,budget){
  return moves.used;
 }
 export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null){
+ if(s.goblinBands===1)registerGoblinBandEvents(s,(kind,details)=>goblinBandJournal(s,kind,details));
  beginBuildingQueries(s);
  try{
  for(let left=Math.max(0,seconds);left>1e-6;){
@@ -5197,6 +5306,7 @@ export function enableDirector(s,{combat=false}={}){
 }
 const townBody=(s,k)=>k==='flag'?1:k==='tent'?1.28:k==='tower'?1.42:s.settlementGen>=3?(k==='market'||k==='barracks'?2.55:2.25):2.05;
 function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
+ if(unableToClaim(s,t)&&(kind==='flag'||!t.flag||sector(s,x,y)!==t.flag))return null;
  const r=townBody(s,kind);if(wetBuildingFootprint(s,x,y,r))return null;
  const id='g'+t.id+':'+(++t.count);
  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
@@ -5205,7 +5315,7 @@ function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
   if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];resetBuildingQueries(s);t.structures.pop();return null;}
  }
- claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
+ if(!unableToClaim(s,t))claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
 }
 // The continental atlas remains untouched. The local frontier adds a compact
 // settled district and actual roads around the starting clearing once per save.
@@ -7025,6 +7135,7 @@ const territorialDefenders=(s,dst,origin)=>dst.kind==='warcamp'?campDefenders(s,
 function territorialClash(s,d,e,army,dt){
  const dst=knownTerritory(d,e.plan.destination.town),war=d.wars?.[e.plan.conflict],origin=knownTerritory(d,e.plan.origin);
  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
+ if(unableToClaim(s,origin,army)){e.outcome='the Goblin skirmishers withdrew without claiming a banner';return;}
  const guard=territorialDefenders(s,dst,origin);
  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
  engage(s,army,guard.filter(a=>!a.bed&&!a.inside),banner,dt);
@@ -7150,6 +7261,12 @@ function goblinLoc(s,d,center,min,max,accept=()=>true){
 }
 const hostileClans=['Mossfang','Broken Tusk','Red Briar'];
 const clanKin={'Mossfang':'Goblin','Broken Tusk':'Orc','Red Briar':'Hobgoblin'};
+const goblinBandJournal=(s,key,value)=>noteWorld(s,key,value);
+export function enableGoblinBands(s){
+ if(!s.localDialogue||s.settlementGen<3)return false;
+ if(s.goblinBands===1)return false;
+ s.goblinBands=1;return true;
+}
 export function enableHostileFrontier(s){
  if(s.hostileFrontier===1||!s.localDialogue||s.settlementGen<3)return false;
  s.hostileFrontier=1;return true;
@@ -7228,10 +7345,17 @@ function startFounding(s,d,loc,hostile=true){
   return null;
  }
  if(t.roster.length<2){for(const k of t.roster){delete s.foes[k];delete s.people[k];}return null;}
+ if(hostile&&unableToClaim(s,t)){
+  const lead=s.foes[t.roster[0]],bid='roam:'+lead.id;
+  (s.hostileBands??={})[bid]={id:bid,kind:'goblin',x:lead.x,y:lead.y,members:t.roster.slice(),moveAt:s.time,turn:0};
+  for(const key of t.roster)Object.assign(s.foes[key],{bandId:bid,camp:null,flag:null,campDuty:null,settled:false,leader:false,warKind:'Goblin'});
+  noteWorld(s,'goblin.band_formed',{band:bid,site:{x:lead.x,y:lead.y},members:t.roster.length});
+  return null;
+ }
  d.towns[id]=t;noteWorld(s,'faction.founders_departed',{town:id,x:t.x,y:t.y,hostile,members:t.roster.slice()});return t;
 }
 function settleGoblinCamp(s,d,loc,parent,arrivals){
- if(!parent||arrivals.length<2||sector(s,loc.x,loc.y))return null;
+ if(!parent||unableToClaim(s,parent,arrivals)||arrivals.length<2||sector(s,loc.x,loc.y))return null;
  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));if(d.towns[id])return null;
  const t=d.towns[id]={...loc,id,name:parent.name.replace(/ camp.*$/,'')+' outpost',parent:parent.id,
   faction:parent.faction,warKind:parent.warKind,goblinWorkforce:parent.goblinWorkforce,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
@@ -7247,7 +7371,7 @@ function campDefenders(s,t,winner=null){
 }
 function takeCamp(s,d,t,winner,role=null,army=[]){
  const banner=s.buildings[t.flag];
- if(!banner?.hp||t.kind!=='warcamp'||campDefenders(s,t,winner).length)return false;
+ if(!banner?.hp||t.kind!=='warcamp'||!role&&unableToClaim(s,winner,army)||campDefenders(s,t,winner).length)return false;
  const prior=t.faction;
  for(const n of Object.values(s.people))if(n.campDuty&&n.flag===banner.id)n.campDuty=null;
  for(const e of Object.values(d.events))if(!e.finished&&e.plan.origin===t.id){
@@ -7385,6 +7509,7 @@ function orcFoundFromBand(s,d,camps){
  for(const chief of candidates.slice(0,6)){
   const band=s.hostileBands?.[chief.bandId];
   if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
+  if(s.goblinBands===1)delete band.harass;
   const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
   const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
   if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
@@ -7616,6 +7741,7 @@ function livingFactionWork(s,d,dt){
   if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(n=>alive(n)&&!n.child),flag=s.buildings[t.flag];
   const timber=timberCamp(t);
+  if(hostile&&unableToClaim(s,t)&&!flag&&!t.foundingRetired){retireTimberFounding(s,d,t,live);continue;}
   if(timber&&!t.flag&&!t.foundingRetired&&(t.stage==='cleared'||!live.length||
      sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||
      s.time>(t.foundAt??t.started??s.time)+350||
@@ -8421,9 +8547,9 @@ function evolutionTick(s,d,dt){
   const depot=buildingsOf(s,'store',c.flag)[0];if(!depot)continue;
   const live=c.roster.map(id=>s.foes[id]).filter(alive);
   armyCensus(s,c);
-  if((c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
+  if(!unableToClaim(s,c)&&(c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
    c.nextOutpost=s.time+rate(s,135*strategicPace(s),'raidFrequency');
-   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
+   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>(s.goblinBands!==1||smartHostileKin(n)!=='Goblin')&&!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
    if(q&&has(depot.stock,EVENT_PLANS.colonize.goods)&&planEvent(s,c,'colonize',p,q))return;
   }
   const coalition=Object.values(d.orcPacts??{}).find(p=>p.until>s.time&&p.factions.includes(c.faction));
@@ -8499,6 +8625,14 @@ function fightRaid(s,d,e,roster,dt){
  }
  if(!t||!origin||alliedTowns(s,d,t,origin)){e.outcome='the target is already allied';return;}
  const flag=s.buildings[t.flag];
+ if(unableToClaim(s,origin,roster)){
+  const threats=territorialDefenders(s,t,origin).filter(n=>roster.some(a=>distance(a,n)<7));
+  if(s.time-e.at>8||roster.some(n=>n.goblinFear)||threats.length>=roster.length){
+   e.outcome='the Goblins harassed '+t.name+' and withdrew without claiming it';return;
+  }
+  if(threats.length)engage(s,roster,threats,t,dt);
+  return;
+ }
  if(t.kind==='warcamp'){
   const defenders=campDefenders(s,t,origin);
   if(e.plan.coalition&&(defenders.length||flag?.hp>0)&&!campaignFightProgress(s,e.objectiveFight??={},roster,defenders.length?defenders:[flag])){

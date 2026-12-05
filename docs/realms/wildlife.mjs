@@ -163,6 +163,9 @@ function bandMembers(s,band){
  return [...new Set(band.members??[])].map(id=>s.foes[id])
   .filter(n=>bandActor(n)&&n.bandId===band.id);
 }
+export function goblinBandMembers(s,band){
+ return band?.kind==='goblin'&&!band.settled&&!band.mergedInto?bandMembers(s,band):[];
+}
 function bandChief(s,band,members=bandMembers(s,band)){
  return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
   members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
@@ -187,7 +190,7 @@ function crownBandOrc(band,n){
 function takeBandSurvivors(s,winner,loser,chief){
  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
  endBandClash(s,loser);endBandClash(s,winner);
- loser.mergedInto=winner.id;
+ loser.mergedInto=winner.id;delete loser.harass;delete winner.harass;
  // Keep each old den's original roster and each actor's packSite so save
  // reload and revisiting the old den can never respawn living members.
  for(const n of incoming){
@@ -195,7 +198,7 @@ function takeBandSurvivors(s,winner,loser,chief){
    Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
   }
   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
-  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
+  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;delete n.goblinFear;delete n.goblinDrift;
  }
  const kin=new Set([...retinue,...incoming].map(smartHostileKin));
  if(kin.size>1)winner.mixed=true;
@@ -214,6 +217,7 @@ export function wildBandDamage(s,source,target,lethal,log=()=>{}){
  if(!losing)return;
  if(rivalWildWarbands(s,attacker,target)){
   losing.clash.lastHit=s.time;
+  if(lethal&&losing.clash.dominance)losing.clash.losses=(losing.clash.losses??0)+1;
   s.hostileBands[attacker.bandId].clash.lastHit=s.time;
   // Count only real Goblin casualties inflicted by this rival in this clash.
   // Hunger, unrelated battles, and losses before issuing the challenge do not count.
@@ -283,6 +287,11 @@ function viableSubmission(s,loserBand,loser,winner,chief){
  const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
  return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
 }
+function dominanceSurrender(state,losing,winning){
+ const count=state.initial;
+ const enough=count<=3?1:Math.max(2,Math.ceil(count/3));
+ return state.dominance&&(state.losses??0)>=enough&&losing.length&&winning.length>losing.length&&bandVitality(losing)<bandVitality(winning)*.86;
+}
 function impressedByWarband(s,chief,retinue,peer){
  // Only unled wilderness parties volunteer. A rival chief never abandons
  // command, and settlement/campaign membership isn't admitted to this system.
@@ -326,7 +335,14 @@ export function advanceWildWarbands(s,nearby,log=()=>{}){
   band.clash.x=pair.b.x;band.clash.y=pair.b.y;
   peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
   if(pair.gap>6)continue;
-  if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
+  if(s.goblinBands===1&&(dominanceSurrender(peer.band.clash,peer.units,units)||dominanceSurrender(band.clash,units,peer.units))){
+   const lose=dominanceSurrender(peer.band.clash,peer.units,units)?peer.band:band;
+   const win=lose===band?peer.band:band,leader=lose===band?pair.b:pair.a;
+   takeBandSurvivors(s,win,lose,lose===band?peer.chief:chief);
+   win.goal??={x:leader.x,y:leader.y};
+   pushGoblinBandEvent(s,'goblin.band_yielded',{winner:win.id,loser:lose.id});
+   bannerWords(s,leader,'A beaten band surrendered and joined its rivals.',log);
+  }else if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
    takeBandSurvivors(s,band,peer.band,chief);
    bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
   }else if(peer.chief&&viableSubmission(s,band,units,peer.units,peer.chief)){
@@ -350,28 +366,58 @@ export function advanceWildWarbands(s,nearby,log=()=>{}){
   }
   band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
   peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
+  if(s.goblinBands===1){delete band.harass;delete peer.band.harass;}
   bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
  }
+ if(s.goblinBands!==1)return;
+ for(const {band,units,chief} of views.values()){
+  if(chief||band.kind!=='goblin'||band.mixed||band.clash||band.founding||band.mergedInto||band.harass||
+    (band.parleyUntil??0)>s.time||(band.nextDominance??0)>s.time||units.length<2||
+    units.some(n=>n.goblinFear||smartHostileKin(n)!=='Goblin'))continue;
+  const lead=units[0];band.nextDominance=s.time+4;
+  const strength=bandVitality(units),candidates=new Map();
+  for(const n of nearby(lead)){
+   const v=views.get(n.bandId);
+   if(!v||v.band===band||v.chief||v.band.harass||v.band.clash||v.band.founding||v.band.mergedInto||
+     (v.band.parleyUntil??0)>s.time||v.units.length>units.length+1||v.units.length+units.length>26||
+     bandVitality(v.units)>strength*1.18)continue;
+   if(distance(lead,n)<=15&&sameRealmLand(s,lead,n))candidates.set(v.band.id,v);
+  }
+  const pick=[...candidates.values()].map(v=>({...v,pair:closestBandPair(s,units,v.units)}))
+   .filter(v=>v.pair&&v.pair.gap<=10.5).sort((a,b)=>a.pair.gap-b.pair.gap||a.band.id.localeCompare(b.band.id))[0];
+  if(!pick)continue;
+  const a=pick.pair.a,b=pick.pair.b;
+  band.clash={dominance:true,other:pick.band.id,started:s.time,initial:units.length,x:b.x,y:b.y};
+  pick.band.clash={dominance:true,other:band.id,started:s.time,initial:pick.units.length,x:a.x,y:a.y};
+  pushGoblinBandEvent(s,'goblin.band_challenged',{band:band.id,rival:pick.band.id});
+  bannerWords(s,a,'Two roaming bands challenged each other for dominance.',log);
+ }
 }
+// Assigned by the authoritative simulation, not by the renderer. Keeps this
+// optional event adapter from introducing a module cycle with campaign.
+const goblinBandLogs=new WeakMap();
+export function registerGoblinBandEvents(s,send){goblinBandLogs.set(s,send);}
+function pushGoblinBandEvent(s,key,value){goblinBandLogs.get(s)?.(key,value);}
 const bandRejoin=new WeakMap();
 export function hostileBandWalk(s,n,dt,blocked,walk){
  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
  let memo=bandCircles.get(band);
  if(memo?.time!==s.time){
-  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
+  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event&&(s.goblinBands!==1||o.bandId===band.id));
   const lead=units.find(o=>o.id===band.alpha&&hostileVeteran(o))??units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
   memo={time:s.time,units,lead};bandCircles.set(band,memo);
  }
  const {units,lead}=memo;if(!lead)return false;
- const roving=band.kind==='orc',period=roving?24:10;
- if(!band.clash&&!band.founding&&!(band.alphaClash?.until>s.time)&&s.time>=band.moveAt){
-  band.turn++;band.moveAt=s.time+period;band.goal=null;
+ const loose=s.goblinBands===1&&smartHostileKin(n)==='Goblin';
+ const roving=band.kind==='orc',restless=s.goblinBands===1&&band.kind==='goblin',period=roving?24:restless?6.8:10;
+ if(!band.clash&&!band.founding&&!band.harass&&!(band.alphaClash?.until>s.time)&&s.time>=(band.moveAt??0)){
+  band.turn=(band.turn??0)+1;band.moveAt=s.time+period;band.goal=null;
   const cell=realmLocalCoordinates(s,lead.x,lead.y);
   for(let i=0;i<15;i++){
    const a=hash(cell.seed,Math.floor(band.x)+i,Math.floor(band.y)+band.turn,1123)*Math.PI*2;
-   const r=(roving?10:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:7);
+   const r=(roving?10:restless?6:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:restless?10:7);
    const spot={x:lead.x+Math.cos(a)*r,y:lead.y+Math.sin(a)*r};
-   if(distance(spot,band)>(roving?80:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
+   if(distance(spot,band)>(roving?80:restless?65:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
      !sameRealmLand(s,lead,spot)||s.claims[cellKey(...chunkAt(spot.x,spot.y))])continue;
    band.goal=spot;break;
   }
@@ -386,7 +432,30 @@ export function hostileBandWalk(s,n,dt,blocked,walk){
   if(!(target?.hp>0)||target.offline||target.ghost||distance(target,scoutChief)>22){dispatch.x=scoutChief.x;dispatch.y=scoutChief.y;}
   else{dispatch.x=target.x;dispatch.y=target.y;}
  }
- const goal=band.clash??band.founding??alphaFight??dispatch??band.goal;
+ const goal=band.clash??band.founding??alphaFight??dispatch??band.harass?.point??band.goal;
+ if(loose&&!alphaFight){
+  // Goblins meander on individual seeded bearings while their rally point
+  // moves. The lead Goblin does this too, except while setting the pace for an Orc.
+  const gap=distance(n,captain),core=goal&&distance(captain,goal)<8?goal:captain;
+  const center=n===captain?(goal??captain):gap>8?captain:core;
+  const drift=n.goblinDrift,changed=!drift||Math.hypot(drift.cx-center.x,drift.cy-center.y)>2.8||
+   drift.until<=s.time||distance(n,drift)<.32&&s.time>=drift.ready;
+  if(changed){
+   const turn=(drift?.turn??0)+1,code=wildNameSeed(n.id),seed=realmLocalCoordinates(s,n.x,n.y).seed;
+   let point=null;
+   for(let k=0;k<7;k++){
+    const a=hash(seed,code,k,11810+turn)*Math.PI*2;
+    const r=.75+hash(seed,code,k,11811+turn)*(band.mixed||roving?2.15:3.45);
+    const q={x:center.x+Math.cos(a)*r,y:center.y+Math.sin(a)*r};
+    if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,q.x,q.y)&&sameRealmLand(s,n,q)){point=q;break;}
+   }
+   const next=point??(goal&&distance(n,center)>.6?center:n);
+   n.goblinDrift={x:next.x,y:next.y,cx:center.x,cy:center.y,turn,ready:s.time+.4+hash(seed,code,turn,11816)*1.8,
+    until:s.time+2.5+hash(seed,code,turn,11818)*2.8};
+  }
+  if(distance(n,n.goblinDrift)>.28)walk(s,n,n.goblinDrift,dt,2.62);
+  return true;
+ }
  if(!goal)return false;
  const slot=dispatch?dispatch.members.indexOf(n):units.indexOf(n),i=n===captain||alphaFight&&oozeType(n)?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
  const prior=bandRejoin.get(n),gap=distance(n,captain);

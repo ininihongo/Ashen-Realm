@@ -1,0 +1,956 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 072">072</span><span>Downstream Spillways</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 073">073</span><span>Goblin Warbands</span></summary>
++<ul><li>Goblins roam on individual routes, close enough to regroup. They stay faster than Orcs, even in a mixed company.</li><li>Independent bands challenge smaller or evenly matched rivals. Wounded Goblins flee, and a band that suffers enough real losses can surrender and join the winner.</li><li>Goblin bands harass settlements and withdraw instead of claiming land. An Orc chieftain who settles can turn Goblin followers into a working camp crew.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 072">072</span><span>Downstream Spillways</span></summary>
+ <ul><li>Once water clears a river bank, it can spill across a chain of lower tiles without stopping at shallow rims.</li><li>Water still has to rise high enough to cross real banks and dams. Spreading water does not add to the realm’s total supply.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 071">071</span><span>River Bank Overflow</span></summary>
+ <ul><li>Built-up river water shares with neighboring water and terrain below its surface. A slightly higher riverbank no longer traps a stack that already stands above it.</li><li>Downstream current keeps flowing, but excess can spill sideways. Walls and high banks still hold. Existing pools continue to level out in the fog without losing water.</li></ul></details>
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -3024,6 +3024,7 @@
+  }
+  // No calls between ownerless actors with an explicit conflicting origin.
+  if(n.flag||peer.flag)return !!n.flag&&n.flag===peer.flag&&!isEnemyOf(s,n,peer);
++ if(s.goblinBands===1&&n.bandId&&peer.bandId&&n.bandId!==peer.bandId)return false;
+  return !isEnemyOf(s,n,peer);
+ }
+ function seenWarEnemy(s,n,enemy){
+@@ -3183,6 +3184,107 @@
+  }
+  if(e.wanderGoal&&(s.time>=e.wanderLimit||walk(s,e,e.wanderGoal,dt,type.speed)))delete e.wanderGoal;
+ }
++function goblinCaution(s,n,foes,dt,noticed){
++ if(s.goblinBands!==1||smartHostileKin(n)!=='Goblin'||!n.goblinFear&&!noticed)return false;
++ const old=n.goblinFear,band=s.hostileBands?.[n.bandId],mixed=band?.mixed||band?.kind==='orc'||s.director?.towns[n.camp]?.warKind==='Orc';
++ const threat=nearest(foes.filter(o=>battleVisible(s,n,o,8.2)&&seenWarEnemy(s,n,o)),n);
++ const range=threat?distance(n,threat):Infinity;
++ const ratio=battleHealth(s,n),fighters=old||range>4?null:foes.filter(o=>battleVisible(s,n,o,5.5)&&seenWarEnemy(s,n,o));
++ const allies=fighters?.length>=2?foes.filter(o=>o!==n&&alive(o)&&distance(n,o)<5.5&&warbandAllies(s,n,o)&&
++  (n.bandId?o.bandId===n.bandId:n.camp&&o.camp===n.camp)).length:0;
++ const pressured=fighters?.length>=Math.max(2,Math.ceil((allies+1)*(mixed?1.85:1.38)));
++ const fleeingRaid=band?.harass?.phase==='withdraw';
++ if(!old&&!(range<8.2&&(ratio<=(mixed?.50:.63)||pressured||fleeingRaid)))return false;
++ const panic=n.goblinFear??={safeAt:s.time+4.5,repath:0};
++ delete n.battleRally;delete n.battleRetreat;
++ if(range<7.1){
++  panic.safeAt=s.time+(mixed?3.5:5);
++  if(s.time>=panic.repath||!panic.dest||distance(n,panic.dest)<.45){
++   const a=Math.atan2(n.y-threat.y,n.x-threat.x);
++   const turns=[0,.48,-.48,.99,-.99,1.45,-1.45,2.03,-2.03],base=range<2.6?4.7:3.8;
++   const friends=band?.members?.map(id=>s.foes[id]).filter(o=>o!==n&&alive(o)&&distance(n,o)<10)??[];
++   const pick=turns.flatMap(o=>[base,base*.52].map(r=>({x:n.x+Math.cos(a+o)*r,y:n.y+Math.sin(a+o)*r})))
++    .filter(p=>!blocked(s,p.x,p.y)&&!wetPlacementTile(s,p.x,p.y)&&sameRealmLand(s,n,p)&&distance(p,threat)>range+.5)
++    .sort((a,b)=>distance(b,threat)-distance(a,threat)+(friends.length?
++      (Math.min(...friends.map(f=>distance(f,a)))-Math.min(...friends.map(f=>distance(f,b))))*-.21:0))[0];
++   panic.dest=pick??null;panic.repath=s.time+(pick?.x==null?.35:1);
++  }
++ }
++ if(panic.dest&&distance(n,panic.dest)>.37){walk(s,n,panic.dest,dt,3.70);return true;}
++ if(s.time>=panic.safeAt){delete n.goblinFear;return false;}
++ return true;
++}
++function goblinOnlyTown(t){return !!t&&(t.warKind==='Goblin'||t.faction==='Mossfang');}
++function unableToClaim(s,t,actors=[]){
++ return s.goblinBands===1&&(goblinOnlyTown(t)||actors.length>0&&actors.every(n=>smartHostileKin(n)==='Goblin'));
++}
++function goblinRaidAudit(s){
++ const d=s.director;if(s.goblinBands!==1||!d||(d.goblinRaidAt??0)>s.time)return;
++ d.goblinRaidAt=s.time+1.7;
++ const bands=Object.values(s.hostileBands??{}).filter(b=>b.kind==='goblin'&&!b.mixed&&!b.settled&&!b.mergedInto);
++ if(!bands.length)return;
++ const hostileFlags=new Set(Object.values(d.towns).filter(t=>t.kind==='warcamp').map(t=>t.flag));
++ const towns=buildingsOf(s,'flag').filter(b=>!hostileFlags.has(b.id));
++ const raidCount=bands.filter(b=>b.harass&&b.harass.phase!=='withdraw').length;
++ let allowed=Math.max(0,3-raidCount);
++ const start=(d.goblinRaidCursor??0)%bands.length;d.goblinRaidCursor=start+6;
++ for(let i=0;i<bands.length;i++){
++  const band=bands[(i+start)%bands.length];
++  if(i>=6&&!band.harass)continue;
++  const live=goblinBandMembers(s,band),lead=live[0];
++  const retreat=reason=>{
++   const r=band.harass;r.phase='withdraw';r.point={...r.home};r.until=s.time+24;
++   noteWorld(s,'goblin.harass_withdrawn',{band:band.id,town:r.flag,reason,loot:r.looted??0});
++  };
++  if(!lead||live.some(n=>smartHostileKin(n)!=='Goblin')||band.clash||band.founding){delete band.harass;continue;}
++  const r=band.harass;
++  if(r){
++   const flag=s.buildings[r.flag];
++   if(r.phase==='withdraw'){
++    if(r.until<=s.time||live.every(n=>distance(n,r.home)<5)){
++     delete band.harass;band.goal=null;band.moveAt=s.time;band.harassAfter=s.time+55;
++    }
++    continue;
++   }
++   if(!alive(flag)||live.length<r.initial||live.some(n=>n.goblinFear)||r.until<=s.time){retreat('the band would not risk staying');continue;}
++   if(r.phase==='approach'){
++    if(live.some(n=>distance(n,r.point)<3.4)){
++     r.phase='skirmish';r.until=s.time+8;
++     noteWorld(s,'goblin.harass_reached',{band:band.id,town:r.flag,members:live.length});
++    }
++    continue;
++   }
++   const carry=live.find(n=>n.bandJob==='forager'&&!n.combat)??lead;
++   if(!carry.combat&&!carry.inside){
++    const drops=Object.values(s.drops).filter(o=>!o.corpse&&!o.inside&&!o.reserved&&
++     (o.flag===flag.id||sector(s,o.x,o.y)===flag.id)&&distance(carry,o)<9&&
++     ['food','water','gold'].some(k=>(o.pack?.[k]??0)>0));
++    const crate=nearest(drops,carry);
++    if(crate&&distance(carry,crate)<1.35&&(r.looted??0)<3){
++     const k=['food','water','gold'].find(k=>crate.pack[k]>0);
++     r.looted=(r.looted??0)+shift(crate.pack,carry.pack,k,1);
++     if(!count(crate.pack))delete s.drops[crate.id];
++     if(r.looted>=2){retreat('they carried off exposed supplies');continue;}
++    }else if(crate&&distance(crate,flag)<8&&!blocked(s,crate.x,crate.y))r.point={x:crate.x,y:crate.y};
++   }
++   continue;
++  }
++  if(!allowed||!option(s,'raidFrequency')||live.length<3||(band.harassAfter??0)>s.time||
++     live.some(n=>n.goblinFear||n.combat)||!towns.length)continue;
++  band.harassAfter=s.time+12;
++  const town=nearest(towns.filter(b=>distance(b,lead)>=6&&distance(b,lead)<=43&&sameRealmLand(s,b,lead)),lead);
++  if(!town)continue;
++  const dir=Math.atan2(lead.y-town.y,lead.x-town.x),home={x:lead.x,y:lead.y};
++  const point=[0,.35,-.35,.7,-.7].map((q,i)=>({x:town.x+Math.cos(dir+q)*(5+i*.7),y:town.y+Math.sin(dir+q)*(5+i*.7)}))
++   .find(o=>!wetPlacementTile(s,o.x,o.y)&&!blocked(s,o.x,o.y)&&!roomAt(s,o.x,o.y)&&sameRealmLand(s,lead,o));
++  if(!point)continue;
++  // Closed, isolated stock never moves. They must physically get to loose
++  // supplies, and the band leaves the settlement banner untouched.
++  band.harass={flag:town.id,home,point,phase:'approach',initial:live.length,looted:0,until:s.time+32};allowed--;
++  noteWorld(s,'goblin.harass_departed',{band:band.id,town:town.id,members:live.length});
++ }
++}
++
+ function duelFoes(s,dt){
+  for(const e of Object.values(s.foes)){
+   if(e.dead||e.hp<=0)continue;
+@@ -3212,6 +3314,11 @@
+   }
+   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+   if(danger&&kin)warnWarband(s,e,danger,true);
++  if(goblinCaution(s,e,nearby,dt,danger)){foeDrivenAt.set(e,s.time);continue;}
++  const harass=s.goblinBands===1&&kin==='Goblin'?s.hostileBands?.[e.bandId]?.harass:null;
++  if(harass&&(harass.phase==='withdraw'||danger&&distance(danger,harass.point)>(harass.phase==='approach'?9:7))){
++   if(hostileBandWalk(s,e,dt,blocked,walk)){foeDrivenAt.set(e,s.time);continue;}
++  }
+   // A nearby fight takes priority over the campaign route. The later
+   // campaign pass may move members without a local combat assignment.
+   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
+@@ -3915,6 +4022,7 @@
+   advanceWildAlphaPacks(s,n=>nearCombat(s,n.x,n.y,13));
+   for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
+   advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
++  goblinRaidAudit(s);
+  }
+  if(usesDuels(s)){duelFoes(s,dt);return;}
+  for(const e of Object.values(s.foes)){
+@@ -3972,6 +4080,7 @@
+  return moves.used;
+ }
+ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null){
++ if(s.goblinBands===1)registerGoblinBandEvents(s,(kind,details)=>goblinBandJournal(s,kind,details));
+  beginBuildingQueries(s);
+  try{
+  for(let left=Math.max(0,seconds);left>1e-6;){
+@@ -5197,6 +5306,7 @@
+ }
+ const townBody=(s,k)=>k==='flag'?1:k==='tent'?1.28:k==='tower'?1.42:s.settlementGen>=3?(k==='market'||k==='barracks'?2.55:2.25):2.05;
+ function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
++ if(unableToClaim(s,t)&&(kind==='flag'||!t.flag||sector(s,x,y)!==t.flag))return null;
+  const r=townBody(s,kind);if(wetBuildingFootprint(s,x,y,r))return null;
+  const id='g'+t.id+':'+(++t.count);
+  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
+@@ -5205,7 +5315,7 @@
+   if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
+   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];resetBuildingQueries(s);t.structures.pop();return null;}
+  }
+- claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
++ if(!unableToClaim(s,t))claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
+ }
+ // The continental atlas remains untouched. The local frontier adds a compact
+ // settled district and actual roads around the starting clearing once per save.
+@@ -7025,6 +7135,7 @@
+ function territorialClash(s,d,e,army,dt){
+  const dst=knownTerritory(d,e.plan.destination.town),war=d.wars?.[e.plan.conflict],origin=knownTerritory(d,e.plan.origin);
+  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
++ if(unableToClaim(s,origin,army)){e.outcome='the Goblin skirmishers withdrew without claiming a banner';return;}
+  const guard=territorialDefenders(s,dst,origin);
+  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
+  engage(s,army,guard.filter(a=>!a.bed&&!a.inside),banner,dt);
+@@ -7150,6 +7261,12 @@
+ }
+ const hostileClans=['Mossfang','Broken Tusk','Red Briar'];
+ const clanKin={'Mossfang':'Goblin','Broken Tusk':'Orc','Red Briar':'Hobgoblin'};
++const goblinBandJournal=(s,key,value)=>noteWorld(s,key,value);
++export function enableGoblinBands(s){
++ if(!s.localDialogue||s.settlementGen<3)return false;
++ if(s.goblinBands===1)return false;
++ s.goblinBands=1;return true;
++}
+ export function enableHostileFrontier(s){
+  if(s.hostileFrontier===1||!s.localDialogue||s.settlementGen<3)return false;
+  s.hostileFrontier=1;return true;
+@@ -7228,10 +7345,17 @@
+   return null;
+  }
+  if(t.roster.length<2){for(const k of t.roster){delete s.foes[k];delete s.people[k];}return null;}
++ if(hostile&&unableToClaim(s,t)){
++  const lead=s.foes[t.roster[0]],bid='roam:'+lead.id;
++  (s.hostileBands??={})[bid]={id:bid,kind:'goblin',x:lead.x,y:lead.y,members:t.roster.slice(),moveAt:s.time,turn:0};
++  for(const key of t.roster)Object.assign(s.foes[key],{bandId:bid,camp:null,flag:null,campDuty:null,settled:false,leader:false,warKind:'Goblin'});
++  noteWorld(s,'goblin.band_formed',{band:bid,site:{x:lead.x,y:lead.y},members:t.roster.length});
++  return null;
++ }
+  d.towns[id]=t;noteWorld(s,'faction.founders_departed',{town:id,x:t.x,y:t.y,hostile,members:t.roster.slice()});return t;
+ }
+ function settleGoblinCamp(s,d,loc,parent,arrivals){
+- if(!parent||arrivals.length<2||sector(s,loc.x,loc.y))return null;
++ if(!parent||unableToClaim(s,parent,arrivals)||arrivals.length<2||sector(s,loc.x,loc.y))return null;
+  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));if(d.towns[id])return null;
+  const t=d.towns[id]={...loc,id,name:parent.name.replace(/ camp.*$/,'')+' outpost',parent:parent.id,
+   faction:parent.faction,warKind:parent.warKind,goblinWorkforce:parent.goblinWorkforce,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
+@@ -7247,7 +7371,7 @@
+ }
+ function takeCamp(s,d,t,winner,role=null,army=[]){
+  const banner=s.buildings[t.flag];
+- if(!banner?.hp||t.kind!=='warcamp'||campDefenders(s,t,winner).length)return false;
++ if(!banner?.hp||t.kind!=='warcamp'||!role&&unableToClaim(s,winner,army)||campDefenders(s,t,winner).length)return false;
+  const prior=t.faction;
+  for(const n of Object.values(s.people))if(n.campDuty&&n.flag===banner.id)n.campDuty=null;
+  for(const e of Object.values(d.events))if(!e.finished&&e.plan.origin===t.id){
+@@ -7385,6 +7509,7 @@
+  for(const chief of candidates.slice(0,6)){
+   const band=s.hostileBands?.[chief.bandId];
+   if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
++  if(s.goblinBands===1)delete band.harass;
+   const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
+   const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
+   if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
+@@ -7616,6 +7741,7 @@
+   if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
+   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(n=>alive(n)&&!n.child),flag=s.buildings[t.flag];
+   const timber=timberCamp(t);
++  if(hostile&&unableToClaim(s,t)&&!flag&&!t.foundingRetired){retireTimberFounding(s,d,t,live);continue;}
+   if(timber&&!t.flag&&!t.foundingRetired&&(t.stage==='cleared'||!live.length||
+      sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||
+      s.time>(t.foundAt??t.started??s.time)+350||
+@@ -8421,9 +8547,9 @@
+   const depot=buildingsOf(s,'store',c.flag)[0];if(!depot)continue;
+   const live=c.roster.map(id=>s.foes[id]).filter(alive);
+   armyCensus(s,c);
+-  if((c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
++  if(!unableToClaim(s,c)&&(c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
+    c.nextOutpost=s.time+rate(s,135*strategicPace(s),'raidFrequency');
+-   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
++   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>(s.goblinBands!==1||smartHostileKin(n)!=='Goblin')&&!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
+    if(q&&has(depot.stock,EVENT_PLANS.colonize.goods)&&planEvent(s,c,'colonize',p,q))return;
+   }
+   const coalition=Object.values(d.orcPacts??{}).find(p=>p.until>s.time&&p.factions.includes(c.faction));
+@@ -8499,6 +8625,14 @@
+  }
+  if(!t||!origin||alliedTowns(s,d,t,origin)){e.outcome='the target is already allied';return;}
+  const flag=s.buildings[t.flag];
++ if(unableToClaim(s,origin,roster)){
++  const threats=territorialDefenders(s,t,origin).filter(n=>roster.some(a=>distance(a,n)<7));
++  if(s.time-e.at>8||roster.some(n=>n.goblinFear)||threats.length>=roster.length){
++   e.outcome='the Goblins harassed '+t.name+' and withdrew without claiming it';return;
++  }
++  if(threats.length)engage(s,roster,threats,t,dt);
++  return;
++ }
+  if(t.kind==='warcamp'){
+   const defenders=campDefenders(s,t,origin);
+   if(e.plan.coalition&&(defenders.length||flag?.hp>0)&&!campaignFightProgress(s,e.objectiveFight??={},roster,defenders.length?defenders:[flag])){
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -24,7 +24,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
++import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -476,7 +476,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/docs/realms/wildlife.mjs
++++ b/docs/realms/wildlife.mjs
+@@ -163,6 +163,9 @@
+  return [...new Set(band.members??[])].map(id=>s.foes[id])
+   .filter(n=>bandActor(n)&&n.bandId===band.id);
+ }
++export function goblinBandMembers(s,band){
++ return band?.kind==='goblin'&&!band.settled&&!band.mergedInto?bandMembers(s,band):[];
++}
+ function bandChief(s,band,members=bandMembers(s,band)){
+  return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
+   members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
+@@ -187,7 +190,7 @@
+ function takeBandSurvivors(s,winner,loser,chief){
+  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
+  endBandClash(s,loser);endBandClash(s,winner);
+- loser.mergedInto=winner.id;
++ loser.mergedInto=winner.id;delete loser.harass;delete winner.harass;
+  // Keep each old den's original roster and each actor's packSite so save
+  // reload and revisiting the old den can never respawn living members.
+  for(const n of incoming){
+@@ -195,7 +198,7 @@
+    Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
+   }
+   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
+-  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
++  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;delete n.goblinFear;delete n.goblinDrift;
+  }
+  const kin=new Set([...retinue,...incoming].map(smartHostileKin));
+  if(kin.size>1)winner.mixed=true;
+@@ -214,6 +217,7 @@
+  if(!losing)return;
+  if(rivalWildWarbands(s,attacker,target)){
+   losing.clash.lastHit=s.time;
++  if(lethal&&losing.clash.dominance)losing.clash.losses=(losing.clash.losses??0)+1;
+   s.hostileBands[attacker.bandId].clash.lastHit=s.time;
+   // Count only real Goblin casualties inflicted by this rival in this clash.
+   // Hunger, unrelated battles, and losses before issuing the challenge do not count.
+@@ -283,6 +287,11 @@
+  const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
+  return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
+ }
++function dominanceSurrender(state,losing,winning){
++ const count=state.initial;
++ const enough=count<=3?1:Math.max(2,Math.ceil(count/3));
++ return state.dominance&&(state.losses??0)>=enough&&losing.length&&winning.length>losing.length&&bandVitality(losing)<bandVitality(winning)*.86;
++}
+ function impressedByWarband(s,chief,retinue,peer){
+  // Only unled wilderness parties volunteer. A rival chief never abandons
+  // command, and settlement/campaign membership isn't admitted to this system.
+@@ -326,7 +335,14 @@
+   band.clash.x=pair.b.x;band.clash.y=pair.b.y;
+   peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
+   if(pair.gap>6)continue;
+-  if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
++  if(s.goblinBands===1&&(dominanceSurrender(peer.band.clash,peer.units,units)||dominanceSurrender(band.clash,units,peer.units))){
++   const lose=dominanceSurrender(peer.band.clash,peer.units,units)?peer.band:band;
++   const win=lose===band?peer.band:band,leader=lose===band?pair.b:pair.a;
++   takeBandSurvivors(s,win,lose,lose===band?peer.chief:chief);
++   win.goal??={x:leader.x,y:leader.y};
++   pushGoblinBandEvent(s,'goblin.band_yielded',{winner:win.id,loser:lose.id});
++   bannerWords(s,leader,'A beaten band surrendered and joined its rivals.',log);
++  }else if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
+    takeBandSurvivors(s,band,peer.band,chief);
+    bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
+   }else if(peer.chief&&viableSubmission(s,band,units,peer.units,peer.chief)){
+@@ -350,28 +366,58 @@
+   }
+   band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
+   peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
++  if(s.goblinBands===1){delete band.harass;delete peer.band.harass;}
+   bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
+  }
+-}
++ if(s.goblinBands!==1)return;
++ for(const {band,units,chief} of views.values()){
++  if(chief||band.kind!=='goblin'||band.mixed||band.clash||band.founding||band.mergedInto||band.harass||
++    (band.parleyUntil??0)>s.time||(band.nextDominance??0)>s.time||units.length<2||
++    units.some(n=>n.goblinFear||smartHostileKin(n)!=='Goblin'))continue;
++  const lead=units[0];band.nextDominance=s.time+4;
++  const strength=bandVitality(units),candidates=new Map();
++  for(const n of nearby(lead)){
++   const v=views.get(n.bandId);
++   if(!v||v.band===band||v.chief||v.band.harass||v.band.clash||v.band.founding||v.band.mergedInto||
++     (v.band.parleyUntil??0)>s.time||v.units.length>units.length+1||v.units.length+units.length>26||
++     bandVitality(v.units)>strength*1.18)continue;
++   if(distance(lead,n)<=15&&sameRealmLand(s,lead,n))candidates.set(v.band.id,v);
++  }
++  const pick=[...candidates.values()].map(v=>({...v,pair:closestBandPair(s,units,v.units)}))
++   .filter(v=>v.pair&&v.pair.gap<=10.5).sort((a,b)=>a.pair.gap-b.pair.gap||a.band.id.localeCompare(b.band.id))[0];
++  if(!pick)continue;
++  const a=pick.pair.a,b=pick.pair.b;
++  band.clash={dominance:true,other:pick.band.id,started:s.time,initial:units.length,x:b.x,y:b.y};
++  pick.band.clash={dominance:true,other:band.id,started:s.time,initial:pick.units.length,x:a.x,y:a.y};
++  pushGoblinBandEvent(s,'goblin.band_challenged',{band:band.id,rival:pick.band.id});
++  bannerWords(s,a,'Two roaming bands challenged each other for dominance.',log);
++ }
++}
++// Assigned by the authoritative simulation, not by the renderer. Keeps this
++// optional event adapter from introducing a module cycle with campaign.
++const goblinBandLogs=new WeakMap();
++export function registerGoblinBandEvents(s,send){goblinBandLogs.set(s,send);}
++function pushGoblinBandEvent(s,key,value){goblinBandLogs.get(s)?.(key,value);}
+ const bandRejoin=new WeakMap();
+ export function hostileBandWalk(s,n,dt,blocked,walk){
+  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+  let memo=bandCircles.get(band);
+  if(memo?.time!==s.time){
+-  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
++  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event&&(s.goblinBands!==1||o.bandId===band.id));
+   const lead=units.find(o=>o.id===band.alpha&&hostileVeteran(o))??units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
+   memo={time:s.time,units,lead};bandCircles.set(band,memo);
+  }
+  const {units,lead}=memo;if(!lead)return false;
+- const roving=band.kind==='orc',period=roving?24:10;
+- if(!band.clash&&!band.founding&&!(band.alphaClash?.until>s.time)&&s.time>=band.moveAt){
+-  band.turn++;band.moveAt=s.time+period;band.goal=null;
++ const loose=s.goblinBands===1&&smartHostileKin(n)==='Goblin';
++ const roving=band.kind==='orc',restless=s.goblinBands===1&&band.kind==='goblin',period=roving?24:restless?6.8:10;
++ if(!band.clash&&!band.founding&&!band.harass&&!(band.alphaClash?.until>s.time)&&s.time>=(band.moveAt??0)){
++  band.turn=(band.turn??0)+1;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+    const a=hash(cell.seed,Math.floor(band.x)+i,Math.floor(band.y)+band.turn,1123)*Math.PI*2;
+-   const r=(roving?10:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:7);
++   const r=(roving?10:restless?6:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:restless?10:7);
+    const spot={x:lead.x+Math.cos(a)*r,y:lead.y+Math.sin(a)*r};
+-   if(distance(spot,band)>(roving?80:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
++   if(distance(spot,band)>(roving?80:restless?65:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
+      !sameRealmLand(s,lead,spot)||s.claims[cellKey(...chunkAt(spot.x,spot.y))])continue;
+    band.goal=spot;break;
+   }
+@@ -386,7 +432,30 @@
+   if(!(target?.hp>0)||target.offline||target.ghost||distance(target,scoutChief)>22){dispatch.x=scoutChief.x;dispatch.y=scoutChief.y;}
+   else{dispatch.x=target.x;dispatch.y=target.y;}
+  }
+- const goal=band.clash??band.founding??alphaFight??dispatch??band.goal;
++ const goal=band.clash??band.founding??alphaFight??dispatch??band.harass?.point??band.goal;
++ if(loose&&!alphaFight){
++  // Goblins meander on individual seeded bearings while their rally point
++  // moves. The lead Goblin does this too, except while setting the pace for an Orc.
++  const gap=distance(n,captain),core=goal&&distance(captain,goal)<8?goal:captain;
++  const center=n===captain?(goal??captain):gap>8?captain:core;
++  const drift=n.goblinDrift,changed=!drift||Math.hypot(drift.cx-center.x,drift.cy-center.y)>2.8||
++   drift.until<=s.time||distance(n,drift)<.32&&s.time>=drift.ready;
++  if(changed){
++   const turn=(drift?.turn??0)+1,code=wildNameSeed(n.id),seed=realmLocalCoordinates(s,n.x,n.y).seed;
++   let point=null;
++   for(let k=0;k<7;k++){
++    const a=hash(seed,code,k,11810+turn)*Math.PI*2;
++    const r=.75+hash(seed,code,k,11811+turn)*(band.mixed||roving?2.15:3.45);
++    const q={x:center.x+Math.cos(a)*r,y:center.y+Math.sin(a)*r};
++    if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,q.x,q.y)&&sameRealmLand(s,n,q)){point=q;break;}
++   }
++   const next=point??(goal&&distance(n,center)>.6?center:n);
++   n.goblinDrift={x:next.x,y:next.y,cx:center.x,cy:center.y,turn,ready:s.time+.4+hash(seed,code,turn,11816)*1.8,
++    until:s.time+2.5+hash(seed,code,turn,11818)*2.8};
++  }
++  if(distance(n,n.goblinDrift)>.28)walk(s,n,n.goblinDrift,dt,2.62);
++  return true;
++ }
+  if(!goal)return false;
+  const slot=dispatch?dispatch.members.indexOf(n):units.indexOf(n),i=n===captain||alphaFight&&oozeType(n)?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,captain);
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 072">072</span><span>Downstream Spillways</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 073">073</span><span>Goblin Warbands</span></summary>
++<ul><li>Goblins roam on individual routes, close enough to regroup. They stay faster than Orcs, even in a mixed company.</li><li>Independent bands challenge smaller or evenly matched rivals. Wounded Goblins flee, and a band that suffers enough real losses can surrender and join the winner.</li><li>Goblin bands harass settlements and withdraw instead of claiming land. An Orc chieftain who settles can turn Goblin followers into a working camp crew.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 072">072</span><span>Downstream Spillways</span></summary>
+ <ul><li>Once water clears a river bank, it can spill across a chain of lower tiles without stopping at shallow rims.</li><li>Water still has to rise high enough to cross real banks and dams. Spreading water does not add to the realm’s total supply.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 071">071</span><span>River Bank Overflow</span></summary>
+ <ul><li>Built-up river water shares with neighboring water and terrain below its surface. A slightly higher riverbank no longer traps a stack that already stands above it.</li><li>Downstream current keeps flowing, but excess can spill sideways. Walls and high banks still hold. Existing pools continue to level out in the fog without losing water.</li></ul></details>
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1,5 +1,5 @@
+ import {validateFactionChoice,playerFactionKey,playerFactionStyle} from './factions.mjs';
+-import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
++import {hostilePower,hostileVeteran,growHostileRank,creditHostileVictory,wildPackRivals,wildPackAllies,promoteVeteranOrc,advanceWildAlphaPacks,wildEliteScout,wildType,wildFoes,wildWeapon,wildIdle,smartHostileKin,equipOrcChieftain,WAR_KIN,WILD_BEASTS,advanceWildWarbands,goblinBandMembers,registerGoblinBandEvents,rivalWildWarbands,wildBandDamage,HOSTILE_GROUP_RANGES,scoutWildPacks,seededHostileSize,hostileBandWalk,oozeType,oozeMass,oozeStrength} from './wildlife.mjs';
+ import {architectureBounds,architectureContains,architectureWallAt,architectureBed,schoolRoomPoint} from './architecture.mjs';
+ import {TAVERN_COTS} from './architecture.mjs';
+ import {TAVERN_MENU,sweepCivicResidents,civicWork,tickCivicResident,defineMarketZone,maybeCivicSmithOrder,civicForgeOutput,buyCivicSmithGear,buyCivicStall,buyTavernServing,civicEat,assignCivicMerchant} from './civic-economy.mjs';
+@@ -3145,6 +3145,7 @@
+  }
+  // No calls between ownerless actors with an explicit conflicting origin.
+  if(n.flag||peer.flag)return !!n.flag&&n.flag===peer.flag&&!isEnemyOf(s,n,peer);
++ if(s.goblinBands===1&&n.bandId&&peer.bandId&&n.bandId!==peer.bandId)return false;
+  return !isEnemyOf(s,n,peer);
+ }
+ function seenWarEnemy(s,n,enemy){
+@@ -3304,6 +3305,107 @@
+  }
+  if(e.wanderGoal&&(s.time>=e.wanderLimit||walk(s,e,e.wanderGoal,dt,type.speed)))delete e.wanderGoal;
+ }
++function goblinCaution(s,n,foes,dt,noticed){
++ if(s.goblinBands!==1||smartHostileKin(n)!=='Goblin'||!n.goblinFear&&!noticed)return false;
++ const old=n.goblinFear,band=s.hostileBands?.[n.bandId],mixed=band?.mixed||band?.kind==='orc'||s.director?.towns[n.camp]?.warKind==='Orc';
++ const threat=nearest(foes.filter(o=>battleVisible(s,n,o,8.2)&&seenWarEnemy(s,n,o)),n);
++ const range=threat?distance(n,threat):Infinity;
++ const ratio=battleHealth(s,n),fighters=old||range>4?null:foes.filter(o=>battleVisible(s,n,o,5.5)&&seenWarEnemy(s,n,o));
++ const allies=fighters?.length>=2?foes.filter(o=>o!==n&&alive(o)&&distance(n,o)<5.5&&warbandAllies(s,n,o)&&
++  (n.bandId?o.bandId===n.bandId:n.camp&&o.camp===n.camp)).length:0;
++ const pressured=fighters?.length>=Math.max(2,Math.ceil((allies+1)*(mixed?1.85:1.38)));
++ const fleeingRaid=band?.harass?.phase==='withdraw';
++ if(!old&&!(range<8.2&&(ratio<=(mixed?.50:.63)||pressured||fleeingRaid)))return false;
++ const panic=n.goblinFear??={safeAt:s.time+4.5,repath:0};
++ delete n.battleRally;delete n.battleRetreat;
++ if(range<7.1){
++  panic.safeAt=s.time+(mixed?3.5:5);
++  if(s.time>=panic.repath||!panic.dest||distance(n,panic.dest)<.45){
++   const a=Math.atan2(n.y-threat.y,n.x-threat.x);
++   const turns=[0,.48,-.48,.99,-.99,1.45,-1.45,2.03,-2.03],base=range<2.6?4.7:3.8;
++   const friends=band?.members?.map(id=>s.foes[id]).filter(o=>o!==n&&alive(o)&&distance(n,o)<10)??[];
++   const pick=turns.flatMap(o=>[base,base*.52].map(r=>({x:n.x+Math.cos(a+o)*r,y:n.y+Math.sin(a+o)*r})))
++    .filter(p=>!blocked(s,p.x,p.y)&&!wetPlacementTile(s,p.x,p.y)&&sameRealmLand(s,n,p)&&distance(p,threat)>range+.5)
++    .sort((a,b)=>distance(b,threat)-distance(a,threat)+(friends.length?
++      (Math.min(...friends.map(f=>distance(f,a)))-Math.min(...friends.map(f=>distance(f,b))))*-.21:0))[0];
++   panic.dest=pick??null;panic.repath=s.time+(pick?.x==null?.35:1);
++  }
++ }
++ if(panic.dest&&distance(n,panic.dest)>.37){walk(s,n,panic.dest,dt,3.70);return true;}
++ if(s.time>=panic.safeAt){delete n.goblinFear;return false;}
++ return true;
++}
++function goblinOnlyTown(t){return !!t&&(t.warKind==='Goblin'||t.faction==='Mossfang');}
++function unableToClaim(s,t,actors=[]){
++ return s.goblinBands===1&&(goblinOnlyTown(t)||actors.length>0&&actors.every(n=>smartHostileKin(n)==='Goblin'));
++}
++function goblinRaidAudit(s){
++ const d=s.director;if(s.goblinBands!==1||!d||(d.goblinRaidAt??0)>s.time)return;
++ d.goblinRaidAt=s.time+1.7;
++ const bands=Object.values(s.hostileBands??{}).filter(b=>b.kind==='goblin'&&!b.mixed&&!b.settled&&!b.mergedInto);
++ if(!bands.length)return;
++ const hostileFlags=new Set(Object.values(d.towns).filter(t=>t.kind==='warcamp').map(t=>t.flag));
++ const towns=buildingsOf(s,'flag').filter(b=>!hostileFlags.has(b.id));
++ const raidCount=bands.filter(b=>b.harass&&b.harass.phase!=='withdraw').length;
++ let allowed=Math.max(0,3-raidCount);
++ const start=(d.goblinRaidCursor??0)%bands.length;d.goblinRaidCursor=start+6;
++ for(let i=0;i<bands.length;i++){
++  const band=bands[(i+start)%bands.length];
++  if(i>=6&&!band.harass)continue;
++  const live=goblinBandMembers(s,band),lead=live[0];
++  const retreat=reason=>{
++   const r=band.harass;r.phase='withdraw';r.point={...r.home};r.until=s.time+24;
++   noteWorld(s,'goblin.harass_withdrawn',{band:band.id,town:r.flag,reason,loot:r.looted??0});
++  };
++  if(!lead||live.some(n=>smartHostileKin(n)!=='Goblin')||band.clash||band.founding){delete band.harass;continue;}
++  const r=band.harass;
++  if(r){
++   const flag=s.buildings[r.flag];
++   if(r.phase==='withdraw'){
++    if(r.until<=s.time||live.every(n=>distance(n,r.home)<5)){
++     delete band.harass;band.goal=null;band.moveAt=s.time;band.harassAfter=s.time+55;
++    }
++    continue;
++   }
++   if(!alive(flag)||live.length<r.initial||live.some(n=>n.goblinFear)||r.until<=s.time){retreat('the band would not risk staying');continue;}
++   if(r.phase==='approach'){
++    if(live.some(n=>distance(n,r.point)<3.4)){
++     r.phase='skirmish';r.until=s.time+8;
++     noteWorld(s,'goblin.harass_reached',{band:band.id,town:r.flag,members:live.length});
++    }
++    continue;
++   }
++   const carry=live.find(n=>n.bandJob==='forager'&&!n.combat)??lead;
++   if(!carry.combat&&!carry.inside){
++    const drops=Object.values(s.drops).filter(o=>!o.corpse&&!o.inside&&!o.reserved&&
++     (o.flag===flag.id||sector(s,o.x,o.y)===flag.id)&&distance(carry,o)<9&&
++     ['food','water','gold'].some(k=>(o.pack?.[k]??0)>0));
++    const crate=nearest(drops,carry);
++    if(crate&&distance(carry,crate)<1.35&&(r.looted??0)<3){
++     const k=['food','water','gold'].find(k=>crate.pack[k]>0);
++     r.looted=(r.looted??0)+shift(crate.pack,carry.pack,k,1);
++     if(!count(crate.pack))delete s.drops[crate.id];
++     if(r.looted>=2){retreat('they carried off exposed supplies');continue;}
++    }else if(crate&&distance(crate,flag)<8&&!blocked(s,crate.x,crate.y))r.point={x:crate.x,y:crate.y};
++   }
++   continue;
++  }
++  if(!allowed||!option(s,'raidFrequency')||live.length<3||(band.harassAfter??0)>s.time||
++     live.some(n=>n.goblinFear||n.combat)||!towns.length)continue;
++  band.harassAfter=s.time+12;
++  const town=nearest(towns.filter(b=>distance(b,lead)>=6&&distance(b,lead)<=43&&sameRealmLand(s,b,lead)),lead);
++  if(!town)continue;
++  const dir=Math.atan2(lead.y-town.y,lead.x-town.x),home={x:lead.x,y:lead.y};
++  const point=[0,.35,-.35,.7,-.7].map((q,i)=>({x:town.x+Math.cos(dir+q)*(5+i*.7),y:town.y+Math.sin(dir+q)*(5+i*.7)}))
++   .find(o=>!wetPlacementTile(s,o.x,o.y)&&!blocked(s,o.x,o.y)&&!roomAt(s,o.x,o.y)&&sameRealmLand(s,lead,o));
++  if(!point)continue;
++  // Closed, isolated stock never moves. They must physically get to loose
++  // supplies, and the band leaves the settlement banner untouched.
++  band.harass={flag:town.id,home,point,phase:'approach',initial:live.length,looted:0,until:s.time+32};allowed--;
++  noteWorld(s,'goblin.harass_departed',{band:band.id,town:town.id,members:live.length});
++ }
++}
++
+ function duelFoes(s,dt){
+  for(const e of Object.values(s.foes)){
+   if(e.dead||e.hp<=0)continue;
+@@ -3333,6 +3435,11 @@
+   }
+   let danger=nearest(nearby.filter(p=>isEnemyOf(s,e,p)&&distance(p,e)<reach&&!p.bed&&inSameSpace(s,e,p)),e);
+   if(danger&&kin)warnWarband(s,e,danger,true);
++  if(goblinCaution(s,e,nearby,dt,danger)){foeDrivenAt.set(e,s.time);continue;}
++  const harass=s.goblinBands===1&&kin==='Goblin'?s.hostileBands?.[e.bandId]?.harass:null;
++  if(harass&&(harass.phase==='withdraw'||danger&&distance(danger,harass.point)>(harass.phase==='approach'?9:7))){
++   if(hostileBandWalk(s,e,dt,blocked,walk)){foeDrivenAt.set(e,s.time);continue;}
++  }
+   // A nearby fight takes priority over the campaign route. The later
+   // campaign pass may move members without a local combat assignment.
+   if(!beast&&(e.battleRetreat||!desperate)&&!e.orcChallenge&&localBattle(s,e,null,dt)){
+@@ -4036,6 +4143,7 @@
+   advanceWildAlphaPacks(s,n=>nearCombat(s,n.x,n.y,13));
+   for(const e of Object.values(s.foes))hostileMetabolism(s,e,dt);
+   advanceWildWarbands(s,n=>nearCombat(s,n.x,n.y,23),message=>log(s,message));
++  goblinRaidAudit(s);
+  }
+  if(usesDuels(s)){duelFoes(s,dt);return;}
+  for(const e of Object.values(s.foes)){
+@@ -4093,6 +4201,7 @@
+  return moves.used;
+ }
+ export function advanceRealm(s,seconds,active=[1,2],frameDriven=false,moves=null){
++ if(s.goblinBands===1)registerGoblinBandEvents(s,(kind,details)=>goblinBandJournal(s,kind,details));
+  beginBuildingQueries(s);
+  try{
+  for(let left=Math.max(0,seconds);left>1e-6;){
+@@ -5324,6 +5433,7 @@
+ }
+ const townBody=(s,k)=>k==='flag'?1:k==='tent'?1.28:k==='tower'?1.42:s.settlementGen>=3?(k==='market'||k==='barracks'?2.55:2.25):2.05;
+ function townHouse(s,t,kind,x,y,stock={},facing=null,angle=null){
++ if(unableToClaim(s,t)&&(kind==='flag'||!t.flag||sector(s,x,y)!==t.flag))return null;
+  const r=townBody(s,kind);if(wetBuildingFootprint(s,x,y,r))return null;
+  const id='g'+t.id+':'+(++t.count);
+  const b={id,type:kind,x,y,flag:t.flag??id,radius:r,hp:kind==='tower'?160:100,stock,qualities:{},queue:[],generated:true};
+@@ -5332,7 +5442,7 @@
+   if(facing!=null)b.facing=facing;if(Number.isFinite(angle))b.angle=angle;
+   if(!attachStreet(s,b,{keep:facing!=null})){delete s.buildings[id];resetBuildingQueries(s);t.structures.pop();return null;}
+  }
+- claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
++ if(!unableToClaim(s,t))claim(s,b,t.warKind==='Orc'&&kind==='flag'?0:1);return b;
+ }
+ // The continental atlas remains untouched. The local frontier adds a compact
+ // settled district and actual roads around the starting clearing once per save.
+@@ -7155,6 +7265,7 @@
+ function territorialClash(s,d,e,army,dt){
+  const dst=knownTerritory(d,e.plan.destination.town),war=d.wars?.[e.plan.conflict],origin=knownTerritory(d,e.plan.origin);
+  if(!dst||!origin||war?.state!=='active'){e.outcome='the armies dispersed';return;}
++ if(unableToClaim(s,origin,army)){e.outcome='the Goblin skirmishers withdrew without claiming a banner';return;}
+  const guard=territorialDefenders(s,dst,origin);
+  const banner=s.buildings[dst.flag];if(!banner){e.outcome='the rival banner was lost';return;}
+  engage(s,army,guard.filter(a=>!a.bed&&!a.inside),banner,dt);
+@@ -7280,6 +7391,12 @@
+ }
+ const hostileClans=['Mossfang','Broken Tusk','Red Briar'];
+ const clanKin={'Mossfang':'Goblin','Broken Tusk':'Orc','Red Briar':'Hobgoblin'};
++const goblinBandJournal=(s,key,value)=>noteWorld(s,key,value);
++export function enableGoblinBands(s){
++ if(!s.localDialogue||s.settlementGen<3)return false;
++ if(s.goblinBands===1)return false;
++ s.goblinBands=1;return true;
++}
+ export function enableHostileFrontier(s){
+  if(s.hostileFrontier===1||!s.localDialogue||s.settlementGen<3)return false;
+  s.hostileFrontier=1;return true;
+@@ -7358,10 +7475,17 @@
+   return null;
+  }
+  if(t.roster.length<2){for(const k of t.roster){delete s.foes[k];delete s.people[k];}return null;}
++ if(hostile&&unableToClaim(s,t)){
++  const lead=s.foes[t.roster[0]],bid='roam:'+lead.id;
++  (s.hostileBands??={})[bid]={id:bid,kind:'goblin',x:lead.x,y:lead.y,members:t.roster.slice(),moveAt:s.time,turn:0};
++  for(const key of t.roster)Object.assign(s.foes[key],{bandId:bid,camp:null,flag:null,campDuty:null,settled:false,leader:false,warKind:'Goblin'});
++  noteWorld(s,'goblin.band_formed',{band:bid,site:{x:lead.x,y:lead.y},members:t.roster.length});
++  return null;
++ }
+  d.towns[id]=t;noteWorld(s,'faction.founders_departed',{town:id,x:t.x,y:t.y,hostile,members:t.roster.slice()});return t;
+ }
+ function settleGoblinCamp(s,d,loc,parent,arrivals){
+- if(!parent||arrivals.length<2||sector(s,loc.x,loc.y))return null;
++ if(!parent||unableToClaim(s,parent,arrivals)||arrivals.length<2||sector(s,loc.x,loc.y))return null;
+  const id='goblin:'+cellKey(...chunkAt(loc.x,loc.y));if(d.towns[id])return null;
+  const t=d.towns[id]={...loc,id,name:parent.name.replace(/ camp.*$/,'')+' outpost',parent:parent.id,
+   faction:parent.faction,warKind:parent.warKind,goblinWorkforce:parent.goblinWorkforce,kind:'warcamp',stage:'gathering',generated:true,flag:null,streetPlan:2,count:0,
+@@ -7377,7 +7501,7 @@
+ }
+ function takeCamp(s,d,t,winner,role=null,army=[]){
+  const banner=s.buildings[t.flag];
+- if(!banner?.hp||t.kind!=='warcamp'||campDefenders(s,t,winner).length)return false;
++ if(!banner?.hp||t.kind!=='warcamp'||!role&&unableToClaim(s,winner,army)||campDefenders(s,t,winner).length)return false;
+  const prior=t.faction;
+  for(const n of Object.values(s.people))if(n.campDuty&&n.flag===banner.id)n.campDuty=null;
+  for(const e of Object.values(d.events))if(!e.finished&&e.plan.origin===t.id){
+@@ -7515,6 +7639,7 @@
+  for(const chief of candidates.slice(0,6)){
+   const band=s.hostileBands?.[chief.bandId];
+   if(!band||band.settled||band.mergedInto||band.clash||band.founding)continue;
++  if(s.goblinBands===1)delete band.harass;
+   const members=travelingOrcs(s,band),local=realmLocalCoordinates(s,band.x??chief.x,band.y??chief.y);
+   const needed=6+Math.floor(hash(local.seed,Math.floor(local.x),Math.floor(local.y),5231)*3);
+   if(members.filter(n=>smartHostileKin(n)==='Goblin'&&distance(chief,n)<=14).length<needed)continue;
+@@ -7746,6 +7871,7 @@
+   if(t.expeditionBand&&!mixedCampArrival(s,d,t))continue;
+   const hostile=t.kind==='warcamp',live=t.roster.map(id=>s.foes[id]??s.people[id]).filter(n=>alive(n)&&!n.child),flag=s.buildings[t.flag];
+   const timber=timberCamp(t);
++  if(hostile&&unableToClaim(s,t)&&!flag&&!t.foundingRetired){retireTimberFounding(s,d,t,live);continue;}
+   if(timber&&!t.flag&&!t.foundingRetired&&(t.stage==='cleared'||!live.length||
+      sector(s,t.x,t.y)||wetBuildingFootprint(s,t.x,t.y,townBody(s,'flag'))||
+      s.time>(t.foundAt??t.started??s.time)+350||
+@@ -8551,9 +8677,9 @@
+   const depot=buildingsOf(s,'store',c.flag)[0];if(!depot)continue;
+   const live=c.roster.map(id=>s.foes[id]).filter(alive);
+   armyCensus(s,c);
+-  if((c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
++  if(!unableToClaim(s,c)&&(c.nextOutpost??0)<s.time&&live.length>=5&&camps.length<10&&!livingEvent(d,p=>p.origin===c.id)){
+    c.nextOutpost=s.time+rate(s,135*strategicPace(s),'raidFrequency');
+-   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
++   const q=goblinLoc(s,d,c,34,58),p=live.filter(n=>(s.goblinBands!==1||smartHostileKin(n)!=='Goblin')&&!n.event&&!n.arriving&&!n.militia&&!n.task&&!n.chieftain&&!n.frontierNeed&&n.id!==c.recruiting?.worker).slice(-2);
+    if(q&&has(depot.stock,EVENT_PLANS.colonize.goods)&&planEvent(s,c,'colonize',p,q))return;
+   }
+   const coalition=Object.values(d.orcPacts??{}).find(p=>p.until>s.time&&p.factions.includes(c.faction));
+@@ -8629,6 +8755,14 @@
+  }
+  if(!t||!origin||alliedTowns(s,d,t,origin)){e.outcome='the target is already allied';return;}
+  const flag=s.buildings[t.flag];
++ if(unableToClaim(s,origin,roster)){
++  const threats=territorialDefenders(s,t,origin).filter(n=>roster.some(a=>distance(a,n)<7));
++  if(s.time-e.at>8||roster.some(n=>n.goblinFear)||threats.length>=roster.length){
++   e.outcome='the Goblins harassed '+t.name+' and withdrew without claiming it';return;
++  }
++  if(threats.length)engage(s,roster,threats,t,dt);
++  return;
++ }
+  if(t.kind==='warcamp'){
+   const defenders=campDefenders(s,t,origin);
+   if(e.plan.coalition&&(defenders.length||flag?.hp>0)&&!campaignFightProgress(s,e.objectiveFight??={},roster,defenders.length?defenders:[flag])){
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -24,7 +24,7 @@
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+ import {REALM_BIOMES,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+-import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
++import {realmGender,realmHeirs,familyOptions,familyEligibleBed,familyTree,realmAge,heirCareerOptions,enableDynasty,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+@@ -547,7 +547,7 @@
+ function begin(){
+  impacts.reset(s.impactSerial??0);contactUntil=0;
+  enableDirector(s,{combat:true});
+- if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
++ if(mode==='solo'){enableDynasty(s);s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableGoblinBands(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+  releaseTouchFacing();setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+--- a/host/public/realms/wildlife.mjs
++++ b/host/public/realms/wildlife.mjs
+@@ -163,6 +163,9 @@
+  return [...new Set(band.members??[])].map(id=>s.foes[id])
+   .filter(n=>bandActor(n)&&n.bandId===band.id);
+ }
++export function goblinBandMembers(s,band){
++ return band?.kind==='goblin'&&!band.settled&&!band.mergedInto?bandMembers(s,band):[];
++}
+ function bandChief(s,band,members=bandMembers(s,band)){
+  return members.find(n=>n.id===band.leader&&n.chieftain&&smartHostileKin(n)==='Orc')??
+   members.find(n=>n.chieftain&&smartHostileKin(n)==='Orc')??null;
+@@ -187,7 +190,7 @@
+ function takeBandSurvivors(s,winner,loser,chief){
+  const incoming=bandMembers(s,loser),retinue=bandMembers(s,winner);
+  endBandClash(s,loser);endBandClash(s,winner);
+- loser.mergedInto=winner.id;
++ loser.mergedInto=winner.id;delete loser.harass;delete winner.harass;
+  // Keep each old den's original roster and each actor's packSite so save
+  // reload and revisiting the old den can never respawn living members.
+  for(const n of incoming){
+@@ -195,7 +198,7 @@
+    Object.assign(n,{chieftain:false,advisor:false,bandJob:'warrior',orcJob:'warrior',creature:'Orc warrior',tier:1,weapon:'greatclub'});
+   }
+   if(!(winner.members??=[]).includes(n.id))winner.members.push(n.id);
+-  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;
++  n.bandId=winner.id;delete n.battleRally;delete n.battleRetreat;delete n.goblinFear;delete n.goblinDrift;
+  }
+  const kin=new Set([...retinue,...incoming].map(smartHostileKin));
+  if(kin.size>1)winner.mixed=true;
+@@ -214,6 +217,7 @@
+  if(!losing)return;
+  if(rivalWildWarbands(s,attacker,target)){
+   losing.clash.lastHit=s.time;
++  if(lethal&&losing.clash.dominance)losing.clash.losses=(losing.clash.losses??0)+1;
+   s.hostileBands[attacker.bandId].clash.lastHit=s.time;
+   // Count only real Goblin casualties inflicted by this rival in this clash.
+   // Hunger, unrelated battles, and losses before issuing the challenge do not count.
+@@ -283,6 +287,11 @@
+  const losses=loser.length<=1||loser.length<=Math.floor(state.initial*.55);
+  return losses&&bandVitality(loser)*1.28<=bandVitality(winner);
+ }
++function dominanceSurrender(state,losing,winning){
++ const count=state.initial;
++ const enough=count<=3?1:Math.max(2,Math.ceil(count/3));
++ return state.dominance&&(state.losses??0)>=enough&&losing.length&&winning.length>losing.length&&bandVitality(losing)<bandVitality(winning)*.86;
++}
+ function impressedByWarband(s,chief,retinue,peer){
+  // Only unled wilderness parties volunteer. A rival chief never abandons
+  // command, and settlement/campaign membership isn't admitted to this system.
+@@ -326,7 +335,14 @@
+   band.clash.x=pair.b.x;band.clash.y=pair.b.y;
+   peer.band.clash.x=pair.a.x;peer.band.clash.y=pair.a.y;
+   if(pair.gap>6)continue;
+-  if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
++  if(s.goblinBands===1&&(dominanceSurrender(peer.band.clash,peer.units,units)||dominanceSurrender(band.clash,units,peer.units))){
++   const lose=dominanceSurrender(peer.band.clash,peer.units,units)?peer.band:band;
++   const win=lose===band?peer.band:band,leader=lose===band?pair.b:pair.a;
++   takeBandSurvivors(s,win,lose,lose===band?peer.chief:chief);
++   win.goal??={x:leader.x,y:leader.y};
++   pushGoblinBandEvent(s,'goblin.band_yielded',{winner:win.id,loser:lose.id});
++   bannerWords(s,leader,'A beaten band surrendered and joined its rivals.',log);
++  }else if(chief&&viableSubmission(s,peer.band,peer.units,units,chief)){
+    takeBandSurvivors(s,band,peer.band,chief);
+    bannerWords(s,chief,'A weakened warband yielded and joined the Orc chief.',log);
+   }else if(peer.chief&&viableSubmission(s,band,units,peer.units,peer.chief)){
+@@ -350,28 +366,58 @@
+   }
+   band.clash={other:peer.band.id,started:s.time,initial:units.length,x:pick.x,y:pick.y};
+   peer.band.clash={other:band.id,started:s.time,initial:peer.units.length,x:chief.x,y:chief.y};
++  if(s.goblinBands===1){delete band.harass;delete peer.band.harass;}
+   bannerWords(s,chief,'Rival warbands were drawn to the Orc chieftain.',log);
+  }
+-}
++ if(s.goblinBands!==1)return;
++ for(const {band,units,chief} of views.values()){
++  if(chief||band.kind!=='goblin'||band.mixed||band.clash||band.founding||band.mergedInto||band.harass||
++    (band.parleyUntil??0)>s.time||(band.nextDominance??0)>s.time||units.length<2||
++    units.some(n=>n.goblinFear||smartHostileKin(n)!=='Goblin'))continue;
++  const lead=units[0];band.nextDominance=s.time+4;
++  const strength=bandVitality(units),candidates=new Map();
++  for(const n of nearby(lead)){
++   const v=views.get(n.bandId);
++   if(!v||v.band===band||v.chief||v.band.harass||v.band.clash||v.band.founding||v.band.mergedInto||
++     (v.band.parleyUntil??0)>s.time||v.units.length>units.length+1||v.units.length+units.length>26||
++     bandVitality(v.units)>strength*1.18)continue;
++   if(distance(lead,n)<=15&&sameRealmLand(s,lead,n))candidates.set(v.band.id,v);
++  }
++  const pick=[...candidates.values()].map(v=>({...v,pair:closestBandPair(s,units,v.units)}))
++   .filter(v=>v.pair&&v.pair.gap<=10.5).sort((a,b)=>a.pair.gap-b.pair.gap||a.band.id.localeCompare(b.band.id))[0];
++  if(!pick)continue;
++  const a=pick.pair.a,b=pick.pair.b;
++  band.clash={dominance:true,other:pick.band.id,started:s.time,initial:units.length,x:b.x,y:b.y};
++  pick.band.clash={dominance:true,other:band.id,started:s.time,initial:pick.units.length,x:a.x,y:a.y};
++  pushGoblinBandEvent(s,'goblin.band_challenged',{band:band.id,rival:pick.band.id});
++  bannerWords(s,a,'Two roaming bands challenged each other for dominance.',log);
++ }
++}
++// Assigned by the authoritative simulation, not by the renderer. Keeps this
++// optional event adapter from introducing a module cycle with campaign.
++const goblinBandLogs=new WeakMap();
++export function registerGoblinBandEvents(s,send){goblinBandLogs.set(s,send);}
++function pushGoblinBandEvent(s,key,value){goblinBandLogs.get(s)?.(key,value);}
+ const bandRejoin=new WeakMap();
+ export function hostileBandWalk(s,n,dt,blocked,walk){
+  const band=s.hostileBands?.[n.bandId];if(!band||n.event||n.campDuty||n.camp)return false;
+  let memo=bandCircles.get(band);
+  if(memo?.time!==s.time){
+-  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event);
++  const units=band.members.map(id=>s.foes[id]).filter(o=>o?.hp>0&&!o.dead&&!o.camp&&!o.event&&(s.goblinBands!==1||o.bandId===band.id));
+   const lead=units.find(o=>o.id===band.alpha&&hostileVeteran(o))??units.find(o=>o.id===band.leader&&o.chieftain)??units.find(o=>o.chieftain)??units[0];
+   memo={time:s.time,units,lead};bandCircles.set(band,memo);
+  }
+  const {units,lead}=memo;if(!lead)return false;
+- const roving=band.kind==='orc',period=roving?24:10;
+- if(!band.clash&&!band.founding&&!(band.alphaClash?.until>s.time)&&s.time>=band.moveAt){
+-  band.turn++;band.moveAt=s.time+period;band.goal=null;
++ const loose=s.goblinBands===1&&smartHostileKin(n)==='Goblin';
++ const roving=band.kind==='orc',restless=s.goblinBands===1&&band.kind==='goblin',period=roving?24:restless?6.8:10;
++ if(!band.clash&&!band.founding&&!band.harass&&!(band.alphaClash?.until>s.time)&&s.time>=(band.moveAt??0)){
++  band.turn=(band.turn??0)+1;band.moveAt=s.time+period;band.goal=null;
+   const cell=realmLocalCoordinates(s,lead.x,lead.y);
+   for(let i=0;i<15;i++){
+    const a=hash(cell.seed,Math.floor(band.x)+i,Math.floor(band.y)+band.turn,1123)*Math.PI*2;
+-   const r=(roving?10:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:7);
++   const r=(roving?10:restless?6:3)+hash(cell.seed,i,band.turn+Math.floor(band.x),1124)*(roving?20:restless?10:7);
+    const spot={x:lead.x+Math.cos(a)*r,y:lead.y+Math.sin(a)*r};
+-   if(distance(spot,band)>(roving?80:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
++   if(distance(spot,band)>(roving?80:restless?65:28)||wetPlacementTile(s,spot.x,spot.y)||blocked(s,spot.x,spot.y)||
+      !sameRealmLand(s,lead,spot)||s.claims[cellKey(...chunkAt(spot.x,spot.y))])continue;
+    band.goal=spot;break;
+   }
+@@ -386,7 +432,30 @@
+   if(!(target?.hp>0)||target.offline||target.ghost||distance(target,scoutChief)>22){dispatch.x=scoutChief.x;dispatch.y=scoutChief.y;}
+   else{dispatch.x=target.x;dispatch.y=target.y;}
+  }
+- const goal=band.clash??band.founding??alphaFight??dispatch??band.goal;
++ const goal=band.clash??band.founding??alphaFight??dispatch??band.harass?.point??band.goal;
++ if(loose&&!alphaFight){
++  // Goblins meander on individual seeded bearings while their rally point
++  // moves. The lead Goblin does this too, except while setting the pace for an Orc.
++  const gap=distance(n,captain),core=goal&&distance(captain,goal)<8?goal:captain;
++  const center=n===captain?(goal??captain):gap>8?captain:core;
++  const drift=n.goblinDrift,changed=!drift||Math.hypot(drift.cx-center.x,drift.cy-center.y)>2.8||
++   drift.until<=s.time||distance(n,drift)<.32&&s.time>=drift.ready;
++  if(changed){
++   const turn=(drift?.turn??0)+1,code=wildNameSeed(n.id),seed=realmLocalCoordinates(s,n.x,n.y).seed;
++   let point=null;
++   for(let k=0;k<7;k++){
++    const a=hash(seed,code,k,11810+turn)*Math.PI*2;
++    const r=.75+hash(seed,code,k,11811+turn)*(band.mixed||roving?2.15:3.45);
++    const q={x:center.x+Math.cos(a)*r,y:center.y+Math.sin(a)*r};
++    if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,q.x,q.y)&&sameRealmLand(s,n,q)){point=q;break;}
++   }
++   const next=point??(goal&&distance(n,center)>.6?center:n);
++   n.goblinDrift={x:next.x,y:next.y,cx:center.x,cy:center.y,turn,ready:s.time+.4+hash(seed,code,turn,11816)*1.8,
++    until:s.time+2.5+hash(seed,code,turn,11818)*2.8};
++  }
++  if(distance(n,n.goblinDrift)>.28)walk(s,n,n.goblinDrift,dt,2.62);
++  return true;
++ }
+  if(!goal)return false;
+  const slot=dispatch?dispatch.members.indexOf(n):units.indexOf(n),i=n===captain||alphaFight&&oozeType(n)?0:Math.max(1,slot),angle=i*2.399963229728653,r=i?1.1+Math.sqrt(i)*.64:0;
+  const prior=bandRejoin.get(n),gap=distance(n,captain);
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -9,4 +9,4 @@
+ const server=readFileSync('worker/server.mjs','utf8').replace(/^import.+\n/gm,'')+'\n'+readFileSync('worker/realm-server.mjs','utf8')+'\n'+readFileSync('worker/realm-party.mjs','utf8')+'\n'+readFileSync('worker/realm-wake.mjs','utf8')+'\n'+readFileSync('worker/campaign-source.mjs','utf8')+'\n'+readFileSync('worker/radio-provider.mjs','utf8');
+ rmSync('dist',{force:true,recursive:true});mkdirSync('dist/.openai',{recursive:true});mkdirSync('dist/server',{recursive:true});
+ if(existsSync('.openai/hosting.json'))writeFileSync('dist/.openai/hosting.json',readFileSync('.openai/hosting.json'));
+-writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
++writeFileSync('dist/server/index.js','const ASSETS = '+JSON.stringify(assets)+';\n'+model+'\nconst Realms=(()=>{\n'+realm+'\nreturn {enableDynasty,dynastyFallSnapshots,createRealmSpeechStore,matchingHouseFloor,distance,CURRENT_REALM_GEN,createRealm,advanceRealm,advanceRestingRealm,advanceRealmCombatMotion,combatIsHot,setRealmFacing,applyRealm,terrain,nodeAt,waterTile,nearSites,REALM_PLAY_RATE,REALM_MOTION_MS,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableGoblinBands,enableRetribution,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,enableLivingFrontier,enableSlowerClock,enableOceanCycle,oceanWaterAvailable,reveal,explored,applyDirector,stewardView,validateJob,validateHubQuests,setRealmOptions,applyRealmCreationOptions,radioContext,applyAutomaticRadio,realmGuest,noteWorld,realmEditStock,realmCustomEvent,annexWorld};})();\n'+server);
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -16,7 +16,7 @@
+ const realmMapFields=new Set(['players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','lineages','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+- const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,hostileBirth,hostileKills,nextEliteSurvey,familyFavor,familyVisit,familyVisitDay,sharedNight,lastFamilyNight,lastBirthDay,familyEscape,tryChildDay,tryChildAccepted,...publicActor}=n;
++ const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,hostileBirth,hostileKills,nextEliteSurvey,familyFavor,familyVisit,familyVisitDay,sharedNight,lastFamilyNight,lastBirthDay,familyEscape,tryChildDay,tryChildAccepted,goblinDrift,goblinFear,...publicActor}=n;
+  // Needs tick at full precision on the server. Do not resend every actor
+  // every frame just because their water fell by a fraction of a percent.
+  if(field==='foes')for(const need of ['food','water'])if(Number.isFinite(publicActor[need]))publicActor[need]=Math.ceil(publicActor[need]);
+@@ -202,7 +202,7 @@
+   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+   const g={at:now,seen:[0,0,now],world:Realms.createRealm(seed,Realms.CURRENT_REALM_GEN),receipts:{1:[],2:[]}};Realms.enableDirector(g.world,{combat:true});
+   Realms.enableDirector(g.world).radioMode='local';
+-  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
++  if(env?.ASHEN_SELF_HOSTED){g.world.biomeEcology=1;g.world.localDialogue=true;Realms.enableSlowerClock(g.world);Realms.enableLivingFrontier(g.world);Realms.enableOceanCycle(g.world);Realms.enableHostileFrontier(g.world);Realms.enableGoblinBands(g.world);Realms.enableRetribution(g.world);Realms.enableWildernessGrowth(g.world);Realms.enableFloatObjects(g.world);Realms.enableBountifulResources(g.world);}
+   if(env?.ASHEN_SELF_HOSTED&&a.options!==undefined){
+    if(!identity)return {ok:false,error:'Only the host can create a realm with custom rules.'};
+    const adjusted=Realms.setRealmOptions(g.world,a.options);
+@@ -237,7 +237,8 @@
+   const placementPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableFloatObjects(g.world);
+   const resourcePatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableBountifulResources(g.world);
+   const dynastyPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableDynasty(g.world);
+-  const basePatched=dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
++  const bandsPatched=!!env?.ASHEN_SELF_HOSTED&&Realms.enableGoblinBands(g.world);
++  const basePatched=bandsPatched||dynastyPatched||resourcePatched||placementPatched||growthPatched||pacePatched||frontierPatched||hydroPatched||hostilePatched||buildingPatched;
+   if(guest){
+    if(a.action==='partyJoin'){
+     const result=await partyJoin(db,g,row,a,identity,now,env);
