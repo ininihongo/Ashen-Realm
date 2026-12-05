@@ -414,7 +414,7 @@ function mergeClassicQueue(atlas,jobs){
   jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
   jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
 }
-function drawClassicSites(ctx,s,p,cam,atlas){
+function drawClassicSites(ctx,s,p,cam,atlas,hudless){
  const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
  for(const site of atlas.sites.values()){
   if(!site||!explored(p,site.x,site.y))continue;
@@ -431,7 +431,7 @@ function drawClassicSites(ctx,s,p,cam,atlas){
     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
    }
   }
-  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
+  if(!hudless){dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));}
  }
 }
 function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
@@ -737,7 +737,7 @@ export function drawClassicBridge(ctx,{x,y,kind,width,edges,hue},X,Y,z){
  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
  for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
 }
-export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
+export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
 
  const width=cam.w,height=cam.h,z=cam.scale;
@@ -756,7 +756,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    return true;
   });
  }
- drawClassicSites(ctx,s,p,cam,atlas);
+ drawClassicSites(ctx,s,p,cam,atlas,hudless);
  const darkness=realmNightShade(s,combatTime);
  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
  // Pending projects are shown as surveyed stakes, not usable roads.
@@ -853,15 +853,15 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
   if(o.ghost)ctx.globalAlpha=1;
-  if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
-  if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
+  if(!hudless&&o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
+  if(!hudless&&(o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
   if(o.task?.kind==='caravan'&&z>6){
    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
   }
  }
  drawSky(ctx,s,c,cam,time,!!eye.inside);
  if(!eye.inside)for(const a of marchBanners(s,units))if(visible(a))drawMarchPennant(ctx,X(a.x),Y(a.y),z);
- if(selection?.x!=null&&visible(selection)){
+ if(!hudless&&selection?.x!=null&&visible(selection)){
   const x=X(selection.x),y=Y(selection.y);
   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
  }
@@ -896,7 +896,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
   }
   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
    const age=(combatTime-f.t)/.68;
-   if(z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
+   if(!hudless&&z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
    continue;
   }
   if(!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime>f.t+.48)continue;

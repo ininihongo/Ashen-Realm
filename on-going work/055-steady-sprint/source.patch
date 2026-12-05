@@ -1,0 +1,816 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -20,6 +20,8 @@
+ <div class="lobby" id="lobby"><section><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" hidden>Host a realm</button><button id="solo" class="prim">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><details class="save-tools"><summary>Save tools</summary><div><button id="exportRealm">Export save</button><button id="importRealm">Import save</button><input id="importRealmFile" type="file" accept=".json,application/json" hidden></div><p id="browserStatus" role="status"></p><small id="offlineStatus" role="status">Preparing offline play…</small></details><output id="lobbyStatus" role="status"></output></section></div>
+ <div class="shell-actions">
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
++<button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
++<a id="downloadScreenshot" class="screenshot-download" data-in-play download hidden>Download PNG</a>
+ <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+--- a/docs/realms/motion.mjs
++++ b/docs/realms/motion.mjs
+@@ -5,6 +5,32 @@
+ export function realmMotionVector(dx,dy){
+  const length=Math.hypot(dx,dy);
+  return length>0&&Number.isFinite(length)?[dx/length,dy/length]:null;
++}
++// The displayed offset never enters gameplay prediction. Rebase physics
++// onto the authoritative pose and smooth only the difference on screen.
++export function realmTravelOffset(before,offset,after){
++ const x=before.x+(offset?.x??0)-after.x,y=before.y+(offset?.y??0)-after.y;
++ // Discontinuous changes (for example, an event relocating the hero) are
++ // authoritative and should not leave a ghost sliding across the map.
++ return Math.hypot(x,y)>2||!Number.isFinite(x+y)||Math.hypot(x,y)<1e-5?null:{x,y};
++}
++export function realmTravelFrame(offset,dt,stride){
++ if(!offset)return null;
++ const magnitude=Math.hypot(offset.x,offset.y);
++ if(magnitude<1e-5)return null;
++ const factor=Math.min(1,1-Math.exp(-dt*(stride?5:10)),dt*(stride?1.8:3)/magnitude);
++ let x=-offset.x*factor,y=-offset.y*factor;
++ if(stride){
++  // While an accepted step is advancing, spend at most 65% of it on
++  // corrections that would otherwise send the hero backward.
++  const backwards=x*stride.x+y*stride.y,limit=(stride.distance??0)*.65;
++  if(backwards < -limit){
++   // Scale the whole correction rather than projecting it onto a new
++   // direction, so its distance to zero can never increase.
++   const keep=limit/-backwards;x*=keep;y*=keep;
++  }
++ }
++ return {x:offset.x+x,y:offset.y+y};
+ }
+ export function motionBuffer(){
+  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -414,7 +414,7 @@
+   jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
+   jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
+ }
+-function drawClassicSites(ctx,s,p,cam,atlas){
++function drawClassicSites(ctx,s,p,cam,atlas,hudless){
+  const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
+  for(const site of atlas.sites.values()){
+   if(!site||!explored(p,site.x,site.y))continue;
+@@ -431,7 +431,7 @@
+     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
+    }
+   }
+-  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
++  if(!hudless){dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));}
+  }
+ }
+ function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
+@@ -737,7 +737,7 @@
+  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
+  for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
+ }
+-export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
++export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
+  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
+ 
+  const width=cam.w,height=cam.h,z=cam.scale;
+@@ -756,7 +756,7 @@
+    return true;
+   });
+  }
+- drawClassicSites(ctx,s,p,cam,atlas);
++ drawClassicSites(ctx,s,p,cam,atlas,hudless);
+  const darkness=realmNightShade(s,combatTime);
+  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
+  // Pending projects are shown as surveyed stakes, not usable roads.
+@@ -853,15 +853,15 @@
+   const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
+   if(o.ghost)ctx.globalAlpha=1;
+-  if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
+-  if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
++  if(!hudless&&o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
++  if(!hudless&&(o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
+   if(o.task?.kind==='caravan'&&z>6){
+    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
+   }
+  }
+  drawSky(ctx,s,c,cam,time,!!eye.inside);
+  if(!eye.inside)for(const a of marchBanners(s,units))if(visible(a))drawMarchPennant(ctx,X(a.x),Y(a.y),z);
+- if(selection?.x!=null&&visible(selection)){
++ if(!hudless&&selection?.x!=null&&visible(selection)){
+   const x=X(selection.x),y=Y(selection.y);
+   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
+  }
+@@ -896,7 +896,7 @@
+   }
+   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+    const age=(combatTime-f.t)/.68;
+-   if(z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
++   if(!hudless&&z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
+    continue;
+   }
+   if(!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime>f.t+.48)continue;
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -903,7 +903,7 @@
+   }
+   return true;
+  };
+- return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
++ return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time,hudless=false){
+   if(!ready())return false;
+   const eye={...p,...units.get(p.id)},c=realmClimate(s),heraldry=factionVisuals(s);
+   cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
+@@ -1012,8 +1012,8 @@
+     const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
+     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
+     if(o.wardHP>0)wards.push({o,h});
+-    if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
+-    if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
++    if(!hudless&&o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
++    if(!hudless&&(o.id===eye.id||z>25&&(o.role||o.creature)))labels.push({o,h});
+     if(o.task?.kind==='caravan')addWorldProp(scene,'caravan',{...o,x:o.x+.42,y:o.y+.28},h);
+    }
+   }
+@@ -1058,7 +1058,7 @@
+    }
+    for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);if(a.behind)continue;drawMarchPennant(ctx,a.x,a.y,z);}
+   }
+-  if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
++  if(!hudless&&selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
+   const drawMissile=(o,vx=0,vy=0,magic=false,spit=o.w?.spit??o.spit)=>{
+    if(!visible(o))return;
+@@ -1090,7 +1090,7 @@
+    }
+    if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+     const age=(combatTime-f.t)/.68;
+-    if(age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
++    if(!hudless&&age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
+      const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));
+      if(!q.behind)drawRallyCall(ctx,q.x,q.y,q.pixelScale??z,age,f.contact);
+     }
+--- /dev/null
++++ b/docs/realms/screenshot.mjs
+@@ -0,0 +1,42 @@
++// Capture exactly one future game frame. The caller omits the in-world HUD
++// when it paints that frame; browser chrome and DOM overlays aren't on the canvas.
++export function createScreenshotControl({button,download,canvas,canCapture,hostKey=()=>null,notice}){
++ let pending=null,inProgress=false,objectUrl=null;
++ const revoke=()=>{if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}};
++ button.addEventListener('click',()=>{
++  if(inProgress||!canCapture())return;
++  pending={key:hostKey()};inProgress=true;button.disabled=true;
++ });
++ async function finish(blob,shot){
++  try{
++   if(!blob||blob.size<1)throw Error('Could not capture the game view.');
++   revoke();
++   const date=new Date().toISOString().replace(/[:.]/g,'-');
++   objectUrl=URL.createObjectURL(blob);
++   download.href=objectUrl;download.download='New-Age-Nights-'+date+'.png';download.hidden=false;
++   if(shot.key){
++    try{
++     const r=await fetch('/api/local-screenshot',{method:'POST',credentials:'same-origin',redirect:'error',
++      headers:{'Content-Type':'image/png','X-Nan-Realm-Key':shot.key},body:blob,signal:AbortSignal.timeout(8000)});
++     if(!r.ok)throw Error('Local save unavailable.');
++     const v=await r.json();
++     if(v.ok&&typeof v.name==='string'){notice('Saved to Screenshots: '+v.name);return;}
++    }catch{}
++    notice('Couldn’t save beside the host. Use Download PNG instead.');
++   }else notice('Screenshot ready. Select Download PNG to save it.');
++  }catch{notice('Couldn’t capture this frame. Try again.');}
++  finally{inProgress=false;button.disabled=false;}
++ }
++ return {
++  pending:()=>!!pending&&canCapture(),
++  capture(){
++   if(!pending)return;
++   const shot=pending;pending=null;
++   try{canvas.toBlob(blob=>void finish(blob,shot),'image/png');}
++   catch{void finish(null,shot);}
++  },
++  cancel(){
++   if(pending){pending=null;inProgress=false;button.disabled=false;}
++  }
++ };
++}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -5,6 +5,7 @@
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+ import {attachTouchControls} from './touch.mjs';
++import {createScreenshotControl} from './screenshot.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -23,7 +24,7 @@
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
++import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+@@ -71,6 +72,7 @@
+ const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+ let connectionStatus=null,connectionError='',connectionBusy=false;
+ let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,localPose=null,correction=null;
++let strideX=0,strideY=0,lastVisualStride=null;
+ const seenLetters=new Set();
+ let party={},guestRoom=null,createdPartyLink='';
+ const incoming=OFFLINE?null:readPartyInvite(location.hash);
+@@ -112,6 +114,8 @@
+ $('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
+ $('otherSaves').onclick=()=>open('saves');
+ function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
++const screenshots=createScreenshotControl({button:$('captureScreenshot'),download:$('downloadScreenshot'),canvas,
++ canCapture:()=>!!mode&&!document.hidden&&!$('dialog').open,notice:hint});
+ function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
+ async function request(a,gameplay=false){
+  if(guestRoom&&!a.key&&!a.room)a={...a,room:guestRoom};
+@@ -158,15 +162,14 @@
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+    const predicted=travel.replay(s,me());
+-   for(const k of ['stamina','sprintExhausted','strideLease','sprinting','autoSprintActive']){
+-    if(predicted[k]===undefined)delete localPose[k];else localPose[k]=predicted[k];
+-   }
+-   if(predicted.inside!==localPose.inside||
+-      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+-      predicted.houseRamp!==localPose.houseRamp){
+-    Object.assign(localPose,predicted,{houseHeight:predicted.houseHeight,houseRamp:predicted.houseRamp});
+-    correction=null;
+-   }else correction={x:predicted.x-localPose.x,y:predicted.y-localPose.y};
++   const changedFloor=predicted.inside!==localPose.inside||
++     Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
++     predicted.houseRamp!==localPose.houseRamp;
++   correction=changedFloor?null:realmTravelOffset(localPose,correction,predicted);
++   // Stamina, wall contacts and future inputs start from the accepted
++   // position. The rendered offset is never replayed as movement.
++   localPose=predicted;
++   if(changedFloor){strideX=strideY=0;lastVisualStride=null;}
+   }
+   if(!movingInput()&&clickPrediction&&(me().goal||a.action==='move')){
+    clickPrediction.confirmed=true;
+@@ -202,6 +205,10 @@
+  localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
++ const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
++ if(step>1e-6){
++  strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
++ }
+  snapPanOnMove(ox,oy,localPose);
+ }
+ function snapPanOnMove(ox,oy,pose){
+@@ -255,7 +262,7 @@
+ function presentNewLife(){
+  setTouchSprint(false);
+  const p=me();
+- localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
++ localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+  // Do not reconcile movement or a buffered swing from the previous body.
+  travel.reset();combatPresentation.clear();shiftKeys.clear();keys.clear();resetTouch();
+@@ -440,7 +447,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -2087,8 +2094,8 @@
+   let liveLocal=localPose??p;
+   if(mode==='live'&&clickPrediction&&!movingInput()){
+    if(clickPrediction.confirmed&&!p.goal){
+-    localPose={...clickPrediction};liveLocal=localPose;clickPrediction=null;
+-    correction={x:p.x-localPose.x,y:p.y-localPose.y};
++    correction=realmTravelOffset(clickPrediction,null,p);
++    localPose={...p};liveLocal=localPose;clickPrediction=null;
+    }else{
+     predictRealmGoal(s,clickPrediction,renderDt);
+     const dist=distance(p,clickPrediction);
+@@ -2098,14 +2105,15 @@
+     }
+     liveLocal=clickPrediction;
+    }
+-  }else if(mode==='live'&&correction&&localPose){
+-   const magnitude=Math.hypot(correction.x,correction.y);
+-   if(magnitude<.008)correction=null;
+-   else{
+-    const factor=Math.min(.24,renderDt*(movingInput()?1.7:4),renderDt*(movingInput()?1.4:3)/magnitude);
+-    const x=correction.x*factor,y=correction.y*factor;localPose.x+=x;localPose.y+=y;correction.x-=x;correction.y-=y;
+-   }
+-  }
++  }
++  if(mode==='live'&&!clickPrediction&&correction&&localPose){
++   const step=Math.hypot(strideX,strideY);
++   const stride=movingInput()?(step>1e-6?{x:strideX/step,y:strideY/step,distance:step}:
++    lastVisualStride&&t-lastVisualStride.at<180?lastVisualStride:null):null;
++   correction=realmTravelFrame(correction,renderDt,stride);
++   if(correction)liveLocal={...localPose,x:localPose.x+correction.x,y:localPose.y+correction.y};
++  }
++  strideX=strideY=0;
+   for(const o of [...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)]){
+    if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
+    seen.add(o.id);
+@@ -2162,10 +2170,12 @@
+    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+   };
+   applyAim();
+-  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock)){
++  const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();
++  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame)){
+    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
+   }
+-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock);
++  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame);
++  if(cleanFrame)screenshots.capture();
+   drawPlayerSpeech(t);
+   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+   if(cam.fp&&placing)cursor=screen({});
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -258,3 +258,7 @@
+ .realm-hover-card dl div { display:grid; grid-template-columns:minmax(4rem, 1fr) minmax(5.2rem, 1.4fr); gap:.55rem; padding:.055rem 0; }
+ .realm-hover-card dt { color:#c2b394; }
+ .realm-hover-card dd { margin:0; color:#f5eedf; text-align:right; }
++
++/* The still image is captured from the game canvas, never from this toolbar. */
++.minimal-shell .shell-actions .screenshot-download{position:absolute;right:0;top:calc(100% + 5px);padding:7px 10px;background:var(--ui-dark);border:1px solid #bd9d6277;border-radius:4px;white-space:nowrap;box-shadow:0 2px 12px #040a0b42}
++.minimal-shell .shell-actions .screenshot-download[hidden]{display:none}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -20,6 +20,8 @@
+ <div class="lobby" id="lobby"><section><div class="lobby-mark" aria-hidden="true">✶</div><h1>New Age Nights <em>Death of Retribution</em></h1><div class="join"><button id="live" class="prim">Host a realm</button><button id="solo">Start a solo realm</button><button id="resume" hidden>Continue</button><button id="otherSaves" hidden>Earlier hosted realms</button></div><details class="manual-join"><summary>Join by invite code</summary><form id="manualInviteCode" hidden><label>Invite code <input name="code" maxlength="17" pattern="[pw][A-Za-z0-9_\-]{16}" autocomplete="off" required></label> <button>Enter invite</button></form></details><form id="partyJoin" hidden><p id="partyJoinTitle">Join a hosted realm</p><label>Hero name <input name="name" maxlength="30" placeholder="Wayfarer"></label><label>Transfer code (optional) <input name="home" autocomplete="off" maxlength="32" pattern="[0-9a-f]{32}"></label><button class="prim">Accept invite</button></form><small class="lobby-build">PREVIEW 012</small><output id="lobbyStatus" role="status"></output></section></div>
+ <div class="shell-actions">
+ <button id="fullscreen" class="icon-control" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button>
++<button id="captureScreenshot" class="icon-control" type="button" data-in-play aria-label="Take a HUDless screenshot" title="Take a HUDless screenshot"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.3"/></svg></button>
++<a id="downloadScreenshot" class="screenshot-download" data-in-play download hidden>Download PNG</a>
+ <button id="openMenu" class="open-menu" type="button" aria-expanded="false" aria-controls="gameMenu"><span aria-hidden="true">☰</span> Menu</button>
+ </div>
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+--- a/host/public/realms/motion.mjs
++++ b/host/public/realms/motion.mjs
+@@ -5,6 +5,32 @@
+ export function realmMotionVector(dx,dy){
+  const length=Math.hypot(dx,dy);
+  return length>0&&Number.isFinite(length)?[dx/length,dy/length]:null;
++}
++// The displayed offset never enters gameplay prediction. Rebase physics
++// onto the authoritative pose and smooth only the difference on screen.
++export function realmTravelOffset(before,offset,after){
++ const x=before.x+(offset?.x??0)-after.x,y=before.y+(offset?.y??0)-after.y;
++ // Discontinuous changes (for example, an event relocating the hero) are
++ // authoritative and should not leave a ghost sliding across the map.
++ return Math.hypot(x,y)>2||!Number.isFinite(x+y)||Math.hypot(x,y)<1e-5?null:{x,y};
++}
++export function realmTravelFrame(offset,dt,stride){
++ if(!offset)return null;
++ const magnitude=Math.hypot(offset.x,offset.y);
++ if(magnitude<1e-5)return null;
++ const factor=Math.min(1,1-Math.exp(-dt*(stride?5:10)),dt*(stride?1.8:3)/magnitude);
++ let x=-offset.x*factor,y=-offset.y*factor;
++ if(stride){
++  // While an accepted step is advancing, spend at most 65% of it on
++  // corrections that would otherwise send the hero backward.
++  const backwards=x*stride.x+y*stride.y,limit=(stride.distance??0)*.65;
++  if(backwards < -limit){
++   // Scale the whole correction rather than projecting it onto a new
++   // direction, so its distance to zero can never increase.
++   const keep=limit/-backwards;x*=keep;y*=keep;
++  }
++ }
++ return {x:offset.x+x,y:offset.y+y};
+ }
+ export function motionBuffer(){
+  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -445,7 +445,7 @@
+   jobs.filter(q=>atlas.parts.has(q.id)&&previous.has(q.id)),
+   jobs.filter(q=>atlas.parts.has(q.id)&&!previous.has(q.id)));
+ }
+-function drawClassicSites(ctx,s,p,cam,atlas){
++function drawClassicSites(ctx,s,p,cam,atlas,hudless){
+  const z=cam.scale,X=x=>(x-cam.x)*z+cam.w/2,Y=y=>(y-cam.y)*z+cam.h/2;
+  for(const site of atlas.sites.values()){
+   if(!site||!explored(p,site.x,site.y))continue;
+@@ -462,7 +462,7 @@
+     building(ctx,{type:i%3===0?'house':'hovel',radius:.45,hp:100},x+dx*z,y+dy*z,z);
+    }
+   }
+-  dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));
++  if(!hudless){dot(ctx,x,y,Math.max(3,z*.12),'#ffca75');label(ctx,site.name,x,y-Math.max(z*.65,10),Math.max(10,Math.min(z*.49,16)));}
+  }
+ }
+ function drawCachedMap(canvas,ctx,s,p,cam,c,heraldry){
+@@ -768,7 +768,7 @@
+  dot(ctx,cx,cy,Math.max(.45,Math.min(width,...edges.map(e=>e.width))*z*.5),color);
+  for(const e of edges)stroke(ctx,cx,cy,X(e.x),Y(e.y),color,Math.max(.7,e.width*z));
+ }
+-export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time){
++export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.time,hudless=false){
+  if(hinges.size>Object.keys(s.buildings).length+50)hinges.clear();
+ 
+  const width=cam.w,height=cam.h,z=cam.scale;
+@@ -787,7 +787,7 @@
+    return true;
+   });
+  }
+- drawClassicSites(ctx,s,p,cam,atlas);
++ drawClassicSites(ctx,s,p,cam,atlas,hudless);
+  const darkness=realmNightShade(s,combatTime);
+  if(darkness>0){ctx.fillStyle='rgba(16,27,61,'+(darkness*.27)+')';ctx.fillRect(0,0,width,height);}
+  // Pending projects are shown as surveyed stakes, not usable roads.
+@@ -888,15 +888,15 @@
+   const uniform=heraldry.actor(o)?.color??color;if(z>=10)person(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+   if(z>=10&&o.hp>0&&carriers.has(o.id)){ctx.fillStyle='#c59b61';ctx.fillRect(x-z*.12,y-z*.02,z*.24,z*.15);}
+   if(o.ghost)ctx.globalAlpha=1;
+-  if(o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
+-  if((o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
++  if(!hudless&&o.advisor&&o.hp>0&&!o.bed&&z>=7)label(ctx,'◆',x,y-z*.84,Math.max(11,Math.min(z*.56,18)),'#83e8e6');
++  if(!hudless&&(o.role||o.creature)&&z>19)label(ctx,o.role===p.role?(o.ghost?'YOU · GHOST':'YOU'):o.role?(o.name??'Wayfarer')+(o.ghost?' · GHOST':''):o.creature,x,y-z*.48,Math.max(10,Math.min(z*.40,14)),color);
+   if(o.task?.kind==='caravan'&&z>6){
+    ctx.fillStyle='#895733';ctx.fillRect(x+z*.25,y+z*.1,z*.56,z*.33);dot(ctx,x+z*.38,y+z*.43,z*.14,'#4d3a30');dot(ctx,x+z*.75,y+z*.43,z*.14,'#4d3a30');
+   }
+  }
+  drawSky(ctx,s,c,cam,time,!!eye.inside);
+  if(!eye.inside)for(const a of marchBanners(s,units))if(visible(a))drawMarchPennant(ctx,X(a.x),Y(a.y),z);
+- if(selection?.x!=null&&visible(selection)){
++ if(!hudless&&selection?.x!=null&&visible(selection)){
+   const x=X(selection.x),y=Y(selection.y);
+   ctx.strokeStyle='#ffda94';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y,Math.max(7,z*.63),0,Math.PI*2);ctx.stroke();
+  }
+@@ -931,7 +931,7 @@
+   }
+   if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+    const age=(combatTime-f.t)/.68;
+-   if(z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
++   if(!hudless&&z>=7&&age>=0&&age<1&&impactSpace(f,eye)&&visible(f))drawRallyCall(ctx,X(f.x),Y(f.y)-z*1.09,z,age,f.contact);
+    continue;
+   }
+   if(!visible({x:f.tx,y:f.ty})||combatTime<f.t||combatTime>f.t+.48)continue;
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -966,7 +966,7 @@
+   }
+   return true;
+  };
+- return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
++ return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time,hudless=false){
+   if(!ready())return false;
+   const eye={...p,...units.get(p.id)},c=realmClimate(s),heraldry=factionVisuals(s);
+   cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
+@@ -1102,8 +1102,8 @@
+     const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
+     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
+     if(o.wardHP>0)wards.push({o,h});
+-    if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
+-    if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
++    if(!hudless&&o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
++    if(!hudless&&(o.id===eye.id||z>25&&(o.role||o.creature)))labels.push({o,h});
+     if(o.task?.kind==='caravan')addWorldProp(scene,'caravan',{...o,x:o.x+.42,y:o.y+.28},h);
+    }
+   }
+@@ -1148,7 +1148,7 @@
+    }
+    for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);if(a.behind)continue;drawMarchPennant(ctx,a.x,a.y,z);}
+   }
+-  if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
++  if(!hudless&&selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
+   const drawMissile=(o,vx=0,vy=0,magic=false,spit=o.w?.spit??o.spit)=>{
+    if(!visible(o))return;
+@@ -1180,7 +1180,7 @@
+    }
+    if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
+     const age=(combatTime-f.t)/.68;
+-    if(age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
++    if(!hudless&&age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
+      const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));
+      if(!q.behind)drawRallyCall(ctx,q.x,q.y,q.pixelScale??z,age,f.contact);
+     }
+--- /dev/null
++++ b/host/public/realms/screenshot.mjs
+@@ -0,0 +1,42 @@
++// Capture exactly one future game frame. The caller omits the in-world HUD
++// when it paints that frame; browser chrome and DOM overlays aren't on the canvas.
++export function createScreenshotControl({button,download,canvas,canCapture,hostKey=()=>null,notice}){
++ let pending=null,inProgress=false,objectUrl=null;
++ const revoke=()=>{if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=null;}};
++ button.addEventListener('click',()=>{
++  if(inProgress||!canCapture())return;
++  pending={key:hostKey()};inProgress=true;button.disabled=true;
++ });
++ async function finish(blob,shot){
++  try{
++   if(!blob||blob.size<1)throw Error('Could not capture the game view.');
++   revoke();
++   const date=new Date().toISOString().replace(/[:.]/g,'-');
++   objectUrl=URL.createObjectURL(blob);
++   download.href=objectUrl;download.download='New-Age-Nights-'+date+'.png';download.hidden=false;
++   if(shot.key){
++    try{
++     const r=await fetch('/api/local-screenshot',{method:'POST',credentials:'same-origin',redirect:'error',
++      headers:{'Content-Type':'image/png','X-Nan-Realm-Key':shot.key},body:blob,signal:AbortSignal.timeout(8000)});
++     if(!r.ok)throw Error('Local save unavailable.');
++     const v=await r.json();
++     if(v.ok&&typeof v.name==='string'){notice('Saved to Screenshots: '+v.name);return;}
++    }catch{}
++    notice('Couldn’t save beside the host. Use Download PNG instead.');
++   }else notice('Screenshot ready. Select Download PNG to save it.');
++  }catch{notice('Couldn’t capture this frame. Try again.');}
++  finally{inProgress=false;button.disabled=false;}
++ }
++ return {
++  pending:()=>!!pending&&canCapture(),
++  capture(){
++   if(!pending)return;
++   const shot=pending;pending=null;
++   try{canvas.toBlob(blob=>void finish(blob,shot),'image/png');}
++   catch{void finish(null,shot);}
++  },
++  cancel(){
++   if(pending){pending=null;inProgress=false;button.disabled=false;}
++  }
++ };
++}
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -5,6 +5,7 @@
+ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+ import {attachTouchControls} from './touch.mjs';
++import {createScreenshotControl} from './screenshot.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -23,7 +24,7 @@
+ import {createRealm3d,realmVisualHeight} from './render3d.mjs';
+ import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
+ import {createDisplay} from './display.mjs';
+-import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
++import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+ const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
+ canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
+ const landscape3d=createRealm3d(canvas);
+@@ -71,6 +72,7 @@
+ const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
+ let connectionStatus=null,connectionError='',connectionBusy=false;
+ let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,localPose=null,correction=null;
++let strideX=0,strideY=0,lastVisualStride=null;
+ const seenLetters=new Set();
+ const INTERNET_GUEST=document.documentElement.dataset.internetGuest==='true';
+ let party={},guestRoom=null,createdPartyLink='',directPartyLink='',inviteNetwork=null;
+@@ -181,6 +183,9 @@
+ $('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
+ $('otherSaves').onclick=()=>open('saves');
+ function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
++const screenshots=createScreenshotControl({button:$('captureScreenshot'),download:$('downloadScreenshot'),canvas,
++ canCapture:()=>!!mode&&!document.hidden&&!$('dialog').open,notice:hint,
++ hostKey:()=>SELF&&mode==='live'&&party.host&&role===2&&['localhost','127.0.0.1'].includes(location.hostname)?key:null});
+ function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
+ async function request(a,gameplay=false){
+ 
+@@ -227,15 +232,14 @@
+   }
+   if(localPose&&mode==='live'&&!clickPrediction){
+    const predicted=travel.replay(s,me());
+-   for(const k of ['stamina','sprintExhausted','strideLease','sprinting','autoSprintActive']){
+-    if(predicted[k]===undefined)delete localPose[k];else localPose[k]=predicted[k];
+-   }
+-   if(predicted.inside!==localPose.inside||
+-      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+-      predicted.houseRamp!==localPose.houseRamp){
+-    Object.assign(localPose,predicted,{houseHeight:predicted.houseHeight,houseRamp:predicted.houseRamp});
+-    correction=null;
+-   }else correction={x:predicted.x-localPose.x,y:predicted.y-localPose.y};
++   const changedFloor=predicted.inside!==localPose.inside||
++     Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
++     predicted.houseRamp!==localPose.houseRamp;
++   correction=changedFloor?null:realmTravelOffset(localPose,correction,predicted);
++   // Stamina, wall contacts and future inputs start from the accepted
++   // position. The rendered offset is never replayed as movement.
++   localPose=predicted;
++   if(changedFloor){strideX=strideY=0;lastVisualStride=null;}
+   }
+   if(!movingInput()&&clickPrediction&&(me().goal||a.action==='move')){
+    clickPrediction.confirmed=true;
+@@ -271,6 +275,10 @@
+  localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
+  const ox=localPose.x,oy=localPose.y;
+  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
++ const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
++ if(step>1e-6){
++  strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
++ }
+  snapPanOnMove(ox,oy,localPose);
+ }
+ function snapPanOnMove(ox,oy,pose){
+@@ -324,7 +332,7 @@
+ function presentNewLife(){
+  setTouchSprint(false);
+  const p=me();
+- localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
++ localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+  // Do not reconcile movement or a buffered swing from the previous body.
+  travel.reset();combatPresentation.clear();shiftKeys.clear();keys.clear();resetTouch();
+@@ -510,7 +518,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -2250,8 +2258,8 @@
+   let liveLocal=localPose??p;
+   if(mode==='live'&&clickPrediction&&!movingInput()){
+    if(clickPrediction.confirmed&&!p.goal){
+-    localPose={...clickPrediction};liveLocal=localPose;clickPrediction=null;
+-    correction={x:p.x-localPose.x,y:p.y-localPose.y};
++    correction=realmTravelOffset(clickPrediction,null,p);
++    localPose={...p};liveLocal=localPose;clickPrediction=null;
+    }else{
+     predictRealmGoal(s,clickPrediction,renderDt);
+     const dist=distance(p,clickPrediction);
+@@ -2261,14 +2269,15 @@
+     }
+     liveLocal=clickPrediction;
+    }
+-  }else if(mode==='live'&&correction&&localPose){
+-   const magnitude=Math.hypot(correction.x,correction.y);
+-   if(magnitude<.008)correction=null;
+-   else{
+-    const factor=Math.min(.24,renderDt*(movingInput()?1.7:4),renderDt*(movingInput()?1.4:3)/magnitude);
+-    const x=correction.x*factor,y=correction.y*factor;localPose.x+=x;localPose.y+=y;correction.x-=x;correction.y-=y;
+-   }
+-  }
++  }
++  if(mode==='live'&&!clickPrediction&&correction&&localPose){
++   const step=Math.hypot(strideX,strideY);
++   const stride=movingInput()?(step>1e-6?{x:strideX/step,y:strideY/step,distance:step}:
++    lastVisualStride&&t-lastVisualStride.at<180?lastVisualStride:null):null;
++   correction=realmTravelFrame(correction,renderDt,stride);
++   if(correction)liveLocal={...localPose,x:localPose.x+correction.x,y:localPose.y+correction.y};
++  }
++  strideX=strideY=0;
+   for(const o of [...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)]){
+    if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
+    seen.add(o.id);
+@@ -2325,10 +2334,12 @@
+    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
+   };
+   applyAim();
+-  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock)){
++  const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();
++  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame)){
+    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
+   }
+-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock);
++  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame);
++  if(cleanFrame)screenshots.capture();
+   drawPlayerSpeech(t);
+   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+   if(cam.fp&&placing)cursor=screen({});
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -258,3 +258,7 @@
+ .realm-hover-card dl div { display:grid; grid-template-columns:minmax(4rem, 1fr) minmax(5.2rem, 1.4fr); gap:.55rem; padding:.055rem 0; }
+ .realm-hover-card dt { color:#c2b394; }
+ .realm-hover-card dd { margin:0; color:#f5eedf; text-align:right; }
++
++/* The still image is captured from the game canvas, never from this toolbar. */
++.minimal-shell .shell-actions .screenshot-download{position:absolute;right:0;top:calc(100% + 5px);padding:7px 10px;background:var(--ui-dark);border:1px solid #bd9d6277;border-radius:4px;white-space:nowrap;box-shadow:0 2px 12px #040a0b42}
++.minimal-shell .shell-actions .screenshot-download[hidden]{display:none}
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');
+--- a/host/worker/local-host.mjs
++++ b/host/worker/local-host.mjs
+@@ -8,6 +8,7 @@
+ import {gzipSync,gunzipSync} from 'node:zlib';
+ import {DatabaseSync} from 'node:sqlite';
+ import {canSync,syncCampaignSaves,backupCredentials,checkBackupRepository} from './github-saves.mjs';
++import {SCREENSHOT_MAX_BYTES,isLocalCapturePng,saveLocalScreenshot} from './local-screenshot.mjs';
+ 
+ const arg=process.argv.slice(2);
+ if(arg.includes('--validate-release')){
+@@ -115,7 +116,7 @@
+  const fast=gzipSync(raw,{level:1}).toString('base64');
+  return 'gz:'+(fast.length<1_599_997?fast:gzipSync(raw).toString('base64'));
+ },decode(base64){return gunzipSync(Buffer.from(base64,'base64')).toString('utf8');}};
+-const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer','/api/local-settings','/api/local-stage']);
++const endpoint=new Set(['/','/api/realms','/api/campaign-source','/api/local-hub','/api/local-save-status','/api/local-transfer','/api/local-settings','/api/local-stage','/api/local-screenshot']);
+ const browserIdentity=(cookie,external)=>{
+  const alias=cookie?.match(external?publicPattern:seatPattern), sign=id=>mac(external?'external guest:'+id:id);
+  if(alias&&timingSafeEqual(Buffer.from(alias[2]),Buffer.from(sign(alias[1]))))return {id:alias[1]};
+@@ -153,6 +154,7 @@
+   ' | guest joins '+metrics.joins+' | saved revisions '+metrics.saved+' | HTTPS '+tunnel.state);
+  for(const key of Object.keys(metrics))metrics[key]=0;
+ },20000).unref();
++let screenshotBusy=false,screenshotAt=0;
+ const route=async(req,res,external=false)=>{
+  let externalJoin=null;
+  if(external)res.setHeader('Referrer-Policy','no-referrer');
+@@ -204,6 +206,31 @@
+   if(setup&&(!onHost||cookie))
+    return no(403,'Open the host game on this PC to manage its settings.');
+   const send=data=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({ok:true,...data}));};
++  if(path==='/api/local-screenshot'){
++   const key=req.headers['x-nan-realm-key'];
++   if(!onHost||cookie)return no(403,'Only the local host on this PC can save screenshots here.');
++   if(req.method!=='POST')return no(405,'Method not supported.');
++   if(req.headers['content-type']!=='image/png')return no(415,'Send a PNG game capture.');
++   if(typeof key!=='string'||!(/^[a-f0-9]{32}$/).test(key))return no(403,'Open your hosted realm to save screenshots here.');
++   const room=sqlite.prepare("SELECT state FROM rooms WHERE p2=? AND substr(id,1,1)='r'").get(key);
++   const state=room&&unwrapLocalState(room.state);
++   if(!state||state.party?.owner!=='local:'+id||state.localTransfer)return no(403,'Only the local realm owner can save screenshots here.');
++   const length=Number(req.headers['content-length']);
++   if(!Number.isSafeInteger(length)||length<57||length>SCREENSHOT_MAX_BYTES)return no(413,'Screenshot is empty or too large.');
++   if(screenshotBusy||Date.now()-screenshotAt<650)return no(429,'A capture is still being saved.');
++   screenshotBusy=true;screenshotAt=Date.now();
++   try{
++    const chunks=[];let size=0;
++    for await(const chunk of req){
++     size+=chunk.length;if(size>length||size>SCREENSHOT_MAX_BYTES)return no(413,'Screenshot is too large.');
++     chunks.push(chunk);
++    }
++    const png=Buffer.concat(chunks,size);
++    if(size!==length||!isLocalCapturePng(png))return no(400,'Invalid game PNG capture.');
++    try{return send({name:await saveLocalScreenshot(png)});}
++    catch{return no(500,'Could not write to the Screenshots folder. Download the PNG instead.');}
++   }finally{screenshotBusy=false;}
++  }
+   const status=()=>{
+    const config=configuredBackup(),configured=canSync(config);
+    return {configured,repository:configured?config.ASHEN_SAVE_REPOSITORY:null,last:lastBackup,saving,checking};
+--- /dev/null
++++ b/host/worker/local-screenshot.mjs
+@@ -0,0 +1,50 @@
++import {randomBytes} from 'node:crypto';
++import {lstat,mkdir,unlink,writeFile} from 'node:fs/promises';
++import {basename,dirname,join,resolve} from 'node:path';
++import {crc32} from 'node:zlib';
++
++export const SCREENSHOT_MAX_BYTES=32*1024*1024;
++const signature=Buffer.from([137,80,78,71,13,10,26,10]);
++// Existing signed Windows launchers set this exact cwd without updating the EXE.
++// Do not use the save-dir override to decide where that EXE lives.
++export function localScreenshotDirectory(app=process.cwd()){
++ const slot=dirname(app),updates=dirname(slot),tools=dirname(updates);
++ const isHostSlot=basename(app)==='app'&&/^release-\d{2,6}$/.test(basename(slot))&&
++  basename(updates)==='host-updates'&&basename(tools).toLowerCase()==='host tools';
++ return join(isHostSlot?tools:resolve(app),'Screenshots');
++}
++export function isLocalCapturePng(bytes){
++ if(!Buffer.isBuffer(bytes)||bytes.length<57||bytes.length>SCREENSHOT_MAX_BYTES||!bytes.subarray(0,8).equals(signature))return false;
++ let offset=8,idat=false,chunks=0;
++ while(offset+12<=bytes.length&&chunks++<8192){
++  const len=bytes.readUInt32BE(offset),end=offset+8+len,type=bytes.toString('ascii',offset+4,offset+8);
++  if(end+4>bytes.length||!(/^[A-Za-z]{4}$/).test(type)||crc32(bytes.subarray(offset+4,end))!==bytes.readUInt32BE(end))return false;
++  if(offset===8){
++   if(type!=='IHDR'||len!==13)return false;
++   const w=bytes.readUInt32BE(offset+8),h=bytes.readUInt32BE(offset+12);
++   if(!w||!h||w>8192||h>8192||w*h>32*1024*1024)return false;
++   const depth=bytes[offset+16],color=bytes[offset+17];
++   if(depth!==8||![2,6].includes(color)||bytes[offset+18]||bytes[offset+19]||bytes[offset+20])return false;
++  }else if(type==='IHDR')return false;
++  if(type==='IDAT')idat=true;
++  if(type==='IEND')return idat&&len===0&&end+4===bytes.length;
++  // The capture endpoint accepts regular still browser PNGs only.
++  if(['acTL','fcTL','fdAT'].includes(type))return false;
++  offset=end+4;
++ }
++ return false;
++}
++export async function saveLocalScreenshot(bytes,dir=localScreenshotDirectory()){
++ await mkdir(dir,{recursive:true});
++ const stat=await lstat(dir);
++ if(!stat.isDirectory()||stat.isSymbolicLink())throw Error('Screenshot destination is not a normal folder.');
++ const date=new Date().toISOString().replace(/[:.]/g,'-');
++ const name='New-Age-Nights-'+date+'-'+randomBytes(4).toString('hex')+'.png';
++ const path=join(dir,name);
++ try{await writeFile(path,bytes,{flag:'wx',mode:0o600});}
++ catch(e){
++  if(e.code!=='EEXIST')await unlink(path).catch(()=>{});
++  throw e;
++ }
++ return name;
++}

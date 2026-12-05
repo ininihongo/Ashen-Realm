@@ -180,6 +180,12 @@ if(mode==='test'){
   execFileSync(process.execPath,[test,join(root,'docs','realms')],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[test,join(app,'public','realms'),'--hosted'],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=55){
+  const tests=join(root,'on-going work','055-steady-sprint');
+  for(const rooms of [join(app,'public','realms'),join(root,'docs','realms')])
+   execFileSync(process.execPath,[join(tests,'test-sprint-reconcile.mjs'),rooms],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[join(tests,'test-screenshot-host.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');

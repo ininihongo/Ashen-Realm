@@ -5,6 +5,7 @@ import {SPEECH_LIMIT,cleanRealmSpeech,createRealmSpeechStore,createRealmSpeechOv
 import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
 import {distanceFog,fogShown} from './distance-fog.mjs';
 import {attachTouchControls} from './touch.mjs';
+import {createScreenshotControl} from './screenshot.mjs';
 import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
 import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
@@ -23,7 +24,7 @@ import {drawRealm} from './render.mjs';
 import {createRealm3d,realmVisualHeight} from './render3d.mjs';
 import {reliefHeight,reliefProject,reliefUnproject,screenShift3d,keyboardWorldAxes,pointerWorldAim,reliefCenter,reliefDiamond,hiddenPerspectiveKeys,perspectiveAxes} from './terrain3d.mjs';
 import {createDisplay} from './display.mjs';
-import {realmMotionVector,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
+import {realmMotionVector,realmTravelOffset,realmTravelFrame,motionBuffer,createRealmTransport,realmPeerDelay,realmActorAtPair,realmActorSamples,createRealmPlayback,createCombatPresentation} from './motion.mjs';
 const $=id=>document.getElementById(id),canvas=$('map'),ctx=canvas.getContext('2d',{alpha:false});
 canvas.setAttribute('aria-label','Explorable map. WASD moves. Left-click attacks or gathers ahead. Hold right-click to block. E opens doors or talks. Middle-drag pans. Use arrow keys to zoom.');
 const landscape3d=createRealm3d(canvas);
@@ -71,6 +72,7 @@ let catalogBusy=false,catalogLine='Rules bundled with the game';
 const ON_HOST=SELF&&['localhost','127.0.0.1'].includes(location.hostname);
 let connectionStatus=null,connectionError='',connectionBusy=false;
 let revision=null,net=null,inputClock=performance.now(),clickPrediction=null,history=[],averageArrival=205,arrival=0,localPose=null,correction=null;
+let strideX=0,strideY=0,lastVisualStride=null;
 const seenLetters=new Set();
 let party={},guestRoom=null,createdPartyLink='';
 const incoming=OFFLINE?null:readPartyInvite(location.hash);
@@ -112,6 +114,8 @@ $('resume').hidden=!(get(KEY)||!OFFLINE&&get(LIVE));
 $('otherSaves').hidden=OFFLINE||!(get(ARCHIVE)?.length||get(LIVE+'-guest')?.length);
 $('otherSaves').onclick=()=>open('saves');
 function hint(text){$('notice').textContent=text;noticeUntil=performance.now()+4600;}
+const screenshots=createScreenshotControl({button:$('captureScreenshot'),download:$('downloadScreenshot'),canvas,
+ canCapture:()=>!!mode&&!document.hidden&&!$('dialog').open,notice:hint});
 function html(el,value){if(el.dataset.rendered!==value){el.innerHTML=value;el.dataset.rendered=value;}}
 async function request(a,gameplay=false){
  if(guestRoom&&!a.key&&!a.room)a={...a,room:guestRoom};
@@ -158,15 +162,14 @@ function receive(v,a={}){
   }
   if(localPose&&mode==='live'&&!clickPrediction){
    const predicted=travel.replay(s,me());
-   for(const k of ['stamina','sprintExhausted','strideLease','sprinting','autoSprintActive']){
-    if(predicted[k]===undefined)delete localPose[k];else localPose[k]=predicted[k];
-   }
-   if(predicted.inside!==localPose.inside||
-      Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
-      predicted.houseRamp!==localPose.houseRamp){
-    Object.assign(localPose,predicted,{houseHeight:predicted.houseHeight,houseRamp:predicted.houseRamp});
-    correction=null;
-   }else correction={x:predicted.x-localPose.x,y:predicted.y-localPose.y};
+   const changedFloor=predicted.inside!==localPose.inside||
+     Math.abs((predicted.houseHeight??0)-(localPose.houseHeight??0))>.22||
+     predicted.houseRamp!==localPose.houseRamp;
+   correction=changedFloor?null:realmTravelOffset(localPose,correction,predicted);
+   // Stamina, wall contacts and future inputs start from the accepted
+   // position. The rendered offset is never replayed as movement.
+   localPose=predicted;
+   if(changedFloor){strideX=strideY=0;lastVisualStride=null;}
   }
   if(!movingInput()&&clickPrediction&&(me().goal||a.action==='move')){
    clickPrediction.confirmed=true;
@@ -202,6 +205,10 @@ const shiftKeys=new Set();
  localPose.stats=me().stats;localPose.buffs=me().buffs;localPose.guardHeld=guardKey&&me().stamina>0;
  const ox=localPose.x,oy=localPose.y;
  replayRealmMotion(s,localPose,[[...direction,accepted,run]]);
+ const dx=localPose.x-ox,dy=localPose.y-oy,step=Math.hypot(dx,dy);
+ if(step>1e-6){
+  strideX+=dx;strideY+=dy;lastVisualStride={x:dx/step,y:dy/step,at:now};
+ }
  snapPanOnMove(ox,oy,localPose);
 }
 function snapPanOnMove(ox,oy,pose){
@@ -255,7 +262,7 @@ function stopMotion(){
 function presentNewLife(){
  setTouchSprint(false);
  const p=me();
- localPose={...p};correction=null;clickPrediction=null;pan=false;drag=null;
+ localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
  selected=null;placing=null;army=null;interpolated.delete(p.id);
  // Do not reconcile movement or a buffered swing from the previous body.
  travel.reset();combatPresentation.clear();shiftKeys.clear();keys.clear();resetTouch();
@@ -440,7 +447,7 @@ function begin(){
  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
- setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+ setTouchSprint(false);$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
  canvas.focus({preventScroll:true});hud(true);
 }
@@ -2087,8 +2094,8 @@ function frame(t){
   let liveLocal=localPose??p;
   if(mode==='live'&&clickPrediction&&!movingInput()){
    if(clickPrediction.confirmed&&!p.goal){
-    localPose={...clickPrediction};liveLocal=localPose;clickPrediction=null;
-    correction={x:p.x-localPose.x,y:p.y-localPose.y};
+    correction=realmTravelOffset(clickPrediction,null,p);
+    localPose={...p};liveLocal=localPose;clickPrediction=null;
    }else{
     predictRealmGoal(s,clickPrediction,renderDt);
     const dist=distance(p,clickPrediction);
@@ -2098,14 +2105,15 @@ function frame(t){
     }
     liveLocal=clickPrediction;
    }
-  }else if(mode==='live'&&correction&&localPose){
-   const magnitude=Math.hypot(correction.x,correction.y);
-   if(magnitude<.008)correction=null;
-   else{
-    const factor=Math.min(.24,renderDt*(movingInput()?1.7:4),renderDt*(movingInput()?1.4:3)/magnitude);
-    const x=correction.x*factor,y=correction.y*factor;localPose.x+=x;localPose.y+=y;correction.x-=x;correction.y-=y;
-   }
   }
+  if(mode==='live'&&!clickPrediction&&correction&&localPose){
+   const step=Math.hypot(strideX,strideY);
+   const stride=movingInput()?(step>1e-6?{x:strideX/step,y:strideY/step,distance:step}:
+    lastVisualStride&&t-lastVisualStride.at<180?lastVisualStride:null):null;
+   correction=realmTravelFrame(correction,renderDt,stride);
+   if(correction)liveLocal={...localPose,x:localPose.x+correction.x,y:localPose.y+correction.y};
+  }
+  strideX=strideY=0;
   for(const o of [...Object.values(s.players),...Object.values(s.foes),...Object.values(s.people)]){
    if(o.id!==p.id&&!fogShown(cam.mist,o.x,o.y,4))continue;
    seen.add(o.id);
@@ -2162,10 +2170,12 @@ function frame(t){
    v.aimX=aim[0];v.aimY=aim[1];if(Math.abs(aim[0])>.02)v.face=Math.sign(aim[0]);
   };
   applyAim();
-  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock)){
+  const cleanFrame=screenshots.pending(),worldSelection=cleanFrame?null:targetNow();
+  if(drawingRelief&&!landscape3d.draw(ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame)){
    if(cam.fp)changePerspective(false);drawingRelief=false;applyAim(); // A lost graphics context falls back to flat controls too.
   }
-  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,targetNow(),interpolated,visualTime,combatClock);
+  if(!drawingRelief)drawRealm(canvas,ctx,s,p,cam,worldSelection,interpolated,visualTime,combatClock,cleanFrame);
+  if(cleanFrame)screenshots.capture();
   drawPlayerSpeech(t);
   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(cam.fp&&placing)cursor=screen({});

@@ -6,6 +6,32 @@ export function realmMotionVector(dx,dy){
  const length=Math.hypot(dx,dy);
  return length>0&&Number.isFinite(length)?[dx/length,dy/length]:null;
 }
+// The displayed offset never enters gameplay prediction. Rebase physics
+// onto the authoritative pose and smooth only the difference on screen.
+export function realmTravelOffset(before,offset,after){
+ const x=before.x+(offset?.x??0)-after.x,y=before.y+(offset?.y??0)-after.y;
+ // Discontinuous changes (for example, an event relocating the hero) are
+ // authoritative and should not leave a ghost sliding across the map.
+ return Math.hypot(x,y)>2||!Number.isFinite(x+y)||Math.hypot(x,y)<1e-5?null:{x,y};
+}
+export function realmTravelFrame(offset,dt,stride){
+ if(!offset)return null;
+ const magnitude=Math.hypot(offset.x,offset.y);
+ if(magnitude<1e-5)return null;
+ const factor=Math.min(1,1-Math.exp(-dt*(stride?5:10)),dt*(stride?1.8:3)/magnitude);
+ let x=-offset.x*factor,y=-offset.y*factor;
+ if(stride){
+  // While an accepted step is advancing, spend at most 65% of it on
+  // corrections that would otherwise send the hero backward.
+  const backwards=x*stride.x+y*stride.y,limit=(stride.distance??0)*.65;
+  if(backwards < -limit){
+   // Scale the whole correction rather than projecting it onto a new
+   // direction, so its distance to zero can never increase.
+   const keep=limit/-backwards;x*=keep;y*=keep;
+  }
+ }
+ return {x:offset.x+x,y:offset.y+y};
+}
 export function motionBuffer(){
  let pending=[],spent=0,stop=false,active=false,packet=null,seq=0;
  const session=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');

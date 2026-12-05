@@ -903,7 +903,7 @@ export function createRealm3d(canvas){
   }
   return true;
  };
- return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time){
+ return {available:ready,draw(ctx,s,p,cam,selection,units,t,combatTime=s.time,hudless=false){
   if(!ready())return false;
   const eye={...p,...units.get(p.id)},c=realmClimate(s),heraldry=factionVisuals(s);
   cam.h3=cam.fp?realmVisualHeight(s,eye,.80):reliefCenter(s,cam,eye);
@@ -1012,8 +1012,8 @@ export function createRealm3d(canvas){
     const h=realmVisualHeight(s,o);const field=heraldry.actor(o);addActorModel(scene,field?{...o,factionColor:field.color}:o,h,t,combatTime);
     if(o.hp>0&&carriers.has(o.id))scene.box(o.x+(o.aimX??1)*.21,o.y+(o.aimY??0)*.21,h+.39,.30,.23,.22,'#bf965c');
     if(o.wardHP>0)wards.push({o,h});
-    if(o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
-    if(o.id===eye.id||z>25&&(o.role||o.creature))labels.push({o,h});
+    if(!hudless&&o.advisor&&o.hp>0&&z>=7)advisors.push({o,h});
+    if(!hudless&&(o.id===eye.id||z>25&&(o.role||o.creature)))labels.push({o,h});
     if(o.task?.kind==='caravan')addWorldProp(scene,'caravan',{...o,x:o.x+.42,y:o.y+.28},h);
    }
   }
@@ -1058,7 +1058,7 @@ export function createRealm3d(canvas){
    }
    for(const o of marchBanners(s,units))if(visible(o)){const a=pixel(o);if(a.behind)continue;drawMarchPennant(ctx,a.x,a.y,z);}
   }
-  if(selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
+  if(!hudless&&selection?.x!=null&&visible(selection)){const q=reliefProject(cam,selection.x,selection.y,realmVisualHeight(s,selection,.04));if(!q.behind)ring(ctx,q,Math.max(6,Math.min(z*.39,(q.pixelScale??z)*.39)),'#f6d49b');}
   for(const {o,h} of wards){const q=reliefProject(cam,o.x,o.y,h+.52);if(!q.behind)ring(ctx,q,Math.max(5,z*.46),'#b5a5fcb8');}
   const drawMissile=(o,vx=0,vy=0,magic=false,spit=o.w?.spit??o.spit)=>{
    if(!visible(o))return;
@@ -1090,7 +1090,7 @@ export function createRealm3d(canvas){
    }
    if(f.k==='rally'||f.k==='townAlarm'||f.k==='watchMuster'){
     const age=(combatTime-f.t)/.68;
-    if(age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
+    if(!hudless&&age>=0&&age<1&&impactSpace(f,eye)&&same(f)&&visible(f)){
      const q=reliefProject(cam,f.x,f.y,realmVisualHeight(s,f,1.28));
      if(!q.behind)drawRallyCall(ctx,q.x,q.y,q.pixelScale??z,age,f.contact);
     }
