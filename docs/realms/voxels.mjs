@@ -501,7 +501,7 @@ function vsWaterPass(s,cells,budget){
    const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
    const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
    const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
-   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
+   credit=Math.min(s.waterPacking===80?6.999:3.999,(prior?.credit??0)+dt*rate*(s.waterPacking===80?2:1));quota=Math.floor(credit+vsEps);
    // Persist a shallow active channel through the front rotation, never
    // minting volume. Credit is pruned with the bounded terrain front.
    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
@@ -536,6 +536,15 @@ function vsWaterPass(s,cells,budget){
     if(z.target>t+.20+vsEps&&sourceHead()-t>unit+vsEps)break;
    }
    if(send(z)&&!lowest)lowest=z;
+  }
+  // Give each viable neighbor its first share before moving a second
+  // packet. Keep the same staggered cell budget and never spend arrivals.
+  if(s.waterPacking===80&&lowest){
+   const level=lowest.target;
+   for(const z of candidates){
+    if(!relief&&z.target>level+.20+vsEps)continue;
+    send(z);
+   }
   }
   if(metered){
    if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){

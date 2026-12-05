@@ -13,6 +13,8 @@ if(!Number.isSafeInteger(c.sequence)||c.sequence<27||c.sequence>999999||
    !/^[0-9A-Za-z -]+\/app$/.test(c.app)||!/^[a-f0-9]{64}$/.test(c.sha256)){
   throw Error('Invalid pinned release input.');
 }
+const notesSequence=c.quiet===true?c.notesSequence:c.sequence;
+if(!Number.isSafeInteger(notesSequence)||notesSequence<1||c.quiet===true&&notesSequence>=c.sequence)throw Error('Invalid listed release sequence.');
 const app=join(temp,c.app),out=join(base,'feed');
 const existing=join(out,'latest.json');
 if(mode==='test'){
@@ -227,7 +229,7 @@ if(mode==='test'){
  }
  if(c.sequence>=64){
   const test=join(root,'on-going work','064-release-notices','test-release-notices.mjs');
-  execFileSync(process.execPath,[test,join(root,'docs'),join(app,'public'),String(c.sequence)],{cwd:app,stdio:'inherit',timeout:45000});
+  execFileSync(process.execPath,[test,join(root,'docs'),join(app,'public'),String(notesSequence)],{cwd:app,stdio:'inherit',timeout:45000});
  }
  if(c.sequence>=65){
   const test=join(root,'on-going work','065-mobile-controls','test-mobile-controls.mjs');
@@ -333,6 +335,11 @@ if(mode==='test'){
  }
  if(c.sequence>=82){
   const test=join(root,'on-going work','082-finer-water','test-finer-water.mjs');
+  for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
+ }
+ if(c.sequence>=83){
+  const test=join(root,'on-going work','083-water-crossings','test-water-crossings.mjs');
   for(const rooms of [join(root,'docs','realms'),join(app,'public','realms')])
    execFileSync(process.execPath,[test,rooms],{cwd:app,stdio:'inherit',timeout:45000});
  }

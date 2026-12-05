@@ -11,6 +11,6 @@ def rows(path):
 
 patches = rows('docs/index.html')
 assert len(patches)>=18 and patches==rows('host/public/realms/index.html')
-assert [p['version'] for p in patches]==list(range(patches[0]['version'],patches[-1]['version']-1,-1))
+assert [p['version'] for p in patches]==sorted({p['version'] for p in patches},reverse=True)
 assert all(p['bullets'] for p in patches)
 Path('docs/patch-history.json').write_text(json.dumps({'version':patches[0]['version'],'patches':patches},separators=(',',':'),ensure_ascii=False)+'\n')

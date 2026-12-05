@@ -60,7 +60,12 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   const [notesBytes,configBytes,shellBytes,signedBytes,release]=await Promise.all([
    'docs/patch-history.json','docs/patch-stream.json','docs/sw.js',feedPath,'on-going work/host-release-v2/release.json',
   ].map(path=>readFile(new URL(path,root))));
-  const sequence=JSON.parse(release.toString()).sequence;
+  const {sequence,quiet}=JSON.parse(release.toString());
+  if(quiet===true){
+   if(verifyEnvelope(signedBytes).sequence!==sequence)throw Error('Quiet release does not match the signed host build.');
+   console.log('This release has no public patch announcement.');
+   process.exit(0);
+  }
   const result=await announcePatch({
    notesBytes,configBytes,shellBytes,signedBytes,sequence,
    relayUrl:process.env.PATCH_RELAY_URL,token:process.env.PATCH_RELAY_TOKEN,

@@ -9,7 +9,7 @@ import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,ti
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
 import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_OPAQUE_AT,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -175,11 +175,12 @@ function makeGPU(canvas){
  void main(){
   if(depth<=0.)discard;
   float column=max(0.,depth/waterVertical);
-  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06));
+  float seal=smoothstep(2.2,${SMOOTH_WATER_OPAQUE_AT.toFixed(1)},column);
+  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06))*(1.-seal);
   vec3 color=mix(vec3(${SMOOTH_WATER_DEEP.map(v=>(v/255).toFixed(6)).join(',')}),vec3(${SMOOTH_WATER_SHALLOW.map(v=>(v/255).toFixed(6)).join(',')}),transmission)*ambient;
   float edge=smoothstep(${SMOOTH_WATER_EDGE_START},${SMOOTH_WATER_EDGE_END},column);
-  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column))*edge;
-  color*=1.+.024*(softBloom(waterPos/8.)-.5);
+  float fill=mix(${SMOOTH_WATER_OPACITY.toFixed(1)}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column)),1.,seal)*edge;
+  color*=1.+.024*(1.-seal)*(softBloom(waterPos/8.)-.5);
   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
   gl_FragColor=vec4(distanceMist(color),fill);
  }`;
@@ -760,7 +761,7 @@ function waterDrawCache(backend){
 }
 export function realmVisualHeight(s,o,offset=0){
  const b=o.inside&&s.buildings[o.inside];
- return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):reliefTravelHeight(s,o.x,o.y))+offset;
+ return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):o.bridgeUnder?reliefHeight(s,o.x,o.y):reliefTravelHeight(s,o.x,o.y))+offset;
 }
 function ring(ctx,q,r,color){
  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();

@@ -1,0 +1,592 @@
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -84,17 +84,19 @@
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
++ const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
++   (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
+  const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+-   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+-   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
++   (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
++   wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
+    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+   const kind=rawKind(x,y),k=cellKey(x,y);
+   const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
+   if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
+   channel=true;
+-  // Do not carve through player earthwork, roads, bridge supports, walls,
+-  // building footprints, or a place deliberately drained in an old save.
++  // Never cut through earthwork, solid roads, walls or buildings. Only
++  // a fresh survey can shape the bed below an existing elevated deck.
+   const oldBed=beds[k]??0;
+   // Old widened charts keep the exact wet footprint and the stock they
+   // actually have. After halving the column, only regrade untouched beds.
+@@ -121,14 +123,17 @@
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+   if(!Object.hasOwn(feeds,k))extraFeeds++;
+   if(!oldBed)extraBeds++;
+-  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
++  // Bridge clearance is stored relative to the bed. Keep the old deck
++  // datum as the survey opens the channel under it.
++  const clearance=(!existing&&deckRoad(x,y))?Math.min(64,Math.max(.23,s.roadBridges?.[k]??.34)+(cut-oldBed)/10):null;
++  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut,clearance]);
+  }
+  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+  chart[id]=goal;
+- for(const [x,y,k,stored,mobile,cut] of pending){
+-  beds[k]=cut;feeds[k]=stored;
++ for(const [x,y,k,stored,mobile,cut,clearance] of pending){
++  beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+  }
+  pending.forEach(([x,y],i)=>{if(i%5===0)wakeVoxel(s,x,y);});
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -7,7 +7,7 @@
+ import {architectureStyle,architectureOutline,entranceSign} from './architecture.mjs';
+ import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+-import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
++import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,roadSurfaceHeight} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+ import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -980,6 +980,7 @@
+  const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].filter(o=>fogShown(cam.mist,o.x,o.y,4)).map(o=>({...o,...units.get(o.id)}))
+  .filter(o=>visible(o)&&(o.id===p.id||visibleActor(o))).sort((a,b)=>a.y-b.y);
+  for(const o of ents){
++  if(o.bridgeUnder&&roadSurfaceHeight(s,o.x,o.y)!==null)continue;
+   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
+   if(o.ghost)ctx.globalAlpha=.42;
+   const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -9,7 +9,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_OPAQUE_AT,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -175,11 +175,12 @@
+  void main(){
+   if(depth<=0.)discard;
+   float column=max(0.,depth/waterVertical);
+-  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06));
++  float seal=smoothstep(2.2,${SMOOTH_WATER_OPAQUE_AT.toFixed(1)},column);
++  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06))*(1.-seal);
+   vec3 color=mix(vec3(${SMOOTH_WATER_DEEP.map(v=>(v/255).toFixed(6)).join(',')}),vec3(${SMOOTH_WATER_SHALLOW.map(v=>(v/255).toFixed(6)).join(',')}),transmission)*ambient;
+   float edge=smoothstep(${SMOOTH_WATER_EDGE_START},${SMOOTH_WATER_EDGE_END},column);
+-  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column))*edge;
+-  color*=1.+.024*(softBloom(waterPos/8.)-.5);
++  float fill=mix(${SMOOTH_WATER_OPACITY.toFixed(1)}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column)),1.,seal)*edge;
++  color*=1.+.024*(1.-seal)*(softBloom(waterPos/8.)-.5);
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+   gl_FragColor=vec4(distanceMist(color),fill);
+  }`;
+@@ -760,7 +761,7 @@
+ }
+ export function realmVisualHeight(s,o,offset=0){
+  const b=o.inside&&s.buildings[o.inside];
+- return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):reliefTravelHeight(s,o.x,o.y))+offset;
++ return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):o.bridgeUnder?reliefHeight(s,o.x,o.y):reliefTravelHeight(s,o.x,o.y))+offset;
+ }
+ function ring(ctx,q,r,color){
+  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -15,7 +15,7 @@
+ import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+-import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,npcBridgeStep,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -487,14 +487,15 @@
+ const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+ const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
+ function legPath(s,start,target,wagon){
++ const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
+  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
+  const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
+  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
+- const zero={x:sx,y:sy,g:0,score:h(sx,sy),parent:null};open.add(zero);seen.set(cellKey(sx,sy),0);
++ const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
+  let best=zero;
+  for(let n=0;n<950&&open.a.length;n++){
+   const cur=open.pop();
+-  if(cur.g>seen.get(cellKey(cur.x,cur.y)))continue;
++  if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
+   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
+   if(cur.x===tx&&cur.y===ty){best=cur;break;}
+   for(const [dx,dy] of NAV_EDGES){
+@@ -508,27 +509,32 @@
+    }
+    if(tile.stop)continue;
+    const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
+-   if(g>=(seen.get(k)??Infinity))continue;
++   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
++   let under=false;
+    if(s.directed){
+     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
+     const ex=x+.5,ey=y+.5;
+-    const edge=cur.parent?cellKey(cur.x,cur.y)+'/'+k:null;
++    const edge=cur.parent?layer(cur.x,cur.y,cur.under)+'/'+k:null;
+     let pass=edge?edges.get(edge):undefined;
+     if(pass===undefined){
+      const vx=ex-ox,vy=ey-oy;
+-     pass=gradeAllows(s,ox,oy,ex,ey)&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
++     const surface=foot?npcBridgeStep(s,ox,oy,ex,ey,cur.under):gradeAllows(s,ox,oy,ex,ey)?0:-1;
++     pass=surface>=0&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
+       !blocked(s,ox+vx*.6,oy+vy*.6)&&!blocked(s,ox+vx*.8,oy+vy*.8);
++     pass=pass?surface:-1;
+      if(edge)edges.set(edge,pass);
+     }
+-    if(!pass)continue;
++    if(pass<0)continue;
++    under=pass===1;
+    }
+-   seen.set(k,g);open.add({x,y,g,score:g+h(x,y),parent:cur});
++   const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
++   seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
+   }
+  }
+  const path=[];for(let p=best;p?.parent;p=p.parent)path.push({x:p.x+.5,y:p.y+.5});
+  path.reverse();if(best.x===tx&&best.y===ty)path.push(target);return path;
+ }
+-function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
++export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
+  if(!d)return false;
+  if(p.creature){
+   const plan=campWalkPlans.get(s);
+@@ -566,13 +572,14 @@
+   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+   if(p.stats?.agility>=4)rate*=1.10;
+   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+-  if((jamb||p.inside||gradeAllows(s,p.x,p.y,nx,ny))&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
++  const surface=jamb||p.inside?0:!p.role&&!wagon?npcBridgeStep(s,p.x,p.y,nx,ny,p.bridgeUnder):gradeAllows(s,p.x,p.y,nx,ny)?0:-1;
++  if(surface>=0&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
+      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
+        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
+        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
+    const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
+    const movedX=housePos.x-p.x,movedY=housePos.y-p.y;
+-   p.x=housePos.x;p.y=housePos.y;if(p.role)rememberMarchBearing(p,movedX,movedY);
++   p.x=housePos.x;p.y=housePos.y;if(surface===1)p.bridgeUnder=true;else if(p.bridgeUnder)delete p.bridgeUnder;if(p.role)rememberMarchBearing(p,movedX,movedY);
+    if(!p.mouseFacing)aimToward(p,movedX,movedY);
+    if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,p.x,p.y)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}
+   }
+@@ -581,12 +588,14 @@
+  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
+   const cap=Math.min(1,18/remaining);
+   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
+-  let straight=true;
++  let straight=true,under=!!p.bridgeUnder;
+   const checks=Math.ceil(distance(p,end)*5);
+   for(let q=1;q<=checks;q++){
+    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
+    const u=p.x+(end.x-p.x)*(q-1)/checks,v=p.y+(end.y-p.y)*(q-1)/checks;
+-   if(!gradeAllows(s,u,v,x,y)){straight=false;break;}
++   const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
++   if(surface<0){straight=false;break;}
++   under=surface===1;
+    if(q===checks)break;
+    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+   }
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -334,10 +334,10 @@
+ // Optical attenuation is based on the entire filled water column in
+ // terrain units, not each rendered triangle or the voxel packet count.
+ export const SMOOTH_WATER_SHALLOW=Object.freeze([83,166,186]);
+-export const SMOOTH_WATER_DEEP=Object.freeze([9,30,62]);
+-export const SMOOTH_WATER_ABSORB=.46,SMOOTH_WATER_OPACITY=.86,SMOOTH_WATER_EXTINCTION=1.92;
++export const SMOOTH_WATER_DEEP=Object.freeze([3,15,49]);
++export const SMOOTH_WATER_ABSORB=1.05,SMOOTH_WATER_OPACITY=1.0,SMOOTH_WATER_EXTINCTION=1.55,SMOOTH_WATER_OPAQUE_AT=5.0;
+ export function smoothWaterRGB(depth){
+- const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
++ const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06))*(1-waterDepthSeal(depth));
+  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
+ }
+ // A short optical fade sits entirely in the wet column; it never spreads
+@@ -347,8 +347,12 @@
+  const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
+  return t*t*(3-2*t);
+ }
++function waterDepthSeal(depth){
++ const t=Math.min(1,Math.max(0,(depth-2.2)/(SMOOTH_WATER_OPAQUE_AT-2.2)));
++ return t*t*(3-2*t);
++}
+ export function smoothWaterOpacity(depth){
+- return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
++ return mix(SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth))),1,waterDepthSeal(depth))*smoothWaterFeather(depth);
+ }
+ export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
+ 
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -501,7 +501,7 @@
+    const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
+    const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
+    const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
+-   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
++   credit=Math.min(s.waterPacking===80?6.999:3.999,(prior?.credit??0)+dt*rate*(s.waterPacking===80?2:1));quota=Math.floor(credit+vsEps);
+    // Persist a shallow active channel through the front rotation, never
+    // minting volume. Credit is pruned with the bounded terrain front.
+    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
+@@ -536,6 +536,15 @@
+     if(z.target>t+.20+vsEps&&sourceHead()-t>unit+vsEps)break;
+    }
+    if(send(z)&&!lowest)lowest=z;
++  }
++  // Give each viable neighbor its first share before moving a second
++  // packet. Keep the same staggered cell budget and never spend arrivals.
++  if(s.waterPacking===80&&lowest){
++   const level=lowest.target;
++   for(const z of candidates){
++    if(!relief&&z.target>level+.20+vsEps)continue;
++    send(z);
++   }
+   }
+   if(metered){
+    if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1469,6 +1469,32 @@
+  }
+  return true;
+ }
++// Foot traffic has a separate passage below a raised deck. Approaching
++// from a road landing still uses the ordinary deck, and actors already
++// on it cannot step off a high edge by switching to the ground layer.
++export function npcBridgeStep(s,x,y,u,v,under=false){
++ if(!s.retribution)return 0;
++ if(!under&&gradeAllows(s,x,y,u,v))return 0;
++ const start=roadBridgeSurface(s,x,y);
++ if(under&&!start&&gradeAllows(s,x,y,u,v))return 0;
++ const len=Math.hypot(u-x,v-y);
++ if(len>2.5)return -1;
++ const memo=gradeSampler(s);
++ if(!under&&start)return -1;
++ const n=Math.max(1,Math.ceil(len/.13)),clearance=1.05/(s.geology?.version===1?3.55:2);
++ let h=gradeGround(s,memo,x,y),hadCover=!!start,last=null;
++ for(let i=1;i<=n;i++){
++  const a=x+(u-x)*i/n,b=y+(v-y)*i/n,z=gradeGround(s,memo,a,b);
++  if(Math.abs(z-h)>GRADE_LIMIT*len/n+1e-6)return -1;
++  last=roadBridgeSurface(s,a,b);
++  if(last){
++   if(last.height-z<clearance)return -1;
++   hadCover=true;
++  }
++  h=z;
++ }
++ return hadCover?(last?1:0):-1;
++}
+ export const FOUNDATION_GRADE=.15;
+ export function foundationFootprint(s,x,y,r){
+  let low=Infinity,high=-Infinity;
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -84,17 +84,19 @@
+  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
+  let need=0,channel=false,extraFeeds=0,extraBeds=0;
+  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
++ const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
++   (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
+  const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
+-   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
+-   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
++   (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
++   wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
+    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
+  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
+   const kind=rawKind(x,y),k=cellKey(x,y);
+   const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
+   if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
+   channel=true;
+-  // Do not carve through player earthwork, roads, bridge supports, walls,
+-  // building footprints, or a place deliberately drained in an old save.
++  // Never cut through earthwork, solid roads, walls or buildings. Only
++  // a fresh survey can shape the bed below an existing elevated deck.
+   const oldBed=beds[k]??0;
+   // Old widened charts keep the exact wet footprint and the stock they
+   // actually have. After halving the column, only regrade untouched beds.
+@@ -121,14 +123,17 @@
+   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
+   if(!Object.hasOwn(feeds,k))extraFeeds++;
+   if(!oldBed)extraBeds++;
+-  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
++  // Bridge clearance is stored relative to the bed. Keep the old deck
++  // datum as the survey opens the channel under it.
++  const clearance=(!existing&&deckRoad(x,y))?Math.min(64,Math.max(.23,s.roadBridges?.[k]??.34)+(cut-oldBed)/10):null;
++  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut,clearance]);
+  }
+  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
+  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
+     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
+  chart[id]=goal;
+- for(const [x,y,k,stored,mobile,cut] of pending){
+-  beds[k]=cut;feeds[k]=stored;
++ for(const [x,y,k,stored,mobile,cut,clearance] of pending){
++  beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
+   if(mobile)pools[k]=mobile;else delete pools[k];
+  }
+  pending.forEach(([x,y],i)=>{if(i%5===0)wakeVoxel(s,x,y);});
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -9,7 +9,7 @@
+ import {attackAnimationClock,meleeVisualHeading,humanHeadShape,humanVisual,resourceVisualScale,treeFallPose,TREE_FALL_SECONDS,architectureFurnishings,drawYardProp,drawEntrancePlaque} from './assets3d.mjs';
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {roadLinePoints} from './road-alignment.mjs';
+-import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
++import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY,roadSurfaceHeight} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+ import {tileElevation,smoothWaterColor as waterColor,smoothWaterOpacity as waterOpacity,waterBlend,waterBlendDuration,waterTravelDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+@@ -1012,6 +1012,7 @@
+  const ents=[...Object.values(s.people),...Object.values(s.foes).filter(n=>!n.dead),...Object.values(s.players)].filter(o=>fogShown(cam.mist,o.x,o.y,4)).map(o=>({...o,...units.get(o.id)}))
+  .filter(o=>visible(o)&&(o.id===p.id||visibleActor(o))).sort((a,b)=>a.y-b.y);
+  for(const o of ents){
++  if(o.bridgeUnder&&roadSurfaceHeight(s,o.x,o.y)!==null)continue;
+   const x=X(o.x),y=Y(o.y), color=o.creature?'#ad554c':o===p||o.role===p.role?'#f2c47d':o.role||o.party?'#7ed3bd':o.unit||o.watch?'#8caccd':'#bc9c86';
+   if(o.ghost)ctx.globalAlpha=.42;
+   const uniform=heraldry.actor(o)?.color??color;if(z>=10)drawClassicActor(ctx,uniform!==color?{...o,factionColor:uniform}:o,x,y,z,uniform,combatTime,s.seed);else dot(ctx,x,y,Math.max(o.role?3:2,z*.26),uniform);
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -11,7 +11,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,actorVisualHeight,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterTravelDuration,waterCrestOffset,waterMix,waterFacets,smoothWaterRGB,smoothWaterOpacity,SMOOTH_WATER_SHALLOW,SMOOTH_WATER_DEEP,SMOOTH_WATER_ABSORB,SMOOTH_WATER_OPACITY,SMOOTH_WATER_EXTINCTION,SMOOTH_WATER_OPAQUE_AT,SMOOTH_WATER_EDGE_START,SMOOTH_WATER_EDGE_END,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -177,11 +177,12 @@
+  void main(){
+   if(depth<=0.)discard;
+   float column=max(0.,depth/waterVertical);
+-  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06));
++  float seal=smoothstep(2.2,${SMOOTH_WATER_OPAQUE_AT.toFixed(1)},column);
++  float transmission=exp(-${SMOOTH_WATER_ABSORB}*max(0.,column-.06))*(1.-seal);
+   vec3 color=mix(vec3(${SMOOTH_WATER_DEEP.map(v=>(v/255).toFixed(6)).join(',')}),vec3(${SMOOTH_WATER_SHALLOW.map(v=>(v/255).toFixed(6)).join(',')}),transmission)*ambient;
+   float edge=smoothstep(${SMOOTH_WATER_EDGE_START},${SMOOTH_WATER_EDGE_END},column);
+-  float fill=${SMOOTH_WATER_OPACITY}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column))*edge;
+-  color*=1.+.024*(softBloom(waterPos/8.)-.5);
++  float fill=mix(${SMOOTH_WATER_OPACITY.toFixed(1)}*(1.-exp(-${SMOOTH_WATER_EXTINCTION}*column)),1.,seal)*edge;
++  color*=1.+.024*(1.-seal)*(softBloom(waterPos/8.)-.5);
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+   gl_FragColor=vec4(distanceMist(color),fill);
+  }`;
+@@ -820,7 +821,7 @@
+ }
+ export function realmVisualHeight(s,o,offset=0){
+  const b=o.inside&&s.buildings[o.inside];
+- return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):reliefTravelHeight(s,o.x,o.y))+offset;
++ return (b?reliefHeight(s,b.x,b.y)+ROOM_HEIGHT*(o.houseHeight??0):o.bridgeUnder?reliefHeight(s,o.x,o.y):reliefTravelHeight(s,o.x,o.y))+offset;
+ }
+ function ring(ctx,q,r,color){
+  ctx.lineWidth=2;ctx.strokeStyle=color;ctx.beginPath();ctx.ellipse(q.x,q.y,r,r*.58,0,0,Math.PI*2);ctx.stroke();
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -16,7 +16,7 @@
+ import {checkoutRealmShop} from './shop.mjs';
+ import {radioContext,radioScript,radioMutation} from './radio.mjs';
+ import {clipRoad,roadLinePoints,segmentGap,sameRoadLine} from './road-alignment.mjs';
+-import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
++import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,exactRoadAt,setExactRoad,STREET_WIDTH,bridgeLaneWidth,roadGroundGrade,foundationTiles,roadGeometryAt,DAY,REALM_FLORA,realmClockPace,wildernessGrowthClock,realmBiomeAt,REALM_BIOMES,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourcePosition,resourceOffset,resourceTreeBlocks,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,npcBridgeStep,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,placementWallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+ import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
+ import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
+ import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
+@@ -502,14 +502,15 @@
+ const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+ const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
+ function legPath(s,start,target,wagon){
++ const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
+  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
+  const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
+  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
+- const zero={x:sx,y:sy,g:0,score:h(sx,sy),parent:null};open.add(zero);seen.set(cellKey(sx,sy),0);
++ const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
+  let best=zero;
+  for(let n=0;n<950&&open.a.length;n++){
+   const cur=open.pop();
+-  if(cur.g>seen.get(cellKey(cur.x,cur.y)))continue;
++  if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
+   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
+   if(cur.x===tx&&cur.y===ty){best=cur;break;}
+   for(const [dx,dy] of NAV_EDGES){
+@@ -523,27 +524,32 @@
+    }
+    if(tile.stop)continue;
+    const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
+-   if(g>=(seen.get(k)??Infinity))continue;
++   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
++   let under=false;
+    if(s.directed){
+     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
+     const ex=x+.5,ey=y+.5;
+-    const edge=cur.parent?cellKey(cur.x,cur.y)+'/'+k:null;
++    const edge=cur.parent?layer(cur.x,cur.y,cur.under)+'/'+k:null;
+     let pass=edge?edges.get(edge):undefined;
+     if(pass===undefined){
+      const vx=ex-ox,vy=ey-oy;
+-     pass=gradeAllows(s,ox,oy,ex,ey)&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
++     const surface=foot?npcBridgeStep(s,ox,oy,ex,ey,cur.under):gradeAllows(s,ox,oy,ex,ey)?0:-1;
++     pass=surface>=0&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
+       !blocked(s,ox+vx*.6,oy+vy*.6)&&!blocked(s,ox+vx*.8,oy+vy*.8);
++     pass=pass?surface:-1;
+      if(edge)edges.set(edge,pass);
+     }
+-    if(!pass)continue;
++    if(pass<0)continue;
++    under=pass===1;
+    }
+-   seen.set(k,g);open.add({x,y,g,score:g+h(x,y),parent:cur});
++   const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
++   seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
+   }
+  }
+  const path=[];for(let p=best;p?.parent;p=p.parent)path.push({x:p.x+.5,y:p.y+.5});
+  path.reverse();if(best.x===tx&&best.y===ty)path.push(target);return path;
+ }
+-function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
++export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
+  if(!d)return false;
+  if(p.creature){
+   const plan=campWalkPlans.get(s);
+@@ -581,13 +587,14 @@
+   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
+   if(p.stats?.agility>=4)rate*=1.10;
+   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
+-  if((jamb||p.inside||gradeAllows(s,p.x,p.y,nx,ny))&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
++  const surface=jamb||p.inside?0:!p.role&&!wagon?npcBridgeStep(s,p.x,p.y,nx,ny,p.bridgeUnder):gradeAllows(s,p.x,p.y,nx,ny)?0:-1;
++  if(surface>=0&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
+      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
+        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
+        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
+    const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
+    const movedX=housePos.x-p.x,movedY=housePos.y-p.y;
+-   p.x=housePos.x;p.y=housePos.y;if(p.role)rememberMarchBearing(p,movedX,movedY);
++   p.x=housePos.x;p.y=housePos.y;if(surface===1)p.bridgeUnder=true;else if(p.bridgeUnder)delete p.bridgeUnder;if(p.role)rememberMarchBearing(p,movedX,movedY);
+    if(!p.mouseFacing)aimToward(p,movedX,movedY);
+    if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,p.x,p.y)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}
+   }
+@@ -596,12 +603,14 @@
+  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
+   const cap=Math.min(1,18/remaining);
+   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
+-  let straight=true;
++  let straight=true,under=!!p.bridgeUnder;
+   const checks=Math.ceil(distance(p,end)*5);
+   for(let q=1;q<=checks;q++){
+    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
+    const u=p.x+(end.x-p.x)*(q-1)/checks,v=p.y+(end.y-p.y)*(q-1)/checks;
+-   if(!gradeAllows(s,u,v,x,y)){straight=false;break;}
++   const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
++   if(surface<0){straight=false;break;}
++   under=surface===1;
+    if(q===checks)break;
+    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
+   }
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -334,10 +334,10 @@
+ // Optical attenuation is based on the entire filled water column in
+ // terrain units, not each rendered triangle or the voxel packet count.
+ export const SMOOTH_WATER_SHALLOW=Object.freeze([83,166,186]);
+-export const SMOOTH_WATER_DEEP=Object.freeze([9,30,62]);
+-export const SMOOTH_WATER_ABSORB=.46,SMOOTH_WATER_OPACITY=.86,SMOOTH_WATER_EXTINCTION=1.92;
++export const SMOOTH_WATER_DEEP=Object.freeze([3,15,49]);
++export const SMOOTH_WATER_ABSORB=1.05,SMOOTH_WATER_OPACITY=1.0,SMOOTH_WATER_EXTINCTION=1.55,SMOOTH_WATER_OPAQUE_AT=5.0;
+ export function smoothWaterRGB(depth){
+- const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
++ const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06))*(1-waterDepthSeal(depth));
+  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
+ }
+ // A short optical fade sits entirely in the wet column; it never spreads
+@@ -347,8 +347,12 @@
+  const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
+  return t*t*(3-2*t);
+ }
++function waterDepthSeal(depth){
++ const t=Math.min(1,Math.max(0,(depth-2.2)/(SMOOTH_WATER_OPAQUE_AT-2.2)));
++ return t*t*(3-2*t);
++}
+ export function smoothWaterOpacity(depth){
+- return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
++ return mix(SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth))),1,waterDepthSeal(depth))*smoothWaterFeather(depth);
+ }
+ export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
+ 
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -501,7 +501,7 @@
+    const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
+    const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
+    const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
+-   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
++   credit=Math.min(s.waterPacking===80?6.999:3.999,(prior?.credit??0)+dt*rate*(s.waterPacking===80?2:1));quota=Math.floor(credit+vsEps);
+    // Persist a shallow active channel through the front rotation, never
+    // minting volume. Credit is pruned with the bounded terrain front.
+    if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
+@@ -536,6 +536,15 @@
+     if(z.target>t+.20+vsEps&&sourceHead()-t>unit+vsEps)break;
+    }
+    if(send(z)&&!lowest)lowest=z;
++  }
++  // Give each viable neighbor its first share before moving a second
++  // packet. Keep the same staggered cell budget and never spend arrivals.
++  if(s.waterPacking===80&&lowest){
++   const level=lowest.target;
++   for(const z of candidates){
++    if(!relief&&z.target>level+.20+vsEps)continue;
++    send(z);
++   }
+   }
+   if(metered){
+    if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1691,6 +1691,32 @@
+  }
+  return true;
+ }
++// Foot traffic has a separate passage below a raised deck. Approaching
++// from a road landing still uses the ordinary deck, and actors already
++// on it cannot step off a high edge by switching to the ground layer.
++export function npcBridgeStep(s,x,y,u,v,under=false){
++ if(!s.retribution)return 0;
++ if(!under&&gradeAllows(s,x,y,u,v))return 0;
++ const start=roadBridgeSurface(s,x,y);
++ if(under&&!start&&gradeAllows(s,x,y,u,v))return 0;
++ const len=Math.hypot(u-x,v-y);
++ if(len>2.5)return -1;
++ const memo=gradeSampler(s);
++ if(!under&&start)return -1;
++ const n=Math.max(1,Math.ceil(len/.13)),clearance=1.05/(s.geology?.version===1?3.55:2);
++ let h=gradeGround(s,memo,x,y),hadCover=!!start,last=null;
++ for(let i=1;i<=n;i++){
++  const a=x+(u-x)*i/n,b=y+(v-y)*i/n,z=gradeGround(s,memo,a,b);
++  if(Math.abs(z-h)>GRADE_LIMIT*len/n+1e-6)return -1;
++  last=roadBridgeSurface(s,a,b);
++  if(last){
++   if(last.height-z<clearance)return -1;
++   hadCover=true;
++  }
++  h=z;
++ }
++ return hadCover?(last?1:0):-1;
++}
+ export const FOUNDATION_GRADE=.15;
+ export function roadGroundGrade(s,a,b,width){
+  const m=gradeSampler(s),dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);

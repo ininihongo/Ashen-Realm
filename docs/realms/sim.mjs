@@ -15,7 +15,7 @@ import {advanceWeatherEvents} from './weather.mjs';
 import {industryRawStock,produceMarketGoods,workshopAction,INDUSTRY_FOOD,REALM_FORAGE,industryStation,industryRecipes,INDUSTRY_RECIPES} from './industry.mjs';
 import {checkoutRealmShop} from './shop.mjs';
 import {radioContext,radioScript,radioMutation} from './radio.mjs';
-import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
+import {updateMeadowGrass,realmSettlementSpacing,surveySettlementConnector,DAY,REALM_FLORA,realmClockPace,realmCalendarTime,realmDayLength,realmClimate,realmPlantWeather,retimeRealmCalendar,realmOption,realmCost,SIDE,cellKey,chunkAt,distance,hash,terrain,nodeAt,resourceAt,resourceNodeAt,resourceSetback,RESOURCE_VERGE,curvingTrail,waterTile,nearSites,sitesFor,costTile,roadAt,roadTier,roadLinked,roadPace,roadBridgeAt,roadSurfaceHeight,gradeAllows,npcBridgeStep,wetPlacementTile,wetPlacementFootprint,addRoadLink,existingRoads,wallRun,wallBlocks,wallContactAt,trail,groundHeight,plateDisplacement,foundationFootprint,waterAt,waterSurfaceLevel,consumeNativeWater,marineWaterAt,returnOceanWater,markWaterChanged,looseWaterAt,voxelType,VOXEL_HEIGHT,waterCapacity,surfaceAt,plateField,geologyBase,geologyAt,GEOLOGY_FAULT_LIMIT,beginBuildingQueries,endBuildingQueries,resetBuildingQueries,nearbyBuildings,sameRealmLand,realmLocalCoordinates} from './world.mjs';
 import {initializeSteadyWater,advanceLiquidWindow,wakeVoxel,wakeVoxelEdit,wakeVoxelFault,writeVoxelSolid,placeLooseWater,tickVoxelTerrain,advanceVoxelWaves,advanceTidalWater,noticeVoxelSources,VOXEL_HAND_LIMIT,VOXEL_EDIT_MAX} from './voxels.mjs';
 import {stewardData,noteWorld,persona,pushReport,directorOverview,validateJob,jobFromWords,WORLD_JOBS,PLANT_LOOP,EVENT_PLANS,planEvent,finishEvent,eventStage,visibleTownSeeds,hubQuestOffers,REPORT_RANGE} from './campaign.mjs';
 import {STATS,WEAPONS,GEAR,REALM_SPELLS,COMMODITIES,BUILD,structureLabor,HOUSING,JOBS,MILITARY,display,itemPrice} from './rules.mjs';
@@ -487,14 +487,15 @@ class PathQueue {
 const NAV_EDGES=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
 const NAV_PACE={major:.63,town:.78,home:.92,foot:1.03};
 function legPath(s,start,target,wagon){
+ const foot=!wagon&&!start.role,layer=(x,y,under)=>cellKey(x,y)+(under?'/under':'');
  const sx=Math.floor(start.x),sy=Math.floor(start.y),tx=Math.floor(target.x),ty=Math.floor(target.y);
  const h=(x,y)=>Math.hypot(tx-x,ty-y)*.63;
  const open=new PathQueue(),seen=new Map(),tiles=new Map(),edges=new Map();
- const zero={x:sx,y:sy,g:0,score:h(sx,sy),parent:null};open.add(zero);seen.set(cellKey(sx,sy),0);
+ const zero={x:sx,y:sy,g:0,score:h(sx,sy),under:foot&&!!start.bridgeUnder,parent:null};open.add(zero);seen.set(layer(sx,sy,zero.under),0);
  let best=zero;
  for(let n=0;n<950&&open.a.length;n++){
   const cur=open.pop();
-  if(cur.g>seen.get(cellKey(cur.x,cur.y)))continue;
+  if(cur.g>seen.get(layer(cur.x,cur.y,cur.under)))continue;
   if(h(cur.x,cur.y)<h(best.x,best.y))best=cur;
   if(cur.x===tx&&cur.y===ty){best=cur;break;}
   for(const [dx,dy] of NAV_EDGES){
@@ -508,27 +509,32 @@ function legPath(s,start,target,wagon){
    }
    if(tile.stop)continue;
    const g=cur.g+(dx&&dy?Math.SQRT2:1)*tile.pace;
-   if(g>=(seen.get(k)??Infinity))continue;
+   if(g>=(seen.get(k)??Infinity)&&(!foot||g>=(seen.get(layer(x,y,true))??Infinity)))continue;
+   let under=false;
    if(s.directed){
     const ox=cur.parent?cur.x+.5:start.x,oy=cur.parent?cur.y+.5:start.y;
     const ex=x+.5,ey=y+.5;
-    const edge=cur.parent?cellKey(cur.x,cur.y)+'/'+k:null;
+    const edge=cur.parent?layer(cur.x,cur.y,cur.under)+'/'+k:null;
     let pass=edge?edges.get(edge):undefined;
     if(pass===undefined){
      const vx=ex-ox,vy=ey-oy;
-     pass=gradeAllows(s,ox,oy,ex,ey)&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
+     const surface=foot?npcBridgeStep(s,ox,oy,ex,ey,cur.under):gradeAllows(s,ox,oy,ex,ey)?0:-1;
+     pass=surface>=0&&!blocked(s,ox+vx*.2,oy+vy*.2)&&!blocked(s,ox+vx*.4,oy+vy*.4)&&
       !blocked(s,ox+vx*.6,oy+vy*.6)&&!blocked(s,ox+vx*.8,oy+vy*.8);
+     pass=pass?surface:-1;
      if(edge)edges.set(edge,pass);
     }
-    if(!pass)continue;
+    if(pass<0)continue;
+    under=pass===1;
    }
-   seen.set(k,g);open.add({x,y,g,score:g+h(x,y),parent:cur});
+   const state=layer(x,y,under);if(g>=(seen.get(state)??Infinity))continue;
+   seen.set(state,g);open.add({x,y,g,under,score:g+h(x,y),parent:cur});
   }
  }
  const path=[];for(let p=best;p?.parent;p=p.parent)path.push({x:p.x+.5,y:p.y+.5});
  path.reverse();if(best.x===tx&&best.y===ty)path.push(target);return path;
 }
-function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
+export function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(!d)return false;
  if(p.creature){
   const plan=campWalkPlans.get(s);
@@ -566,13 +572,14 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
   if(p.buffs?.fleet>s.time||p.buffs?.rally>s.time)rate*=1.35;
   if(p.stats?.agility>=4)rate*=1.10;
   const m=Math.min(dd,rate*tm),nx=p.x+dx/dd*m,ny=p.y+dy/dd*m;
-  if((jamb||p.inside||gradeAllows(s,p.x,p.y,nx,ny))&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
+  const surface=jamb||p.inside?0:!p.role&&!wagon?npcBridgeStep(s,p.x,p.y,nx,ny,p.bridgeUnder):gradeAllows(s,p.x,p.y,nx,ny)?0:-1;
+  if(surface>=0&&!(wagon&&wagonWaterBarrier(s,Math.floor(nx),Math.floor(ny)))&&
      (!blocked(s,nx,ny)&&(!s.directed||m<=.16||!blocked(s,(p.x+nx)/2,(p.y+ny)/2)&&
        (m<=.42||!blocked(s,p.x+(nx-p.x)*.25,p.y+(ny-p.y)*.25)&&!blocked(s,p.x+(nx-p.x)*.75,p.y+(ny-p.y)*.75)))||
        !s.directed&&(distance(d,{x:nx,y:ny})<.2||blocked(s,p.x,p.y)||terminalObject&&distance(d,{x:nx,y:ny})<terminalObject.radius+.15))){
    const housePos=s.directed&&p.role?moveHouseActor(s,p,nx,ny):{x:nx,y:ny};if(!housePos)return;
    const movedX=housePos.x-p.x,movedY=housePos.y-p.y;
-   p.x=housePos.x;p.y=housePos.y;if(p.role)rememberMarchBearing(p,movedX,movedY);
+   p.x=housePos.x;p.y=housePos.y;if(surface===1)p.bridgeUnder=true;else if(p.bridgeUnder)delete p.bridgeUnder;if(p.role)rememberMarchBearing(p,movedX,movedY);
    if(!p.mouseFacing)aimToward(p,movedX,movedY);
    if(s.directed){if(p.role)syncHouseRoom(s,p);else p.inside=roomAt(s,p.x,p.y)?.id??null;if(!p.role&&!p.creature&&!p.inside)recordTraffic(s,p);}
   }
@@ -581,12 +588,14 @@ function walk(s,p,d,dt,speed=3,wagon=false,jamb=false){
  if(!plan||plan.key!==key||!plan.path.length||s.time>plan.expires){
   const cap=Math.min(1,18/remaining);
   const end={x:p.x+(d.x-p.x)*cap,y:p.y+(d.y-p.y)*cap};
-  let straight=true;
+  let straight=true,under=!!p.bridgeUnder;
   const checks=Math.ceil(distance(p,end)*5);
   for(let q=1;q<=checks;q++){
    const x=p.x+(end.x-p.x)*q/checks,y=p.y+(end.y-p.y)*q/checks;
    const u=p.x+(end.x-p.x)*(q-1)/checks,v=p.y+(end.y-p.y)*(q-1)/checks;
-   if(!gradeAllows(s,u,v,x,y)){straight=false;break;}
+   const surface=!p.role&&!wagon?npcBridgeStep(s,u,v,x,y,under):gradeAllows(s,u,v,x,y)?0:-1;
+   if(surface<0){straight=false;break;}
+   under=surface===1;
    if(q===checks)break;
    if(blocked(s,x,y)&&distance(end,{x,y})>.22||wagon&&wagonWaterBarrier(s,Math.floor(x),Math.floor(y))){straight=false;break;}
   }

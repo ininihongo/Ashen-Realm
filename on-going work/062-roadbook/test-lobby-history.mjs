@@ -15,7 +15,7 @@ const fragments=inputs.map(([page,sheet])=>{
  assert(history.includes('role="region" aria-label="Scrollable patch notes" tabindex="0"'),'the scroll area is keyboard reachable');
  const rows=Array.from(history.matchAll(/<details class="lobby-patch"( open)?><summary><span class="lobby-patch-version" aria-label="Preview (\d+)">\2<\/span><span>([^<]+)<\/span><\/summary>\s*<ul>([\s\S]*?)<\/ul><\/details>/g));
  assert(rows.length>=16&&Number(rows[0][2])>=62,'show at least the recent preview history');
- assert.deepEqual(rows.map(r=>Number(r[2])),Array.from({length:rows.length},(_,i)=>Number(rows[0][2])-i),'recent consecutive previews, latest first, without duplicates');
+ assert(rows.every((r,i)=>!i||Number(rows[i-1][2])>Number(r[2])),'listed previews in descending order, allowing unlisted hotfixes');
  assert.deepEqual(rows.filter(r=>r[1]).map(r=>r[2]),[rows[0][2]],'newest opens by default');
  assert(rows.every(r=>(r[4].match(/<li>/g)?.length??0)>=2),'all patches show point-by-point notes');
  assert.match(rows.find(r=>r[2]==='062')[4],/faces the direction of travel/);

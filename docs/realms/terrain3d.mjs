@@ -334,10 +334,10 @@ export function waterOpacity(depth){return Math.max(0,Math.min(1,depth));}
 // Optical attenuation is based on the entire filled water column in
 // terrain units, not each rendered triangle or the voxel packet count.
 export const SMOOTH_WATER_SHALLOW=Object.freeze([83,166,186]);
-export const SMOOTH_WATER_DEEP=Object.freeze([9,30,62]);
-export const SMOOTH_WATER_ABSORB=.46,SMOOTH_WATER_OPACITY=.86,SMOOTH_WATER_EXTINCTION=1.92;
+export const SMOOTH_WATER_DEEP=Object.freeze([3,15,49]);
+export const SMOOTH_WATER_ABSORB=1.05,SMOOTH_WATER_OPACITY=1.0,SMOOTH_WATER_EXTINCTION=1.55,SMOOTH_WATER_OPAQUE_AT=5.0;
 export function smoothWaterRGB(depth){
- const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06));
+ const transmission=Math.exp(-SMOOTH_WATER_ABSORB*Math.max(0,depth-.06))*(1-waterDepthSeal(depth));
  return SMOOTH_WATER_DEEP.map((v,i)=>mix(v,SMOOTH_WATER_SHALLOW[i],transmission));
 }
 // A short optical fade sits entirely in the wet column; it never spreads
@@ -347,8 +347,12 @@ export function smoothWaterFeather(depth){
  const t=Math.min(1,Math.max(0,(depth-SMOOTH_WATER_EDGE_START)/(SMOOTH_WATER_EDGE_END-SMOOTH_WATER_EDGE_START)));
  return t*t*(3-2*t);
 }
+function waterDepthSeal(depth){
+ const t=Math.min(1,Math.max(0,(depth-2.2)/(SMOOTH_WATER_OPAQUE_AT-2.2)));
+ return t*t*(3-2*t);
+}
 export function smoothWaterOpacity(depth){
- return SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth)))*smoothWaterFeather(depth);
+ return mix(SMOOTH_WATER_OPACITY*(1-Math.exp(-SMOOTH_WATER_EXTINCTION*Math.max(0,depth))),1,waterDepthSeal(depth))*smoothWaterFeather(depth);
 }
 export function smoothWaterColor(depth){return 'rgb('+smoothWaterRGB(depth).map(Math.round).join(',')+')';}
 

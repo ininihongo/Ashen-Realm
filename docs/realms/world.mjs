@@ -1469,6 +1469,32 @@ export function gradeAllows(s,x,y,u,v){
  }
  return true;
 }
+// Foot traffic has a separate passage below a raised deck. Approaching
+// from a road landing still uses the ordinary deck, and actors already
+// on it cannot step off a high edge by switching to the ground layer.
+export function npcBridgeStep(s,x,y,u,v,under=false){
+ if(!s.retribution)return 0;
+ if(!under&&gradeAllows(s,x,y,u,v))return 0;
+ const start=roadBridgeSurface(s,x,y);
+ if(under&&!start&&gradeAllows(s,x,y,u,v))return 0;
+ const len=Math.hypot(u-x,v-y);
+ if(len>2.5)return -1;
+ const memo=gradeSampler(s);
+ if(!under&&start)return -1;
+ const n=Math.max(1,Math.ceil(len/.13)),clearance=1.05/(s.geology?.version===1?3.55:2);
+ let h=gradeGround(s,memo,x,y),hadCover=!!start,last=null;
+ for(let i=1;i<=n;i++){
+  const a=x+(u-x)*i/n,b=y+(v-y)*i/n,z=gradeGround(s,memo,a,b);
+  if(Math.abs(z-h)>GRADE_LIMIT*len/n+1e-6)return -1;
+  last=roadBridgeSurface(s,a,b);
+  if(last){
+   if(last.height-z<clearance)return -1;
+   hadCover=true;
+  }
+  h=z;
+ }
+ return hadCover?(last?1:0):-1;
+}
 export const FOUNDATION_GRADE=.15;
 export function foundationFootprint(s,x,y,r){
  let low=Infinity,high=-Infinity;

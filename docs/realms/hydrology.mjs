@@ -84,17 +84,19 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
  if(!existing&&Object.keys(chart).length>=RIVER_CHART_LIMIT)return true;
  let need=0,channel=false,extraFeeds=0,extraBeds=0;
  const rawKind=(x,y)=>atlas?(fine?naturalRealmTerrain(s,x,y):terrain(s,x,y)):terrain(s.seed,x,y,s.settlementGen);
+ const deckRoad=(x,y)=>{const m=roadAt(s,x,y);return (m==='wood'||m==='stone')&&
+   (s.roadBridges?.[cellKey(x,y)]>0||rawKind(x,y)==='river');};
  const protectedTile=(x,y,k)=>feeds[k]===0||!hydroNaturalRiverTile(s,x,y)||s.voxelStrata?.[k]||
-   s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||s.footpaths?.[k]||
-   wide&&(roadAt(s,x,y)||sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2))||
+   (s.roads?.[k]||s.roadBridges?.[k]||s.roadLines?.[k]||wide&&roadAt(s,x,y))&&(existing||!deckRoad(x,y))||s.footpaths?.[k]||
+   wide&&sites.some(b=>Number.isFinite(b.x+b.y)&&(b.x-x-.5)**2+(b.y-y-.5)**2<((b.radius??1)+.65)**2)||
    wallBlocks(s,x+.5,y+.5,.64)||nearbyBuildings(s,x+.5,y+.5,4).some(b=>b.hp>0&&(wide||b.type!=='flag')&&(b.x-x-.5)**2+(b.y-y-.5)**2<(b.radius+.45)**2);
  for(let y=cy*SIDE;y<(cy+1)*SIDE;y++)for(let x=cx*SIDE;x<(cx+1)*SIDE;x++){
   const kind=rawKind(x,y),k=cellKey(x,y);
   const shoulder=wide?riverShoulderWidth(s,x,y,kind):null,opening=shoulder!==null;
   if(kind!=='river'&&!(kind==='sand'&&hydroRiverMouth(s,x,y))&&!opening)continue;
   channel=true;
-  // Do not carve through player earthwork, roads, bridge supports, walls,
-  // building footprints, or a place deliberately drained in an old save.
+  // Never cut through earthwork, solid roads, walls or buildings. Only
+  // a fresh survey can shape the bed below an existing elevated deck.
   const oldBed=beds[k]??0;
   // Old widened charts keep the exact wet footprint and the stock they
   // actually have. After halving the column, only regrade untouched beds.
@@ -121,14 +123,17 @@ function prepareDeepRiverChunk(s,cx,cy,id,chart,atlas,dry,keyForDry){
   const topUp=Math.max(0,stored-(feeds[k]??0)),move=Math.min(topUp,loose);
   if(!Object.hasOwn(feeds,k))extraFeeds++;
   if(!oldBed)extraBeds++;
-  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut]);
+  // Bridge clearance is stored relative to the bed. Keep the old deck
+  // datum as the survey opens the channel under it.
+  const clearance=(!existing&&deckRoad(x,y))?Math.min(64,Math.max(.23,s.roadBridges?.[k]??.34)+(cut-oldBed)/10):null;
+  need+=topUp-move;pending.push([x,y,k,stored,loose-move,cut,clearance]);
  }
  if(!channel){if(dry.size>=8192)dry.delete(dry.values().next().value);dry.add(keyForDry);if(existing)chart[id]=goal;return true;}
  if(extraFeeds&&Object.keys(feeds).length+extraFeeds>VOXEL_EDIT_MAX||
     extraBeds&&Object.keys(beds).length+extraBeds>VOXEL_EDIT_MAX||need&&!drawOceanWater(s,need))return true;
  chart[id]=goal;
- for(const [x,y,k,stored,mobile,cut] of pending){
-  beds[k]=cut;feeds[k]=stored;
+ for(const [x,y,k,stored,mobile,cut,clearance] of pending){
+  beds[k]=cut;feeds[k]=stored;if(clearance!==null)(s.roadBridges??={})[k]=clearance;
   if(mobile)pools[k]=mobile;else delete pools[k];
  }
  pending.forEach(([x,y],i)=>{if(i%5===0)wakeVoxel(s,x,y);});
