@@ -1,0 +1,146 @@
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -181,8 +181,17 @@
+  return true;
+ }
+ let touchX=0,touchY=0,touchSprint=false;
+-let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false;
++let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false,padOwnsCursor=false;
+ const realmPad=createRealmGamepad(),padMenus=createRealmPadMenus(),reticle=document.createElement('div');
++const padActivityButtons=Object.values(PAD).filter(i=>i<PAD.up);
++function yieldPadCursor(event){
++ if(event.isTrusted&&!(typeof event.key==='string'&&event.key.startsWith('Gamepad'))){
++  padOwnsCursor=false;padCursorMode=false;padCursor=null;reticle.hidden=true;
++ }
++}
++document.addEventListener('pointerdown',yieldPadCursor,true);
++canvas.addEventListener('pointermove',yieldPadCursor,true);
++document.addEventListener('keydown',yieldPadCursor,true);
+ reticle.className='realm-gamepad-reticle';reticle.hidden=true;reticle.setAttribute('aria-hidden','true');canvas.parentElement.append(reticle);
+ 
+ function setTouchSprint(on){
+@@ -269,7 +278,7 @@
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
+- setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;
++ setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+@@ -456,7 +465,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -1956,14 +1965,14 @@
+ function clearPadInput(now,announce=false){
+  if(padX||padY)sample(now);
+  setPadMovement(0,0);if(guardInputs.has('gamepad'))blockInput('gamepad',false);
+- if(announce){padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
++ if(announce){padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
+ }
+ function pointForPad(){
+  const b=canvas.getBoundingClientRect(),aim=padCursor??[.5,.5];
+  return {clientX:b.left+b.width*aim[0],clientY:b.top+b.height*aim[1],button:0};
+ }
+ function padClick(){
+- if(!padCursor||cam.fp&&!placing)return void interact();
++ if(cam.fp?!placing:!padCursor)return void interact();
+  drag={button:0,directTap:true,gamepad:true};mapRelease(pointForPad());pointer=null;
+ }
+ function pollRealmGamepad(now){
+@@ -1976,6 +1985,7 @@
+  if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
++ if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+  if(!state.down(PAD.guard))padGuardNeedsRelease=false;
+  if(root){
+@@ -2023,7 +2033,7 @@
+   cam.fp.yaw=(cam.fp.yaw+lx*2.8*dt)%(2*Math.PI);
+   cam.fp.pitch=Math.max(-1.42,Math.min(1.42,cam.fp.pitch-ly*2.15*dt));pointer=null;
+   localAim=[Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
+- }else if(!cam.fp&&(padCursorMode||placing)){
++ }else if(!cam.fp&&padOwnsCursor&&(padCursorMode||placing)){
+   if(!padCursor||!!placing!==padWasPlacing)padCursor=[.5,.5];
+   padCursor=[Math.max(.025,Math.min(.975,padCursor[0]+lx*.72*dt)),Math.max(.04,Math.min(.96,padCursor[1]+ly*.88*dt))];
+   const e=pointForPad();pointer={x:e.clientX,y:e.clientY};
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -251,8 +251,17 @@
+  return true;
+ }
+ let touchX=0,touchY=0,touchSprint=false;
+-let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false;
++let padX=0,padY=0,padSprint=false,padCursorMode=false,padCursor=null,padAt=0,padScope=null,padReady=false,padWasPlacing=false,padMovementNeedsCenter=false,padGuardNeedsRelease=false,padOwnsCursor=false;
+ const realmPad=createRealmGamepad(),padMenus=createRealmPadMenus(),reticle=document.createElement('div');
++const padActivityButtons=Object.values(PAD).filter(i=>i<PAD.up);
++function yieldPadCursor(event){
++ if(event.isTrusted&&!(typeof event.key==='string'&&event.key.startsWith('Gamepad'))){
++  padOwnsCursor=false;padCursorMode=false;padCursor=null;reticle.hidden=true;
++ }
++}
++document.addEventListener('pointerdown',yieldPadCursor,true);
++canvas.addEventListener('pointermove',yieldPadCursor,true);
++document.addEventListener('keydown',yieldPadCursor,true);
+ reticle.className='realm-gamepad-reticle';reticle.hidden=true;reticle.setAttribute('aria-hidden','true');canvas.parentElement.append(reticle);
+ 
+ function setTouchSprint(on){
+@@ -339,7 +348,7 @@
+  blockInput('key',false);blockInput('mouse',false);blockInput('button',false);blockInput('gamepad',false);drag=null;
+ }
+ function presentNewLife(){
+- setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;
++ setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;
+  const p=me();
+  localPose={...p};correction=null;strideX=strideY=0;lastVisualStride=null;clickPrediction=null;pan=false;drag=null;
+  selected=null;placing=null;army=null;interpolated.delete(p.id);
+@@ -527,7 +536,7 @@
+  if(mode==='solo'){s.localDialogue=true;s.director.radioMode='local';enableSlowerClock(s);enableLivingFrontier(s);enableOceanCycle(s);enableHostileFrontier(s);enableRetribution(s);enableWildernessGrowth(s);enableFloatObjects(s);enableBountifulResources(s);reveal(s,me());}
+  if(SELF&&mode==='solo')setTimeout(fetchCatalog,850);
+  if(innerWidth<=720&&cam.f<.75)cam.f=.75;
+- setTouchSprint(false);padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
++ setTouchSprint(false);padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;$('lobby').hidden=true;playLayout();interpolated.clear();history=[];arrival=0;averageArrival=SELF?90:145;worldPlayback.reset();travel.reset();combatPresentation.clear();inputClock=performance.now();clickPrediction=null;localPose={...me()};correction=null;strideX=strideY=0;lastVisualStride=null;pan=false;pointer=null;localAim=null;gatherPending=false;guardInputs.clear();guardKey=false;$('block').setAttribute('aria-pressed','false');
+  cam.x=me().x;cam.y=me().y;cam.f=.64;keys.clear();selected=null;placing=null;army=null;
+  canvas.focus({preventScroll:true});hud(true);
+ }
+@@ -2103,14 +2112,14 @@
+ function clearPadInput(now,announce=false){
+  if(padX||padY)sample(now);
+  setPadMovement(0,0);if(guardInputs.has('gamepad'))blockInput('gamepad',false);
+- if(announce){padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
++ if(announce){padOwnsCursor=false;padSprint=false;padCursorMode=false;padCursor=null;padMenus.closeTyping();reticle.hidden=true;}
+ }
+ function pointForPad(){
+  const b=canvas.getBoundingClientRect(),aim=padCursor??[.5,.5];
+  return {clientX:b.left+b.width*aim[0],clientY:b.top+b.height*aim[1],button:0};
+ }
+ function padClick(){
+- if(!padCursor||cam.fp&&!placing)return void interact();
++ if(cam.fp?!placing:!padCursor)return void interact();
+  drag={button:0,directTap:true,gamepad:true};mapRelease(pointForPad());pointer=null;
+ }
+ function pollRealmGamepad(now){
+@@ -2123,6 +2132,7 @@
+  if(canvas.dataset.gamepad!==padState)canvas.dataset.gamepad=padState;
+  if(!ready){clearPadInput(now,!state&&padReady);padReady=!!state;reticle.hidden=true;return;}
+  padReady=true;
++ if(state.look.some(x=>x!==0)||state.navigate&&root||padActivityButtons.some(state.pushed))padOwnsCursor=true;
+  if(state.move[0]===0&&state.move[1]===0)padMovementNeedsCenter=false;
+  if(!state.down(PAD.guard))padGuardNeedsRelease=false;
+  if(root){
+@@ -2170,7 +2180,7 @@
+   cam.fp.yaw=(cam.fp.yaw+lx*2.8*dt)%(2*Math.PI);
+   cam.fp.pitch=Math.max(-1.42,Math.min(1.42,cam.fp.pitch-ly*2.15*dt));pointer=null;
+   localAim=[Math.cos(cam.fp.yaw),Math.sin(cam.fp.yaw)];
+- }else if(!cam.fp&&(padCursorMode||placing)){
++ }else if(!cam.fp&&padOwnsCursor&&(padCursorMode||placing)){
+   if(!padCursor||!!placing!==padWasPlacing)padCursor=[.5,.5];
+   padCursor=[Math.max(.025,Math.min(.975,padCursor[0]+lx*.72*dt)),Math.max(.04,Math.min(.96,padCursor[1]+ly*.88*dt))];
+   const e=pointForPad();pointer={x:e.clientX,y:e.clientY};
