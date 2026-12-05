@@ -66,8 +66,14 @@ export function weatherFrontForSlot(s,slot,phaseOfDay){
 export function advanceWeatherEvents(s,d,climate,emit){
  const next=climate?.front?.kind!=='clear'?climate?.front??null:null;
  const prior=d.weatherFront??null;
- if(prior?.id===next?.id)return null;
  const details=f=>({event:f.id,kind:f.kind,name:f.name,severity:f.severity,startSlot:f.startSlot,endSlot:f.endSlot,wind:f.wind});
+ if(prior?.id===next?.id){
+  if(prior&&next&&(prior.kind!==next.kind||prior.wet!==next.wet||prior.severity!==next.severity)){
+   d.weatherFront={...next,enteredAt:prior.enteredAt};
+   if(prior.kind!==next.kind)emit(s,'weather.changed',{...details(next),previousKind:prior.kind,season:climate.season});
+  }
+  return null;
+ }
  if(prior)emit(s,'weather.ended',{...details(prior),endingSlot:climate?.slot??prior.endSlot});
  d.weatherFront=next?{...next,enteredAt:s.time}:null;
  if(next)emit(s,'weather.started',{...details(next),season:climate.season});

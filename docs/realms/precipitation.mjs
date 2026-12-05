@@ -48,9 +48,9 @@ function worldProjection(cam,relief){
 export function paintWorldPrecipitation(ctx,s,c,cam,time,relief=false){
  const storm={
   rain:c.rain>.025?c.rain:0,
-  snow:c.snow>.025&&c.kind!=='hail'?c.snow:0,
-  hail:c.kind==='hail'?1:0,
-  gust:c.wind>.40&&c.rain<.06&&c.snow<.06?c.wind:0,
+  snow:c.snow>.025?c.snow:0,
+  hail:(c.hail??0)>.025?c.hail:0,
+  gust:c.wind>.40&&c.rain<.06&&c.snow<.06&&(c.hail??0)<.06?c.wind:0,
  };
  if(!storm.rain&&!storm.snow&&!storm.hail&&!storm.gust)return;
  const grid=particleGrid(cam,relief),project=worldProjection(cam,relief);

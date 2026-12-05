@@ -9,7 +9,7 @@ const s=createRealm(61381,4);
 const base={rain:0,snow:0,wind:.24,cloud:0,lightning:0,fog:0,slot:4,front:{wind:{x:-.78,y:.63}}};
 const snow={...base,kind:'snow',snow:.85};
 const rain={...base,kind:'rain',rain:.82};
-const hail={...base,kind:'hail',rain:.44};
+const hail={...base,kind:'hail',rain:.44,hail:.23};
 const breeze={...base,kind:'breeze',wind:.8};
 const near={x:-121.13,y:478.37,w:1120,h:765,scale:25,h3:3};
 const dx=1.64,dy=-.93,dt=16.84;

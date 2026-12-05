@@ -173,7 +173,7 @@ export function advanceOceanCycle(s,active,c){
  // A materialized town participates in a forecast even when its
  // region is off-screen. Add at most one catchment per rotation and
  // never enumerate the procedural atlas or manufacture inland water.
- if(state.tick%8===0&&((c.rain??0)>0||(c.snow??0)>0)){
+ if(state.tick%8===0&&((c.rain??0)+(c.snow??0)+(c.hail??0)>.025)){
   const towns=Object.values(s.director?.towns??{}).filter(q=>!q.lost&&Number.isFinite(q.x+q.y));
   if(towns.length){
    const start=(state.townCursor??0)%towns.length;
@@ -193,8 +193,9 @@ export function advanceOceanCycle(s,active,c){
   if(r.scan<hydroOffsets.length)hydroSurvey(s,r,r.scan?36:72);
   hydroMelt(s,r,c.temperature);
   hydroDeliver(s,r);
-  const rain=Math.max(0,c.rain??0),snow=Math.max(0,c.snow??0);
-  const chance=c.front&&!c.front.wet?0:Math.max(rain,snow)*realmOption(s,'rainfall');
+  const rain=Math.max(0,c.rain??0),snow=Math.max(0,c.snow??0),hail=Math.max(0,c.hail??0);
+  const amount=rain+snow+hail;
+  const chance=amount>.025?amount*realmOption(s,'rainfall'):0;
   if(chance<=0){
    if(r.cloud)returnOceanWater(s,r.cloud);
    r.cloud=0;r.wetCarry=0;continue;
@@ -203,7 +204,7 @@ export function advanceOceanCycle(s,active,c){
   const quota=Math.floor(r.wetCarry);
   if(!quota)continue;
   for(let i=0;i<quota&&r.cloud;i++){
-   const serial=state.tick*19+i,rainOnSnow=snow>rain||c.temperature<0&&snow>=.20;
+   const serial=state.tick*19+i,rainOnSnow=hash(s.seed,r.west,r.north,serial+907)<snow/amount;
    const target=hydroUpland(s,r,serial);
    const done=target&&(rainOnSnow?hydroSnow(s,r,target.x,target.y,1):placeLooseWater(s,target.x,target.y,1));
    if(done){r.cloud--;r.wetCarry--;state.precipitated++;}

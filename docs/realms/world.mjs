@@ -153,29 +153,66 @@ function climatePhase(s,day){
  return (anchor?.phase??0)+(day-(anchor?.day??0))/realmOption(s,'seasonLengthDays');
 }
 const climateSlot=day=>Math.max(0,Math.floor(day*4));
-function chooseSky(s,slot){return weatherFrontForSlot(s,slot,day=>climatePhase(s,day)).kind;}
 const climateHistory=new WeakMap();
-export function realmClimate(s){
- const day=Math.max(0,(realmCalendarTime(s)||0)/DAY),phase=climatePhase(s,day),season=Math.floor(phase),i=cycleMod(season,4),progress=phase-season;
+const frozenShare=t=>1-climateEase(t/3);
+const skyWater=k=>skyTypes[k][2]+skyTypes[k][3];
+function seasonalThermal(phase){
+ const season=Math.floor(phase),i=cycleMod(season,4),progress=phase-season;
  const mix=climateEase((progress-.78)/.44)-climateEase((.22-progress)/.44),next=cycleMod(i+Math.sign(mix),4);
+ return {season,i,progress,mix,next,thermal:climateMix([11,23,12,-6][i],[11,23,12,-6][next],Math.abs(mix))};
+}
+const dailyThermal=day=>Math.cos((day-.57)*Math.PI*2)*4;
+// Precipitation is a forecast, not a guarantee of the phase on the ground.
+function groundSnowAtBoundary(slot,frontAt,phaseOfDay,intensity){
+ let cover=0;
+ for(let n=Math.max(0,slot-24);n<slot;n++){
+  const day=(n+.5)/4,k=frontAt(n).kind;
+  const t=seasonalThermal(phaseOfDay(day)).thermal+dailyThermal(day)+skyTypes[k][7]*intensity;
+  const snowfall=k==='hail'?0:skyWater(k)*intensity*frozenShare(t);
+  cover=climateClamp(cover+snowfall*.16-Math.max(0,t)*.014);
+ }
+ return cover;
+}
+function effectiveSky(raw,rain,snow,hail,t){
+ if(hail>.025)return 'hail';
+ if(snow>.025){
+  if(rain>.025)return 'sleet';
+  return raw==='blizzard'?'blizzard':'snow';
+ }
+ if(rain>.025){
+  if(raw==='thunder'||raw==='drizzle'||raw==='heavy')return raw;
+  return raw==='blizzard'?'heavy':'rain';
+ }
+ if(raw==='icefog')return t>0?'fog':'icefog';
+ if(raw==='frost')return t>0?'clear':'frost';
+ return skyWater(raw)>0?'overcast':raw;
+}
+export function realmClimate(s){
+ const day=Math.max(0,(realmCalendarTime(s)||0)/DAY),phase=climatePhase(s,day);
+ const {season,i,progress,mix,next,thermal}=seasonalThermal(phase);
  const slot=climateSlot(day),age=day*4-slot,transition=climateEase(age/.20),intensity=realmOption(s,'weatherIntensity');
- const key=[s.seed,slot,realmOption(s,'seasonLengthDays'),s.seasonAnchor?.day,s.seasonAnchor?.phase].join('/');
+ const key=[s.seed,slot,intensity,realmOption(s,'seasonLengthDays'),s.seasonAnchor?.day,s.seasonAnchor?.phase].join('/');
  let v=climateHistory.get(s);
  if(v?.key!==key){
-  const recent=Array.from({length:10},(_,j)=>chooseSky(s,Math.max(0,slot-j)));
-  const snowHistory=start=>recent.slice(start,start+8).reduce((total,k,j)=>total+skyTypes[k][3]*(8-j)/36,0);
-  v={key,recent,snowNow:snowHistory(0),snowBefore:snowHistory(1)};climateHistory.set(s,v);
+  const phaseOfDay=d=>climatePhase(s,d),frontAt=n=>weatherFrontForSlot(s,n,phaseOfDay);
+  v={key,current:frontAt(slot),prior:frontAt(Math.max(0,slot-1)),
+   snowBefore:intensity?groundSnowAtBoundary(slot,frontAt,phaseOfDay,intensity):0,
+   snowAfter:intensity?groundSnowAtBoundary(slot+1,frontAt,phaseOfDay,intensity):0};
+  climateHistory.set(s,v);
  }
- const current=v.recent[0],prior=v.recent[1],kind=intensity===0?'clear':transition<.5?prior:current;
- const front=intensity===0?null:weatherFrontForSlot(s,Math.max(0,transition<.5?slot-1:slot),d=>climatePhase(s,d));
- const get=j=>climateMix(skyTypes[prior][j],skyTypes[current][j],transition)*intensity;
- const seasonalSnow=climateMix([.00,0,0,.50][i],[.00,0,0,.50][next],Math.abs(mix));
- const snowCover=climateClamp(seasonalSnow+climateMix(v.snowBefore,v.snowNow,transition)*.70*intensity);
- const thermal=climateMix([11,23,12,-6][i],[11,23,12,-6][next],Math.abs(mix));
- const temperature=Math.round(thermal+get(7)+Math.cos((day-.57)*Math.PI*2)*4);
+ const {current,prior}=v,raw=transition<.5?prior:current,a=prior.kind,b=current.kind;
+ const get=j=>climateMix(skyTypes[a][j],skyTypes[b][j],transition)*intensity;
+ const air=thermal+get(7)+dailyThermal(day),temperature=Math.round(air);
+ const available=climateMix(skyWater(a),skyWater(b),transition)*intensity;
+ const hail=climateMix(a==='hail'?skyTypes.hail[3]:0,b==='hail'?skyTypes.hail[3]:0,transition)*intensity;
+ const snow=(available-hail)*frozenShare(air),rain=available-hail-snow;
+ const kind=intensity===0?'clear':effectiveSky(raw.kind,rain,snow,hail,air);
+ const severity=kind==='blizzard'||kind==='hail'||kind==='thunder'||kind==='heatwave'?'severe':kind==='heavy'?'strong':'ordinary';
+ const front=intensity===0?null:{...raw,kind,name:skyTypes[kind][0],severity,wet:rain+snow+hail>.025};
+ const snowCover=climateMix(v.snowBefore,v.snowAfter,age);
  return {season:ASHEN_SEASONS[i],index:i,blendTo:next,blend:Math.abs(mix),year:Math.floor(season/4)+1,day:Math.floor(progress*realmOption(s,'seasonLengthDays'))+1,
   length:realmOption(s,'seasonLengthDays'),progress,slot,kind,front,weather:skyTypes[kind][0],temperature,
-  cloud:get(1),rain:get(2),snow:get(3),wind:get(4),fog:get(5),lightning:get(6),snowCover};
+  cloud:get(1),rain,snow,hail,wind:get(4),fog:get(5),lightning:get(6),snowCover};
 }
 export function realmPlantWeather(s){
  if(s.calendar?.version!==1)return {food:1,regrow:1};
