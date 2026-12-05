@@ -1,0 +1,285 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -28,7 +28,7 @@
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- a/docs/realms/field-guide.mjs
++++ b/docs/realms/field-guide.mjs
+@@ -28,7 +28,7 @@
+  pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
+  special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
+  build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
+- talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Review your controls and keyboard shortcuts.',
++ talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Browse what you can do, with tips for PC and touch controls.',
+  zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
+  undoFlag:'Remove the last point from your planned market boundary.',cancelAction:'Cancel the current action or wake from rest.',touchInspect:'Inspect the next tile you tap without using it.'
+ };
+--- /dev/null
++++ b/docs/realms/gameplay-guide.mjs
+@@ -0,0 +1,36 @@
++// Static handbook for both modes. No network request or save data needed.
++const handbook = `<p class="guide-editions">Solo and hosted multiplayer</p>
++<p>You begin as a wayfarer. Follow the roads and take jobs, live off the land, make a living as a crafter or trader, or raise a flag and turn a camp into a defended town. You don’t have to found a faction to play. Other settlements still work, trade, patrol, and respond to trouble while you’re out exploring.</p>
++<details open><summary>Start here</summary>
++<ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
++</details>
++<details><summary>Explore and survive</summary>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Gather from bushes and fresh water sources, or buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++</details>
++<details><summary>Fight and develop your character</summary>
++<ul><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
++</details>
++<details><summary>Talk, quest, and recruit</summary>
++<ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
++</details>
++<details><summary>Build and run a settlement</summary>
++<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
++</details>
++<details><summary>Defend, negotiate, or go to war</summary>
++<ul><li>Staff barracks, archery ranges, and universities to build melee, ranged, and magic companies. Muster troops at your flag. Select a company with <strong>1</strong>, <strong>2</strong>, or <strong>3</strong>, then order <strong>Charge</strong> (<strong>Shift + C</strong>), <strong>Hold</strong> (<strong>G</strong>), or <strong>Follow</strong> (<strong>F</strong>). Touch players can use <strong>Menu → Companies</strong>.</li><li>Town guards patrol in pairs and call nearby allies for help. Captains can muster defenders, and staffed taverns can send adventuring parties after threats. Hostile bands also roam, call for help, and can found or expand camps. Clear a hostile camp’s defenders before trying to claim its flag.</li><li>Speak to another settlement through its flag to trade gifts or negotiate. Towns can form alliances and fight wars of their own. A raid or relief expedition can play out without you choosing to intervene.</li></ul>
++</details>
++<details><summary>Controls, saves, and co-op</summary>
++<table class="gameplay-controls"><caption>Quick controls by device</caption><thead><tr><th scope="col">Action</th><th scope="col">PC</th><th scope="col">Touch</th></tr></thead><tbody>
++<tr><th scope="row">Move / sprint</th><td><span class="control-device" aria-hidden="true">PC</span><strong>WASD</strong> / hold <strong>Shift</strong></td><td><span class="control-device" aria-hidden="true">Touch</span>Drag / toggle <strong>Sprint</strong></td></tr>
++<tr><th scope="row">Attack / gather</th><td><span class="control-device" aria-hidden="true">PC</span>Left-click; <strong>Space</strong> attacks</td><td><span class="control-device" aria-hidden="true">Touch</span>Tap a target, or double-tap to attack in that direction</td></tr>
++<tr><th scope="row">Guard / interact</th><td><span class="control-device" aria-hidden="true">PC</span>Right-click or <strong>Q</strong> / face someone or a door and press <strong>E</strong></td><td><span class="control-device" aria-hidden="true">Touch</span>Hold <strong>Block</strong> / tap the person or door</td></tr>
++<tr><th scope="row">Zoom</th><td><span class="control-device" aria-hidden="true">PC</span>Wheel, Up/Down arrows, or zoom buttons</td><td><span class="control-device" aria-hidden="true">Touch</span>Pinch or spread two fingers</td></tr>
++<tr><th scope="row">Key menus</th><td><span class="control-device" aria-hidden="true">PC</span><strong>I</strong> Inventory, <strong>X</strong> Spellbook, <strong>B</strong> Build, <strong>Enter</strong> Talk</td><td><span class="control-device" aria-hidden="true">Touch</span><strong>Menu</strong></td></tr>
++</tbody></table>
++<ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
++</details>`;
++export function realmGameplayGuide(inRealm=false){
++ const links='<nav class="guide-links" aria-label="Guide shortcuts"><button type="button" data-act="guideControls">Detailed controls</button>'+
++  (inRealm?'<button type="button" data-act="guideQuests">Quest journal</button><button type="button" data-act="guideLedger">Town ledger</button>':'')+'</nav>';
++ return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook+'</article>';
++}
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -6,6 +6,7 @@
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+ import {attachTouchControls} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
++import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -567,7 +568,8 @@
+ async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+-for(const id of ['help','pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
++$('help').onclick=()=>open('radio');
++for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+ $('interact').onclick=()=>placing?.type==='marketZone'||!selected?interact():useSelected();
+@@ -1383,7 +1385,7 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+@@ -1545,7 +1547,7 @@
+     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
+  }
+  if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
+- if(which==='radio')out='<p>Stand near someone, face them and press <b>E</b>. Choose a reply to ask about their work, find quests or offer a job. Open a door and walk inside to use a service.</p><p>Click foreign flags to give gifts or propose an alliance. Allied messengers bring requests to you on foot.</p>'+button('Open quest journal',{act:'guideQuests'})+' '+button('Open town ledger',{act:'guideLedger'});
++ if(which==='radio')out=realmGameplayGuide(!!mode);
+  html(h,out+(dialogContext.line?'<p class="dialog-result'+(dialogContext.error?' error':'')+'" role="status">'+esc(dialogContext.line)+'</p>':''));
+  if(which==='help')updatePerformanceReadout();
+  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
+@@ -1554,6 +1556,11 @@
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const {act,...a}=b.dataset;
++ if(dialogContext?.which==='radio'){
++  if(act==='guideControls')return open('help');
++  if(mode&&act==='guideQuests')return open('quests');
++  if(mode&&act==='guideLedger')return open('ledger');
++ }
+  if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
+   const context=dialogContext;context.successionBusy=true;b.disabled=true;
+   try{if(await action({action:'succession',choice:a.choice,id:a.id}))$('dialog').close();}
+--- a/docs/realms/view.css
++++ b/docs/realms/view.css
+@@ -262,3 +262,23 @@
+ /* The still image is captured from the game canvas, never from this toolbar. */
+ .minimal-shell .shell-actions .screenshot-download{position:absolute;right:0;top:calc(100% + 5px);padding:7px 10px;background:var(--ui-dark);border:1px solid #bd9d6277;border-radius:4px;white-space:nowrap;box-shadow:0 2px 12px #040a0b42}
+ .minimal-shell .shell-actions .screenshot-download[hidden]{display:none}
++
++/* Field Guide is book-like at wide sizes and readable in a phone column. */
++.realm-gameplay-guide{max-width:65ch;margin-inline:auto;line-height:1.55}
++.realm-gameplay-guide .guide-links{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
++.realm-gameplay-guide .guide-links button{min-height:40px}
++.realm-gameplay-guide .guide-editions{color:var(--soft);font-size:.86rem;margin:0}
++.realm-gameplay-guide details>summary{cursor:pointer;padding-block:6px;min-height:38px}
++.realm-gameplay-guide li+li{margin-top:.55em}
++.realm-gameplay-guide :is(ul,ol){padding-inline-start:1.38rem}
++.gameplay-controls{width:100%;border-collapse:collapse;font-size:.92rem;text-align:left}
++.gameplay-controls caption{text-align:left;font-weight:620;margin-bottom:.35em}
++.gameplay-controls :is(th,td){border-bottom:1px solid var(--ui-line);padding:.45em;vertical-align:top;text-align:left}
++.gameplay-controls .control-device{display:none}
++@media(max-width:540px){
++ .gameplay-controls thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
++ .gameplay-controls tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:.35em 0;border-top:1px solid var(--ui-line)}
++ .gameplay-controls tbody th{grid-column:1/-1}
++ .gameplay-controls :is(th,td){border:none;padding:.12em .35em}
++ .gameplay-controls .control-device{display:block;color:var(--soft);font-size:.8em}
++}
+--- a/host/public/realms/field-guide.mjs
++++ b/host/public/realms/field-guide.mjs
+@@ -28,7 +28,7 @@
+  pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
+  special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
+  build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
+- talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Review your controls and keyboard shortcuts.',
++ talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Browse what you can do, with tips for PC and touch controls.',
+  zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
+  undoFlag:'Remove the last point from your planned market boundary.',cancelAction:'Cancel the current action or wake from rest.',touchInspect:'Inspect the next tile you tap without using it.'
+ };
+--- /dev/null
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -0,0 +1,36 @@
++// Static handbook for both modes. No network request or save data needed.
++const handbook = `<p class="guide-editions">Solo and hosted multiplayer</p>
++<p>You begin as a wayfarer. Follow the roads and take jobs, live off the land, make a living as a crafter or trader, or raise a flag and turn a camp into a defended town. You don’t have to found a faction to play. Other settlements still work, trade, patrol, and respond to trouble while you’re out exploring.</p>
++<details open><summary>Start here</summary>
++<ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
++</details>
++<details><summary>Explore and survive</summary>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Gather from bushes and fresh water sources, or buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++</details>
++<details><summary>Fight and develop your character</summary>
++<ul><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
++</details>
++<details><summary>Talk, quest, and recruit</summary>
++<ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
++</details>
++<details><summary>Build and run a settlement</summary>
++<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
++</details>
++<details><summary>Defend, negotiate, or go to war</summary>
++<ul><li>Staff barracks, archery ranges, and universities to build melee, ranged, and magic companies. Muster troops at your flag. Select a company with <strong>1</strong>, <strong>2</strong>, or <strong>3</strong>, then order <strong>Charge</strong> (<strong>Shift + C</strong>), <strong>Hold</strong> (<strong>G</strong>), or <strong>Follow</strong> (<strong>F</strong>). Touch players can use <strong>Menu → Companies</strong>.</li><li>Town guards patrol in pairs and call nearby allies for help. Captains can muster defenders, and staffed taverns can send adventuring parties after threats. Hostile bands also roam, call for help, and can found or expand camps. Clear a hostile camp’s defenders before trying to claim its flag.</li><li>Speak to another settlement through its flag to trade gifts or negotiate. Towns can form alliances and fight wars of their own. A raid or relief expedition can play out without you choosing to intervene.</li></ul>
++</details>
++<details><summary>Controls, saves, and co-op</summary>
++<table class="gameplay-controls"><caption>Quick controls by device</caption><thead><tr><th scope="col">Action</th><th scope="col">PC</th><th scope="col">Touch</th></tr></thead><tbody>
++<tr><th scope="row">Move / sprint</th><td><span class="control-device" aria-hidden="true">PC</span><strong>WASD</strong> / hold <strong>Shift</strong></td><td><span class="control-device" aria-hidden="true">Touch</span>Drag / toggle <strong>Sprint</strong></td></tr>
++<tr><th scope="row">Attack / gather</th><td><span class="control-device" aria-hidden="true">PC</span>Left-click; <strong>Space</strong> attacks</td><td><span class="control-device" aria-hidden="true">Touch</span>Tap a target, or double-tap to attack in that direction</td></tr>
++<tr><th scope="row">Guard / interact</th><td><span class="control-device" aria-hidden="true">PC</span>Right-click or <strong>Q</strong> / face someone or a door and press <strong>E</strong></td><td><span class="control-device" aria-hidden="true">Touch</span>Hold <strong>Block</strong> / tap the person or door</td></tr>
++<tr><th scope="row">Zoom</th><td><span class="control-device" aria-hidden="true">PC</span>Wheel, Up/Down arrows, or zoom buttons</td><td><span class="control-device" aria-hidden="true">Touch</span>Pinch or spread two fingers</td></tr>
++<tr><th scope="row">Key menus</th><td><span class="control-device" aria-hidden="true">PC</span><strong>I</strong> Inventory, <strong>X</strong> Spellbook, <strong>B</strong> Build, <strong>Enter</strong> Talk</td><td><span class="control-device" aria-hidden="true">Touch</span><strong>Menu</strong></td></tr>
++</tbody></table>
++<ul><li><strong>Look things up:</strong> Hover for one second to see descriptions and stats for equipment, resources, and buildings. Use <strong>Settings → Display</strong> for Classic 2D, Orthographic 3D, or closer distance fog on lower-powered devices.</li><li><strong>Save and play:</strong> Solo saves live in your browser. Use the title screen’s <strong>Save tools</strong> to export or import them. For co-op, the host runs the Windows multiplayer host and shares an invite link or code. A player invite can bring a hero; a player + world invite can propose adding a charted region, which the host must approve. The host owns the shared save and controls guest permissions. Private GitHub backup settings are available through the local host, not browser-only solo play.</li><li><strong>Talk and take screenshots:</strong> Use <strong>Talk</strong> to send overhead messages to nearby players. NPC conversations use preset choices and don’t require a GPT account. The camera button beside <strong>Fullscreen</strong> takes a HUD-free shot. Choose <strong>Download PNG</strong> on desktop or mobile. The local owner of a hosted realm also gets a copy in <strong>Screenshots</strong> beside the host EXE.</li></ul>
++</details>`;
++export function realmGameplayGuide(inRealm=false){
++ const links='<nav class="guide-links" aria-label="Guide shortcuts"><button type="button" data-act="guideControls">Detailed controls</button>'+
++  (inRealm?'<button type="button" data-act="guideQuests">Quest journal</button><button type="button" data-act="guideLedger">Town ledger</button>':'')+'</nav>';
++ return '<article class="realm-gameplay-guide" aria-label="What you can do">'+links+handbook+'</article>';
++}
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -28,7 +28,7 @@
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+  <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+- <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Controls</button></div></div>
++ <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="options">Settings</button><button id="help">Field Guide</button></div></div>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+  <details data-in-play class="menu-section"><summary>Field actions</summary><div><button id="attack">Attack <kbd>Space</kbd></button><button data-touch-action="inspect">Inspect terrain</button><button data-touch-action="h">Heal</button><button data-touch-action="r">Shield</button></div></details>
+ </nav>
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -6,6 +6,7 @@
+ import {distanceFog,fogShown} from './distance-fog.mjs';
+ import {attachTouchControls} from './touch.mjs';
+ import {createScreenshotControl} from './screenshot.mjs';
++import {realmGameplayGuide} from './gameplay-guide.mjs';
+ import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
+ import {TAVERN_MENU} from './civic-economy.mjs';
+ import {industryPane} from './industry-ui.mjs';
+@@ -651,7 +652,8 @@
+ async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
+ for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
+ for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
+-for(const id of ['help','pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
++$('help').onclick=()=>open('radio');
++for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+ $('interact').onclick=()=>placing?.type==='marketZone'||!selected?interact():useSelected();
+@@ -1478,7 +1480,7 @@
+ function body(){
+  if(!dialogContext)return;
+  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
+- const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
++ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+  $('title').textContent=which==='pack'?'Inventory':title;
+  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
+   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
+@@ -1645,7 +1647,7 @@
+     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
+  }
+  if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
+- if(which==='radio')out='<p>Stand near someone, face them and press <b>E</b>. Choose a reply to ask about their work, find quests or offer a job. Open a door and walk inside to use a service.</p><p>Click foreign flags to give gifts or propose an alliance. Allied messengers bring requests to you on foot.</p>'+button('Open quest journal',{act:'guideQuests'})+' '+button('Open town ledger',{act:'guideLedger'});
++ if(which==='radio')out=realmGameplayGuide(!!mode);
+  html(h,out+(dialogContext.line?'<p class="dialog-result'+(dialogContext.error?' error':'')+'" role="status">'+esc(dialogContext.line)+'</p>':''));
+  if(which==='help')updatePerformanceReadout();
+  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
+@@ -1654,6 +1656,11 @@
+ $('body').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const {act,...a}=b.dataset;
++ if(dialogContext?.which==='radio'){
++  if(act==='guideControls')return open('help');
++  if(mode&&act==='guideQuests')return open('quests');
++  if(mode&&act==='guideLedger')return open('ledger');
++ }
+  if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
+   const context=dialogContext;context.successionBusy=true;b.disabled=true;
+   try{if(await action({action:'succession',choice:a.choice,id:a.id}))$('dialog').close();}
+--- a/host/public/realms/view.css
++++ b/host/public/realms/view.css
+@@ -262,3 +262,23 @@
+ /* The still image is captured from the game canvas, never from this toolbar. */
+ .minimal-shell .shell-actions .screenshot-download{position:absolute;right:0;top:calc(100% + 5px);padding:7px 10px;background:var(--ui-dark);border:1px solid #bd9d6277;border-radius:4px;white-space:nowrap;box-shadow:0 2px 12px #040a0b42}
+ .minimal-shell .shell-actions .screenshot-download[hidden]{display:none}
++
++/* Field Guide is book-like at wide sizes and readable in a phone column. */
++.realm-gameplay-guide{max-width:65ch;margin-inline:auto;line-height:1.55}
++.realm-gameplay-guide .guide-links{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
++.realm-gameplay-guide .guide-links button{min-height:40px}
++.realm-gameplay-guide .guide-editions{color:var(--soft);font-size:.86rem;margin:0}
++.realm-gameplay-guide details>summary{cursor:pointer;padding-block:6px;min-height:38px}
++.realm-gameplay-guide li+li{margin-top:.55em}
++.realm-gameplay-guide :is(ul,ol){padding-inline-start:1.38rem}
++.gameplay-controls{width:100%;border-collapse:collapse;font-size:.92rem;text-align:left}
++.gameplay-controls caption{text-align:left;font-weight:620;margin-bottom:.35em}
++.gameplay-controls :is(th,td){border-bottom:1px solid var(--ui-line);padding:.45em;vertical-align:top;text-align:left}
++.gameplay-controls .control-device{display:none}
++@media(max-width:540px){
++ .gameplay-controls thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
++ .gameplay-controls tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:.35em 0;border-top:1px solid var(--ui-line)}
++ .gameplay-controls tbody th{grid-column:1/-1}
++ .gameplay-controls :is(th,td){border:none;padding:.12em .35em}
++ .gameplay-controls .control-device{display:block;color:var(--soft);font-size:.8em}
++}
+--- a/host/worker/build.mjs
++++ b/host/worker/build.mjs
+@@ -2,7 +2,7 @@
+ const assets={};
+ const files=[['/','realms/index.html','text/html'],['/expedition','index.html','text/html'],['/style.css','style.css','text/css'],
+  ...['model','art','game','live'].map(s=>['/'+s+'.mjs',s+'.mjs','application/javascript']),
+- ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
++ ...['world.mjs','hover-card.mjs','field-guide.mjs','field-items.mjs','field-buildings.mjs','factions.mjs','resource-art.mjs','hud-ui.mjs','speech.mjs','rpg-menu.mjs','rpg-menu.css','wildlife.mjs','weather.mjs','hydrology.mjs','waves.mjs','ocean-swell.mjs','detail-water.mjs','rules.mjs','march.mjs','advisor.mjs','civic-economy.mjs','sim.mjs','voxels.mjs','campaign.mjs','radio.mjs','ui.mjs','render.mjs','terrain3d.mjs','render3d.mjs','assets3d.mjs','motion.mjs','screenshot.mjs','gameplay-guide.mjs','gear.mjs','gear-ui.mjs','industry.mjs','industry-ui.mjs','architecture.mjs','shop.mjs','shop-ui.mjs','display.mjs','party-ui.mjs','impact-audio.mjs','precipitation.mjs','distance-fog.mjs','road-alignment.mjs','touch.mjs','touch.css','view.css'].map(s=>['/realms/'+s,'realms/'+s,s.endsWith('.css')?'text/css':'application/javascript'])];
+ for(const [path,file,type] of files)assets[path]={content:readFileSync('public/'+file,'utf8'),type:type+'; charset=utf-8'};
+ const model=assets['/model.mjs'].content;
+ const realm=['factions','speech','weather','road-alignment','world','wildlife','industry','rules','architecture','gear','shop','campaign','radio','ocean-swell','detail-water','waves','voxels','hydrology','march','advisor','civic-economy','sim'].map(s=>assets['/realms/'+s+'.mjs'].content.replace(/^import.+\n/gm,'').replace(/^export /gm,'')).join('\n');

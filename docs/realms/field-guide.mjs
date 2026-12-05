@@ -28,7 +28,7 @@ const buttonHelp={
  pack:'Inspect and use your supplies, equipment, crafting components, and runes.',spellbook:'Review learned spells and ready a spell for your primary attack.',
  special:'Spend points on attributes. Raise an attribute to 4 to unlock an action.',quests:'Review active quests and travel leads.',
  build:'Choose a structure or begin a building project.',ledger:'Review settlement buildings, projects, and known expeditions.',chronicle:'Review recent news and events in this realm.',
- talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Review your controls and keyboard shortcuts.',
+ talk:'Open the talk box. Sent messages appear above your character.',room:'Open realm, session, multiplayer, and save options.',options:'Change game rules, display, sound, and connection settings.',help:'Browse what you can do, with tips for PC and touch controls.',
  zoomIn:'Move closer to the world and see more object detail.',zoomOut:'Pull back for a wider view of terrain and settlements.',interior:'See the controls and services for the room you are in.',
  undoFlag:'Remove the last point from your planned market boundary.',cancelAction:'Cancel the current action or wake from rest.',touchInspect:'Inspect the next tile you tap without using it.'
 };

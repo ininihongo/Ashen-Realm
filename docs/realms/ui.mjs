@@ -6,6 +6,7 @@ import {unlockedMoves,metersHTML,presentAbilities} from './hud-ui.mjs';
 import {distanceFog,fogShown} from './distance-fog.mjs';
 import {attachTouchControls} from './touch.mjs';
 import {createScreenshotControl} from './screenshot.mjs';
+import {realmGameplayGuide} from './gameplay-guide.mjs';
 import {createImpactAudio,createImpactReader,impactSettings} from './impact-audio.mjs';
 import {TAVERN_MENU} from './civic-economy.mjs';
 import {industryPane} from './industry-ui.mjs';
@@ -567,7 +568,8 @@ function chooseArmy(k){if(mode){army=k===army?null:k;commands();}}
 async function order(o){if(!army)return;const k=army;army=null;commands();if(await action({action:'order',kind:k,order:o}))hint(display(k)+': '+o+'.');}
 for(const b of document.querySelectorAll('[data-kind]'))b.onclick=()=>chooseArmy(b.dataset.kind);
 for(const b of document.querySelectorAll('[data-order]'))b.onclick=()=>order(b.dataset.order);
-for(const id of ['help','pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+$('help').onclick=()=>open('radio');
+for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
 $('options').onclick=()=>open('settings');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
 $('interact').onclick=()=>placing?.type==='marketZone'||!selected?interact():useSelected();
@@ -1383,7 +1385,7 @@ async function saveGameOptions(settings){
 function body(){
  if(!dialogContext)return;
  const {which,context}=dialogContext,p=me(),b=s.buildings[context],h=$('body');
- const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
+ const title=b&&which==='building'?display(b.type):({fallen:'Game over',saves:'Earlier cloud realms',party:'Players and developer options',settings:'Settings',gameOptions:'Game rules',chronicle:'Chronicle',talk:'Talk',sound:'Sound settings',connections:'Connections & saves',room:'Realm',display:'Display settings',build:'Build a settlement',foundFaction:'Found your faction',construction:'Construction site',bed:'Rest in bed',lockedDoor:'Locked door',help:'Controls',special:'S.P.E.C.I.A.L.',pack:'Your pack',spellbook:'Spellbook',quests:'Quest journal',ledger:'Town ledger',radio:'Field Guide',site:context?.name,resident:s.people[context]?.name,node:context?.label,terrain:'Terrain and water',ballista:'Mini-ballista'})[which]??'New Age Nights: Death of Retribution';
  $('title').textContent=which==='pack'?'Inventory':title;
  const sections={fallen:'Succession',pack:'Character',spellbook:'Character',special:'Character',quests:'Journal',chronicle:'Journal',ledger:'Settlement',
   build:'Settlement',construction:'Settlement',building:'Interior',resident:'Conversation',parley:'Diplomacy',site:'Travel',
@@ -1545,7 +1547,7 @@ function body(){
     button('Gather 1 seed',{act:'gather',target:context.id,mode:'seed'}):'');
  }
  if(which==='ballista')out='<p>Stand beside it, face the target, toggle aim, and press Space. Uses bolts.</p>'+button('Toggle aim',{act:'ballista',id:context})+' '+button('Pack up',{act:'ballista',id:context,mode:'pack'});
- if(which==='radio')out='<p>Stand near someone, face them and press <b>E</b>. Choose a reply to ask about their work, find quests or offer a job. Open a door and walk inside to use a service.</p><p>Click foreign flags to give gifts or propose an alliance. Allied messengers bring requests to you on foot.</p>'+button('Open quest journal',{act:'guideQuests'})+' '+button('Open town ledger',{act:'guideLedger'});
+ if(which==='radio')out=realmGameplayGuide(!!mode);
  html(h,out+(dialogContext.line?'<p class="dialog-result'+(dialogContext.error?' error':'')+'" role="status">'+esc(dialogContext.line)+'</p>':''));
  if(which==='help')updatePerformanceReadout();
  if(which==='gameOptions'&&dialogContext.ruleFilter)filterGameOptions();
@@ -1554,6 +1556,11 @@ installRealmShop($('body'),{getSession:()=>dialogContext?.shop,redraw:body,check
 $('body').addEventListener('click',async e=>{
  const b=e.target.closest('[data-act]');if(!b)return;
  const {act,...a}=b.dataset;
+ if(dialogContext?.which==='radio'){
+  if(act==='guideControls')return open('help');
+  if(mode&&act==='guideQuests')return open('quests');
+  if(mode&&act==='guideLedger')return open('ledger');
+ }
  if(act==='succession'&&dialogContext?.which==='fallen'&&!dialogContext.successionBusy){
   const context=dialogContext;context.successionBusy=true;b.disabled=true;
   try{if(await action({action:'succession',choice:a.choice,id:a.id}))$('dialog').close();}

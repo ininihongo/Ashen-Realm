@@ -186,6 +186,11 @@ if(mode==='test'){
    execFileSync(process.execPath,[join(tests,'test-sprint-reconcile.mjs'),rooms],{cwd:app,stdio:'inherit',timeout:45000});
   execFileSync(process.execPath,[join(tests,'test-screenshot-host.mjs'),app],{cwd:app,stdio:'inherit',timeout:45000});
  }
+ if(c.sequence>=56){
+  const test=join(root,'on-going work','056-field-guide-handbook','test-gameplay-guide.mjs');
+  for(const [rooms,html] of [[join(root,'docs','realms'),join(root,'docs','index.html')],[join(app,'public','realms'),join(app,'public','realms','index.html')]])
+   execFileSync(process.execPath,[test,rooms,html],{cwd:app,stdio:'inherit',timeout:45000});
+ }
 }else if(mode==='sign'){
  if(existsSync(existing)&&verifyEnvelope(readFileSync(existing)).sequence>=c.sequence){
   throw Error('Release already exists. Increment the sequence, or inspect the branch before retrying.');
