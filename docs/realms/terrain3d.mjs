@@ -325,6 +325,20 @@ export function waterDiamond(s,x,y,surface=null,corner=null){
  const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
 }
+// Three subtle, advecting surface streaks per wet river tile. The signed
+// velocity comes from real transferred water, not the camera or wind.
+export function waterCurrentBands(s,x,y,time,motion=s.waterMotion?.[cellKey(x,y)]){
+ const flow=Math.min(1,motion?.flow??0),dx=motion?.x??0,dy=motion?.y??0,n=Math.hypot(dx,dy);
+ if(flow<.06||n<.01)return [];
+ const u=dx/n,v=dy/n,lines=[];
+ for(let i=0;i<3;i++){
+  const h=hash(s.seed,x,y,550+i),shift=h+time*(.27+flow*.95),pos=shift-Math.floor(shift);
+  const edge=(pos-.5)*.79,fade=Math.min(1,pos*7,(1-pos)*7);
+  const lo=(i-1)*.19+(h-.5)*.063,span=.12+.10*h;
+  lines.push({u,v,start:edge-span/2,end:edge+span/2,lo,hi:lo+.023,strength:Math.min(1,fade*(.28+flow*.64)),current:true});
+ }
+ return lines;
+}
 export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
  const strength=Math.min(1,Math.max(0,motion?.foam??0));
  if(!(strength>=.07))return [];
@@ -378,16 +392,16 @@ export function waterFacets(mesh,x,y,water,ground,storedDepth,bands=[],vertical=
    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
   }
   if(wet.length<3)continue;
-  for(const {u,v,start,end,lo,hi,strength} of bands){
+  for(const {u,v,start,end,lo,hi,strength,current} of bands){
    const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
    const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
    let foam=clipWaterPoly(wet,p=>across(p)-start);
    foam=clipWaterPoly(foam,p=>end-across(p));
    foam=clipWaterPoly(foam,p=>along(p)-lo);
    foam=clipWaterPoly(foam,p=>hi-along(p));
-   const tint=foamShades[Math.min(5,Math.round(strength*5))];
+   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
    const raise=p=>[p[0],p[1],p[2]+.016];
-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*.75);count++;}
+   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
   }
  }
  return count;

@@ -9,7 +9,7 @@ import {attackAnimationClock,meleeVisualHeading,resourceVisualScale,treeFallPose
 import {drawMarchPennant,marchBanners} from './march.mjs';
 import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
 import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
 const seasonGround=[
  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
@@ -92,7 +92,7 @@ function seasonColor(a,b,t){
  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
 }
-const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
 const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
 const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
 function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
@@ -242,6 +242,16 @@ function building(ctx,b,x,y,z){
   stroke(ctx,x,y+r*.46,x,y-r*.75,'#e3c68d',Math.max(1,r*.12));shape(ctx,[[x,y-r*.74],[x+r*.8,y-r*.61],[x+r*.55,y-r*.36],[x,y-r*.38]],b.factionColor??'#eb9966');return;
  }
  ellipse(ctx,x,y+r*.42,r,r*.44,'#14221db7');
+ if(b.type==='well'){
+  ellipse(ctx,x,y+r*.17,r*.78,r*.59,'#736f68');
+  ellipse(ctx,x,y-r*.03,r*.76,r*.54,'#bcb098');
+  ellipse(ctx,x,y-r*.04,r*.53,r*.34,'#293c3c');
+  ellipse(ctx,x,y+r*.01,r*.42,r*.23,'#649896');
+  stroke(ctx,x-r*.57,y+r*.20,x-r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
+  stroke(ctx,x+r*.57,y+r*.20,x+r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
+  stroke(ctx,x-r*.63,y-r*.65,x+r*.63,y-r*.65,'#aa8253',Math.max(1,r*.17));
+  stroke(ctx,x,y-r*.64,x,y+r*.12,'#c7af86',Math.max(.7,r*.06));return;
+ }
  if(b.type==='tent'){
   shape(ctx,[[x-r*.82,y+r*.40],[x,y-r*.65],[x+r*.82,y+r*.42]],'#cbb381');
   shape(ctx,[[x-r*.28,y+r*.42],[x,y-r*.17],[x+r*.24,y+r*.42]],'#423937');return;
@@ -551,11 +561,11 @@ function drawClassicMist(ctx,cam,atlas,time){
  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
 }
 const waters2d=new WeakMap();
-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
+const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
+const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
 function waterStyle(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
 }
 function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
  const z=cam.scale,w=cam.w,h=cam.h;
@@ -579,7 +589,7 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
    const kind=base!==null?terrain(s,x,y):null;
    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
    if(!from.visible&&!to.visible)continue;
@@ -612,6 +622,10 @@ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
   if(z>=5&&sample.foam>=.07)for(const {u,v,start,end,lo,hi,strength} of waterFoamBands(s,x,y,sample)){
    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+  }
+  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
+   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
+   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
   }
   ctx.globalAlpha=1;
  }
@@ -836,7 +850,7 @@ export function drawRealm(canvas,ctx,s,p,cam,selection,units,time,combatTime=s.t
    if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
    else floorPlan(ctx,b,x,y,z,time,spec,story);
   }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),(b.type==='flag'?heraldry.banner(b.id)?.color:null)??roofs[b.type]??architectureStyle(b).tiles);
-  else if(s.directed&&b.type!=='flag'&&b.hp>0){
+  else if(s.directed&&b.type!=='flag'&&b.type!=='well'&&b.hp>0){
    if(show)floorPlan(ctx,b,x,y,z,time);else houseRoof(ctx,b,x,y,z,c.snowCover,null);
   }else building(ctx,b.type==='flag'?{...b,factionColor:heraldry.banner(b.id)?.color}:b,x,y,z);
  }

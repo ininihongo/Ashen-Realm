@@ -107,7 +107,8 @@ export function blocked(s,x,y,except=null,candidates=null){
  const tree=()=>Math.hypot(x-u-.5,y-v-.5)<.21&&nodeAt(s,u,v)==='tree';
  if(!s.directed)return tree()||!!buildingAt(s,x,y,.11,except);
  const b=(candidates??nearbyBuildings(s,x,y)).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&(o.x-x)**2+(o.y-y)**2<(o.radius*1.09+.21)**2);
- if(b&&b.type!=='flag'){
+ if(b?.type==='well'&&distance(b,{x,y})<b.radius*.72)return true;
+ if(b&&b.type!=='flag'&&b.type!=='well'){
   const bounds=roomBounds(b),{u,v}=roomLocal(b,x,y);
   if(architectureWallAt(bounds,u,v,passableDoor(b)))return true;
   if(architectureContains(bounds,u,v))return false;
@@ -139,7 +140,7 @@ function roomWorld(b,u,v){
  const [dx,dy]=dirOf(b);return {x:b.x+u*dx-v*dy,y:b.y+u*dy+v*dx};
 }
 export function doorPoint(b,offset=0){return roomWorld(b,roomBounds(b).w+offset,0);}
-export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
+export function inRoom(b,x,y){if(b.type==='well')return false;const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
 export function roomAt(s,x,y){
  return nearbyBuildings(s,x,y).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(b.x-x)<b.radius*1.1&&Math.abs(b.y-y)<b.radius*1.1&&inRoom(b,x,y))??null;
 }
@@ -685,13 +686,16 @@ function heroWeapon(p,k,gun=null){
  const effects=gearStats(modular),base=WEAPONS[k];
  return {w:{...base,damage:effects.damage,range:effects.reach,modular:true},modular};
 }
+// One bucket is one stored voxel unit (0.1 world units). Use the same
+// debit for players, gathering workers and wells; no resource-yield multiplier.
+export function takeSurfaceWater(s,x,y){
+ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return false;
+ if(looseWaterAt(s,x,y)>=1)return placeLooseWater(s,x,y,-1);
+ if(!consumeNativeWater(s,x,y,1))return false;
+ wakeVoxel(s,x,y);return true;
+}
 function harvestResourcePatch(s,p,k,x,y,mode,works){
  const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&waterAt(s,x,y)>0){
-  if(waterAt(s,x,y)<1)return 'This source is dry.';
-  if(looseWaterAt(s,x,y)>=1)placeLooseWater(s,x,y,-1);else consumeNativeWater(s,x,y,1);
-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',1);return null;
- }
  if(kind==='stump'||kind==='sapling'){
   if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
   if(Number.isFinite(q.fellAt)&&s.time-q.fellAt<1.4)return 'Wait for the tree to finish falling.';
@@ -725,9 +729,19 @@ function harvestResourcePatch(s,p,k,x,y,mode,works){
 }
 function harvest(s,p,k,mode,works=false){
  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
- const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
- const kindHere=resourceAt(s,x,y);
- if(kindHere==='grass'&&mode!=='scoop'){
+ const [x,y]=k.split(',').map(Number);
+ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return 'Choose a nearby resource.';
+ const pos={x:x+.5,y:y+.5},kindHere=resourceAt(s,x,y);
+ const waterDraw=mode==='scoop'||!works&&(kindHere==='spring'&&mode!=='cap'||(!kindHere||kindHere==='clear')&&waterAt(s,x,y)>=1);
+ if(waterDraw){
+  // A spring has a visible mouth; a bucket dipped into open water targets
+  // the selected tile instead of a tree or plant offset within that tile.
+  const at=kindHere==='spring'?pos:{x:x+.5,y:y+.5};
+  if(distance(p,at)>1.7)return 'Walk within reach first.';
+  if(!takeSurfaceWater(s,x,y))return 'This source is dry.';
+  add(p.pack,'water',1);return null;
+ }
+ if(kindHere==='grass'){
   if(distance(p,pos)>1.7)return 'Walk within reach first.';
   const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
   if(q.amount<1)return 'This grass is growing back.';
@@ -740,15 +754,8 @@ function harvest(s,p,k,mode,works=false){
  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
  if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
- if(mode!=='scoop'&&n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&(waterTile(t)||looseWaterAt(s,x,y))){
-  if(!s.directed){if(!waterTile(t)&&kind!=='spring')return 'There is no water here.';add(p.pack,'water',yieldCount(s,3));return null;}
-  const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
-  const loose=Math.min(amount,looseWaterAt(s,x,y));
-  if(loose)placeLooseWater(s,x,y,-loose);
-  if(amount>loose)consumeNativeWater(s,x,y,amount-loose);
-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
- }
+ if(n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
+
  if(kind==='tree'){
   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,miningTool(p,'hatchet',3,2)));add(p.pack,'seed',yieldCount(s,1));return null;}
   add(p.pack,'wood',yieldCount(s,1));add(p.pack,'seed',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;
@@ -4141,8 +4148,14 @@ export function applyRealm(s,role,a){
  const item=COMMODITIES.includes(a.item)?a.item:null;
  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
  switch(type){
+ case 'drawWell':{
+  if(!canReachWell(s,p,b))return msg(false,'Stand beside an intact well, outdoors.');
+  if(!drawWell(s,p,b))return msg(false,'This well has run dry. It needs nearby freshwater to recharge.');
+  grant(s,p,2);eventPoint(s,'gather',p.x,p.y,b.x,b.y,null,'gather',true,'water');
+  return msg(true,'Drew one Water from the well.');
+ }
  case 'door':{
-  if(!s.directed||!b||b.type==='flag'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
+  if(!s.directed||!b||b.type==='flag'||b.type==='well'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
   const door=b.door??={hp:45,open:false,locked:false};
   if(door.hp<=0){err='The door has already been broken.';break;}
   if(a.mode==='knock')return knockOnDoor(s,p,b);
@@ -4493,6 +4506,64 @@ export function applyRealm(s,role,a){
  return err?msg(false,err):dialogue??msg(true,'');
 }
 
+// A shallow well accesses local groundwater connected to a freshwater
+// intake. There is no separate infinite or duplicated stock: two wells
+// tapping the same water share precisely the same authoritative units.
+const wellSurvey=new WeakMap(),WELL_INTAKE_RADIUS=12;
+function wellIntakeEligible(s,b,x,y){
+ const t=terrain(s,x,y),q={x:x+.5,y:y+.5};
+ if(t==='ocean'||marineWaterAt(s,x,y,t)||!sameRealmLand(s,b,q)||distance(b,q)>WELL_INTAKE_RADIUS)return false;
+ const owner=sector(s,q.x,q.y);
+ return !owner||owner===b.flag;
+}
+function wellIntakeConnected(s,b,x,y){
+ if(!wellIntakeEligible(s,b,x,y))return false;
+ const head=groundHeight(s,b.x,b.y),sourceHeight=groundHeight(s,x+.5,y+.5);
+ if(sourceHeight>head+.7||head-sourceHeight>2.2)return false;
+ // A nearby channel across a high ridge is not hydraulically connected.
+ const dx=x+.5-b.x,dy=y+.5-b.y,dist=Math.hypot(dx,dy);
+ for(let step=1;step<dist;step+=1.25)
+  if(groundHeight(s,b.x+dx*step/dist,b.y+dy*step/dist)>Math.max(head,sourceHeight)+.58)return false;
+ return true;
+}
+export function wellWaterStatus(s,b){
+ if(b?.type!=='well'||!(b.hp>0)||b.buried)return null;
+ const prior=wellSurvey.get(b),map=s.mapRevision??0,liquid=s.waterRevision??0;
+ if(prior?.world===s&&prior.x===b.x&&prior.y===b.y&&prior.until>s.time){
+  if(prior.point){
+   const {x,y}=prior.point;
+   const units=waterAt(s,x,y);
+   if(prior.map===map&&units>=1&&wellIntakeEligible(s,b,x,y))return {x,y,units};
+  }else if(prior.map===map&&prior.liquid===liquid)return null;
+ }
+ // Only survey the geology of tiles that already hold actual water;
+ // share the Gatherer's bounded distance-ordered search cache.
+ const found=nearNode(s,b,'water',WELL_INTAKE_RADIUS,null,b.flag,null,(_q,x,y)=>wellIntakeConnected(s,b,x,y));
+ const point=found?{x:Math.floor(found.x),y:Math.floor(found.y)}:null;
+ wellSurvey.set(b,{world:s,x:b.x,y:b.y,until:s.time+(point?6:2),map,liquid,point});
+ return point?{...point,units:waterAt(s,point.x,point.y)}:null;
+}
+export function canReachWell(s,n,b){
+ if(!b||b.type!=='well'||b.hp<=0||b.buried||!n?.hp||n.ghost||n.inside||distance(n,b)>1.72)return false;
+ for(let i=1;i<=3;i++)if(wallBlocks(s,n.x+(b.x-n.x)*i/4,n.y+(b.y-n.y)*i/4))return false;
+ return true;
+}
+function drawWell(s,n,b){
+ if(!canReachWell(s,n,b))return false;
+ const q=wellWaterStatus(s,b);if(!q)return false;
+ const {x,y}=q;
+ if(!takeSurfaceWater(s,x,y))return false;
+ add(n.pack,'water',1);
+ return true;
+}
+function wellStand(s,n,b){
+ const heading=Math.atan2(n.y-b.y,n.x-b.x),length=b.radius+.25;
+ for(const k of [0,1,-1,2,-2,3,-3,4]){
+  const a=heading+k*Math.PI/4,q={x:b.x+Math.cos(a)*length,y:b.y+Math.sin(a)*length,hp:1};
+  if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,Math.floor(q.x),Math.floor(q.y))&&canReachWell(s,q,b))return {x:q.x,y:q.y};
+ }
+ return null;
+}
 function provisioner(s,n,b,dt){
  const bag=(n.pack.food??0)+(n.pack.water??0);
  if(bag>=9||n.task?.kind==='supply-return'){
@@ -4506,9 +4577,22 @@ function provisioner(s,n,b,dt){
  // Balance the basket without waiting forever when one source is absent.
  const waterFirst=(n.pack.water??0)<4&&(n.pack.water??0)<=(n.pack.food??0);
  const order=waterFirst?['water','bush']:['bush','water'];
- let kind=n.task?.kind,goal=(kind==='water'||kind==='bush')?n.task.goal:null;
+ let kind=n.task?.kind,goal=['water','bush','well-water'].includes(kind)?n.task.goal:null;
+ if(kind==='well-water'&&(!wellWaterStatus(s,s.buildings[goal?.well])||n.task.until<s.time)){
+  if(n.task.until<s.time)n.wellRetry=s.time+16;
+  n.task=null;goal=null;
+ }
  if(!goal&&(n.resourceRetry??0)<=s.time){
   for(const key of order){
+   if(key==='water'&&(n.wellRetry??0)<=s.time){
+    const wells=buildingsOf(s,'well',n.flag).filter(q=>distance(b,q)<=22&&wellWaterStatus(s,q))
+     .sort((a,z)=>distance(n,a)-distance(n,z)||a.id.localeCompare(z.id));
+    for(const q of wells){
+     const at=wellStand(s,n,q);if(!at)continue;
+     goal={...at,well:q.id};kind='well-water';break;
+    }
+    if(goal)break;
+   }
    goal=nearNode(s,b,key,key==='water'?22:13,n.flag,null,key==='bush'?'food':null);
    if(!goal&&key==='water')goal=nearNode(s,b,key,22,null,n.flag);
    if(goal){kind=key;break;}
@@ -4518,6 +4602,14 @@ function provisioner(s,n,b,dt){
   if((n.resourceRetry??0)<=s.time)n.resourceRetry=s.time+1.65;
   if(bag)n.task={kind:'supply-return'};else walk(s,n,atBuilding(b),dt);
   return;
+ }
+ if(kind==='well-water'){
+  n.task={kind,goal,until:n.task?.kind===kind?n.task.until:s.time+35};
+  const well=s.buildings[goal.well];
+  if(!canReachWell(s,n,well)){walk(s,n,goal,dt);return;}
+  if((n.workAt??0)>s.time)return;
+  drawWell(s,n,well);
+  n.task=null;n.workAt=s.time+rate(s,1.35,'workSpeed');return;
  }
  n.task={kind,goal};
  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}

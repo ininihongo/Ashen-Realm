@@ -1,6 +1,6 @@
 import {BUILD,HOUSING,JOBS,MILITARY,structureLabor,display} from './rules.mjs';
 import {realmOption,realmCost} from './world.mjs';
-import {usesConstruction,REALM_PLAY_RATE} from './sim.mjs';
+import {usesConstruction,REALM_PLAY_RATE,wellWaterStatus} from './sim.mjs';
 import {industryRecipes} from './industry.mjs';
 
 const buildingPurpose=Object.freeze({
@@ -9,7 +9,8 @@ const buildingPurpose=Object.freeze({
  hovel:'A permanent dwelling with room for two residents. Upgrade an existing Tent on suitable ground.',
  house:'A two-story dwelling. Upgrade an existing Hovel on suitable ground.',
  home:'The largest residential upgrade, with three stories. Upgrade an existing House on suitable ground.',
- gatherer:'A Gatherer brings food and water to the settlement from nearby sources.',
+ gatherer:'A Gatherer brings food and water to the settlement. Workers prefer available settlement wells when collecting water.',
+ well:'A shallow well draws from nearby connected freshwater. Players and Gatherers share the same finite supply; rain or river flow can replenish it.',
  lumber:'A Forester cuts nearby trees and delivers timber. Stumps that remain in the ground can regrow.',
  mine:'A Miner extracts stone and ore for construction and metalwork.',
  store:'A Porter collects supply piles and brings them here. The settlement draws on this stock for construction, trade and daily work.',
@@ -104,6 +105,9 @@ export function describeRealmBuilding(world,key,entity=null){
   if(entity?.id&&!stage)stats.push(['Recruits',String(people.filter(n=>n.unit?.base===entity.id).length)]);
  }
  if(key==='flag'&&entity?.id&&!stage)stats.push(['Claimed chunks',String(Object.values(s.claims??{}).filter(id=>id===entity.id).length)]);
+ if(key==='well'&&entity&&!stage){
+  const intake=wellWaterStatus(s,entity);stats.push(['Current intake',intake?intake.units+' draws, 0.1 per draw':'Dry']);
+ }
  if(key==='bank'&&entity&&!stage&&entity.stock)stats.push(['Gold in bank',String(entity.stock.gold??0)]);
  const recipes=industryRecipes(key);
  if(recipes.length){

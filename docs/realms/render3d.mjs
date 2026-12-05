@@ -9,7 +9,7 @@ import {DAY,realmCalendarTime,REALM_FLORA,SIDE,cellKey,resourceNodeAt,terrain,ti
 import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
 import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
 import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
 
 const rgbCache=new Map();
 function rgb(hex){
@@ -103,7 +103,7 @@ function makeGPU(canvas){
  attribute vec4 fromColor; attribute vec4 toColor;
  attribute vec4 foamDirection; attribute vec4 foamStrength;
  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
+ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
  ${lensGLSL}
  void main(){
   float z=mix(surface.z,surface.w,phase);
@@ -112,11 +112,11 @@ function makeGPU(canvas){
   depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
   shade=mix(fromColor.rgb,toColor.rgb,phase)*ambient;
   fill=mix(fromColor.a,toColor.a,phase);
-  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));
+  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));riverSpeed=mix(foamStrength.z,foamStrength.w,phase);
  }`;
  const fluidFragment=`precision mediump float;
- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
- uniform mediump vec3 ambient; uniform mediump vec3 fogSky; varying mediump float horizon;
+ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
+ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float currentClock; varying mediump float horizon;
  ${mistGLSL}
  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
  void main(){
@@ -136,6 +136,16 @@ function makeGPU(canvas){
    float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
   }
+  if(riverSpeed>.06&&length(foam.xy)>.04){
+   vec2 dir=normalize(foam.xy),cross=vec2(-dir.y,dir.x);
+   float travel=dot(dir,foamWorld),lane=dot(cross,foamWorld);
+   float shear=sin(lane*19.+loc.z*3.);
+   float run=fract(travel*1.63-currentClock*(.33+riverSpeed*.8)+shear*.26);
+   float gleam=smoothstep(.13,.26,run)*(1.-smoothstep(.30,.48,run));
+   float thread=1.-smoothstep(.10,.35,abs(sin(lane*21.+loc.z*5.)));
+   float softEdge=(1.-smoothstep(.38,.55,max(abs(loc.x),abs(loc.y))));
+   color=mix(color,vec3(.72,.92,.98)*ambient,gleam*thread*softEdge*min(.42,.12+riverSpeed*.38));
+  }
   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
   gl_FragColor=vec4(distanceMist(color),fill);
  }`;
@@ -144,7 +154,7 @@ function makeGPU(canvas){
  gl.attachShader(fluid,compile(gl.FRAGMENT_SHADER,fluidFragment));gl.linkProgram(fluid);
  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
  const attrs=['surface','bed','fromColor','toColor','foamDirection','foamStrength'].map(name=>gl.getAttribLocation(fluid,name));
- const [fe,fu,fa,fp]=['eye','unit','ambient','phase'].map(name=>gl.getUniformLocation(fluid,name));
+ const [fe,fu,fa,fp,fc]=['eye','unit','ambient','phase','currentClock'].map(name=>gl.getUniformLocation(fluid,name));
  const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
  const setLens=(i,b,cam,sky,time)=>{
   const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
@@ -214,7 +224,7 @@ function makeGPU(canvas){
    for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
    if(!fluidBatches.size)return true;
-   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
+   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fc,time%240);
    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
    for(const [id,w] of fluidBatches){
@@ -470,7 +480,7 @@ function fluidSample(s,x,y,ground,shape,kind){
  const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
  return {z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
   depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed+(m?.crest??0)):0,
-  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
+  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0,shape?m?.flow??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
 }
 function sampleBetween(a,b,t){
  if(t===0||a===b)return a;if(t===1)return b;
@@ -494,19 +504,20 @@ function packFluid(pairs){
    for(const i of [f,(f+1)%4,4]){
     const [u,v,b]=ground[i];
     values.push(u,v,from.z[i],to.z[i],b,u-x-.5,v-y-.5,variant,fromColor[0]*lf,fromColor[1]*lf,fromColor[2]*lf,fa,
-     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.sea??0,to.sea??0);
+     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.foam[3]??0,to.foam[3]??0);
    }
   }
  }
  return values;
 }
-function bakeFluid(s,pairs,t){
+function bakeFluid(s,pairs,t,time=0){
  const mesh=new RealmMesh();mesh.layer=1;
  for(const {ground,from,to,x,y} of pairs.values()){
   const m=sampleBetween(from,to,t);
   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
   const shape=ground.map(([u,v],i)=>[u,v,m.z[i]]);
-  const bands=waterFoamBands(s,x,y,{x:m.foam[0],y:m.foam[1],foam:m.foam[2]});
+  const motion={x:m.foam[0],y:m.foam[1],foam:m.foam[2],flow:m.foam[3]};
+  const bands=[...waterFoamBands(s,x,y,motion),...waterCurrentBands(s,x,y,time,motion)];
   waterFacets(mesh,x,y,shape,ground,m.depth,bands,reliefVertical(s));
  }
  return mesh;
@@ -536,7 +547,7 @@ function paintWaterEndpoints(s,p,region,batch,native,heads,corners,prior,seen,ti
   if(shape||old){
    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
    const from=old?sampleBetween(old.from,old.to,priorPhase):
-    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0]}:to;
+    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0,0]}:to;
    if(shape||from.z.some((z,i)=>z>ground[i][2])){
     pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
     if(!fluidEqual(from,to))changed=true;
@@ -618,7 +629,7 @@ function waterDrawCache(backend){
     }
    }
    for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
-    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0].join('/'));
+    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0,m.flow??0].join('/'));
    }
    const touched=id=>{
     const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
@@ -659,7 +670,7 @@ function waterDrawCache(backend){
     }else if(q.duration&&(active.has(b)||active.size<8)){
      active.set(b,{q,step:-1});
     }else{
-     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
+     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1,time));
     }
    }
 
@@ -669,7 +680,7 @@ function waterDrawCache(backend){
   for(const [b,a] of active){
    const phase=waterBlend(time,a.q.start,a.q.duration),step=Math.floor((time-a.q.start)*16);
    if(step===a.step&&phase!==1)continue;
-   backend.setWater(b,bakeFluid(s,a.q.pairs,phase));a.step=step;
+   backend.setWater(b,bakeFluid(s,a.q.pairs,phase,time));a.step=step;
    if(phase===1)active.delete(b);
   }
   for(const [b,q] of packets){

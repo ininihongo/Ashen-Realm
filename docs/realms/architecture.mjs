@@ -8,6 +8,7 @@ const architectureStyles=Object.freeze({
  house:['House','gable',0,'#d2b897','#9e5848'],
  home:['Home','jetty',0,'#c8ac85','#854941'],
  gatherer:['Gatherer','shed',.25,'#baaa7a','#86845b'],
+ well:['Well','open',0,'#aaa490','#5b8891'],
  lumber:['Lumberyard','shed',0,'#a17751','#966440'],
  mine:['Mineshaft','turf',.38,'#827a71','#6a734e'],
  store:['Storehouse','barn',0,'#b0946a','#7e7955'],
@@ -72,6 +73,7 @@ export function architectureWallAt(bounds,u,v,doorOpen){
  return s>0&&a>w-s-pad&&b>h-s-pad&&Math.abs(a+b-(w+h-s))<pad*Math.SQRT2;
 }
 export function entranceSign(b){
+ if(b?.type==='well')return null;
  const style=architectureStyles[b.type];
  if(b.hp<=0||b.buried||b.noSign||b.type==='flag'||!style)return null;
  const label=style[0],a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2;

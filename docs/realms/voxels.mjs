@@ -7,6 +7,18 @@ export const VOXEL_HAND_LIMIT=32,VOXEL_FRONT_MAX=480,VOXEL_EDIT_MAX=20_000;
 const vsStep=.42,vsBudget=42,vsEps=1e-8,vsSpillHops=48,vsSpillBudget=144;
 const vsCardinal=[[0,-1],[-1,0],[1,0],[0,1]];
 const voxelOffsets=[...vsCardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
+// Sub-tenth discharge is carried as a work credit, not as water. On a
+// coarse grid, resistance mainly comes from the bed/banks rather than
+// simulating molecular viscosity per voxel. The scaled rough-channel
+// approximation uses depth^(2/3)*sqrt(slope)/roughness: thin films have
+// more drag and steep/deep channels carry more water per update.
+const VS_RIVER_SLOPE=.0015,VS_RIVER_HEAD=.0006;
+export function riverPacketRate(depth,slope,diagonal=false){
+ if(!(depth>0&&slope>0))return 0;
+ const rough=.048+.035/(1+14*depth)+(diagonal?.008:0);
+ return Math.min(3,vsStep*2.2*Math.pow(Math.min(1.25,depth),2/3)*Math.sqrt(Math.min(.9,slope))/rough);
+}
+const riverGrade=(a,b)=>a.kind==='river'&&(b.kind==='river'||b.sea)&&a.bed-b.bed>=VS_RIVER_SLOPE;
 const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
 const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
 const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
@@ -205,7 +217,7 @@ function transferVoxelWater(s,x,y,u,v,n,fromNative,drop){
  else placeLooseWater(s,x,y,-n);
  erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
  if(sink&&!returnOceanWater(s,n))return false;
- carryWaterFlow(s,x,y,u,v,drop,sink);
+ carryWaterFlow(s,x,y,u,v,drop,sink,terrain(s,x,y)==='river'&&(sink||terrain(s,u,v)==='river'),n);
  return true;
 }
 function vsSill(s,a,b){
@@ -317,12 +329,12 @@ export function noticeVoxelSources(s,active){
    if((f.front[id]??-1)>=f.tick)continue;
    const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
    if(head===null||voxelObstruction(s,u,v,null,false))continue;
-   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v)};
-   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y)});
+   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
+   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
-    if(b.bed>a.bed+vsEps||head-other<=VOXEL_HEIGHT+vsEps)return false;
+    if(b.bed>a.bed+vsEps||head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
     return head>waterEdgeRim(s,a,b,column)+vsEps;
    })){wakeVoxel(s,u,v);woke++;}
   }
@@ -344,6 +356,8 @@ export function noticeVoxelSources(s,active){
 // cannot jump a second tile that same pass.
 function vsWaterPass(s,cells,budget){
  const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
+ const flow=s.voxelFlow,riverCredits=flow.riverCredits??={};
+ let riverCreditCount=Object.keys(riverCredits).length;
  const water=(x,y)=>{
   const id=cellKey(x,y);let q=cache.get(id);if(q)return q;
   const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
@@ -383,18 +397,36 @@ function vsWaterPass(s,cells,budget){
    const sill=waterEdgeRim(s,a,b,water);
    if(head<=sill+vsEps)continue;
    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
-   if(head-target<=VOXEL_HEIGHT+vsEps)continue;
+   const downhill=riverGrade(a,b);
+   if(head-target<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)continue;
    const lift=waterKineticHead(s,x,y,dx,dy);
    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
-   candidates.push({b,sill,target,pressure,diagonal:!!(dx&&dy)});
+   candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy)});
   }
-  candidates.sort((u,v)=>u.target-v.target||u.b.bed-v.b.bed||v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
+  // Follow a real open channel instead of skating sideways over a bank
+  // on marginal head. A lower bank can still flood once actually overtopped.
+  candidates.sort((u,v)=>Number(v.downhill)-Number(u.downhill)||u.target-v.target||u.b.bed-v.b.bed||
+   v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
+  const preferred=candidates[0],metered=a.kind==='river'&&!!preferred?.downhill;
+  let quota=Infinity,credit=0;
+  if(metered){
+   const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
+   const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
+   const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
+   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
+   // Persist a shallow active channel through the front rotation, never
+   // minting volume. Credit is pruned with the bounded terrain front.
+   if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
+  }
   let sent=0;
   const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
   const send=(z)=>{
-   const {b,sill,diagonal}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
+   const {b,sill,diagonal,downhill}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
    const drop=from-target,rim=Math.max(sill,b.bed);
-   if(sent>=stock||drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps||
+   // Flood overflow must still clear the bank and one whole packet. It
+   // does not become an artificial side entrance at low-flow heights.
+   if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
+   if(sent>=stock||sent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
    const clears=from>rim+VOXEL_HEIGHT+vsEps;
    if(b.bed>bed+.006&&!clears)return false;
@@ -416,7 +448,15 @@ function vsWaterPass(s,cells,budget){
    }
    if(send(z)&&!lowest)lowest=z;
   }
-  if(!sent)waterReflectFlow(s,x,y);
+  if(metered){
+   if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
+    if(!riverCredits[id])riverCreditCount++;
+    riverCredits[id]={credit:Math.min(.999,Math.max(0,credit-sent)),tick:flow.tick};
+   }
+  }else{
+   if(riverCredits[id]){delete riverCredits[id];riverCreditCount--;}
+   if(!sent)waterReflectFlow(s,x,y);
+  }
  }
  // Debit the ocean catchments independently of new arrivals; they cannot
  // reinject the finite stock into another terrestrial tile.
@@ -526,6 +566,7 @@ export function tickVoxelTerrain(s){
  }
  if(!keys.length&&!urgent.length){f.cursor=0;return {water:0,solid:0};}
  f.tick++;
+ if(f.tick%12===0)for(const [id,q] of Object.entries(f.riverCredits??{}))if(!Object.hasOwn(f.front,id)||f.tick-q.tick>36)delete f.riverCredits[id];
  let solid=0;
  const earth=new Set(),work=urgent.map(key=>{const [x,y]=key.split(',').map(Number);return {x,y,key};}),
   immediate=new Set(urgent),n=Math.min(vsBudget-urgent.length,keys.length);

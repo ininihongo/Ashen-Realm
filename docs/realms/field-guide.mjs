@@ -2,7 +2,7 @@ import {hostileLevel,hostileVeteran} from './wildlife.mjs';
 import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
 import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
 import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
-import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
+import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,waterHarvestInfo,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
 import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
 import {describeRealmBuilding} from './field-buildings.mjs';
 import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
@@ -171,7 +171,12 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
     ['Time remaining',q.labor!=null?'~'+number(Math.max(0,q.labor-(q.work??0))/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of work':null]]);
  }
  if(sel==='node'){
-  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=q?.kind??o.kind??nodeAt(s,x,y);
+  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=o.kind==='water'?'water':q?.kind??o.kind??nodeAt(s,x,y);
+  if(k==='water'||k==='spring'){
+   const water=waterHarvestInfo(s,x,y),labels={spring:'Spring',river:'River water',sea:'Seawater',pool:'Water pool'};
+   const desc=water.draws?'Draw one bucket at a time. Each bucket removes 0.1 from this supply.':'Dry. There is nothing to draw until water returns.';
+   return {...caption(labels[water.type],desc,[['Water available',water.amount.toFixed(1)],['Draws left',water.draws]]),key:'node:'+id};
+  }
   const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
    tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
    bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',

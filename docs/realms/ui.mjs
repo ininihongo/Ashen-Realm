@@ -1,3 +1,4 @@
+import {canReachWell,wellWaterStatus} from './sim.mjs';
 import {installReleaseNotices} from './release-notices.mjs';
 import {createRealmHover} from './hover-card.mjs';
 import {realmControlCard,realmWorldCard} from './field-guide.mjs';
@@ -20,7 +21,7 @@ import {renderRpgPack,renderRpgDossier,rpgTabs,rpgButton} from './rpg-menu.mjs';
 import {partyPanel,readPartyInvite} from './party-ui.mjs';
 import {ASHEN_REPOSITORY} from './radio.mjs';
 import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
-import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
 import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
 import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
 import {drawRealm} from './render.mjs';
@@ -684,17 +685,17 @@ function targetAt(pt){
   ...Object.values(s.ballistae).filter(authed).map(x=>({...x,sel:'ballista',label:'Mini-ballista',r:.5})),
   ...(s.retribution?Object.values(s.roadJobs??{}).map(j=>workSite(s,j.id)).filter(Boolean).map(j=>({...j,sel:'project',r:.60})):[]),
   ...Object.values(s.construction??{}).map(x=>({...x,sel:'project',label:display(x.type)+' site',r:x.radius+.18})),
-  ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag'&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
+  ...Object.values(s.buildings).filter(b=>b.hp>0&&(b.type==='flag'||b.type==='well')&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.radius+.2}))
  ];
- for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
+ for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.type!=='well'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
  const nodes=new Set();
  function nodeCandidate(u,v,base=false){
   const id=cellKey(u,v);
   if(nodes.has(id)||!explored(eye,u,v))return;nodes.add(id);
   const n=nodeAt(s,u,v),wet=looseWaterAt(s,u,v);
-  if(n&&n!=='clear'||base&&(wet||waterTile(surfaceAt(s,u,v)))){
-   const kind=!n||n==='clear'?'water':n;
+  if((n&&n!=='clear')||base&&(wet||waterTile(surfaceAt(s,u,v)))){
+   const kind=n==='spring'?'spring':(base&&wet>=1||!n||n==='clear')?'water':n;
    candidates.push({x:u+.5,y:v+.5,id,sel:'node',label:display(kind),kind,r:.55,base});
   }
  }
@@ -820,7 +821,7 @@ function inFront(eye,aim,x,y,reach){
  return dx*aim[0]+dy*aim[1]>=d*.57?d:Infinity;
 }
 function canGather(kind,x,y){
- if(['water','spring'].includes(kind))return waterAt(s,x,y)>0;
+ if(['water','spring'].includes(kind))return waterAt(s,x,y)>=1;
  const stock=resourceNodeAt(s,x,y);
  if(stock)return stock.amount>0||kind==='stump'||kind==='sapling';
  return !(['bush','stone'].includes(kind)&&s.nodes[cellKey(x,y)]?.ready>s.time);
@@ -832,7 +833,7 @@ function nearbyResources(eye,aim){
   const d=inFront(eye,aim,x+.5,y+.5,reach);
   if(!Number.isFinite(d)||!explored(eye,x,y))continue;
   const id=cellKey(x,y),node=nodeAt(s,x,y),bare=!node||node==='clear';
-  const kind=bare?(waterAt(s,x,y)>0?'water':null):node;
+  const kind=node==='spring'?'spring':looseWaterAt(s,x,y)>=1?'water':bare?(waterAt(s,x,y)>=1?'water':null):node;
   if(!kind||!canGather(kind,x,y))continue;
   found.push({x:x+.5,y:y+.5,id,sel:'node',kind,label:display(kind),d});
  }
@@ -853,7 +854,12 @@ async function gatherClick(node,aim){
  gatherPending=true;
  try{
   const mode=node.kind==='tree'?'cut':['stump','sapling'].includes(node.kind)?'uproot':['water','spring'].includes(node.kind)?'scoop':undefined;
-  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
+  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})})){
+   if(mode==='scoop'){
+    const {draws,amount}=waterHarvestInfo(s,Math.floor(node.x),Math.floor(node.y));
+    hint(draws?'Drew 0.1 water. '+amount.toFixed(1)+' left here.':'Drew the last 0.1 water from this tile.');
+   }else hint('Gathered from '+node.label.toLowerCase()+'.');
+  }
  }finally{gatherPending=false;}
 }
 function primaryCombat(aim,meleeOnly=false){
@@ -1011,8 +1017,10 @@ function interactionTarget(eye,aim){
  for(const q of Object.values(s.players))if(q.role!==role&&matchingHouseFloor(eye,q))consider(q,'partner',1.8);
  for(const d of Object.values(s.drops))if(canReachCorpse(s,eye,d))consider(d,'corpse',1.7,{label:d.corpse.name+' · remains'});
  if(!houseLevel(eye)){
-  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0)
-   consider(doorPoint(b),'door',1.2,{id:b.id});
+  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0){
+   if(b.type==='well'){if(canReachWell(s,eye,b))consider(b,'building',1.72,{label:'Well'});}
+   else consider(doorPoint(b),'door',1.2,{id:b.id});
+  }
  }
  return best;
 }
@@ -1029,10 +1037,10 @@ async function interact(){
  }
  if(placing)return;
  const manual=targetNow(),{eye,aim}=lookingAround();
- const a=manual&&keyboardInteraction.has(manual.sel)&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
+ const a=manual&&(keyboardInteraction.has(manual.sel)||manual.sel==='building'&&canReachWell(s,eye,s.buildings[manual.id]))&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
  const bed=s.retribution&&heroBed(s,eye);
  if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
- if(!a){hint('Face a door, a person, or remains within reach, then press E.');return;}
+ if(!a){hint('Face a door, a person, remains, or a well within reach, then press E.');return;}
  return useTarget(a);
 }
 function useSelected(){
@@ -1047,7 +1055,7 @@ function useSelected(){
 async function useTarget(a){
  if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
  if(a.sel==='building'){
-  if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
+  if(['tavern','well'].includes(s.buildings[a.id]?.type))return open('building',a.id);
   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
   return open('building',a.id);
  }
@@ -1224,6 +1232,12 @@ function buildingPane(b){
    '<h3>Wall orders</h3><p class="dim">Pick two points along one axis. Sections snap every 2 tiles; keep streets open. Each section costs 1 wood or stone plus labor.</p>'+
    ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
+ }
+ if(b.type==='well'){
+  const intake=wellWaterStatus(s,b);
+  return '<p>A shallow well taps nearby freshwater for your Gatherers. One draw takes 0.1 depth from the linked supply.</p>'+
+   (intake?'<p>Current intake: '+intake.units+' draw'+(intake.units===1?'':'s')+' left. Another nearby intake may still have water.</p>':'<p>The well is dry. It needs a nearby connected freshwater source.</p>')+
+   (intake&&canReachWell(s,me(),b)?button('Draw 1 Water',{act:'drawWell',id:b.id}):'');
  }
  if(HOUSING.includes(b.type)){
   const t=HOUSING[HOUSING.indexOf(b.type)+1],project=Object.values(s.construction??{}).find(q=>q.target===b.id);
@@ -1757,6 +1771,7 @@ $('body').addEventListener('click',async e=>{
   $('dialog').close();hint(act==='placement'?'Click a green site.':act==='zoning'?'Left-click adds a corner. Right-click removes it. E finalizes. Esc cancels.':'Click the '+placing.type+' start, then the endpoint.');return;
  }
  if(act==='goto'){action({action:'move',x:Number(a.x),y:Number(a.y)});$('dialog').close();pan=false;return;}
+ if(act==='drawWell'){const here=dialogContext;if(await action({action:act,id:a.id})&&dialogContext===here)body();return;}
  if(act==='corpseLoot'||act==='harvestCorpse'){
   const here=dialogContext,ok=await action({action:act,id:a.id,item:a.item,qty:Number(a.qty)||1,all:a.all==='yes',stack:a.stack==='yes'});
   if(ok&&dialogContext===here)body();return;

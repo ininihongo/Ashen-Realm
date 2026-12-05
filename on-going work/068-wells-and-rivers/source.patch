@@ -1,0 +1,1938 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 067">067</span><span>Elite Hostiles</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 068">068</span><span>Wells &amp; River Currents</span></summary>
++<ul><li>Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.</li><li>Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.</li><li>Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 067">067</span><span>Elite Hostiles</span></summary>
+ <ul><li>Hostiles level through kills and survival to level 10. Health, damage, and movement scale gradually, capped at 1.5 times base.</li><li>Veteran Orcs can take charge of leaderless parties. Elites under a chief lead scouting and raiding regiments. Wild alphas have gold sparks and can recruit or fight rival packs of their own kind.</li><li>Click or tap a fallen hostile to loot its belongings. Harvest finite portions of Meat from hunted wildlife.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 066">066</span><span>Timber Camps</span></summary>
+ <ul><li>At a new faction site, Goblins clear resources together before raising the wooden claim flag. The Orcs remain the fighting force.</li><li>Goblin settlements build tents and basic wooden structures, assign jobs and claim open tents as they grow. They do not build stone structures or upgrade housing.</li><li>If founding fails, the warband packs up and resumes scouting instead of staying frozen at an empty camp.</li></ul></details>
+--- a/docs/realms/architecture.mjs
++++ b/docs/realms/architecture.mjs
+@@ -8,6 +8,7 @@
+  house:['House','gable',0,'#d2b897','#9e5848'],
+  home:['Home','jetty',0,'#c8ac85','#854941'],
+  gatherer:['Gatherer','shed',.25,'#baaa7a','#86845b'],
++ well:['Well','open',0,'#aaa490','#5b8891'],
+  lumber:['Lumberyard','shed',0,'#a17751','#966440'],
+  mine:['Mineshaft','turf',.38,'#827a71','#6a734e'],
+  store:['Storehouse','barn',0,'#b0946a','#7e7955'],
+@@ -72,6 +73,7 @@
+  return s>0&&a>w-s-pad&&b>h-s-pad&&Math.abs(a+b-(w+h-s))<pad*Math.SQRT2;
+ }
+ export function entranceSign(b){
++ if(b?.type==='well')return null;
+  const style=architectureStyles[b.type];
+  if(b.hp<=0||b.buried||b.noSign||b.type==='flag'||!style)return null;
+  const label=style[0],a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2;
+--- a/docs/realms/assets3d.mjs
++++ b/docs/realms/assets3d.mjs
+@@ -627,6 +627,21 @@
+   mesh.quad([b.x,b.y+.032,h+1.00],[b.x+.51,b.y+.055,h+1.02],[b.x+.55,b.y+.04,h+1.34],[b.x,b.y+.032,h+1.39],shade(c,-.09));
+   return;
+  }
++ if(type==='well'){
++  const outer=.57,inner=.40,tall=.37;
++  for(let i=0;i<12;i++){
++   const angle=i*Math.PI/6,next=(i+1)*Math.PI/6;
++   const make=(r,z,theta)=>at([Math.cos(theta)*r,Math.sin(theta)*r,z]);
++   const col=['#918c80','#a39b88','#8d8576'][i%3];
++   mesh.quad(make(outer,0,angle),make(outer,0,next),make(outer,tall,next),make(outer,tall,angle),col);
++   mesh.quad(make(outer,tall,angle),make(outer,tall,next),make(inner,tall,next),make(inner,tall,angle),'#beb59e');
++   mesh.quad(make(inner,tall,angle),make(inner,tall,next),make(inner,.08,next),make(inner,.08,angle),'#536064');
++  }
++  prism(mesh,b.x,b.y,h+.08,.39,.39,.39,.39,.013,'#548889',12,a,'#668e90');
++  box(-.46,0,.18,.10,.11,1.07,'#785537');box(.46,0,.18,.10,.11,1.07,'#785537');
++  box(0,0,1.12,1.10,.075,.09,'#976b46');box(0,0,.39,.024,.025,.76,'#ba9f68');
++  box(0,0,.32,.16,.17,.14,'#795334');return;
++ }
+  if(type==='tent'){
+   const c=Math.cos(a),z=Math.sin(a),vtx=(u,v,t)=>[b.x+u*c-v*z,b.y+u*z+v*c,h+t];
+   const tall=1.28,cloth=mixColor(['#c6a777','#ab8b73','#bca175','#a9a28b'][v]??'#c6a777','#e8e6dc',snow*.42);
+--- a/docs/realms/field-buildings.mjs
++++ b/docs/realms/field-buildings.mjs
+@@ -1,6 +1,6 @@
+ import {BUILD,HOUSING,JOBS,MILITARY,structureLabor,display} from './rules.mjs';
+ import {realmOption,realmCost} from './world.mjs';
+-import {usesConstruction,REALM_PLAY_RATE} from './sim.mjs';
++import {usesConstruction,REALM_PLAY_RATE,wellWaterStatus} from './sim.mjs';
+ import {industryRecipes} from './industry.mjs';
+ 
+ const buildingPurpose=Object.freeze({
+@@ -9,7 +9,8 @@
+  hovel:'A permanent dwelling with room for two residents. Upgrade an existing Tent on suitable ground.',
+  house:'A two-story dwelling. Upgrade an existing Hovel on suitable ground.',
+  home:'The largest residential upgrade, with three stories. Upgrade an existing House on suitable ground.',
+- gatherer:'A Gatherer brings food and water to the settlement from nearby sources.',
++ gatherer:'A Gatherer brings food and water to the settlement. Workers prefer available settlement wells when collecting water.',
++ well:'A shallow well draws from nearby connected freshwater. Players and Gatherers share the same finite supply; rain or river flow can replenish it.',
+  lumber:'A Forester cuts nearby trees and delivers timber. Stumps that remain in the ground can regrow.',
+  mine:'A Miner extracts stone and ore for construction and metalwork.',
+  store:'A Porter collects supply piles and brings them here. The settlement draws on this stock for construction, trade and daily work.',
+@@ -104,6 +105,9 @@
+   if(entity?.id&&!stage)stats.push(['Recruits',String(people.filter(n=>n.unit?.base===entity.id).length)]);
+  }
+  if(key==='flag'&&entity?.id&&!stage)stats.push(['Claimed chunks',String(Object.values(s.claims??{}).filter(id=>id===entity.id).length)]);
++ if(key==='well'&&entity&&!stage){
++  const intake=wellWaterStatus(s,entity);stats.push(['Current intake',intake?intake.units+' draws, 0.1 per draw':'Dry']);
++ }
+  if(key==='bank'&&entity&&!stage&&entity.stock)stats.push(['Gold in bank',String(entity.stock.gold??0)]);
+  const recipes=industryRecipes(key);
+  if(recipes.length){
+--- a/docs/realms/field-guide.mjs
++++ b/docs/realms/field-guide.mjs
+@@ -2,7 +2,7 @@
+ import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
+ import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
+ import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
+-import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
++import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,waterHarvestInfo,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
+ import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
+ import {describeRealmBuilding} from './field-buildings.mjs';
+ import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
+@@ -171,7 +171,12 @@
+     ['Time remaining',q.labor!=null?'~'+number(Math.max(0,q.labor-(q.work??0))/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of work':null]]);
+  }
+  if(sel==='node'){
+-  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=q?.kind??o.kind??nodeAt(s,x,y);
++  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=o.kind==='water'?'water':q?.kind??o.kind??nodeAt(s,x,y);
++  if(k==='water'||k==='spring'){
++   const water=waterHarvestInfo(s,x,y),labels={spring:'Spring',river:'River water',sea:'Seawater',pool:'Water pool'};
++   const desc=water.draws?'Draw one bucket at a time. Each bucket removes 0.1 from this supply.':'Dry. There is nothing to draw until water returns.';
++   return {...caption(labels[water.type],desc,[['Water available',water.amount.toFixed(1)],['Draws left',water.draws]]),key:'node:'+id};
++  }
+   const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
+    tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
+    bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
+--- a/docs/realms/gameplay-guide.mjs
++++ b/docs/realms/gameplay-guide.mjs
+@@ -5,7 +5,7 @@
+ <ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
+ </details>
+ <details><summary>Explore and survive</summary>
+-<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather from bushes and fresh water sources, or buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+ <ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+@@ -14,7 +14,7 @@
+ <ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
+ </details>
+ <details><summary>Build and run a settlement</summary>
+-<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
++<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Build a <strong>Well</strong> within reach of nearby freshwater so Gatherers can draw from it rather than walking to the bank or pool. Click or tap the well to draw Water yourself. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
+ </details>
+ <details><summary>Defend, negotiate, or go to war</summary>
+ <ul><li>Staff barracks, archery ranges, and universities to build melee, ranged, and magic companies. Muster troops at your flag. Select a company with <strong>1</strong>, <strong>2</strong>, or <strong>3</strong>, then order <strong>Charge</strong> (<strong>Shift + C</strong>), <strong>Hold</strong> (<strong>G</strong>), or <strong>Follow</strong> (<strong>F</strong>). Touch players can use <strong>Menu → Companies</strong>.</li><li>Town guards patrol in pairs and call nearby allies for help. Captains can muster defenders, and staffed taverns can send adventuring parties after threats. Hostile bands also roam, call for help, and can found or expand camps. Clear a hostile camp’s defenders before trying to claim its flag.</li><li>Speak to another settlement through its flag to trade gifts or negotiate. Towns can form alliances and fight wars of their own. A raid or relief expedition can play out without you choosing to intervene.</li></ul>
+--- a/docs/realms/render.mjs
++++ b/docs/realms/render.mjs
+@@ -9,7 +9,7 @@
+ import {drawMarchPennant,marchBanners} from './march.mjs';
+ import {DAY,realmCalendarTime,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
++import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
+@@ -92,7 +92,7 @@
+  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+ }
+-const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
++const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+ const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+ const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
+ function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+@@ -242,6 +242,16 @@
+   stroke(ctx,x,y+r*.46,x,y-r*.75,'#e3c68d',Math.max(1,r*.12));shape(ctx,[[x,y-r*.74],[x+r*.8,y-r*.61],[x+r*.55,y-r*.36],[x,y-r*.38]],b.factionColor??'#eb9966');return;
+  }
+  ellipse(ctx,x,y+r*.42,r,r*.44,'#14221db7');
++ if(b.type==='well'){
++  ellipse(ctx,x,y+r*.17,r*.78,r*.59,'#736f68');
++  ellipse(ctx,x,y-r*.03,r*.76,r*.54,'#bcb098');
++  ellipse(ctx,x,y-r*.04,r*.53,r*.34,'#293c3c');
++  ellipse(ctx,x,y+r*.01,r*.42,r*.23,'#649896');
++  stroke(ctx,x-r*.57,y+r*.20,x-r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
++  stroke(ctx,x+r*.57,y+r*.20,x+r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
++  stroke(ctx,x-r*.63,y-r*.65,x+r*.63,y-r*.65,'#aa8253',Math.max(1,r*.17));
++  stroke(ctx,x,y-r*.64,x,y+r*.12,'#c7af86',Math.max(.7,r*.06));return;
++ }
+  if(b.type==='tent'){
+   shape(ctx,[[x-r*.82,y+r*.40],[x,y-r*.65],[x+r*.82,y+r*.42]],'#cbb381');
+   shape(ctx,[[x-r*.28,y+r*.42],[x,y-r*.17],[x+r*.24,y+r*.42]],'#423937');return;
+@@ -551,11 +561,11 @@
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
+ }
+ const waters2d=new WeakMap();
+-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
+-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
++const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
++const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
+ function waterStyle(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
++ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+@@ -579,7 +589,7 @@
+    const kind=base!==null?terrain(s,x,y):null;
+    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
+      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
+-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
++   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
+    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
+    if(!from.visible&&!to.visible)continue;
+@@ -613,6 +623,10 @@
+    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
+    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+   }
++  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
++   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
++   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
++  }
+   ctx.globalAlpha=1;
+  }
+ }
+@@ -836,7 +850,7 @@
+    if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
+    else floorPlan(ctx,b,x,y,z,time,spec,story);
+   }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),(b.type==='flag'?heraldry.banner(b.id)?.color:null)??roofs[b.type]??architectureStyle(b).tiles);
+-  else if(s.directed&&b.type!=='flag'&&b.hp>0){
++  else if(s.directed&&b.type!=='flag'&&b.type!=='well'&&b.hp>0){
+    if(show)floorPlan(ctx,b,x,y,z,time);else houseRoof(ctx,b,x,y,z,c.snowCover,null);
+   }else building(ctx,b.type==='flag'?{...b,factionColor:heraldry.banner(b.id)?.color}:b,x,y,z);
+  }
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -9,7 +9,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -103,7 +103,7 @@
+  attribute vec4 fromColor; attribute vec4 toColor;
+  attribute vec4 foamDirection; attribute vec4 foamStrength;
+  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
+- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
++ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
+  ${lensGLSL}
+  void main(){
+   float z=mix(surface.z,surface.w,phase);
+@@ -112,11 +112,11 @@
+   depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
+   shade=mix(fromColor.rgb,toColor.rgb,phase)*ambient;
+   fill=mix(fromColor.a,toColor.a,phase);
+-  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));
++  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));riverSpeed=mix(foamStrength.z,foamStrength.w,phase);
+  }`;
+  const fluidFragment=`precision mediump float;
+- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
+- uniform mediump vec3 ambient; uniform mediump vec3 fogSky; varying mediump float horizon;
++ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
++ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float currentClock; varying mediump float horizon;
+  ${mistGLSL}
+  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
+  void main(){
+@@ -136,6 +136,16 @@
+    float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
+    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
+   }
++  if(riverSpeed>.06&&length(foam.xy)>.04){
++   vec2 dir=normalize(foam.xy),cross=vec2(-dir.y,dir.x);
++   float travel=dot(dir,foamWorld),lane=dot(cross,foamWorld);
++   float shear=sin(lane*19.+loc.z*3.);
++   float run=fract(travel*1.63-currentClock*(.33+riverSpeed*.8)+shear*.26);
++   float gleam=smoothstep(.13,.26,run)*(1.-smoothstep(.30,.48,run));
++   float thread=1.-smoothstep(.10,.35,abs(sin(lane*21.+loc.z*5.)));
++   float softEdge=(1.-smoothstep(.38,.55,max(abs(loc.x),abs(loc.y))));
++   color=mix(color,vec3(.72,.92,.98)*ambient,gleam*thread*softEdge*min(.42,.12+riverSpeed*.38));
++  }
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+   gl_FragColor=vec4(distanceMist(color),fill);
+  }`;
+@@ -144,7 +154,7 @@
+  gl.attachShader(fluid,compile(gl.FRAGMENT_SHADER,fluidFragment));gl.linkProgram(fluid);
+  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
+  const attrs=['surface','bed','fromColor','toColor','foamDirection','foamStrength'].map(name=>gl.getAttribLocation(fluid,name));
+- const [fe,fu,fa,fp]=['eye','unit','ambient','phase'].map(name=>gl.getUniformLocation(fluid,name));
++ const [fe,fu,fa,fp,fc]=['eye','unit','ambient','phase','currentClock'].map(name=>gl.getUniformLocation(fluid,name));
+  const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
+  const setLens=(i,b,cam,sky,time)=>{
+   const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
+@@ -214,7 +224,7 @@
+    for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
+    if(!fluidBatches.size)return true;
+-   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
++   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fc,time%240);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
+    for(const [id,w] of fluidBatches){
+@@ -470,7 +480,7 @@
+  const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
+  return {z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
+   depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed+(m?.crest??0)):0,
+-  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
++  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0,shape?m?.flow??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
+ }
+ function sampleBetween(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+@@ -494,19 +504,20 @@
+    for(const i of [f,(f+1)%4,4]){
+     const [u,v,b]=ground[i];
+     values.push(u,v,from.z[i],to.z[i],b,u-x-.5,v-y-.5,variant,fromColor[0]*lf,fromColor[1]*lf,fromColor[2]*lf,fa,
+-     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.sea??0,to.sea??0);
++     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.foam[3]??0,to.foam[3]??0);
+    }
+   }
+  }
+  return values;
+ }
+-function bakeFluid(s,pairs,t){
++function bakeFluid(s,pairs,t,time=0){
+  const mesh=new RealmMesh();mesh.layer=1;
+  for(const {ground,from,to,x,y} of pairs.values()){
+   const m=sampleBetween(from,to,t);
+   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
+   const shape=ground.map(([u,v],i)=>[u,v,m.z[i]]);
+-  const bands=waterFoamBands(s,x,y,{x:m.foam[0],y:m.foam[1],foam:m.foam[2]});
++  const motion={x:m.foam[0],y:m.foam[1],foam:m.foam[2],flow:m.foam[3]};
++  const bands=[...waterFoamBands(s,x,y,motion),...waterCurrentBands(s,x,y,time,motion)];
+   waterFacets(mesh,x,y,shape,ground,m.depth,bands,reliefVertical(s));
+  }
+  return mesh;
+@@ -536,7 +547,7 @@
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+    const from=old?sampleBetween(old.from,old.to,priorPhase):
+-    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0]}:to;
++    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0,0]}:to;
+    if(shape||from.z.some((z,i)=>z>ground[i][2])){
+     pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
+     if(!fluidEqual(from,to))changed=true;
+@@ -618,7 +629,7 @@
+     }
+    }
+    for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
+-    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0].join('/'));
++    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0,m.flow??0].join('/'));
+    }
+    const touched=id=>{
+     const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
+@@ -659,7 +670,7 @@
+     }else if(q.duration&&(active.has(b)||active.size<8)){
+      active.set(b,{q,step:-1});
+     }else{
+-     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
++     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1,time));
+     }
+    }
+ 
+@@ -669,7 +680,7 @@
+   for(const [b,a] of active){
+    const phase=waterBlend(time,a.q.start,a.q.duration),step=Math.floor((time-a.q.start)*16);
+    if(step===a.step&&phase!==1)continue;
+-   backend.setWater(b,bakeFluid(s,a.q.pairs,phase));a.step=step;
++   backend.setWater(b,bakeFluid(s,a.q.pairs,phase,time));a.step=step;
+    if(phase===1)active.delete(b);
+   }
+   for(const [b,q] of packets){
+--- a/docs/realms/rules.mjs
++++ b/docs/realms/rules.mjs
+@@ -42,6 +42,7 @@
+  house:['House',{wood:15,stone:9},1.2,4],
+  home:['Home',{wood:19,stone:15},1.3,6],
+  gatherer:['Gatherer',{wood:6,stone:3},1.30],
++ well:['Well',{wood:6,stone:10},.78],
+  lumber:['Lumberyard',{wood:8,stone:3},1.25],
+  mine:['Mineshaft',{wood:8,stone:5},1.15],
+  store:['Storehouse',{wood:7,stone:4},1.2],
+@@ -66,7 +67,7 @@
+  farmstead:['Farmstead',{wood:10,stone:6},1.40]
+ };
+ // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
++const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+ export const structureLabor=type=>BUILD_LABOR[type]??16;
+ export const HOUSING=['tent','hovel','house','home'];
+ export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -107,7 +107,8 @@
+  const tree=()=>Math.hypot(x-u-.5,y-v-.5)<.21&&nodeAt(s,u,v)==='tree';
+  if(!s.directed)return tree()||!!buildingAt(s,x,y,.11,except);
+  const b=(candidates??nearbyBuildings(s,x,y)).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&(o.x-x)**2+(o.y-y)**2<(o.radius*1.09+.21)**2);
+- if(b&&b.type!=='flag'){
++ if(b?.type==='well'&&distance(b,{x,y})<b.radius*.72)return true;
++ if(b&&b.type!=='flag'&&b.type!=='well'){
+   const bounds=roomBounds(b),{u,v}=roomLocal(b,x,y);
+   if(architectureWallAt(bounds,u,v,passableDoor(b)))return true;
+   if(architectureContains(bounds,u,v))return false;
+@@ -139,7 +140,7 @@
+  const [dx,dy]=dirOf(b);return {x:b.x+u*dx-v*dy,y:b.y+u*dy+v*dx};
+ }
+ export function doorPoint(b,offset=0){return roomWorld(b,roomBounds(b).w+offset,0);}
+-export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
++export function inRoom(b,x,y){if(b.type==='well')return false;const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
+ export function roomAt(s,x,y){
+  return nearbyBuildings(s,x,y).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(b.x-x)<b.radius*1.1&&Math.abs(b.y-y)<b.radius*1.1&&inRoom(b,x,y))??null;
+ }
+@@ -685,13 +686,16 @@
+  const effects=gearStats(modular),base=WEAPONS[k];
+  return {w:{...base,damage:effects.damage,range:effects.reach,modular:true},modular};
+ }
++// One bucket is one stored voxel unit (0.1 world units). Use the same
++// debit for players, gathering workers and wells; no resource-yield multiplier.
++export function takeSurfaceWater(s,x,y){
++ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return false;
++ if(looseWaterAt(s,x,y)>=1)return placeLooseWater(s,x,y,-1);
++ if(!consumeNativeWater(s,x,y,1))return false;
++ wakeVoxel(s,x,y);return true;
++}
+ function harvestResourcePatch(s,p,k,x,y,mode,works){
+  const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
+- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&waterAt(s,x,y)>0){
+-  if(waterAt(s,x,y)<1)return 'This source is dry.';
+-  if(looseWaterAt(s,x,y)>=1)placeLooseWater(s,x,y,-1);else consumeNativeWater(s,x,y,1);
+-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',1);return null;
+- }
+  if(kind==='stump'||kind==='sapling'){
+   if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
+   if(Number.isFinite(q.fellAt)&&s.time-q.fellAt<1.4)return 'Wait for the tree to finish falling.';
+@@ -725,9 +729,19 @@
+ }
+ function harvest(s,p,k,mode,works=false){
+  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+- const [x,y]=k.split(',').map(Number),pos={x:x+.5,y:y+.5};
+- const kindHere=resourceAt(s,x,y);
+- if(kindHere==='grass'&&mode!=='scoop'){
++ const [x,y]=k.split(',').map(Number);
++ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return 'Choose a nearby resource.';
++ const pos={x:x+.5,y:y+.5},kindHere=resourceAt(s,x,y);
++ const waterDraw=mode==='scoop'||!works&&(kindHere==='spring'&&mode!=='cap'||(!kindHere||kindHere==='clear')&&waterAt(s,x,y)>=1);
++ if(waterDraw){
++  // A spring has a visible mouth; a bucket dipped into open water targets
++  // the selected tile instead of a tree or plant offset within that tile.
++  const at=kindHere==='spring'?pos:{x:x+.5,y:y+.5};
++  if(distance(p,at)>1.7)return 'Walk within reach first.';
++  if(!takeSurfaceWater(s,x,y))return 'This source is dry.';
++  add(p.pack,'water',1);return null;
++ }
++ if(kindHere==='grass'){
+   if(distance(p,pos)>1.7)return 'Walk within reach first.';
+   const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
+   if(q.amount<1)return 'This grass is growing back.';
+@@ -740,15 +754,8 @@
+  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
+  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+  if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
+- if(mode!=='scoop'&&n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
+- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&(waterTile(t)||looseWaterAt(s,x,y))){
+-  if(!s.directed){if(!waterTile(t)&&kind!=='spring')return 'There is no water here.';add(p.pack,'water',yieldCount(s,3));return null;}
+-  const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
+-  const loose=Math.min(amount,looseWaterAt(s,x,y));
+-  if(loose)placeLooseWater(s,x,y,-loose);
+-  if(amount>loose)consumeNativeWater(s,x,y,amount-loose);
+-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
+- }
++ if(n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
++
+  if(kind==='tree'){
+   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,miningTool(p,'hatchet',3,2)));add(p.pack,'seed',yieldCount(s,1));return null;}
+   add(p.pack,'wood',yieldCount(s,1));add(p.pack,'seed',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;
+@@ -4141,8 +4148,14 @@
+  const item=COMMODITIES.includes(a.item)?a.item:null;
+  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
+  switch(type){
++ case 'drawWell':{
++  if(!canReachWell(s,p,b))return msg(false,'Stand beside an intact well, outdoors.');
++  if(!drawWell(s,p,b))return msg(false,'This well has run dry. It needs nearby freshwater to recharge.');
++  grant(s,p,2);eventPoint(s,'gather',p.x,p.y,b.x,b.y,null,'gather',true,'water');
++  return msg(true,'Drew one Water from the well.');
++ }
+  case 'door':{
+-  if(!s.directed||!b||b.type==='flag'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
++  if(!s.directed||!b||b.type==='flag'||b.type==='well'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
+   const door=b.door??={hp:45,open:false,locked:false};
+   if(door.hp<=0){err='The door has already been broken.';break;}
+   if(a.mode==='knock')return knockOnDoor(s,p,b);
+@@ -4493,6 +4506,64 @@
+  return err?msg(false,err):dialogue??msg(true,'');
+ }
+ 
++// A shallow well accesses local groundwater connected to a freshwater
++// intake. There is no separate infinite or duplicated stock: two wells
++// tapping the same water share precisely the same authoritative units.
++const wellSurvey=new WeakMap(),WELL_INTAKE_RADIUS=12;
++function wellIntakeEligible(s,b,x,y){
++ const t=terrain(s,x,y),q={x:x+.5,y:y+.5};
++ if(t==='ocean'||marineWaterAt(s,x,y,t)||!sameRealmLand(s,b,q)||distance(b,q)>WELL_INTAKE_RADIUS)return false;
++ const owner=sector(s,q.x,q.y);
++ return !owner||owner===b.flag;
++}
++function wellIntakeConnected(s,b,x,y){
++ if(!wellIntakeEligible(s,b,x,y))return false;
++ const head=groundHeight(s,b.x,b.y),sourceHeight=groundHeight(s,x+.5,y+.5);
++ if(sourceHeight>head+.7||head-sourceHeight>2.2)return false;
++ // A nearby channel across a high ridge is not hydraulically connected.
++ const dx=x+.5-b.x,dy=y+.5-b.y,dist=Math.hypot(dx,dy);
++ for(let step=1;step<dist;step+=1.25)
++  if(groundHeight(s,b.x+dx*step/dist,b.y+dy*step/dist)>Math.max(head,sourceHeight)+.58)return false;
++ return true;
++}
++export function wellWaterStatus(s,b){
++ if(b?.type!=='well'||!(b.hp>0)||b.buried)return null;
++ const prior=wellSurvey.get(b),map=s.mapRevision??0,liquid=s.waterRevision??0;
++ if(prior?.world===s&&prior.x===b.x&&prior.y===b.y&&prior.until>s.time){
++  if(prior.point){
++   const {x,y}=prior.point;
++   const units=waterAt(s,x,y);
++   if(prior.map===map&&units>=1&&wellIntakeEligible(s,b,x,y))return {x,y,units};
++  }else if(prior.map===map&&prior.liquid===liquid)return null;
++ }
++ // Only survey the geology of tiles that already hold actual water;
++ // share the Gatherer's bounded distance-ordered search cache.
++ const found=nearNode(s,b,'water',WELL_INTAKE_RADIUS,null,b.flag,null,(_q,x,y)=>wellIntakeConnected(s,b,x,y));
++ const point=found?{x:Math.floor(found.x),y:Math.floor(found.y)}:null;
++ wellSurvey.set(b,{world:s,x:b.x,y:b.y,until:s.time+(point?6:2),map,liquid,point});
++ return point?{...point,units:waterAt(s,point.x,point.y)}:null;
++}
++export function canReachWell(s,n,b){
++ if(!b||b.type!=='well'||b.hp<=0||b.buried||!n?.hp||n.ghost||n.inside||distance(n,b)>1.72)return false;
++ for(let i=1;i<=3;i++)if(wallBlocks(s,n.x+(b.x-n.x)*i/4,n.y+(b.y-n.y)*i/4))return false;
++ return true;
++}
++function drawWell(s,n,b){
++ if(!canReachWell(s,n,b))return false;
++ const q=wellWaterStatus(s,b);if(!q)return false;
++ const {x,y}=q;
++ if(!takeSurfaceWater(s,x,y))return false;
++ add(n.pack,'water',1);
++ return true;
++}
++function wellStand(s,n,b){
++ const heading=Math.atan2(n.y-b.y,n.x-b.x),length=b.radius+.25;
++ for(const k of [0,1,-1,2,-2,3,-3,4]){
++  const a=heading+k*Math.PI/4,q={x:b.x+Math.cos(a)*length,y:b.y+Math.sin(a)*length,hp:1};
++  if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,Math.floor(q.x),Math.floor(q.y))&&canReachWell(s,q,b))return {x:q.x,y:q.y};
++ }
++ return null;
++}
+ function provisioner(s,n,b,dt){
+  const bag=(n.pack.food??0)+(n.pack.water??0);
+  if(bag>=9||n.task?.kind==='supply-return'){
+@@ -4506,9 +4577,22 @@
+  // Balance the basket without waiting forever when one source is absent.
+  const waterFirst=(n.pack.water??0)<4&&(n.pack.water??0)<=(n.pack.food??0);
+  const order=waterFirst?['water','bush']:['bush','water'];
+- let kind=n.task?.kind,goal=(kind==='water'||kind==='bush')?n.task.goal:null;
++ let kind=n.task?.kind,goal=['water','bush','well-water'].includes(kind)?n.task.goal:null;
++ if(kind==='well-water'&&(!wellWaterStatus(s,s.buildings[goal?.well])||n.task.until<s.time)){
++  if(n.task.until<s.time)n.wellRetry=s.time+16;
++  n.task=null;goal=null;
++ }
+  if(!goal&&(n.resourceRetry??0)<=s.time){
+   for(const key of order){
++   if(key==='water'&&(n.wellRetry??0)<=s.time){
++    const wells=buildingsOf(s,'well',n.flag).filter(q=>distance(b,q)<=22&&wellWaterStatus(s,q))
++     .sort((a,z)=>distance(n,a)-distance(n,z)||a.id.localeCompare(z.id));
++    for(const q of wells){
++     const at=wellStand(s,n,q);if(!at)continue;
++     goal={...at,well:q.id};kind='well-water';break;
++    }
++    if(goal)break;
++   }
+    goal=nearNode(s,b,key,key==='water'?22:13,n.flag,null,key==='bush'?'food':null);
+    if(!goal&&key==='water')goal=nearNode(s,b,key,22,null,n.flag);
+    if(goal){kind=key;break;}
+@@ -4518,6 +4602,14 @@
+   if((n.resourceRetry??0)<=s.time)n.resourceRetry=s.time+1.65;
+   if(bag)n.task={kind:'supply-return'};else walk(s,n,atBuilding(b),dt);
+   return;
++ }
++ if(kind==='well-water'){
++  n.task={kind,goal,until:n.task?.kind===kind?n.task.until:s.time+35};
++  const well=s.buildings[goal.well];
++  if(!canReachWell(s,n,well)){walk(s,n,goal,dt);return;}
++  if((n.workAt??0)>s.time)return;
++  drawWell(s,n,well);
++  n.task=null;n.workAt=s.time+rate(s,1.35,'workSpeed');return;
+  }
+  n.task={kind,goal};
+  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -325,6 +325,20 @@
+  const mid=(head+.012+hash(s.seed,x,y,519)*.013)*reliefVertical(s);
+  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
+ }
++// Three subtle, advecting surface streaks per wet river tile. The signed
++// velocity comes from real transferred water, not the camera or wind.
++export function waterCurrentBands(s,x,y,time,motion=s.waterMotion?.[cellKey(x,y)]){
++ const flow=Math.min(1,motion?.flow??0),dx=motion?.x??0,dy=motion?.y??0,n=Math.hypot(dx,dy);
++ if(flow<.06||n<.01)return [];
++ const u=dx/n,v=dy/n,lines=[];
++ for(let i=0;i<3;i++){
++  const h=hash(s.seed,x,y,550+i),shift=h+time*(.27+flow*.95),pos=shift-Math.floor(shift);
++  const edge=(pos-.5)*.79,fade=Math.min(1,pos*7,(1-pos)*7);
++  const lo=(i-1)*.19+(h-.5)*.063,span=.12+.10*h;
++  lines.push({u,v,start:edge-span/2,end:edge+span/2,lo,hi:lo+.023,strength:Math.min(1,fade*(.28+flow*.64)),current:true});
++ }
++ return lines;
++}
+ export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
+  const strength=Math.min(1,Math.max(0,motion?.foam??0));
+  if(!(strength>=.07))return [];
+@@ -378,16 +392,16 @@
+    mesh.tri(wet[0].slice(0,3),wet[j].slice(0,3),wet[j+1].slice(0,3),tint,opacity);count++;
+   }
+   if(wet.length<3)continue;
+-  for(const {u,v,start,end,lo,hi,strength} of bands){
++  for(const {u,v,start,end,lo,hi,strength,current} of bands){
+    const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
+    const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
+    let foam=clipWaterPoly(wet,p=>across(p)-start);
+    foam=clipWaterPoly(foam,p=>end-across(p));
+    foam=clipWaterPoly(foam,p=>along(p)-lo);
+    foam=clipWaterPoly(foam,p=>hi-along(p));
+-   const tint=foamShades[Math.min(5,Math.round(strength*5))];
++   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
+    const raise=p=>[p[0],p[1],p[2]+.016];
+-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*.75);count++;}
++   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
+   }
+  }
+  return count;
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+@@ -20,7 +21,7 @@
+ import {partyPanel,readPartyInvite} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {enableBountifulResources,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+ import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadPlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+@@ -684,17 +685,17 @@
+   ...Object.values(s.ballistae).filter(authed).map(x=>({...x,sel:'ballista',label:'Mini-ballista',r:.5})),
+   ...(s.retribution?Object.values(s.roadJobs??{}).map(j=>workSite(s,j.id)).filter(Boolean).map(j=>({...j,sel:'project',r:.60})):[]),
+   ...Object.values(s.construction??{}).map(x=>({...x,sel:'project',label:display(x.type)+' site',r:x.radius+.18})),
+-  ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag'&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
++  ...Object.values(s.buildings).filter(b=>b.hp>0&&(b.type==='flag'||b.type==='well')&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.radius+.2}))
+  ];
+- for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
++ for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.type!=='well'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
+  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
+  const nodes=new Set();
+  function nodeCandidate(u,v,base=false){
+   const id=cellKey(u,v);
+   if(nodes.has(id)||!explored(eye,u,v))return;nodes.add(id);
+   const n=nodeAt(s,u,v),wet=looseWaterAt(s,u,v);
+-  if(n&&n!=='clear'||base&&(wet||waterTile(surfaceAt(s,u,v)))){
+-   const kind=!n||n==='clear'?'water':n;
++  if((n&&n!=='clear')||base&&(wet||waterTile(surfaceAt(s,u,v)))){
++   const kind=n==='spring'?'spring':(base&&wet>=1||!n||n==='clear')?'water':n;
+    candidates.push({x:u+.5,y:v+.5,id,sel:'node',label:display(kind),kind,r:.55,base});
+   }
+  }
+@@ -820,7 +821,7 @@
+  return dx*aim[0]+dy*aim[1]>=d*.57?d:Infinity;
+ }
+ function canGather(kind,x,y){
+- if(['water','spring'].includes(kind))return waterAt(s,x,y)>0;
++ if(['water','spring'].includes(kind))return waterAt(s,x,y)>=1;
+  const stock=resourceNodeAt(s,x,y);
+  if(stock)return stock.amount>0||kind==='stump'||kind==='sapling';
+  return !(['bush','stone'].includes(kind)&&s.nodes[cellKey(x,y)]?.ready>s.time);
+@@ -832,7 +833,7 @@
+   const d=inFront(eye,aim,x+.5,y+.5,reach);
+   if(!Number.isFinite(d)||!explored(eye,x,y))continue;
+   const id=cellKey(x,y),node=nodeAt(s,x,y),bare=!node||node==='clear';
+-  const kind=bare?(waterAt(s,x,y)>0?'water':null):node;
++  const kind=node==='spring'?'spring':looseWaterAt(s,x,y)>=1?'water':bare?(waterAt(s,x,y)>=1?'water':null):node;
+   if(!kind||!canGather(kind,x,y))continue;
+   found.push({x:x+.5,y:y+.5,id,sel:'node',kind,label:display(kind),d});
+  }
+@@ -853,7 +854,12 @@
+  gatherPending=true;
+  try{
+   const mode=node.kind==='tree'?'cut':['stump','sapling'].includes(node.kind)?'uproot':['water','spring'].includes(node.kind)?'scoop':undefined;
+-  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
++  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})})){
++   if(mode==='scoop'){
++    const {draws,amount}=waterHarvestInfo(s,Math.floor(node.x),Math.floor(node.y));
++    hint(draws?'Drew 0.1 water. '+amount.toFixed(1)+' left here.':'Drew the last 0.1 water from this tile.');
++   }else hint('Gathered from '+node.label.toLowerCase()+'.');
++  }
+  }finally{gatherPending=false;}
+ }
+ function primaryCombat(aim,meleeOnly=false){
+@@ -1011,8 +1017,10 @@
+  for(const q of Object.values(s.players))if(q.role!==role&&matchingHouseFloor(eye,q))consider(q,'partner',1.8);
+  for(const d of Object.values(s.drops))if(canReachCorpse(s,eye,d))consider(d,'corpse',1.7,{label:d.corpse.name+' · remains'});
+  if(!houseLevel(eye)){
+-  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0)
+-   consider(doorPoint(b),'door',1.2,{id:b.id});
++  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0){
++   if(b.type==='well'){if(canReachWell(s,eye,b))consider(b,'building',1.72,{label:'Well'});}
++   else consider(doorPoint(b),'door',1.2,{id:b.id});
++  }
+  }
+  return best;
+ }
+@@ -1029,10 +1037,10 @@
+  }
+  if(placing)return;
+  const manual=targetNow(),{eye,aim}=lookingAround();
+- const a=manual&&keyboardInteraction.has(manual.sel)&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
++ const a=manual&&(keyboardInteraction.has(manual.sel)||manual.sel==='building'&&canReachWell(s,eye,s.buildings[manual.id]))&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
+  const bed=s.retribution&&heroBed(s,eye);
+  if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
+- if(!a){hint('Face a door, a person, or remains within reach, then press E.');return;}
++ if(!a){hint('Face a door, a person, remains, or a well within reach, then press E.');return;}
+  return useTarget(a);
+ }
+ function useSelected(){
+@@ -1047,7 +1055,7 @@
+ async function useTarget(a){
+  if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
+  if(a.sel==='building'){
+-  if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
++  if(['tavern','well'].includes(s.buildings[a.id]?.type))return open('building',a.id);
+   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
+   return open('building',a.id);
+  }
+@@ -1225,6 +1233,12 @@
+    ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
+  }
++ if(b.type==='well'){
++  const intake=wellWaterStatus(s,b);
++  return '<p>A shallow well taps nearby freshwater for your Gatherers. One draw takes 0.1 depth from the linked supply.</p>'+
++   (intake?'<p>Current intake: '+intake.units+' draw'+(intake.units===1?'':'s')+' left. Another nearby intake may still have water.</p>':'<p>The well is dry. It needs a nearby connected freshwater source.</p>')+
++   (intake&&canReachWell(s,me(),b)?button('Draw 1 Water',{act:'drawWell',id:b.id}):'');
++ }
+  if(HOUSING.includes(b.type)){
+   const t=HOUSING[HOUSING.indexOf(b.type)+1],project=Object.values(s.construction??{}).find(q=>q.target===b.id);
+   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
+@@ -1757,6 +1771,7 @@
+   $('dialog').close();hint(act==='placement'?'Click a green site.':act==='zoning'?'Left-click adds a corner. Right-click removes it. E finalizes. Esc cancels.':'Click the '+placing.type+' start, then the endpoint.');return;
+  }
+  if(act==='goto'){action({action:'move',x:Number(a.x),y:Number(a.y)});$('dialog').close();pan=false;return;}
++ if(act==='drawWell'){const here=dialogContext;if(await action({action:act,id:a.id})&&dialogContext===here)body();return;}
+  if(act==='corpseLoot'||act==='harvestCorpse'){
+   const here=dialogContext,ok=await action({action:act,id:a.id,item:a.item,qty:Number(a.qty)||1,all:a.all==='yes',stack:a.stack==='yes'});
+   if(ok&&dialogContext===here)body();return;
+--- a/docs/realms/voxels.mjs
++++ b/docs/realms/voxels.mjs
+@@ -7,6 +7,18 @@
+ const vsStep=.42,vsBudget=42,vsEps=1e-8,vsSpillHops=48,vsSpillBudget=144;
+ const vsCardinal=[[0,-1],[-1,0],[1,0],[0,1]];
+ const voxelOffsets=[...vsCardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
++// Sub-tenth discharge is carried as a work credit, not as water. On a
++// coarse grid, resistance mainly comes from the bed/banks rather than
++// simulating molecular viscosity per voxel. The scaled rough-channel
++// approximation uses depth^(2/3)*sqrt(slope)/roughness: thin films have
++// more drag and steep/deep channels carry more water per update.
++const VS_RIVER_SLOPE=.0015,VS_RIVER_HEAD=.0006;
++export function riverPacketRate(depth,slope,diagonal=false){
++ if(!(depth>0&&slope>0))return 0;
++ const rough=.048+.035/(1+14*depth)+(diagonal?.008:0);
++ return Math.min(3,vsStep*2.2*Math.pow(Math.min(1.25,depth),2/3)*Math.sqrt(Math.min(.9,slope))/rough);
++}
++const riverGrade=(a,b)=>a.kind==='river'&&(b.kind==='river'||b.sea)&&a.bed-b.bed>=VS_RIVER_SLOPE;
+ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
+ const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
+ const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
+@@ -205,7 +217,7 @@
+  else placeLooseWater(s,x,y,-n);
+  erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
+  if(sink&&!returnOceanWater(s,n))return false;
+- carryWaterFlow(s,x,y,u,v,drop,sink);
++ carryWaterFlow(s,x,y,u,v,drop,sink,terrain(s,x,y)==='river'&&(sink||terrain(s,u,v)==='river'),n);
+  return true;
+ }
+ function vsSill(s,a,b){
+@@ -317,12 +329,12 @@
+    if((f.front[id]??-1)>=f.tick)continue;
+    const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
+    if(head===null||voxelObstruction(s,u,v,null,false))continue;
+-   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v)};
+-   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y)});
++   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
++   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
+    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
+     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+-    if(b.bed>a.bed+vsEps||head-other<=VOXEL_HEIGHT+vsEps)return false;
++    if(b.bed>a.bed+vsEps||head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
+     return head>waterEdgeRim(s,a,b,column)+vsEps;
+    })){wakeVoxel(s,u,v);woke++;}
+   }
+@@ -344,6 +356,8 @@
+ // cannot jump a second tile that same pass.
+ function vsWaterPass(s,cells,budget){
+  const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
++ const flow=s.voxelFlow,riverCredits=flow.riverCredits??={};
++ let riverCreditCount=Object.keys(riverCredits).length;
+  const water=(x,y)=>{
+   const id=cellKey(x,y);let q=cache.get(id);if(q)return q;
+   const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
+@@ -383,18 +397,36 @@
+    const sill=waterEdgeRim(s,a,b,water);
+    if(head<=sill+vsEps)continue;
+    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
+-   if(head-target<=VOXEL_HEIGHT+vsEps)continue;
++   const downhill=riverGrade(a,b);
++   if(head-target<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)continue;
+    const lift=waterKineticHead(s,x,y,dx,dy);
+    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
+-   candidates.push({b,sill,target,pressure,diagonal:!!(dx&&dy)});
+-  }
+-  candidates.sort((u,v)=>u.target-v.target||u.b.bed-v.b.bed||v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
++   candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy)});
++  }
++  // Follow a real open channel instead of skating sideways over a bank
++  // on marginal head. A lower bank can still flood once actually overtopped.
++  candidates.sort((u,v)=>Number(v.downhill)-Number(u.downhill)||u.target-v.target||u.b.bed-v.b.bed||
++   v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
++  const preferred=candidates[0],metered=a.kind==='river'&&!!preferred?.downhill;
++  let quota=Infinity,credit=0;
++  if(metered){
++   const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
++   const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
++   const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
++   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
++   // Persist a shallow active channel through the front rotation, never
++   // minting volume. Credit is pruned with the bounded terrain front.
++   if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
++  }
+   let sent=0;
+   const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
+   const send=(z)=>{
+-   const {b,sill,diagonal}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
++   const {b,sill,diagonal,downhill}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
+    const drop=from-target,rim=Math.max(sill,b.bed);
+-   if(sent>=stock||drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps||
++   // Flood overflow must still clear the bank and one whole packet. It
++   // does not become an artificial side entrance at low-flow heights.
++   if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
++   if(sent>=stock||sent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
+       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
+    const clears=from>rim+VOXEL_HEIGHT+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+@@ -416,7 +448,15 @@
+    }
+    if(send(z)&&!lowest)lowest=z;
+   }
+-  if(!sent)waterReflectFlow(s,x,y);
++  if(metered){
++   if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
++    if(!riverCredits[id])riverCreditCount++;
++    riverCredits[id]={credit:Math.min(.999,Math.max(0,credit-sent)),tick:flow.tick};
++   }
++  }else{
++   if(riverCredits[id]){delete riverCredits[id];riverCreditCount--;}
++   if(!sent)waterReflectFlow(s,x,y);
++  }
+  }
+  // Debit the ocean catchments independently of new arrivals; they cannot
+  // reinject the finite stock into another terrestrial tile.
+@@ -526,6 +566,7 @@
+  }
+  if(!keys.length&&!urgent.length){f.cursor=0;return {water:0,solid:0};}
+  f.tick++;
++ if(f.tick%12===0)for(const [id,q] of Object.entries(f.riverCredits??{}))if(!Object.hasOwn(f.front,id)||f.tick-q.tick>36)delete f.riverCredits[id];
+  let solid=0;
+  const earth=new Set(),work=urgent.map(key=>{const [x,y]=key.split(',').map(Number);return {x,y,key};}),
+   immediate=new Set(urgent),n=Math.min(vsBudget-urgent.length,keys.length);
+--- a/docs/realms/waves.mjs
++++ b/docs/realms/waves.mjs
+@@ -23,6 +23,7 @@
+  return s.waterWaves;
+ }
+ const waveCounts=new WeakMap();
++const WAVE_CURRENT_CELLS=224,WAVE_CURRENT_DURATION=3.8;
+ function waveCount(w){
+  let n=waveCounts.get(w.cells);
+  if(n===undefined){n=Object.keys(w.cells).length;waveCounts.set(w.cells,n);}
+@@ -83,9 +84,25 @@
+  const b=wavePartner(s,x,y);
+  if(b)kickFace(w,b,{x,y},Math.min(.045,.014*units));
+ }
+-export function carryWaterFlow(s,x,y,u,v,drop,toSea){
++// Relax neighbouring velocity gradients and damp bed-adjacent motion;
++ // deep ocean waves retain momentum much longer than a shallow film.
++export function waterMomentumRetention(depth,river,sea=false){
++  if(sea)return .992;
++  const drag=(river?.037:.019)/(1+Math.max(0,depth)*5);
++  return .992-drag;
++ }
++ function registerRiverCurrent(s,w,id,dx,dy,drop,units){
++  const list=w.currents??={};const prior=list[id];
++  if(!prior&&Object.keys(list).length>=WAVE_CURRENT_CELLS)return;
++  const d=Math.hypot(dx,dy)||1,rate=Math.min(1,.17+Math.max(0,drop)*1.22+units*.105);
++  const hold=prior&&s.time-prior.at<1.6?.40:0;
++  const u=dx/d*(1-hold)+(prior?.x??0)*hold,v=dy/d*(1-hold)+(prior?.y??0)*hold;
++  list[id]={x:u,y:v,speed:rate*(1-hold)+(prior?.speed??0)*hold,at:s.time};
++ }
++export function carryWaterFlow(s,x,y,u,v,drop,toSea,river=false,units=1){
+  const w=waveState(s);if(!w)return;
+  const a=cellKey(x,y),b=cellKey(u,v),dx=u-x,dy=v-y,incident=w.momentum[a];
++ if(river){registerRiverCurrent(s,w,a,dx,dy,drop,units);if(!toSea&&!w.currents?.[b])registerRiverCurrent(s,w,b,dx,dy,drop,units);}
+  const energy=waveClamp((incident?.energy??0)+Math.max(0,drop)*.37-Math.max(0,-drop)*.88,0,.13);
+  if(Object.hasOwn(w.momentum,b)||Object.keys(w.momentum).length<WAVE_MAX_CELLS)w.momentum[b]={dx,dy,energy};
+  if(!looseWaterAt(s,x,y))delete w.momentum[a];
+@@ -224,9 +241,20 @@
+   if(!crest&&foam<.04)continue;
+   out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy};
+  }
++ for(const [id,c] of Object.entries(w.currents??{})){
++  const age=s.time-c.at;
++  if(age>WAVE_CURRENT_DURATION){delete w.currents[id];continue;}
++  const d=Math.hypot(c.x,c.y);if(d<.15)continue;
++  const flow=waveRound(c.speed*Math.min(1,(WAVE_CURRENT_DURATION-age)/1.1),.08);
++  if(flow<.08)continue;
++  // Bulk direction, from measured transfers, is independent of
++  // reflected short waves. Both clients consume the same sparse rows.
++  const row=out[id]??={crest:0,foam:0,x:0,y:0};
++  Object.assign(row,{x:waveRound(c.x/d,.05),y:waveRound(c.y/d,.05),flow});
++ }
+  const older=Object.keys(prior),now=Object.keys(out);
+  if(older.length!==now.length||now.some(id=>{
+-  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.lift!==undefined;
++  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.flow!==b.flow||a.lift!==undefined;
+  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
+ }
+ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
+@@ -246,7 +274,7 @@
+   const id=cellKey(x,y);let v=cache.get(id);if(v)return v;
+   const {floor,kind}=geometry.tile(x,y),sea=marineWaterAt(s,x,y,kind,floor);
+   const head=waterSurfaceLevel(s,x,y,floor,kind,sea);
+-  v={x,y,id,floor,head,sea};cache.set(id,v);return v;
++  v={x,y,id,floor,head,sea,river:kind==='river'};cache.set(id,v);return v;
+  };
+  const closed=(x,y,from)=>{
+   const id=cellKey(x,y)+(from?'>'+cellKey(from.x,from.y):'');
+@@ -290,7 +318,17 @@
+    const b=bedAt(q.x+dx,q.y+dy),n=w.cells[b.id];if(!n||!linked(a,b))continue;
+    const id=faceKey(a,b).id,da=a.head-a.floor,db=b.head-b.floor;
+    const depth=Math.min(da,db);
+-   const rate=waveClamp((w.faces[id]??0)*.992+(before[a.id]-before[b.id])*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
++   const river=a.river||b.river,sea=a.sea&&b.sea,last=w.faces[id]??0;
++   const retain=waterMomentumRetention(depth,river,sea);
++   let shear=0;
++   // Explicit, small lateral momentum diffusion on already moving wet
++   // faces. Bed drag dissipates motion; this term evens velocity shear.
++   if(!sea&&last)for(const side of [-1,1]){
++    const neighbor=w.faces[cellKey(a.x+side*dy,a.y+side*dx)+(dx?':e':':s')];
++    if(neighbor) shear+=(neighbor-last)*(river?.019:.011);
++   }
++   const crestPressure=(before[a.id]-before[b.id]);
++   const rate=waveClamp(last*retain+shear+crestPressure*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
+    const amount=rate>=0?Math.min(rate,Math.max(0,da*.84+next[a.id]),Math.max(0,WAVE_MAX_CREST-next[b.id])):
+     -Math.min(-rate,Math.max(0,db*.84+next[b.id]),Math.max(0,WAVE_MAX_CREST-next[a.id]));
+    if(Math.abs(amount)<.000006)continue;
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1514,6 +1514,14 @@
+ }
+ export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
+ export function waterAt(s,x,y){return nativeWaterAt(s,x,y)+looseWaterAt(s,x,y);}
++// Display the same discrete stock that the gather action debits. Surface
++// height can vary with the bed, current and tides independently of that stock.
++export function waterHarvestInfo(s,x,y){
++ x=Math.floor(x);y=Math.floor(y);
++ const draws=Math.max(0,Math.floor(waterAt(s,x,y))),kind=terrain(s,x,y);
++ const type=marineWaterAt(s,x,y,kind)?'sea':kind==='river'?'river':nodeAt(s,x,y)==='spring'?'spring':'pool';
++ return {type,draws,amount:draws/10,drawSize:VOXEL_HEIGHT};
++}
+ export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
+  const edited=s.voxelStrata?.[cellKey(x,y)]?.[level];
+  if(edited)return edited;
+--- a/host/public/realms/architecture.mjs
++++ b/host/public/realms/architecture.mjs
+@@ -8,6 +8,7 @@
+  house:['House','gable',0,'#d2b897','#9e5848'],
+  home:['Home','jetty',0,'#c8ac85','#854941'],
+  gatherer:['Gatherer','shed',.25,'#baaa7a','#86845b'],
++ well:['Well','open',0,'#aaa490','#5b8891'],
+  lumber:['Lumberyard','shed',0,'#a17751','#966440'],
+  mine:['Mineshaft','turf',.38,'#827a71','#6a734e'],
+  store:['Storehouse','barn',0,'#b0946a','#7e7955'],
+@@ -72,6 +73,7 @@
+  return s>0&&a>w-s-pad&&b>h-s-pad&&Math.abs(a+b-(w+h-s))<pad*Math.SQRT2;
+ }
+ export function entranceSign(b){
++ if(b?.type==='well')return null;
+  const style=architectureStyles[b.type];
+  if(b.hp<=0||b.buried||b.noSign||b.type==='flag'||!style)return null;
+  const label=style[0],a=Number.isFinite(b.angle)?b.angle:(b.facing??0)*Math.PI/2;
+--- a/host/public/realms/assets3d.mjs
++++ b/host/public/realms/assets3d.mjs
+@@ -636,6 +636,21 @@
+   mesh.quad([b.x,b.y+.032,h+1.00],[b.x+.51,b.y+.055,h+1.02],[b.x+.55,b.y+.04,h+1.34],[b.x,b.y+.032,h+1.39],shade(c,-.09));
+   return;
+  }
++ if(type==='well'){
++  const outer=.57,inner=.40,tall=.37;
++  for(let i=0;i<12;i++){
++   const angle=i*Math.PI/6,next=(i+1)*Math.PI/6;
++   const make=(r,z,theta)=>at([Math.cos(theta)*r,Math.sin(theta)*r,z]);
++   const col=['#918c80','#a39b88','#8d8576'][i%3];
++   mesh.quad(make(outer,0,angle),make(outer,0,next),make(outer,tall,next),make(outer,tall,angle),col);
++   mesh.quad(make(outer,tall,angle),make(outer,tall,next),make(inner,tall,next),make(inner,tall,angle),'#beb59e');
++   mesh.quad(make(inner,tall,angle),make(inner,tall,next),make(inner,.08,next),make(inner,.08,angle),'#536064');
++  }
++  prism(mesh,b.x,b.y,h+.08,.39,.39,.39,.39,.013,'#548889',12,a,'#668e90');
++  box(-.46,0,.18,.10,.11,1.07,'#785537');box(.46,0,.18,.10,.11,1.07,'#785537');
++  box(0,0,1.12,1.10,.075,.09,'#976b46');box(0,0,.39,.024,.025,.76,'#ba9f68');
++  box(0,0,.32,.16,.17,.14,'#795334');return;
++ }
+  if(type==='tent'){
+   const c=Math.cos(a),z=Math.sin(a),vtx=(u,v,t)=>[b.x+u*c-v*z,b.y+u*z+v*c,h+t];
+   const tall=1.28,cloth=mixColor(['#c6a777','#ab8b73','#bca175','#a9a28b'][v]??'#c6a777','#e8e6dc',snow*.42);
+--- a/host/public/realms/field-buildings.mjs
++++ b/host/public/realms/field-buildings.mjs
+@@ -1,6 +1,6 @@
+ import {BUILD,HOUSING,JOBS,MILITARY,structureLabor,display} from './rules.mjs';
+ import {realmOption,realmCost} from './world.mjs';
+-import {usesConstruction,REALM_PLAY_RATE} from './sim.mjs';
++import {usesConstruction,REALM_PLAY_RATE,wellWaterStatus} from './sim.mjs';
+ import {industryRecipes} from './industry.mjs';
+ 
+ const buildingPurpose=Object.freeze({
+@@ -9,7 +9,8 @@
+  hovel:'A permanent dwelling with room for two residents. Upgrade an existing Tent on suitable ground.',
+  house:'A two-story dwelling. Upgrade an existing Hovel on suitable ground.',
+  home:'The largest residential upgrade, with three stories. Upgrade an existing House on suitable ground.',
+- gatherer:'A Gatherer brings food and water to the settlement from nearby sources.',
++ gatherer:'A Gatherer brings food and water to the settlement. Workers prefer available settlement wells when collecting water.',
++ well:'A shallow well draws from nearby connected freshwater. Players and Gatherers share the same finite supply; rain or river flow can replenish it.',
+  lumber:'A Forester cuts nearby trees and delivers timber. Stumps that remain in the ground can regrow.',
+  mine:'A Miner extracts stone and ore for construction and metalwork.',
+  store:'A Porter collects supply piles and brings them here. The settlement draws on this stock for construction, trade and daily work.',
+@@ -104,6 +105,9 @@
+   if(entity?.id&&!stage)stats.push(['Recruits',String(people.filter(n=>n.unit?.base===entity.id).length)]);
+  }
+  if(key==='flag'&&entity?.id&&!stage)stats.push(['Claimed chunks',String(Object.values(s.claims??{}).filter(id=>id===entity.id).length)]);
++ if(key==='well'&&entity&&!stage){
++  const intake=wellWaterStatus(s,entity);stats.push(['Current intake',intake?intake.units+' draws, 0.1 per draw':'Dry']);
++ }
+  if(key==='bank'&&entity&&!stage&&entity.stock)stats.push(['Gold in bank',String(entity.stock.gold??0)]);
+  const recipes=industryRecipes(key);
+  if(recipes.length){
+--- a/host/public/realms/field-guide.mjs
++++ b/host/public/realms/field-guide.mjs
+@@ -2,7 +2,7 @@
+ import {BUILD,STATS,WEAPONS,display} from './rules.mjs';
+ import {INDUSTRY_RECIPES,LOCKPICK_SKILL_TEXT} from './industry.mjs';
+ import {GEAR_PARTS,GEAR_RUNES} from './gear.mjs';
+-import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
++import {REALM_BIOMES,REALM_FLORA,REALM_OPTIONS,realmOption,realmBiomeAt,groundHeight,waterAt,waterHarvestInfo,nodeAt,roadAt,roadTier,terrain,distance,cellKey,realmClimate} from './world.mjs';
+ import {residentFavor,workSite,roomAt,houseSpec,canTakeDrop,canUseBed,REALM_PLAY_RATE} from './sim.mjs';
+ import {describeRealmBuilding} from './field-buildings.mjs';
+ import {describeRealmItem,describeRealmAbility} from './field-items.mjs';
+@@ -171,7 +171,12 @@
+     ['Time remaining',q.labor!=null?'~'+number(Math.max(0,q.labor-(q.work??0))/Math.max(.025,realmOption(s,'workSpeed'))/REALM_PLAY_RATE)+' sec of work':null]]);
+  }
+  if(sel==='node'){
+-  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=q?.kind??o.kind??nodeAt(s,x,y);
++  const x=Math.floor(o.x),y=Math.floor(o.y),q=resourceNodeAt(s,x,y),k=o.kind==='water'?'water':q?.kind??o.kind??nodeAt(s,x,y);
++  if(k==='water'||k==='spring'){
++   const water=waterHarvestInfo(s,x,y),labels={spring:'Spring',river:'River water',sea:'Seawater',pool:'Water pool'};
++   const desc=water.draws?'Draw one bucket at a time. Each bucket removes 0.1 from this supply.':'Dry. There is nothing to draw until water returns.';
++   return {...caption(labels[water.type],desc,[['Water available',water.amount.toFixed(1)],['Draws left',water.draws]]),key:'node:'+id};
++  }
+   const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
+    tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
+    bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
+--- a/host/public/realms/gameplay-guide.mjs
++++ b/host/public/realms/gameplay-guide.mjs
+@@ -5,7 +5,7 @@
+ <ol><li><strong>Fill your pack.</strong> Gather food and water first. Wood, stone, and fiber are useful whether you plan to trade, craft, or build.</li><li><strong>Find a settlement.</strong> Open <strong>Quests → Travel leads</strong> if you don’t know where to go. Follow a road, speak to a resident, and ask if they need anything.</li><li><strong>Choose your next step.</strong> Build up favor with someone you want to recruit, visit a staffed shop to outfit yourself, or open <strong>Build</strong> and place a claim flag on neutral ground.</li></ol>
+ </details>
+ <details><summary>Explore and survive</summary>
+-<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather from bushes and fresh water sources, or buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
++<ul><li>Fog of war lifts as you travel. Explore farms, villages, towns, and cities across a seeded world. Roads and bridges connect parts of the realm; previously charted ground stays mapped.</li><li>Food and water keep you alive. Click or tap a fallen hostile to open its loot inventory. A hunted animal also lets you harvest Meat one portion at a time. Gather food from bushes, or draw a bucket from fresh surface water. Each draw removes 0.1 from that tile’s supply. The Field Guide shows how many draws remain. You can also buy provisions from staffed markets and taverns. Use supplies from <strong>Inventory</strong>. <strong>Pack as provisions</strong> turns one gathered fruit into one ration for cooking, trading, or town stores.</li><li>Chop trees for wood and leave the stump if you want the tree to regrow. Gather stone and ores, and gather grass or harvest a stripped bush for fiber. Resource types vary by biome, and a node can run out.</li><li>Take shelter as the weather changes. The realm goes through spring, summer, fall, and winter, with rain, snow, storms, and shifting tides. Rest in a public bed or an available bed you own. In co-op, time speeds up only when everyone is asleep.</li><li>Use <strong>Inspect terrain</strong> to check a tile’s height and material. You can dig individual tiles, add dirt or stone, and pour water. Water flows into lower ground; earthquakes can reshape the terrain.</li></ul>
+ </details>
+ <details><summary>Fight and develop your character</summary>
+ <ul><li>Hostiles rise from level 1 to 10 by winning fights and surviving. Gold sparks mark the alpha leading a wild pack. An elite can command a scouting or raiding regiment without replacing a living Orc chieftain.</li><li>Choose melee weapons such as staves, axes, swords, or iron knuckles; use bows, crossbows, or a deployable mini-ballista at range; or equip a wand, runed staff, or grimoire for magic. Ranged weapons need matching ammunition.</li><li>A melee swing hits during the animation, in the direction you face at contact. Arrows, bolts, and spell projectiles travel through the world and can miss. Block to spend stamina instead of taking the hit; if you run out, you can’t keep blocking.</li><li>Buy spell scrolls where stocked, learn them through <strong>Inventory</strong>, and select an attack spell in the <strong>Spellbook</strong>. Ember Orb bursts on impact, while Aether Lance is a focused shot. <strong>Heal</strong> and <strong>Shield</strong> are separate field actions and use mana.</li><li>Spend points in <strong>SPECIAL</strong>. Raising a stat to <strong>4</strong> unlocks its move: Mighty Blow, Eagle Eye, Second Wind, Rally, Arcane Surge, Fleet Step, or Fortune. Use unlocked moves from the action bar or <strong>Shift + 1–7</strong>.</li><li>If your character falls, the realm continues. Start a new character or, if you have an eligible living advisor from one of your settlements, continue as that advisor. The fallen character’s carried belongings do not transfer to the next character.</li></ul>
+@@ -14,7 +14,7 @@
+ <ul><li>Speak to residents for work, directions, trade, and quests. You can take supply, hunt, and survey jobs; track accepted quests in the <strong>Quest Journal</strong>. Allied settlements can send requests through messengers. Use the <strong>Town ledger</strong> and <strong>Chronicle</strong> to follow local and campaign developments.</li><li>Earn personal favor by completing quests and giving gifts. A resident who trusts you may join your party. Employed residents need more trust, and some cannot leave an active duty.</li><li>To settle a companion, talk to them near a town you own and choose <strong>Release from party</strong>. They’ll take a free bed if there is one. If all beds are occupied, they’ll stay, look for a vacancy, and remain available for a job. Use <strong>Reserve as my home</strong> on an eligible dwelling if you want to keep it for yourself.</li><li>Open a door and walk inside to use services. Workers may not be at their counters outside work hours. If the door is locked, knock and wait for an answer, use a lockpick if you have one, or break the door down. Residents’ beds and belongings are private.</li></ul>
+ </details>
+ <details><summary>Build and run a settlement</summary>
+-<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
++<ul><li>A finished <strong>claim flag</strong> establishes your faction. Choose its name and color. In <strong>Build</strong>, use the placement preview to check the ground. Clear obstructions and level the site where needed. Buildings, roads, bridges, and walls need labor; projects that need materials don’t finish until those materials reach the site.</li><li>Build <strong>housing</strong>, a <strong>Storehouse</strong>, and a <strong>Gatherer</strong> for your first settlement. Build a <strong>Well</strong> within reach of nearby freshwater so Gatherers can draw from it rather than walking to the bank or pool. Click or tap the well to draw Water yourself. Unload supplies from your pack at a construction site, then work beside it. A staffed <strong>Construction Hut</strong> lets builders carry materials from the storehouse and finish projects themselves.</li><li>Talk to residents to assign jobs. Gatherers collect food and water, foresters cut wood, miners bring up stone and ore, and porters move supplies to storage. An <strong>advisor</strong> can help with housing and jobs, make recommendations, and adjust recruitment. You can also manage those decisions yourself.</li><li>A <strong>Blacksmith</strong> can help you craft parts and assemble weapons, armor, and tools. Parts affect the finished gear’s stats and rarity. Add runes, repair equipment, or commission a smith to make higher-grade gear. Other workshops turn raw materials into goods such as planks, leather, cloth, metalwork, and prepared food.</li><li>Run trade through <strong>Markets</strong>, bring money into town through the <strong>Bank</strong>, or run a <strong>Tavern</strong> that serves travelers and attracts adventurers. Staff and stock matter. Consult the Town ledger to see what’s missing and what’s already underway.</li></ul>
+ </details>
+ <details><summary>Defend, negotiate, or go to war</summary>
+ <ul><li>Staff barracks, archery ranges, and universities to build melee, ranged, and magic companies. Muster troops at your flag. Select a company with <strong>1</strong>, <strong>2</strong>, or <strong>3</strong>, then order <strong>Charge</strong> (<strong>Shift + C</strong>), <strong>Hold</strong> (<strong>G</strong>), or <strong>Follow</strong> (<strong>F</strong>). Touch players can use <strong>Menu → Companies</strong>.</li><li>Town guards patrol in pairs and call nearby allies for help. Captains can muster defenders, and staffed taverns can send adventuring parties after threats. Hostile bands also roam, call for help, and can found or expand camps. Clear a hostile camp’s defenders before trying to claim its flag.</li><li>Speak to another settlement through its flag to trade gifts or negotiate. Towns can form alliances and fight wars of their own. A raid or relief expedition can play out without you choosing to intervene.</li></ul>
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 067">067</span><span>Elite Hostiles</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 068">068</span><span>Wells &amp; River Currents</span></summary>
++<ul><li>Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.</li><li>Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.</li><li>Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 067">067</span><span>Elite Hostiles</span></summary>
+ <ul><li>Hostiles level through kills and survival to level 10. Health, damage, and movement scale gradually, capped at 1.5 times base.</li><li>Veteran Orcs can take charge of leaderless parties. Elites under a chief lead scouting and raiding regiments. Wild alphas have gold sparks and can recruit or fight rival packs of their own kind.</li><li>Click or tap a fallen hostile to loot its belongings. Harvest finite portions of Meat from hunted wildlife.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 066">066</span><span>Timber Camps</span></summary>
+ <ul><li>At a new faction site, Goblins clear resources together before raising the wooden claim flag. The Orcs remain the fighting force.</li><li>Goblin settlements build tents and basic wooden structures, assign jobs and claim open tents as they grow. They do not build stone structures or upgrade housing.</li><li>If founding fails, the warband packs up and resumes scouting instead of staying frozen at an empty camp.</li></ul></details>
+--- a/host/public/realms/render.mjs
++++ b/host/public/realms/render.mjs
+@@ -11,7 +11,7 @@
+ import {roadLinePoints} from './road-alignment.mjs';
+ import {exactRoadAt,REALM_BIOMES,REALM_FLORA,realmBiomeAt,SIDE,chunkAt,terrain,hash,resourceNodeAt,roadAt,roadTier,roadGeometryAt,STREET_WIDTH,sitesFor,waterTile,cellKey,distance,surfaceAt,marineWaterAt,tideLevel,waterSurfaceLevel,waterAt,voxelType,realmClimate,realmNightShade,realmCalendarTime,DAY} from './world.mjs';
+ import {explored,constructionCarriers,roomBounds,doorPoint,inRoom,buildingAngle,houseSpec,houseLevel,matchingHouseFloor,yardPropAt} from './sim.mjs';
+-import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
++import {tileElevation,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,waterBlend,waterBlendDuration,waterSightSnapshot,waterMix,regionMapStamp,bridgeRenderCell} from './terrain3d.mjs';
+ const seasonGround=[
+  {sand:'#b8aa83',grass:'#759258',forest:'#4a754c',hill:'#86815e',peak:'#92968a'},
+  {sand:'#c4ae7c',grass:'#858a52',forest:'#52734a',hill:'#93835c',peak:'#a09b83'},
+@@ -94,7 +94,7 @@
+  const u=parseInt(a.slice(1),16),v=parseInt(b.slice(1),16);
+  return '#'+[16,8,0].map(k=>Math.round(((u>>k)&255)*(1-t)+((v>>k)&255)*t).toString(16).padStart(2,'0')).join('');
+ }
+-const roofs={gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
++const roofs={well:'#83a4a2',gatherer:'#809860',flag:'#d6a25f',tent:'#d3b473',hovel:'#9f7653',house:'#a4754a',home:'#b96e4e',lumber:'#b18c5b',mine:'#6b7485',store:'#8c7e56',market:'#bd7854',bank:'#a49673',tavern:'#874931',smith:'#826971',barracks:'#a54e43',range:'#7f913e',university:'#7779a4',tower:'#9da6a3'};
+ const br={gatherer:'❋',flag:'⚑',tent:'⌂',builder:'⚒',hovel:'⌂',house:'⌂',home:'⌂',lumber:'Ⅱ',mine:'⛏',store:'▣',market:'✦',bank:'◎',tavern:'♨',smith:'⚒',barracks:'✶',range:'⌖',university:'✧',tower:'▥'};
+ const roads={dirt:'#ab936a',wood:'#97654e',stone:'#b1ad9c'};
+ function dot(ctx,x,y,r,col){ctx.fillStyle=col;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}
+@@ -252,6 +252,16 @@
+   stroke(ctx,x,y+r*.46,x,y-r*.75,'#e3c68d',Math.max(1,r*.12));shape(ctx,[[x,y-r*.74],[x+r*.8,y-r*.61],[x+r*.55,y-r*.36],[x,y-r*.38]],b.factionColor??'#eb9966');return;
+  }
+  ellipse(ctx,x,y+r*.42,r,r*.44,'#14221db7');
++ if(b.type==='well'){
++  ellipse(ctx,x,y+r*.17,r*.78,r*.59,'#736f68');
++  ellipse(ctx,x,y-r*.03,r*.76,r*.54,'#bcb098');
++  ellipse(ctx,x,y-r*.04,r*.53,r*.34,'#293c3c');
++  ellipse(ctx,x,y+r*.01,r*.42,r*.23,'#649896');
++  stroke(ctx,x-r*.57,y+r*.20,x-r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
++  stroke(ctx,x+r*.57,y+r*.20,x+r*.57,y-r*.67,'#76533d',Math.max(1,r*.13));
++  stroke(ctx,x-r*.63,y-r*.65,x+r*.63,y-r*.65,'#aa8253',Math.max(1,r*.17));
++  stroke(ctx,x,y-r*.64,x,y+r*.12,'#c7af86',Math.max(.7,r*.06));return;
++ }
+  if(b.type==='tent'){
+   shape(ctx,[[x-r*.82,y+r*.40],[x,y-r*.65],[x+r*.82,y+r*.42]],'#cbb381');
+   shape(ctx,[[x-r*.28,y+r*.42],[x,y-r*.17],[x+r*.24,y+r*.42]],'#423937');return;
+@@ -581,11 +591,11 @@
+  ctx.fillStyle=gradient;ctx.fillRect(0,0,cam.w,cam.h);ctx.restore();
+ }
+ const waters2d=new WeakMap();
+-const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0};
+-const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.baked===b.baked;
++const EMPTY_2D_WATER={depth:0,foam:0,x:0,y:0,visible:0,crest:0,flow:0};
++const equalWaterStyle=(a,b)=>a.depth===b.depth&&a.foam===b.foam&&a.x===b.x&&a.y===b.y&&a.visible===b.visible&&a.crest===b.crest&&a.flow===b.flow&&a.baked===b.baked;
+ function waterStyle(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+- return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
++ return {depth:waterMix(a.depth,b.depth,t),foam:waterMix(a.foam,b.foam,t),flow:waterMix(a.flow??0,b.flow??0,t),crest:waterMix(a.crest??0,b.crest??0,t),x:waterMix(a.x,b.x,t),y:waterMix(a.y,b.y,t),visible:waterMix(a.visible,b.visible,t),baked:b.baked??a.baked};
+ }
+ function drawMovingWater(canvas,ctx,s,p,cam,time,atlas){
+  const z=cam.scale,w=cam.w,h=cam.h;
+@@ -609,7 +619,7 @@
+    const kind=base!==null?terrain(s,x,y):null;
+    const baked=kind!==null&&(marineWaterAt(s,x,y,kind,bed)&&(s.directed||kind==='ocean')||
+      kind==='river'&&!s.waterFeeds&&!s.waters?.[id]&&!s.voxelWater?.[id]);
+-   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
++   const to=base!==null&&first.has(id)?{depth:Math.max(0,base-bed+(m?.crest??0)),baked,crest:m?.crest??0,foam:m?.foam??0,flow:m?.flow??0,x:m?.x??0,y:m?.y??0,visible:1}:EMPTY_2D_WATER;
+    if(old&&equalWaterStyle(old.to,to)){cells.set(id,old);continue;}
+    const from=old?waterStyle(old.from,old.to,waterBlend(time,old.start,old.duration)):previous?.sight(x,y)?EMPTY_2D_WATER:to;
+    if(!from.visible&&!to.visible)continue;
+@@ -643,6 +653,10 @@
+    const cross=(start+end)*.5,sx=tx+(.5+u*cross)*z,sy=ty+(.5+v*cross)*z;
+    stroke(ctx,sx-v*lo*z,sy+u*lo*z,sx-v*hi*z,sy+u*hi*z,'rgba(228,248,239,'+Math.min(.95,.23+strength*.71)+')',Math.max(.65,z*(end-start)));
+   }
++  if(z>=7&&sample.flow>=.06)for(const {u,v,start,end,lo,hi,strength} of waterCurrentBands(s,x,y,time,sample)){
++   const offset=(lo+hi)*.5,sx=tx+(.5-v*offset)*z,sy=ty+(.5+u*offset)*z;
++   stroke(ctx,sx+u*start*z,sy+v*start*z,sx+u*end*z,sy+v*end*z,'rgba(201,239,251,'+(strength*.57)+')',Math.max(.65,z*(hi-lo)));
++  }
+   ctx.globalAlpha=1;
+  }
+ }
+@@ -866,7 +880,7 @@
+    if(story===null){if(b.type==='tent')building(ctx,b,x,y,z);else houseRoof(ctx,b,x,y,z,c.snowCover,spec);}
+    else floorPlan(ctx,b,x,y,z,time,spec,story);
+   }else if(z<7)dot(ctx,x,y,Math.max(2,z*.36),(b.type==='flag'?heraldry.banner(b.id)?.color:null)??roofs[b.type]??architectureStyle(b).tiles);
+-  else if(s.directed&&b.type!=='flag'&&b.hp>0){
++  else if(s.directed&&b.type!=='flag'&&b.type!=='well'&&b.hp>0){
+    if(show)floorPlan(ctx,b,x,y,z,time);else houseRoof(ctx,b,x,y,z,c.snowCover,null);
+   }else building(ctx,b.type==='flag'?{...b,factionColor:heraldry.banner(b.id)?.color}:b,x,y,z);
+  }
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -11,7 +11,7 @@
+ import {explored,houseSpec,houseLevel,matchingHouseFloor,constructionCarriers,yardPropAt} from './sim.mjs';
+ import {houseView,drawSky,drawRallyCall,makeGroundShading} from './render.mjs';
+ import {resourceVisualScale,addFallingTreeModel,TREE_FALL_SECONDS,addLandscapeModel,addActorModel,addBuildingModel,addWorldProp,addYardProp,drawEntrancePlaque} from './assets3d.mjs';
+-import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
++import {ROOM_HEIGHT,reliefVertical,tileElevation,reliefHeight,reliefProject,reliefCenter,stitchedRelief,joinedWaterCorner,reliefDiamond,waterDiamond,waterRenderHead,waterBlend,waterBlendDuration,waterMix,waterFacets,waterColor,waterOpacity,waterFoamBands,waterCurrentBands,RELIEF_BATCH,reliefBudget,createReliefSchedule,bridgeRenderCell,bridgeSurfaceFaces,reliefTravelHeight,perspectiveBasis,perspectiveSpace,VIEW_NEAR,VIEW_FAR} from './terrain3d.mjs';
+ 
+ const rgbCache=new Map();
+ function rgb(hex){
+@@ -105,7 +105,7 @@
+  attribute vec4 fromColor; attribute vec4 toColor;
+  attribute vec4 foamDirection; attribute vec4 foamStrength;
+  uniform vec3 eye; uniform vec2 unit; uniform mediump vec3 ambient; uniform float phase;
+- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
++ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
+  ${lensGLSL}
+  void main(){
+   float z=mix(surface.z,surface.w,phase);
+@@ -114,11 +114,11 @@
+   depth=z-bed.x;loc=bed.yzw;foamWorld=mod(floor(surface.xy-bed.yz),32.)+bed.yz;
+   shade=mix(fromColor.rgb,toColor.rgb,phase)*ambient;
+   fill=mix(fromColor.a,toColor.a,phase);
+-  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));
++  foam=vec3(mix(foamDirection.xy,foamDirection.zw,phase),mix(foamStrength.x,foamStrength.y,phase));riverSpeed=mix(foamStrength.z,foamStrength.w,phase);
+  }`;
+  const fluidFragment=`precision mediump float;
+- varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld;
+- uniform mediump vec3 ambient; uniform mediump vec3 fogSky; varying mediump float horizon;
++ varying mediump vec3 shade; varying mediump float fill; varying mediump float depth; varying mediump vec3 loc; varying mediump vec3 foam; varying mediump vec2 foamWorld; varying mediump float riverSpeed;
++ uniform mediump vec3 ambient; uniform mediump vec3 fogSky; uniform mediump float currentClock; varying mediump float horizon;
+  ${mistGLSL}
+  float band(float a,float l,float h){return smoothstep(l-.012,l+.012,a)*(1.-smoothstep(h-.012,h+.012,a));}
+  void main(){
+@@ -138,6 +138,16 @@
+    float body=smoothstep(.045,.45,foam.z)*(head*(.46+.54*speck)+trail*speck*.76);
+    color=mix(color,vec3(.91,.97,.97)*ambient,min(.96,body)*smoothstep(0.,.034,depth));
+   }
++  if(riverSpeed>.06&&length(foam.xy)>.04){
++   vec2 dir=normalize(foam.xy),cross=vec2(-dir.y,dir.x);
++   float travel=dot(dir,foamWorld),lane=dot(cross,foamWorld);
++   float shear=sin(lane*19.+loc.z*3.);
++   float run=fract(travel*1.63-currentClock*(.33+riverSpeed*.8)+shear*.26);
++   float gleam=smoothstep(.13,.26,run)*(1.-smoothstep(.30,.48,run));
++   float thread=1.-smoothstep(.10,.35,abs(sin(lane*21.+loc.z*5.)));
++   float softEdge=(1.-smoothstep(.38,.55,max(abs(loc.x),abs(loc.y))));
++   color=mix(color,vec3(.72,.92,.98)*ambient,gleam*thread*softEdge*min(.42,.12+riverSpeed*.38));
++  }
+   color=mix(color,fogSky,smoothstep(16.,35.,horizon)*.91);
+   // Feather the contact in world units, so shallow faces do not form
+   // blue fringes on dry ground at eye height. Volume remains unchanged.
+@@ -148,7 +158,7 @@
+  gl.attachShader(fluid,compile(gl.FRAGMENT_SHADER,fluidFragment));gl.linkProgram(fluid);
+  if(!gl.getProgramParameter(fluid,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(fluid));
+  const attrs=['surface','bed','fromColor','toColor','foamDirection','foamStrength'].map(name=>gl.getAttribLocation(fluid,name));
+- const [fe,fu,fa,fp]=['eye','unit','ambient','phase'].map(name=>gl.getUniformLocation(fluid,name));
++ const [fe,fu,fa,fp,fc]=['eye','unit','ambient','phase','currentClock'].map(name=>gl.getUniformLocation(fluid,name));
+  const lenses=[program,fluid].map(p=>['perspective','look','fogSky','worldMist','fogRoll'].map(k=>gl.getUniformLocation(p,k)));
+  const setLens=(i,b,cam,sky,time)=>{
+   const [perspective,look,fog,mist,roll]=lenses[i],f=cam.mist;
+@@ -218,7 +228,7 @@
+    for(const q of activeGround)draw(q.buffer,q.count);draw(terrain,count);for(const w of waters.values())draw(w.buffer,w.count);
+    draw(objects,upload(objects,scene,gl.STREAM_DRAW));
+    if(!fluidBatches.size)return true;
+-   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);
++   gl.useProgram(fluid);setLens(1,basis,cam,sky,time);gl.uniform1f(fc,time%240);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+    gl.uniform3f(fe,cam.x,cam.y,cam.h3??0);gl.uniform2f(fu,2*cam.scale/cam.w,2*cam.scale/cam.h);gl.uniform3f(fa,...rgb);
+    for(const [id,w] of fluidBatches){
+@@ -532,7 +542,7 @@
+  const m=s.waterMotion?.[cellKey(x,y)],bed=tileElevation(s,x,y);
+  return {z:shape?shape.map(p=>p[2]):ground.map(p=>p[2]-DRY_GAP),
+   depth:shape?Math.max(0,(waterSurfaceLevel(s,x,y,bed,kind)??bed)-bed):0,
+-  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
++  foam:[m?.x??0,m?.y??0,shape?m?.foam??0:0,shape?m?.flow??0:0],sea:shape&&marineWaterAt(s,x,y,kind,bed)?1:0};
+ }
+ function sampleBetween(a,b,t){
+  if(t===0||a===b)return a;if(t===1)return b;
+@@ -556,19 +566,20 @@
+    for(const i of [f,(f+1)%4,4]){
+     const [u,v,b]=ground[i];
+     values.push(u,v,from.z[i],to.z[i],b,u-x-.5,v-y-.5,variant,fromColor[0]*lf,fromColor[1]*lf,fromColor[2]*lf,fa,
+-     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.sea??0,to.sea??0);
++     toColor[0]*lt,toColor[1]*lt,toColor[2]*lt,ta,from.foam[0],from.foam[1],to.foam[0],to.foam[1],from.foam[2],to.foam[2],from.foam[3]??0,to.foam[3]??0);
+    }
+   }
+  }
+  return values;
+ }
+-function bakeFluid(s,pairs,t){
++function bakeFluid(s,pairs,t,time=0){
+  const mesh=new RealmMesh();mesh.layer=1;
+  for(const {ground,from,to,x,y} of pairs.values()){
+   const m=sampleBetween(from,to,t);
+   if(!m.z.some((z,i)=>z>ground[i][2]))continue;
+   const shape=ground.map(([u,v],i)=>[u,v,m.z[i]]);
+-  const bands=waterFoamBands(s,x,y,{x:m.foam[0],y:m.foam[1],foam:m.foam[2]});
++  const motion={x:m.foam[0],y:m.foam[1],foam:m.foam[2],flow:m.foam[3]};
++  const bands=[...waterFoamBands(s,x,y,motion),...waterCurrentBands(s,x,y,time,motion)];
+   waterFacets(mesh,x,y,shape,ground,m.depth,bands,reliefVertical(s),true);
+  }
+  return mesh;
+@@ -598,7 +609,7 @@
+   if(shape||old){
+    const ground=reliefDiamond(s,x,y),to=fluidSample(s,x,y,ground,shape,t);
+    const from=old?sampleBetween(old.from,old.to,priorPhase):
+-    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0]}:to;
++    seen?.(x,y)&&shape?{z:ground.map(p=>p[2]-DRY_GAP),depth:0,foam:[0,0,0,0]}:to;
+    if(shape||from.z.some((z,i)=>z>ground[i][2])){
+     pairs.set(id,{x,y,from,to,ground,variant:hash(s.seed,x,y,522)});
+     if(!fluidEqual(from,to))changed=true;
+@@ -680,7 +691,7 @@
+     }
+    }
+    for(const [id,m] of Object.entries(s.waterMotion??{}))if(sampled(id)){
+-    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0].join('/'));
++    motions.set(id,[m.crest??0,m.lift??0,m.foam??0,m.x??0,m.y??0,m.flow??0].join('/'));
+    }
+    const touched=id=>{
+     const [x,y]=id.split(',').map(Number);affectWaterBatches(dirty,x,y);
+@@ -721,7 +732,7 @@
+     }else if(q.duration&&(active.has(b)||active.size<8)){
+      active.set(b,{q,step:-1});
+     }else{
+-     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1));
++     active.delete(b);backend.setFluid?.(b,null);backend.setWater(b,bakeFluid(s,q.pairs,1,time));
+     }
+    }
+ 
+@@ -731,7 +742,7 @@
+   for(const [b,a] of active){
+    const phase=waterBlend(time,a.q.start,a.q.duration),step=Math.floor((time-a.q.start)*16);
+    if(step===a.step&&phase!==1)continue;
+-   backend.setWater(b,bakeFluid(s,a.q.pairs,phase));a.step=step;
++   backend.setWater(b,bakeFluid(s,a.q.pairs,phase,time));a.step=step;
+    if(phase===1)active.delete(b);
+   }
+   for(const [b,q] of packets){
+--- a/host/public/realms/rules.mjs
++++ b/host/public/realms/rules.mjs
+@@ -42,6 +42,7 @@
+  house:['House',{wood:15,stone:9},1.2,4],
+  home:['Home',{wood:19,stone:15},1.3,6],
+  gatherer:['Gatherer',{wood:6,stone:3},1.30],
++ well:['Well',{wood:6,stone:10},.78],
+  lumber:['Lumberyard',{wood:8,stone:3},1.25],
+  mine:['Mineshaft',{wood:8,stone:5},1.15],
+  store:['Storehouse',{wood:7,stone:4},1.2],
+@@ -66,7 +67,7 @@
+  farmstead:['Farmstead',{wood:10,stone:6},1.40]
+ };
+ // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
+-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
++const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+ export const structureLabor=type=>BUILD_LABOR[type]??16;
+ export const HOUSING=['tent','hovel','house','home'];
+ export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -105,7 +105,8 @@
+  const tree=()=>resourceTreeBlocks(s,x,y);
+  if(!s.directed)return tree()||!!buildingAt(s,x,y,.11,except);
+  const b=(candidates??nearbyBuildings(s,x,y)).find(o=>o.hp>0&&o.id!==except&&o.type!=='flag'&&(o.x-x)**2+(o.y-y)**2<(o.radius*1.09+.21)**2);
+- if(b&&b.type!=='flag'){
++ if(b?.type==='well'&&distance(b,{x,y})<b.radius*.72)return true;
++ if(b&&b.type!=='flag'&&b.type!=='well'){
+   const bounds=roomBounds(b),{u,v}=roomLocal(b,x,y);
+   if(architectureWallAt(bounds,u,v,passableDoor(b)))return true;
+   if(architectureContains(bounds,u,v))return false;
+@@ -137,7 +138,7 @@
+  const [dx,dy]=dirOf(b);return {x:b.x+u*dx-v*dy,y:b.y+u*dy+v*dx};
+ }
+ export function doorPoint(b,offset=0){return roomWorld(b,roomBounds(b).w+offset,0);}
+-export function inRoom(b,x,y){const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
++export function inRoom(b,x,y){if(b.type==='well')return false;const {u,v}=roomLocal(b,x,y);return architectureContains(roomBounds(b),u,v);}
+ export function roomAt(s,x,y){
+  return nearbyBuildings(s,x,y).find(b=>b.type!=='flag'&&b.hp>0&&Math.abs(b.x-x)<b.radius*1.1&&Math.abs(b.y-y)<b.radius*1.1&&inRoom(b,x,y))??null;
+ }
+@@ -701,13 +702,16 @@
+  const effects=gearStats(modular),base=WEAPONS[k];
+  return {w:{...base,damage:effects.damage,range:effects.reach,modular:true},modular};
+ }
++// One bucket is one stored voxel unit (0.1 world units). Use the same
++// debit for players, gathering workers and wells; no resource-yield multiplier.
++export function takeSurfaceWater(s,x,y){
++ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return false;
++ if(looseWaterAt(s,x,y)>=1)return placeLooseWater(s,x,y,-1);
++ if(!consumeNativeWater(s,x,y,1))return false;
++ wakeVoxel(s,x,y);return true;
++}
+ function harvestResourcePatch(s,p,k,x,y,mode,works){
+  const q=resourceNodeAt(s,x,y,works?{raw:true}:undefined),kind=q?.kind,amount=q?.amount??0;
+- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&waterAt(s,x,y)>0){
+-  if(waterAt(s,x,y)<1)return 'This source is dry.';
+-  if(looseWaterAt(s,x,y)>=1)placeLooseWater(s,x,y,-1);else consumeNativeWater(s,x,y,1);
+-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',1);return null;
+- }
+  if(kind==='stump'||kind==='sapling'){
+   if(mode!=='uproot')return 'Uproot this stump to clear the ground.';
+   if(Number.isFinite(q.fellAt)&&s.time-q.fellAt<1.4)return 'Wait for the tree to finish falling.';
+@@ -762,9 +766,20 @@
+ }
+ function harvest(s,p,k,mode,works=false){
+  if(!/^-?\d+,-?\d+$/.test(k))return 'Choose a nearby resource.';
+- const [x,y]=k.split(',').map(Number),kindHere=resourceAt(s,x,y);
++ const [x,y]=k.split(',').map(Number);
++ if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||Math.abs(x)>1e8||Math.abs(y)>1e8)return 'Choose a nearby resource.';
++ const kindHere=resourceAt(s,x,y);
+  const pos=!kindHere||kindHere==='clear'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y);
+- if(kindHere==='grass'&&mode!=='scoop'){
++ const waterDraw=mode==='scoop'||!works&&(kindHere==='spring'&&mode!=='cap'||(!kindHere||kindHere==='clear')&&waterAt(s,x,y)>=1);
++ if(waterDraw){
++  // A spring has a visible mouth; a bucket dipped into open water targets
++  // the selected tile instead of a tree or plant offset within that tile.
++  const at=kindHere==='spring'?pos:{x:x+.5,y:y+.5};
++  if(distance(p,at)>1.7)return 'Walk within reach first.';
++  if(!takeSurfaceWater(s,x,y))return 'This source is dry.';
++  add(p.pack,'water',1);return null;
++ }
++ if(kindHere==='grass'){
+   if(distance(p,pos)>1.7)return 'Walk within reach first.';
+   const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
+   if(q.amount<1)return 'This grass is growing back.';
+@@ -777,15 +792,8 @@
+  if(s.settlementGen>=3)return harvestResourcePatch(s,p,k,x,y,mode,works);
+  const kind=works?resourceAt(s,x,y):nodeAt(s,x,y),t=surfaceAt(s,x,y),n=s.nodes[k];
+  if(!kind&&!waterTile(t)&&!looseWaterAt(s,x,y))return 'Nothing to gather here.';
+- if(mode!=='scoop'&&n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
+- if(mode==='scoop'||kind==='spring'&&mode!=='cap'||(!kind||kind==='clear')&&(waterTile(t)||looseWaterAt(s,x,y))){
+-  if(!s.directed){if(!waterTile(t)&&kind!=='spring')return 'There is no water here.';add(p.pack,'water',yieldCount(s,3));return null;}
+-  const amount=Math.min(yieldCount(s,3),waterAt(s,x,y));if(!amount)return 'This source is dry.';
+-  const loose=Math.min(amount,looseWaterAt(s,x,y));
+-  if(loose)placeLooseWater(s,x,y,-loose);
+-  if(amount>loose)consumeNativeWater(s,x,y,amount-loose);
+-  wakeVoxel(s,x,y);markWaterChanged(s);add(p.pack,'water',amount);return null;
+- }
++ if(n?.ready>s.time&&!['cut','uproot','haul','cap'].includes(mode))return 'This resource is still replenishing.';
++
+  if(kind==='tree'){
+   if(mode==='cut'){s.nodes[k]={kind:'stump',ready:0};bumpMap(s);add(p.pack,'wood',yieldCount(s,miningTool(p,'hatchet',3,2)));add(p.pack,'seed',yieldCount(s,1));return null;}
+   add(p.pack,'wood',yieldCount(s,1));add(p.pack,'seed',yieldCount(s,1));s.nodes[k]={kind,ready:s.time+rate(s,14,'resourceRegrow')};return null;
+@@ -4261,8 +4269,14 @@
+  const item=COMMODITIES.includes(a.item)?a.item:null;
+  const qty=Number.isInteger(a.qty)&&a.qty>0&&a.qty<=500?a.qty:1;
+  switch(type){
++ case 'drawWell':{
++  if(!canReachWell(s,p,b))return msg(false,'Stand beside an intact well, outdoors.');
++  if(!drawWell(s,p,b))return msg(false,'This well has run dry. It needs nearby freshwater to recharge.');
++  grant(s,p,2);eventPoint(s,'gather',p.x,p.y,b.x,b.y,null,'gather',true,'water');
++  return msg(true,'Drew one Water from the well.');
++ }
+  case 'door':{
+-  if(!s.directed||!b||b.type==='flag'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
++  if(!s.directed||!b||b.type==='flag'||b.type==='well'||b.hp<=0||p.ghost||p.houseRamp!=null||houseLevel(p)||distance(p,doorPoint(b))>1.2){err='Move next to the door at street level.';break;}
+   const door=b.door??={hp:45,open:false,locked:false};
+   if(door.hp<=0){err='The door has already been broken.';break;}
+   if(a.mode==='knock')return knockOnDoor(s,p,b);
+@@ -4619,6 +4633,64 @@
+  return err?msg(false,err):dialogue??msg(true,'');
+ }
+ 
++// A shallow well accesses local groundwater connected to a freshwater
++// intake. There is no separate infinite or duplicated stock: two wells
++// tapping the same water share precisely the same authoritative units.
++const wellSurvey=new WeakMap(),WELL_INTAKE_RADIUS=12;
++function wellIntakeEligible(s,b,x,y){
++ const t=terrain(s,x,y),q={x:x+.5,y:y+.5};
++ if(t==='ocean'||marineWaterAt(s,x,y,t)||!sameRealmLand(s,b,q)||distance(b,q)>WELL_INTAKE_RADIUS)return false;
++ const owner=sector(s,q.x,q.y);
++ return !owner||owner===b.flag;
++}
++function wellIntakeConnected(s,b,x,y){
++ if(!wellIntakeEligible(s,b,x,y))return false;
++ const head=groundHeight(s,b.x,b.y),sourceHeight=groundHeight(s,x+.5,y+.5);
++ if(sourceHeight>head+.7||head-sourceHeight>2.2)return false;
++ // A nearby channel across a high ridge is not hydraulically connected.
++ const dx=x+.5-b.x,dy=y+.5-b.y,dist=Math.hypot(dx,dy);
++ for(let step=1;step<dist;step+=1.25)
++  if(groundHeight(s,b.x+dx*step/dist,b.y+dy*step/dist)>Math.max(head,sourceHeight)+.58)return false;
++ return true;
++}
++export function wellWaterStatus(s,b){
++ if(b?.type!=='well'||!(b.hp>0)||b.buried)return null;
++ const prior=wellSurvey.get(b),map=s.mapRevision??0,liquid=s.waterRevision??0;
++ if(prior?.world===s&&prior.x===b.x&&prior.y===b.y&&prior.until>s.time){
++  if(prior.point){
++   const {x,y}=prior.point;
++   const units=waterAt(s,x,y);
++   if(prior.map===map&&units>=1&&wellIntakeEligible(s,b,x,y))return {x,y,units};
++  }else if(prior.map===map&&prior.liquid===liquid)return null;
++ }
++ // Only survey the geology of tiles that already hold actual water;
++ // share the Gatherer's bounded distance-ordered search cache.
++ const found=nearNode(s,b,'water',WELL_INTAKE_RADIUS,null,b.flag,null,(_q,x,y)=>wellIntakeConnected(s,b,x,y));
++ const point=found?{x:Math.floor(found.x),y:Math.floor(found.y)}:null;
++ wellSurvey.set(b,{world:s,x:b.x,y:b.y,until:s.time+(point?6:2),map,liquid,point});
++ return point?{...point,units:waterAt(s,point.x,point.y)}:null;
++}
++export function canReachWell(s,n,b){
++ if(!b||b.type!=='well'||b.hp<=0||b.buried||!n?.hp||n.ghost||n.inside||distance(n,b)>1.72)return false;
++ for(let i=1;i<=3;i++)if(wallBlocks(s,n.x+(b.x-n.x)*i/4,n.y+(b.y-n.y)*i/4))return false;
++ return true;
++}
++function drawWell(s,n,b){
++ if(!canReachWell(s,n,b))return false;
++ const q=wellWaterStatus(s,b);if(!q)return false;
++ const {x,y}=q;
++ if(!takeSurfaceWater(s,x,y))return false;
++ add(n.pack,'water',1);
++ return true;
++}
++function wellStand(s,n,b){
++ const heading=Math.atan2(n.y-b.y,n.x-b.x),length=b.radius+.25;
++ for(const k of [0,1,-1,2,-2,3,-3,4]){
++  const a=heading+k*Math.PI/4,q={x:b.x+Math.cos(a)*length,y:b.y+Math.sin(a)*length,hp:1};
++  if(!blocked(s,q.x,q.y)&&!wetPlacementTile(s,Math.floor(q.x),Math.floor(q.y))&&canReachWell(s,q,b))return {x:q.x,y:q.y};
++ }
++ return null;
++}
+ function provisioner(s,n,b,dt){
+  const bag=(n.pack.food??0)+(n.pack.water??0);
+  if(bag>=9||n.task?.kind==='supply-return'){
+@@ -4632,9 +4704,22 @@
+  // Balance the basket without waiting forever when one source is absent.
+  const waterFirst=(n.pack.water??0)<4&&(n.pack.water??0)<=(n.pack.food??0);
+  const order=waterFirst?['water','bush']:['bush','water'];
+- let kind=n.task?.kind,goal=(kind==='water'||kind==='bush')?n.task.goal:null;
++ let kind=n.task?.kind,goal=['water','bush','well-water'].includes(kind)?n.task.goal:null;
++ if(kind==='well-water'&&(!wellWaterStatus(s,s.buildings[goal?.well])||n.task.until<s.time)){
++  if(n.task.until<s.time)n.wellRetry=s.time+16;
++  n.task=null;goal=null;
++ }
+  if(!goal&&(n.resourceRetry??0)<=s.time){
+   for(const key of order){
++   if(key==='water'&&(n.wellRetry??0)<=s.time){
++    const wells=buildingsOf(s,'well',n.flag).filter(q=>distance(b,q)<=22&&wellWaterStatus(s,q))
++     .sort((a,z)=>distance(n,a)-distance(n,z)||a.id.localeCompare(z.id));
++    for(const q of wells){
++     const at=wellStand(s,n,q);if(!at)continue;
++     goal={...at,well:q.id};kind='well-water';break;
++    }
++    if(goal)break;
++   }
+    goal=nearNode(s,b,key,key==='water'?22:13,n.flag,null,key==='bush'?'food':null);
+    if(!goal&&key==='water')goal=nearNode(s,b,key,22,null,n.flag);
+    if(goal){kind=key;break;}
+@@ -4644,6 +4729,14 @@
+   if((n.resourceRetry??0)<=s.time)n.resourceRetry=s.time+1.65;
+   if(bag)n.task={kind:'supply-return'};else walk(s,n,atBuilding(b),dt);
+   return;
++ }
++ if(kind==='well-water'){
++  n.task={kind,goal,until:n.task?.kind===kind?n.task.until:s.time+35};
++  const well=s.buildings[goal.well];
++  if(!canReachWell(s,n,well)){walk(s,n,goal,dt);return;}
++  if((n.workAt??0)>s.time)return;
++  drawWell(s,n,well);
++  n.task=null;n.workAt=s.time+rate(s,1.35,'workSpeed');return;
+  }
+  n.task={kind,goal};
+  if(distance(n,goal)>1.2){walk(s,n,goal,dt);return;}
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -328,6 +328,20 @@
+  const mid=head*reliefVertical(s);
+  return [[x,y,corner(x,y)],[x+1,y,corner(x+1,y)],[x+1,y+1,corner(x+1,y+1)],[x,y+1,corner(x,y+1)],[x+.5,y+.5,mid]];
+ }
++// Three subtle, advecting surface streaks per wet river tile. The signed
++// velocity comes from real transferred water, not the camera or wind.
++export function waterCurrentBands(s,x,y,time,motion=s.waterMotion?.[cellKey(x,y)]){
++ const flow=Math.min(1,motion?.flow??0),dx=motion?.x??0,dy=motion?.y??0,n=Math.hypot(dx,dy);
++ if(flow<.06||n<.01)return [];
++ const u=dx/n,v=dy/n,lines=[];
++ for(let i=0;i<3;i++){
++  const h=hash(s.seed,x,y,550+i),shift=h+time*(.27+flow*.95),pos=shift-Math.floor(shift);
++  const edge=(pos-.5)*.79,fade=Math.min(1,pos*7,(1-pos)*7);
++  const lo=(i-1)*.19+(h-.5)*.063,span=.12+.10*h;
++  lines.push({u,v,start:edge-span/2,end:edge+span/2,lo,hi:lo+.023,strength:Math.min(1,fade*(.28+flow*.64)),current:true});
++ }
++ return lines;
++}
+ export function waterFoamBands(s,x,y,motion=s.waterMotion?.[cellKey(x,y)]){
+  const strength=Math.min(1,Math.max(0,motion?.foam??0));
+  if(!(strength>=.07))return [];
+@@ -382,16 +396,16 @@
+    mesh.tri(a.slice(0,3),b.slice(0,3),c.slice(0,3),tint,opacity*coverage);count++;
+   }
+   if(wet.length<3)continue;
+-  for(const {u,v,start,end,lo,hi,strength} of bands){
++  for(const {u,v,start,end,lo,hi,strength,current} of bands){
+    const across=p=>(p[0]-x-.5)*u+(p[1]-y-.5)*v;
+    const along=p=>-(p[0]-x-.5)*v+(p[1]-y-.5)*u;
+    let foam=clipWaterPoly(wet,p=>across(p)-start);
+    foam=clipWaterPoly(foam,p=>end-across(p));
+    foam=clipWaterPoly(foam,p=>along(p)-lo);
+    foam=clipWaterPoly(foam,p=>hi-along(p));
+-   const tint=foamShades[Math.min(5,Math.round(strength*5))];
++   const tint=current?'#b7e3ed':foamShades[Math.min(5,Math.round(strength*5))];
+    const raise=p=>[p[0],p[1],p[2]+.016];
+-   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*.75);count++;}
++   for(let j=1;j+1<foam.length;j++){mesh.tri(raise(foam[0]),raise(foam[j]),raise(foam[j+1]),tint,opacity*(current?strength*.65:.75));count++;}
+   }
+  }
+  return count;
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -1,3 +1,4 @@
++import {canReachWell,wellWaterStatus} from './sim.mjs';
+ import {installReleaseNotices} from './release-notices.mjs';
+ import {createRealmHover} from './hover-card.mjs';
+ import {realmControlCard,realmWorldCard} from './field-guide.mjs';
+@@ -20,7 +21,7 @@
+ import {partyPanel,readPartyInvite,shortInviteCode,partyInviteOutput} from './party-ui.mjs';
+ import {ASHEN_REPOSITORY} from './radio.mjs';
+ import {hubQuestOffers,validateHubQuests} from './campaign.mjs';
+-import {REALM_BIOMES,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
++import {REALM_BIOMES,enableWildernessGrowth,enableBountifulResources,enableFloatObjects,resourcePosition,placementWallRun,REALM_FLORA,realmBiomeAt,SIDE,DAY,CURRENT_REALM_GEN,realmCalendarTime,realmClimate,terrain,chunkAt,sitesFor,nearSites,waterTile,nodeAt,resourceNodeAt,cellKey,distance,wallRun,roadTier,STREET_WIDTH,groundHeight,foundationFootprint,REALM_OPTIONS,realmOption,setRealmOptions,realmCost,waterAt,waterHarvestInfo,looseWaterAt,voxelType,surfaceAt} from './world.mjs';
+ import {STATS,GEAR,WEAPONS,REALM_SPELLS,BUILD,structureLabor,JOBS,MILITARY,HOUSING,COMMODITIES,display} from './rules.mjs';
+ import {successionAdvisors,residentFavor,residentPartyReadiness,residentGiftReadyAt,RESIDENT_GIFT_ITEMS,canUseBed,canTakeDrop,canReachCorpse,ownsProperty,createRealm,advanceRestingRealm,applyRealm,usesConstruction,REALM_PLAY_RATE,reveal,explored,isNight,buildingsOf,predictRealmGoal,replayRealmMotion,stopRealmStride,enableDirector,enableHostileFrontier,enableRetribution,workSite,heroBed,enableLivingFrontier,enableSlowerClock,roomAt,doorPoint,houseSpec,houseLevel,matchingHouseFloor,realmEditStock,realmCustomEvent,applyRealmCreationOptions,realmTradePrice,realmCommissionSeconds,previewCombatCue,combatIsHot,setRealmFacing,inspectStructurePlacement,inspectRoadTile,inspectRoadStart,inspectRoadPlacement,inspectSeedPlacement,inspectLoosePlacement,industryEarthMaterial} from './sim.mjs';
+ import {drawRealm} from './render.mjs';
+@@ -768,17 +769,17 @@
+   ...Object.values(s.ballistae).filter(authed).map(x=>({...x,sel:'ballista',label:'Mini-ballista',r:.5})),
+   ...(s.retribution?Object.values(s.roadJobs??{}).map(j=>workSite(s,j.id)).filter(Boolean).map(j=>({...j,sel:'project',r:.60})):[]),
+   ...Object.values(s.construction??{}).map(x=>({...x,sel:'project',label:display(x.type)+' site',r:x.radius+.18})),
+-  ...Object.values(s.buildings).filter(b=>b.hp>0&&b.type==='flag'&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.type==='flag'?b.radius+.2:.4}))
++  ...Object.values(s.buildings).filter(b=>b.hp>0&&(b.type==='flag'||b.type==='well')&&authed(b)).map(b=>({...b,sel:'building',label:display(b.type),r:b.radius+.2}))
+  ];
+- for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
++ for(const b of Object.values(s.buildings))if(b.type!=='flag'&&b.type!=='well'&&b.hp>0&&!houseLevel(eye)){const d=doorPoint(b);candidates.push({...d,id:b.id,sel:'door',label:display(b.type)+' door',r:.65});}
+  const q=sitesFor(s,...chunkAt(pt.x,pt.y));if(q&&!s.directed)candidates.push({...q,sel:'site',label:q.name,r:2.45});
+  const nodes=new Set();
+  function nodeCandidate(u,v,base=false){
+   const id=cellKey(u,v);
+   if(nodes.has(id)||!explored(eye,u,v))return;nodes.add(id);
+   const n=nodeAt(s,u,v),wet=looseWaterAt(s,u,v);
+-  if(n&&n!=='clear'||base&&(wet||waterTile(surfaceAt(s,u,v)))){
+-   const kind=!n||n==='clear'?'water':n;
++  if((n&&n!=='clear')||base&&(wet||waterTile(surfaceAt(s,u,v)))){
++   const kind=n==='spring'?'spring':(base&&wet>=1||!n||n==='clear')?'water':n;
+    const pos=kind==='water'?{x:u+.5,y:v+.5}:resourcePosition(s,u,v);
+    candidates.push({...pos,id,sel:'node',label:display(kind),kind,r:.55,base:base&&(!s.floatObjects||kind==='water')});
+   }
+@@ -906,7 +907,7 @@
+  return dx*aim[0]+dy*aim[1]>=d*.57?d:Infinity;
+ }
+ function canGather(kind,x,y){
+- if(['water','spring'].includes(kind))return waterAt(s,x,y)>0;
++ if(['water','spring'].includes(kind))return waterAt(s,x,y)>=1;
+  const stock=resourceNodeAt(s,x,y);
+  if(stock)return stock.amount>0||kind==='stump'||kind==='sapling';
+  return !(['bush','stone'].includes(kind)&&s.nodes[cellKey(x,y)]?.ready>s.time);
+@@ -917,7 +918,7 @@
+  for(let y=Math.floor(eye.y-reach);y<=Math.floor(eye.y+reach);y++)for(let x=Math.floor(eye.x-reach);x<=Math.floor(eye.x+reach);x++){
+   if(!explored(eye,x,y))continue;
+   const id=cellKey(x,y),node=nodeAt(s,x,y),bare=!node||node==='clear';
+-  const kind=bare?(waterAt(s,x,y)>0?'water':null):node;
++  const kind=node==='spring'?'spring':looseWaterAt(s,x,y)>=1?'water':bare?(waterAt(s,x,y)>=1?'water':null):node;
+   if(!kind||!canGather(kind,x,y))continue;
+   const pt=kind==='water'?{x:x+.5,y:y+.5}:resourcePosition(s,x,y),d=inFront(eye,aim,pt.x,pt.y,reach);
+   if(Number.isFinite(d))found.push({...pt,id,sel:'node',kind,label:display(kind),d});
+@@ -939,7 +940,12 @@
+  gatherPending=true;
+  try{
+   const mode=node.kind==='tree'?'cut':['stump','sapling'].includes(node.kind)?'uproot':['water','spring'].includes(node.kind)?'scoop':undefined;
+-  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})}))hint('Gathered from '+node.label.toLowerCase()+'.');
++  if(await action({action:'gather',target:node.id,aim,...(mode?{mode}:{})})){
++   if(mode==='scoop'){
++    const {draws,amount}=waterHarvestInfo(s,Math.floor(node.x),Math.floor(node.y));
++    hint(draws?'Drew 0.1 water. '+amount.toFixed(1)+' left here.':'Drew the last 0.1 water from this tile.');
++   }else hint('Gathered from '+node.label.toLowerCase()+'.');
++  }
+  }finally{gatherPending=false;}
+ }
+ function primaryCombat(aim,meleeOnly=false){
+@@ -1106,8 +1112,10 @@
+  for(const q of Object.values(s.players))if(q.role!==role&&matchingHouseFloor(eye,q))consider(q,'partner',1.8);
+  for(const d of Object.values(s.drops))if(canReachCorpse(s,eye,d))consider(d,'corpse',1.7,{label:d.corpse.name+' · remains'});
+  if(!houseLevel(eye)){
+-  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0)
+-   consider(doorPoint(b),'door',1.2,{id:b.id});
++  for(const b of Object.values(s.buildings))if(b.hp>0&&b.type!=='flag'&&b.door?.hp!==0){
++   if(b.type==='well'){if(canReachWell(s,eye,b))consider(b,'building',1.72,{label:'Well'});}
++   else consider(doorPoint(b),'door',1.2,{id:b.id});
++  }
+  }
+  return best;
+ }
+@@ -1124,10 +1132,10 @@
+  }
+  if(placing)return;
+  const manual=targetNow(),{eye,aim}=lookingAround();
+- const a=manual&&keyboardInteraction.has(manual.sel)&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
++ const a=manual&&(keyboardInteraction.has(manual.sel)||manual.sel==='building'&&canReachWell(s,eye,s.buildings[manual.id]))&&distance(eye,manual)<=interactionReach[manual.sel]?manual:interactionTarget(eye,aim);
+  const bed=s.retribution&&heroBed(s,eye);
+  if(bed&&distance(bed,eye)<=.83&&(!a||distance(bed,eye)<distance(a,eye)))return open('bed');
+- if(!a){hint('Face a door, a person, or remains within reach, then press E.');return;}
++ if(!a){hint('Face a door, a person, remains, or a well within reach, then press E.');return;}
+  return useTarget(a);
+ }
+ function useSelected(){
+@@ -1142,7 +1150,7 @@
+ async function useTarget(a){
+  if(a.sel==='door'){const b=s.buildings[a.id];if(b?.door?.locked&&b.door.hp>0)return open('lockedDoor',b.id);return action({action:'door',id:a.id});}
+  if(a.sel==='building'){
+-  if(s.buildings[a.id]?.type==='tavern')return open('building',a.id);
++  if(['tavern','well'].includes(s.buildings[a.id]?.type))return open('building',a.id);
+   if(a.generated){if(Object.values(s.director?.towns??{}).some(t=>t.flag===a.id&&t.kind==='warcamp'))return open('building',a.id);await talkTo(a.id,true);return;}
+   return open('building',a.id);
+  }
+@@ -1320,6 +1328,12 @@
+    ['wood','stone'].map(k=>button(display(k)+' wall',{act:'wallmode',id:b.id,kind:k})).join(' ')+
+    Object.values(s.roadJobs).filter(r=>r.flag===b.id).map(r=>'<p>'+display(r.kind)+' '+(r.project==='wall'?'wall':display(r.tier??'town')+' road')+' · '+r.i+'/'+r.tiles.length+' · '+esc(r.phase)+(s.retribution&&r.phase!=='complete'?' '+button('View active segment',{act:'viewConstruction',id:r.id}):'')+'</p>').join('');
+  }
++ if(b.type==='well'){
++  const intake=wellWaterStatus(s,b);
++  return '<p>A shallow well taps nearby freshwater for your Gatherers. One draw takes 0.1 depth from the linked supply.</p>'+
++   (intake?'<p>Current intake: '+intake.units+' draw'+(intake.units===1?'':'s')+' left. Another nearby intake may still have water.</p>':'<p>The well is dry. It needs a nearby connected freshwater source.</p>')+
++   (intake&&canReachWell(s,me(),b)?button('Draw 1 Water',{act:'drawWell',id:b.id}):'');
++ }
+  if(HOUSING.includes(b.type)){
+   const t=HOUSING[HOUSING.indexOf(b.type)+1],project=Object.values(s.construction??{}).find(q=>q.target===b.id);
+   return top+'<p>Capacity '+BUILD[b.type][3]+'. Travellers inspect the town and only move in if food and water are stocked.</p>'+
+@@ -1904,6 +1918,7 @@
+   $('dialog').close();hint(act==='placement'?'Click a green site.':act==='zoning'?'Left-click adds a corner. Right-click removes it. E finalizes. Esc cancels.':'Click the '+placing.type+' start, then the endpoint.');return;
+  }
+  if(act==='goto'){action({action:'move',x:Number(a.x),y:Number(a.y)});$('dialog').close();pan=false;return;}
++ if(act==='drawWell'){const here=dialogContext;if(await action({action:act,id:a.id})&&dialogContext===here)body();return;}
+  if(act==='corpseLoot'||act==='harvestCorpse'){
+   const here=dialogContext,ok=await action({action:act,id:a.id,item:a.item,qty:Number(a.qty)||1,all:a.all==='yes',stack:a.stack==='yes'});
+   if(ok&&dialogContext===here)body();return;
+--- a/host/public/realms/voxels.mjs
++++ b/host/public/realms/voxels.mjs
+@@ -7,6 +7,18 @@
+ const vsStep=.42,vsBudget=42,vsEps=1e-8,vsSpillHops=48,vsSpillBudget=144;
+ const vsCardinal=[[0,-1],[-1,0],[1,0],[0,1]];
+ const voxelOffsets=[...vsCardinal,[-1,-1],[1,-1],[-1,1],[1,1]];
++// Sub-tenth discharge is carried as a work credit, not as water. On a
++// coarse grid, resistance mainly comes from the bed/banks rather than
++// simulating molecular viscosity per voxel. The scaled rough-channel
++// approximation uses depth^(2/3)*sqrt(slope)/roughness: thin films have
++// more drag and steep/deep channels carry more water per update.
++const VS_RIVER_SLOPE=.0015,VS_RIVER_HEAD=.0006;
++export function riverPacketRate(depth,slope,diagonal=false){
++ if(!(depth>0&&slope>0))return 0;
++ const rough=.048+.035/(1+14*depth)+(diagonal?.008:0);
++ return Math.min(3,vsStep*2.2*Math.pow(Math.min(1.25,depth),2/3)*Math.sqrt(Math.min(.9,slope))/rough);
++}
++const riverGrade=(a,b)=>a.kind==='river'&&(b.kind==='river'||b.sea)&&a.bed-b.bed>=VS_RIVER_SLOPE;
+ const vsPoint=(x,y)=>({x:x+.5,y:y+.5});
+ const vsHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5);
+ const vsEdit=(s,x,y)=>s.tileEarth?.[cellKey(x,y)]??0;
+@@ -205,7 +217,7 @@
+  else placeLooseWater(s,x,y,-n);
+  erCarry(s,x,y,u,v,n,Math.max(drop,waterKineticHead(s,x,y,u-x,v-y)));
+  if(sink&&!returnOceanWater(s,n))return false;
+- carryWaterFlow(s,x,y,u,v,drop,sink);
++ carryWaterFlow(s,x,y,u,v,drop,sink,terrain(s,x,y)==='river'&&(sink||terrain(s,u,v)==='river'),n);
+  return true;
+ }
+ function vsSill(s,a,b){
+@@ -317,12 +329,12 @@
+    if((f.front[id]??-1)>=f.tick)continue;
+    const [u,v]=id.split(',').map(Number),head=waterSurfaceLevel(s,u,v);
+    if(head===null||voxelObstruction(s,u,v,null,false))continue;
+-   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v)};
+-   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y)});
++   const marine=marineWaterAt(s,u,v),a={x:u,y:v,bed:vsHeight(s,u,v),kind:terrain(s,u,v)};
++   const column=(x,y)=>({x,y,bed:vsHeight(s,x,y),kind:terrain(s,x,y)});
+    if(marine?!!s.voxelWater?.[id]:voxelOffsets.some(([dx,dy])=>{
+     const b=column(u+dx,v+dy);b.sea=marineWaterAt(s,b.x,b.y,undefined,b.bed);
+     const other=waterSurfaceLevel(s,b.x,b.y,b.bed,undefined,b.sea)??b.bed;
+-    if(b.bed>a.bed+vsEps||head-other<=VOXEL_HEIGHT+vsEps)return false;
++    if(b.bed>a.bed+vsEps||head-other<=(riverGrade(a,b)?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)return false;
+     return head>waterEdgeRim(s,a,b,column)+vsEps;
+    })){wakeVoxel(s,u,v);woke++;}
+   }
+@@ -344,6 +356,8 @@
+ // cannot jump a second tile that same pass.
+ function vsWaterPass(s,cells,budget){
+  const cache=new Map(),incoming=new Map(),outlet=[],edges=[],touched=new Set();
++ const flow=s.voxelFlow,riverCredits=flow.riverCredits??={};
++ let riverCreditCount=Object.keys(riverCredits).length;
+  const water=(x,y)=>{
+   const id=cellKey(x,y);let q=cache.get(id);if(q)return q;
+   const bed=vsHeight(s,x,y),kind=terrain(s,x,y),sea=marineWaterAt(s,x,y,kind,bed);
+@@ -383,18 +397,36 @@
+    const sill=waterEdgeRim(s,a,b,water);
+    if(head<=sill+vsEps)continue;
+    const target=(b.head??b.bed)+arriving*VOXEL_HEIGHT;
+-   if(head-target<=VOXEL_HEIGHT+vsEps)continue;
++   const downhill=riverGrade(a,b);
++   if(head-target<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps)continue;
+    const lift=waterKineticHead(s,x,y,dx,dy);
+    const pressure=Math.max(-.03,Math.min(.03,crest-waveDisplacement(s,b.x,b.y)))+lift*.25;
+-   candidates.push({b,sill,target,pressure,diagonal:!!(dx&&dy)});
+-  }
+-  candidates.sort((u,v)=>u.target-v.target||u.b.bed-v.b.bed||v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
++   candidates.push({b,sill,target,pressure,downhill,diagonal:!!(dx&&dy)});
++  }
++  // Follow a real open channel instead of skating sideways over a bank
++  // on marginal head. A lower bank can still flood once actually overtopped.
++  candidates.sort((u,v)=>Number(v.downhill)-Number(u.downhill)||u.target-v.target||u.b.bed-v.b.bed||
++   v.pressure-u.pressure||Number(u.diagonal)-Number(v.diagonal)||u.b.y-v.b.y||u.b.x-v.b.x);
++  const preferred=candidates[0],metered=a.kind==='river'&&!!preferred?.downhill;
++  let quota=Infinity,credit=0;
++  if(metered){
++   const delta=Math.max(a.bed-preferred.b.bed,head-preferred.target);
++   const prior=riverCredits[id],dt=prior?Math.min(5,Math.max(1,flow.tick-prior.tick)):1;
++   const rate=riverPacketRate(head-bed,delta/(preferred.diagonal?Math.SQRT2:1),preferred.diagonal);
++   credit=Math.min(3.999,(prior?.credit??0)+dt*rate);quota=Math.floor(credit+vsEps);
++   // Persist a shallow active channel through the front rotation, never
++   // minting volume. Credit is pruned with the bounded terrain front.
++   if(Object.hasOwn(flow.front,id))flow.front[id]=flow.tick+26;
++  }
+   let sent=0;
+   const sourceHead=()=>loose?head-sent*VOXEL_HEIGHT:bed+Math.min(a.kind==='river'?.24:.19,(stock-sent)*VOXEL_HEIGHT);
+   const send=(z)=>{
+-   const {b,sill,diagonal}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
++   const {b,sill,diagonal,downhill}=z,from=sourceHead(),target=(b.head??b.bed)+(incoming.get(b.id)??0)*VOXEL_HEIGHT;
+    const drop=from-target,rim=Math.max(sill,b.bed);
+-   if(sent>=stock||drop<=VOXEL_HEIGHT+vsEps||from<=sill+vsEps||
++   // Flood overflow must still clear the bank and one whole packet. It
++   // does not become an artificial side entrance at low-flow heights.
++   if(metered&&!downhill&&from<=rim+VOXEL_HEIGHT+vsEps)return false;
++   if(sent>=stock||sent>=quota||drop<=(downhill?VS_RIVER_HEAD:VOXEL_HEIGHT)+vsEps||from<=sill+vsEps||
+       b.loose+(incoming.get(b.id)??0)>=MOBILE_WATER_LIMIT&&!b.sea)return false;
+    const clears=from>rim+VOXEL_HEIGHT+vsEps;
+    if(b.bed>bed+.006&&!clears)return false;
+@@ -416,7 +448,15 @@
+    }
+    if(send(z)&&!lowest)lowest=z;
+   }
+-  if(!sent)waterReflectFlow(s,x,y);
++  if(metered){
++   if(riverCredits[id]||riverCreditCount<VOXEL_FRONT_MAX){
++    if(!riverCredits[id])riverCreditCount++;
++    riverCredits[id]={credit:Math.min(.999,Math.max(0,credit-sent)),tick:flow.tick};
++   }
++  }else{
++   if(riverCredits[id]){delete riverCredits[id];riverCreditCount--;}
++   if(!sent)waterReflectFlow(s,x,y);
++  }
+  }
+  // Debit the ocean catchments independently of new arrivals; they cannot
+  // reinject the finite stock into another terrestrial tile.
+@@ -526,6 +566,7 @@
+  }
+  if(!keys.length&&!urgent.length){f.cursor=0;return {water:0,solid:0};}
+  f.tick++;
++ if(f.tick%12===0)for(const [id,q] of Object.entries(f.riverCredits??{}))if(!Object.hasOwn(f.front,id)||f.tick-q.tick>36)delete f.riverCredits[id];
+  let solid=0;
+  const earth=new Set(),work=urgent.map(key=>{const [x,y]=key.split(',').map(Number);return {x,y,key};}),
+   immediate=new Set(urgent),n=Math.min(vsBudget-urgent.length,keys.length);
+--- a/host/public/realms/waves.mjs
++++ b/host/public/realms/waves.mjs
+@@ -23,6 +23,7 @@
+  return s.waterWaves;
+ }
+ const waveCounts=new WeakMap();
++const WAVE_CURRENT_CELLS=224,WAVE_CURRENT_DURATION=3.8;
+ function waveCount(w){
+  let n=waveCounts.get(w.cells);
+  if(n===undefined){n=Object.keys(w.cells).length;waveCounts.set(w.cells,n);}
+@@ -83,9 +84,25 @@
+  const b=wavePartner(s,x,y);
+  if(b)kickFace(w,b,{x,y},Math.min(.045,.014*units));
+ }
+-export function carryWaterFlow(s,x,y,u,v,drop,toSea){
++// Relax neighbouring velocity gradients and damp bed-adjacent motion;
++ // deep ocean waves retain momentum much longer than a shallow film.
++export function waterMomentumRetention(depth,river,sea=false){
++  if(sea)return .992;
++  const drag=(river?.037:.019)/(1+Math.max(0,depth)*5);
++  return .992-drag;
++ }
++ function registerRiverCurrent(s,w,id,dx,dy,drop,units){
++  const list=w.currents??={};const prior=list[id];
++  if(!prior&&Object.keys(list).length>=WAVE_CURRENT_CELLS)return;
++  const d=Math.hypot(dx,dy)||1,rate=Math.min(1,.17+Math.max(0,drop)*1.22+units*.105);
++  const hold=prior&&s.time-prior.at<1.6?.40:0;
++  const u=dx/d*(1-hold)+(prior?.x??0)*hold,v=dy/d*(1-hold)+(prior?.y??0)*hold;
++  list[id]={x:u,y:v,speed:rate*(1-hold)+(prior?.speed??0)*hold,at:s.time};
++ }
++export function carryWaterFlow(s,x,y,u,v,drop,toSea,river=false,units=1){
+  const w=waveState(s);if(!w)return;
+  const a=cellKey(x,y),b=cellKey(u,v),dx=u-x,dy=v-y,incident=w.momentum[a];
++ if(river){registerRiverCurrent(s,w,a,dx,dy,drop,units);if(!toSea&&!w.currents?.[b])registerRiverCurrent(s,w,b,dx,dy,drop,units);}
+  const energy=waveClamp((incident?.energy??0)+Math.max(0,drop)*.37-Math.max(0,-drop)*.88,0,.13);
+  if(Object.hasOwn(w.momentum,b)||Object.keys(w.momentum).length<WAVE_MAX_CELLS)w.momentum[b]={dx,dy,energy};
+  if(!looseWaterAt(s,x,y))delete w.momentum[a];
+@@ -224,9 +241,20 @@
+   if(!crest&&foam<.04)continue;
+   out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy};
+  }
++ for(const [id,c] of Object.entries(w.currents??{})){
++  const age=s.time-c.at;
++  if(age>WAVE_CURRENT_DURATION){delete w.currents[id];continue;}
++  const d=Math.hypot(c.x,c.y);if(d<.15)continue;
++  const flow=waveRound(c.speed*Math.min(1,(WAVE_CURRENT_DURATION-age)/1.1),.08);
++  if(flow<.08)continue;
++  // Bulk direction, from measured transfers, is independent of
++  // reflected short waves. Both clients consume the same sparse rows.
++  const row=out[id]??={crest:0,foam:0,x:0,y:0};
++  Object.assign(row,{x:waveRound(c.x/d,.05),y:waveRound(c.y/d,.05),flow});
++ }
+  const older=Object.keys(prior),now=Object.keys(out);
+  if(older.length!==now.length||now.some(id=>{
+-  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.lift!==undefined;
++  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.flow!==b.flow||a.lift!==undefined;
+  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
+ }
+ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
+@@ -246,7 +274,7 @@
+   const id=cellKey(x,y);let v=cache.get(id);if(v)return v;
+   const {floor,kind}=geometry.tile(x,y),sea=marineWaterAt(s,x,y,kind,floor);
+   const head=waterSurfaceLevel(s,x,y,floor,kind,sea);
+-  v={x,y,id,floor,head,sea};cache.set(id,v);return v;
++  v={x,y,id,floor,head,sea,river:kind==='river'};cache.set(id,v);return v;
+  };
+  const closed=(x,y,from)=>{
+   const id=cellKey(x,y)+(from?'>'+cellKey(from.x,from.y):'');
+@@ -290,7 +318,17 @@
+    const b=bedAt(q.x+dx,q.y+dy),n=w.cells[b.id];if(!n||!linked(a,b))continue;
+    const id=faceKey(a,b).id,da=a.head-a.floor,db=b.head-b.floor;
+    const depth=Math.min(da,db);
+-   const rate=waveClamp((w.faces[id]??0)*.992+(before[a.id]-before[b.id])*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
++   const river=a.river||b.river,sea=a.sea&&b.sea,last=w.faces[id]??0;
++   const retain=waterMomentumRetention(depth,river,sea);
++   let shear=0;
++   // Explicit, small lateral momentum diffusion on already moving wet
++   // faces. Bed drag dissipates motion; this term evens velocity shear.
++   if(!sea&&last)for(const side of [-1,1]){
++    const neighbor=w.faces[cellKey(a.x+side*dy,a.y+side*dx)+(dx?':e':':s')];
++    if(neighbor) shear+=(neighbor-last)*(river?.019:.011);
++   }
++   const crestPressure=(before[a.id]-before[b.id]);
++   const rate=waveClamp(last*retain+shear+crestPressure*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
+    const amount=rate>=0?Math.min(rate,Math.max(0,da*.84+next[a.id]),Math.max(0,WAVE_MAX_CREST-next[b.id])):
+     -Math.min(-rate,Math.max(0,db*.84+next[b.id]),Math.max(0,WAVE_MAX_CREST-next[a.id]));
+    if(Math.abs(amount)<.000006)continue;
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -1761,6 +1761,14 @@
+ }
+ export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
+ export function waterAt(s,x,y){return nativeWaterAt(s,x,y)+looseWaterAt(s,x,y);}
++// Display the same discrete stock that the gather action debits. Surface
++// height can vary with the bed, current and tides independently of that stock.
++export function waterHarvestInfo(s,x,y){
++ x=Math.floor(x);y=Math.floor(y);
++ const draws=Math.max(0,Math.floor(waterAt(s,x,y))),kind=terrain(s,x,y);
++ const type=marineWaterAt(s,x,y,kind)?'sea':kind==='river'?'river':nodeAt(s,x,y)==='spring'?'spring':'pool';
++ return {type,draws,amount:draws/10,drawSize:VOXEL_HEIGHT};
++}
+ export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
+  const edited=s.voxelStrata?.[cellKey(x,y)]?.[level];
+  if(edited)return edited;

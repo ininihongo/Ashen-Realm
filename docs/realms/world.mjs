@@ -1514,6 +1514,14 @@ export function waterSurfaceLevel(s,x,y,bed=groundHeight(s,x+.5,y+.5),kind=terra
 }
 export function markWaterChanged(s){s.waterRevision=(s.waterRevision??0)+1;}
 export function waterAt(s,x,y){return nativeWaterAt(s,x,y)+looseWaterAt(s,x,y);}
+// Display the same discrete stock that the gather action debits. Surface
+// height can vary with the bed, current and tides independently of that stock.
+export function waterHarvestInfo(s,x,y){
+ x=Math.floor(x);y=Math.floor(y);
+ const draws=Math.max(0,Math.floor(waterAt(s,x,y))),kind=terrain(s,x,y);
+ const type=marineWaterAt(s,x,y,kind)?'sea':kind==='river'?'river':nodeAt(s,x,y)==='spring'?'spring':'pool';
+ return {type,draws,amount:draws/10,drawSize:VOXEL_HEIGHT};
+}
 export function voxelType(s,x,y,level=s.tileEarth?.[cellKey(x,y)]??0){
  const edited=s.voxelStrata?.[cellKey(x,y)]?.[level];
  if(edited)return edited;

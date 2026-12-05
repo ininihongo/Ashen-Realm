@@ -627,6 +627,21 @@ export function addBuildingModel(mesh,b,h,story=null,plan=null,snow=0){
   mesh.quad([b.x,b.y+.032,h+1.00],[b.x+.51,b.y+.055,h+1.02],[b.x+.55,b.y+.04,h+1.34],[b.x,b.y+.032,h+1.39],shade(c,-.09));
   return;
  }
+ if(type==='well'){
+  const outer=.57,inner=.40,tall=.37;
+  for(let i=0;i<12;i++){
+   const angle=i*Math.PI/6,next=(i+1)*Math.PI/6;
+   const make=(r,z,theta)=>at([Math.cos(theta)*r,Math.sin(theta)*r,z]);
+   const col=['#918c80','#a39b88','#8d8576'][i%3];
+   mesh.quad(make(outer,0,angle),make(outer,0,next),make(outer,tall,next),make(outer,tall,angle),col);
+   mesh.quad(make(outer,tall,angle),make(outer,tall,next),make(inner,tall,next),make(inner,tall,angle),'#beb59e');
+   mesh.quad(make(inner,tall,angle),make(inner,tall,next),make(inner,.08,next),make(inner,.08,angle),'#536064');
+  }
+  prism(mesh,b.x,b.y,h+.08,.39,.39,.39,.39,.013,'#548889',12,a,'#668e90');
+  box(-.46,0,.18,.10,.11,1.07,'#785537');box(.46,0,.18,.10,.11,1.07,'#785537');
+  box(0,0,1.12,1.10,.075,.09,'#976b46');box(0,0,.39,.024,.025,.76,'#ba9f68');
+  box(0,0,.32,.16,.17,.14,'#795334');return;
+ }
  if(type==='tent'){
   const c=Math.cos(a),z=Math.sin(a),vtx=(u,v,t)=>[b.x+u*c-v*z,b.y+u*z+v*c,h+t];
   const tall=1.28,cloth=mixColor(['#c6a777','#ab8b73','#bca175','#a9a28b'][v]??'#c6a777','#e8e6dc',snow*.42);

@@ -42,6 +42,7 @@ export const BUILD={
  house:['House',{wood:15,stone:9},1.2,4],
  home:['Home',{wood:19,stone:15},1.3,6],
  gatherer:['Gatherer',{wood:6,stone:3},1.30],
+ well:['Well',{wood:6,stone:10},.78],
  lumber:['Lumberyard',{wood:8,stone:3},1.25],
  mine:['Mineshaft',{wood:8,stone:5},1.15],
  store:['Storehouse',{wood:7,stone:4},1.2],
@@ -66,7 +67,7 @@ export const BUILD={
  farmstead:['Farmstead',{wood:10,stone:6},1.40]
 };
 // Worker-seconds, with larger housing tiers and specialized masonry taking longer.
-const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
+const BUILD_LABOR={flag:6,tent:8,hovel:14,house:23,home:36,gatherer:12,well:18,lumber:15,mine:18,store:16,market:22,bank:25,builder:13,tavern:26,smith:24,barracks:29,range:24,university:34,tower:33,bloomery:29,joinery:19,tannery:25,loomhouse:21,dyehouse:25,pottery:21,glassworks:32,gristmill:29,bakehouse:23,farmstead:21};
 export const structureLabor=type=>BUILD_LABOR[type]??16;
 export const HOUSING=['tent','hovel','house','home'];
 export const JOBS={gatherer:'Gatherer',lumber:'Forester',mine:'Miner',store:'Porter',builder:'Builder',market:'Merchant',bank:'Banker',tavern:'Innkeeper',smith:'Smith',bloomery:'Smelter',joinery:'Joiner',tannery:'Tanner',loomhouse:'Weaver',dyehouse:'Dyer',pottery:'Potter',glassworks:'Glassworker',gristmill:'Miller',bakehouse:'Baker',farmstead:'Farmer'};

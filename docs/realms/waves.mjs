@@ -23,6 +23,7 @@ function waveState(s){
  return s.waterWaves;
 }
 const waveCounts=new WeakMap();
+const WAVE_CURRENT_CELLS=224,WAVE_CURRENT_DURATION=3.8;
 function waveCount(w){
  let n=waveCounts.get(w.cells);
  if(n===undefined){n=Object.keys(w.cells).length;waveCounts.set(w.cells,n);}
@@ -83,9 +84,25 @@ export function splashWave(s,x,y,units=1){
  const b=wavePartner(s,x,y);
  if(b)kickFace(w,b,{x,y},Math.min(.045,.014*units));
 }
-export function carryWaterFlow(s,x,y,u,v,drop,toSea){
+// Relax neighbouring velocity gradients and damp bed-adjacent motion;
+ // deep ocean waves retain momentum much longer than a shallow film.
+export function waterMomentumRetention(depth,river,sea=false){
+  if(sea)return .992;
+  const drag=(river?.037:.019)/(1+Math.max(0,depth)*5);
+  return .992-drag;
+ }
+ function registerRiverCurrent(s,w,id,dx,dy,drop,units){
+  const list=w.currents??={};const prior=list[id];
+  if(!prior&&Object.keys(list).length>=WAVE_CURRENT_CELLS)return;
+  const d=Math.hypot(dx,dy)||1,rate=Math.min(1,.17+Math.max(0,drop)*1.22+units*.105);
+  const hold=prior&&s.time-prior.at<1.6?.40:0;
+  const u=dx/d*(1-hold)+(prior?.x??0)*hold,v=dy/d*(1-hold)+(prior?.y??0)*hold;
+  list[id]={x:u,y:v,speed:rate*(1-hold)+(prior?.speed??0)*hold,at:s.time};
+ }
+export function carryWaterFlow(s,x,y,u,v,drop,toSea,river=false,units=1){
  const w=waveState(s);if(!w)return;
  const a=cellKey(x,y),b=cellKey(u,v),dx=u-x,dy=v-y,incident=w.momentum[a];
+ if(river){registerRiverCurrent(s,w,a,dx,dy,drop,units);if(!toSea&&!w.currents?.[b])registerRiverCurrent(s,w,b,dx,dy,drop,units);}
  const energy=waveClamp((incident?.energy??0)+Math.max(0,drop)*.37-Math.max(0,-drop)*.88,0,.13);
  if(Object.hasOwn(w.momentum,b)||Object.keys(w.momentum).length<WAVE_MAX_CELLS)w.momentum[b]={dx,dy,energy};
  if(!looseWaterAt(s,x,y))delete w.momentum[a];
@@ -224,9 +241,20 @@ function publishWaves(s,w){
   if(!crest&&foam<.04)continue;
   out[id]={crest:Number(crest.toFixed(3)),foam:Number(Math.min(1,foam).toFixed(2)),x:q.dx,y:q.dy};
  }
+ for(const [id,c] of Object.entries(w.currents??{})){
+  const age=s.time-c.at;
+  if(age>WAVE_CURRENT_DURATION){delete w.currents[id];continue;}
+  const d=Math.hypot(c.x,c.y);if(d<.15)continue;
+  const flow=waveRound(c.speed*Math.min(1,(WAVE_CURRENT_DURATION-age)/1.1),.08);
+  if(flow<.08)continue;
+  // Bulk direction, from measured transfers, is independent of
+  // reflected short waves. Both clients consume the same sparse rows.
+  const row=out[id]??={crest:0,foam:0,x:0,y:0};
+  Object.assign(row,{x:waveRound(c.x/d,.05),y:waveRound(c.y/d,.05),flow});
+ }
  const older=Object.keys(prior),now=Object.keys(out);
  if(older.length!==now.length||now.some(id=>{
-  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.lift!==undefined;
+  const a=prior[id],b=out[id];return !a||a.crest!==b.crest||a.foam!==b.foam||a.x!==b.x||a.y!==b.y||a.flow!==b.flow||a.lift!==undefined;
  })){s.waterMotion=out;s.waterMotionRevision=(s.waterMotionRevision??0)+1;}
 }
 export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
@@ -246,7 +274,7 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
   const id=cellKey(x,y);let v=cache.get(id);if(v)return v;
   const {floor,kind}=geometry.tile(x,y),sea=marineWaterAt(s,x,y,kind,floor);
   const head=waterSurfaceLevel(s,x,y,floor,kind,sea);
-  v={x,y,id,floor,head,sea};cache.set(id,v);return v;
+  v={x,y,id,floor,head,sea,river:kind==='river'};cache.set(id,v);return v;
  };
  const closed=(x,y,from)=>{
   const id=cellKey(x,y)+(from?'>'+cellKey(from.x,from.y):'');
@@ -290,7 +318,17 @@ export function tickWaterWaves(s,active,climate,{blocked,writeWater}){
    const b=bedAt(q.x+dx,q.y+dy),n=w.cells[b.id];if(!n||!linked(a,b))continue;
    const id=faceKey(a,b).id,da=a.head-a.floor,db=b.head-b.floor;
    const depth=Math.min(da,db);
-   const rate=waveClamp((w.faces[id]??0)*.992+(before[a.id]-before[b.id])*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
+   const river=a.river||b.river,sea=a.sea&&b.sea,last=w.faces[id]??0;
+   const retain=waterMomentumRetention(depth,river,sea);
+   let shear=0;
+   // Explicit, small lateral momentum diffusion on already moving wet
+   // faces. Bed drag dissipates motion; this term evens velocity shear.
+   if(!sea&&last)for(const side of [-1,1]){
+    const neighbor=w.faces[cellKey(a.x+side*dy,a.y+side*dx)+(dx?':e':':s')];
+    if(neighbor) shear+=(neighbor-last)*(river?.019:.011);
+   }
+   const crestPressure=(before[a.id]-before[b.id]);
+   const rate=waveClamp(last*retain+shear+crestPressure*(.10+Math.min(.11,depth*.13)),-WAVE_MAX_SPEED,WAVE_MAX_SPEED);
    const amount=rate>=0?Math.min(rate,Math.max(0,da*.84+next[a.id]),Math.max(0,WAVE_MAX_CREST-next[b.id])):
     -Math.min(-rate,Math.max(0,db*.84+next[b.id]),Math.max(0,WAVE_MAX_CREST-next[a.id]));
    if(Math.abs(amount)<.000006)continue;
