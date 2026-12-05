@@ -23,6 +23,12 @@ if(mode==='test'){
  if(sum!==c.sha256)throw Error('Source archive checksum does not match.');
  execFileSync('unzip',['-q',zip,'-d',temp],{stdio:'inherit'});
  execFileSync(process.execPath,[join(app,'worker','local-host.mjs'),'--validate-release'],{cwd:app,stdio:'inherit',timeout:15000});
+ if(c.sequence>=95){
+  const dir=join(root,'on-going work','094-grass-and-terrain-height');
+  execFileSync(process.execPath,[join(dir,'test-height-overlay.mjs'),join(root,'docs'),join(app,'public')],{cwd:app,stdio:'inherit',timeout:15000});
+  for(const realm of [join(root,'docs','realms'),join(app,'public','realms')])
+   execFileSync(process.execPath,[join(dir,'test-ground-work.mjs'),realm],{cwd:app,stdio:'inherit',timeout:20000});
+ }
  if(c.sequence>=94){
   const dir=join(root,'on-going work','093-rest-and-body-controls');
   for(const realm of [join(root,'docs','realms'),join(app,'public','realms')])

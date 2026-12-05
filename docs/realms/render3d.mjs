@@ -788,13 +788,13 @@ export function createGroundChunks(limit=112){
     let entry=cache.get(id);
     if(!entry||entry.rev!==s.mapRevision||entry.env!==environment||entry.fog!==fog){
      // A one-tile halo covers shared corners and the central normals.
-     const banks=[s.tileEarth,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
+     const banks=[s.tileEarth,s.terrainGrade,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
      const edits=[];
      for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++)edits.push(s.earth?.[cellKey(i,j)]??0);
      if(banks.some(Boolean))for(let v=y0-1;v<=y0+SIDE;v++)for(let u=x0-1;u<=x0+SIDE;u++){
       const key=cellKey(u,v),level=s.tileEarth?.[key]??0;
-      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key];
-      if(level||soil||foot||bed||channel)edits.push(key,level,soil,foot,bed,channel);
+      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key],grade=s.terrainGrade?.[key];
+      if(level||soil||foot||bed||channel||grade)edits.push(key,level,soil,foot,bed,channel,grade);
      }
      const data=edits.join('|');
      if(!entry||entry.env!==environment||entry.fog!==fog||entry.data!==data){

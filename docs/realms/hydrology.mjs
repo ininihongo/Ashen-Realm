@@ -16,7 +16,7 @@ const riverNaturalHeight=(s,x,y)=>groundHeight(s,x+.5,y+.5)+(s.riverBeds?.[cellK
 const riverNaturalCorner=(s,x,y)=>(riverNaturalHeight(s,x-1,y-1)+riverNaturalHeight(s,x,y-1)+riverNaturalHeight(s,x-1,y)+riverNaturalHeight(s,x,y))*.25;
 const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
 function hydroNaturalRiverTile(s,x,y){
- return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
+ return !s.tileEarth?.[cellKey(x,y)]&&!s.terrainGrade?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
 }
 function hydroRiverMouth(s,x,y){
  if(riverNaturalHeight(s,x,y)>.24||!hydroNaturalRiverTile(s,x,y))return false;

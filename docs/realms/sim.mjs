@@ -988,10 +988,11 @@ function harvest(s,p,k,mode,works=false){
  if(kindHere==='grass'){
   if(distance(p,pos)>1.7)return 'Walk within reach first.';
   const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
-  if(q.amount<1)return 'This grass is growing back.';
+  if(q.amount<1)return 'This grass is already depleted.';
   const start=realmCalendarTime(s),amount=q.amount-1;
-  s.nodes[k]={kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
-   };
+  s.nodes[k]=amount?{kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
+   }:{kind:'clear',ready:0};
+  if(!amount&&s.grassFlood)delete s.grassFlood[k];
   add(p.pack,'fiber',1);bumpMap(s);return null;
  }
  if(distance(p,pos)>1.7)return 'Walk within reach first.';
@@ -5703,7 +5704,7 @@ export function applyRealm(s,role,a){
   }
   break;
  }
- case 'earth':err=alterGround(s,p,a);break;
+ case 'earth':err=alterGround(s,p,a);if(!err&&a.mode==='flatten')dialogue=msg(true,'Ground rounded to '+groundHeight(s,Math.floor(a.x)+.5,Math.floor(a.y)+.5).toFixed(1)+'.');break;
  case 'industry':{
   if(a.mode!=='recover'&&!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
   const result=workshopAction(s,p,b,a);
@@ -6861,7 +6862,7 @@ function carryPlateSurface(s,d,g,mutate,f=null){
   return r;
  };
  const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths'];
- const solidFields=['tileEarth','voxelStrata','sedimentBed'];
+ const solidFields=['tileEarth','terrainGrade','voxelStrata','sedimentBed'];
  const offsets=s.plateTileOffsets??{},roadPoints=[];
  for(const k of new Set([...tilesFields,...solidFields].flatMap(field=>Object.keys(s[field]??{})))){
   const [i,j]=k.split(',').map(Number),o=offsets[k],x=i+.5+(o?.x??0),y=j+.5+(o?.y??0);
@@ -7921,22 +7922,44 @@ export function industryEarthMaterial(s,x,y){
  if([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>waterAt(s,x+dx,y+dy)>0))return 'clay';
  return null;
 }
+const EARTH_WORK_COOLDOWN=REALM_PLAY_RATE; // one second of normal play
+function roundGroundTenth(n){return Math.sign(n)*Math.round(Math.abs(n)*10+EARTH_EPSILON)/10;}
+function flattenRealmTile(s,p,x,y,key){
+ if(p.ghost||roadAt(s,x,y)||wallBlocks(s,x+.5,y+.5,.65)||buildingAt(s,x+.5,y+.5,.6)||
+    Object.values(s.construction??{}).some(q=>Math.hypot(q.x-x-.5,q.y-y-.5)<(q.radius??1)+.6))
+  return 'Choose an open tile clear of buildings, construction, walls, and roads.';
+ const height=groundHeight(s,x+.5,y+.5),wanted=roundGroundTenth(height),delta=wanted-height;
+ if(Math.abs(delta)<EARTH_EPSILON)return 'This tile is already rounded to the nearest tenth.';
+ const grade=s.terrainGrade??={},prior=grade[key]??0,next=prior+delta;
+ if(!Object.hasOwn(grade,key)&&Object.keys(grade).length>=VOXEL_EDIT_MAX||Math.abs(next)>1)
+  return 'This tile cannot be graded farther by hand.';
+ if(Math.abs(next)<EARTH_EPSILON)delete grade[key];else grade[key]=next;
+ wakeVoxelEdit(s,x,y);bumpMap(s);
+ noteWorld(s,'terrain.shaped',{tile:key,x,y,delta,height:wanted,mode:'flatten'});
+ return null;
+}
 function alterGround(s,p,a){
  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
  const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
  if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
  const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y),claim=s.claims[chunk];
  if(claim&&!canBuildProperty(s,p,s.buildings[claim]))return 'Another faction protects this ground.';
+ if((p.earthReady??0)>s.time+EARTH_EPSILON)return 'Wait a moment before working the terrain again.';
+ const worked=()=>{p.earthReady=s.time+EARTH_WORK_COOLDOWN;return null;};
+ if(a.mode==='flatten'){
+  const err=flattenRealmTile(s,p,x,y,tile);
+  return err??worked();
+ }
  if(a.mode==='pour'){
   if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
   if(!(s.waterCycle&&marineWaterAt(s,x,y)&&returnOceanWater(s,1))&&!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
   pay(p.pack,{water:1});
-  noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
+  noteWorld(s,'terrain.water_poured',{tile,units:1});return worked();
  }
  const field=a.mode==='collectMaterial'?industryEarthMaterial(s,x,y):null;
  if(a.mode==='collectMaterial'&&(!field||field!==a.item||p.ghost||roadAt(s,x,y)||buildingAt(s,x+.5,y+.5)))return 'Choose a clear deposit with matching soil.';
  const change=a.mode==='dig'||field?-1:a.mode==='fill'||a.mode==='stone'?1:0;
- if(!change)return 'Choose dig, fill, place stone, or pour water.';
+ if(!change)return 'Choose dig, fill, place stone, pour water, or flatten.';
  const edits=s.tileEarth??={},current=edits[tile]??0,top=voxelType(s,x,y);
  if(Object.keys(edits).length>=VOXEL_EDIT_MAX&&!Object.hasOwn(edits,tile))return 'The realm has reached its terrain edit limit.';
  // Shaping removes existing path wear. Earth can cave manually; bare stone does not.
@@ -7958,7 +7981,7 @@ function alterGround(s,p,a){
  }
  bumpMap(s);
  noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:net/10,...(donor?{caveInFrom:donor.tile,caveInDelta:-.1}:{})});
- return null;
+ return worked();
 }
 
 function warKey(a,b){return [a,b].sort().join('|');}

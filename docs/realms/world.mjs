@@ -685,9 +685,28 @@ export function syncGrassWater(s,x,y){
  (s.grassFlood??={})[key]=realmCalendarTime(s);
  s.mapRevision=(s.mapRevision??0)+1;
 }
+function grassStockAt(s,saved,cap){
+ const now=realmCalendarTime(s),growth=saved?.growthEnd,start=saved?.growthStart??growth;
+ if(!Number.isFinite(growth)||now>=growth)return cap;
+ const age=Math.max(0,Math.min(1,(now-start)/(growth-start+1e-8))),prior=saved?.amount??cap;
+ return Math.min(cap,prior+Math.floor((cap-prior)*age));
+}
 export function updateMeadowGrass(s){
  if(!(s.settlementGen>=3)||(s.grassCheckAt??0)>s.time)return;
  s.grassCheckAt=s.time+.85;
+ // Convert only clumps that were fully depleted when this save resumed.
+ // Partially harvested or already recovered clumps keep their stock.
+ if(s.grassClearVersion!==1){
+  s.grassClearVersion=1;
+  let cleared=false;
+  for(const [key,n] of Object.entries(s.nodes??{})){
+   if(n.kind!=='grass'||n.amount!==0||grassStockAt(s,n,n.cap??2)>0)continue;
+   s.nodes[key]={kind:'clear',ready:0};
+   if(s.grassFlood)delete s.grassFlood[key];
+   cleared=true;
+  }
+  if(cleared)s.mapRevision=(s.mapRevision??0)+1;
+ }
  // Reconcile sparse standing water after loading old saves, annexing
  // and shifting terrain. Active flow records dry/wet transitions directly.
  if((s.grassSurveyAt??0)<=s.time){
@@ -740,9 +759,7 @@ export function resourceNodeAt(s,x,y,{raw=false}={}){
   if(!grassClearGround(s,x,y,position))return null;
   const here=realmLocalCoordinates(s,...point);
   const cap=saved?.cap??(2+Math.floor(hash(here.seed,here.x,here.y,6153)*3));
-  const growth=saved?.growthEnd;
-  const age=Number.isFinite(growth)?Math.max(0,Math.min(1,(realmCalendarTime(s)-(saved.growthStart??growth))/(growth-(saved.growthStart??growth)+1e-8))):1;
-  const prior=saved?.amount??cap,amount=realmCalendarTime(s)>=growth||age>=1?cap:Math.min(cap,prior+Math.floor((cap-prior)*age));
+  const amount=grassStockAt(s,saved,cap);
   return {...position,kind,cap,amount,form:.54+.46*amount/cap};
  }
 
@@ -1405,6 +1422,7 @@ export function groundHeight(s,x,y){
  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
  // and sediment keep their exact independent units on the shaped bed.
+ const grading=s.terrainGrade?.[tile]??0;
  const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
  // Keep the complete intertidal profile unchanged. Farther down, the
  // unchanged tide lies over a seafloor that is one fifth deeper.
@@ -1413,7 +1431,7 @@ export function groundHeight(s,x,y){
    !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
    bed*.2*terrainFade((-bed-.20)/.12):0;
  const extraSea=doubled&&seaDepth?(bed+seaDepth)*terrainFade((-bed-.20)/.12):0;
- return bed+seaDepth+extraSea+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ return bed+seaDepth+extraSea+grading+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
 }
 // Corners are shared by the four adjacent diamond tiles. Water uses
 // the same sill as the visible mesh rather than flowing through a ridge.
@@ -1819,7 +1837,7 @@ const ATLAS_LIMIT=8, ATLAS_SPAN=3072, ATLAS_ENTRIES=20_000;
 const atlasFailure=message=>({ok:false,message});
 const atlasCoords=/^(-?\d+),(-?\d+)$/;
 const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','terrainGrade','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
 const atlasChunkMaps=['claims','earth','riverChart'];
 const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs','bodyCarts'];
 const mapRows=(s,k)=>Object.entries(s[k]??{});
@@ -1941,6 +1959,7 @@ export function annexWorld(host,source){
     // partial growth and active falls at the same age in the host realm.
     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
    }
+   if(field==='terrainGrade'&&(!Number.isFinite(value)||Math.abs(value)>1))throw Error('A saved terrain grade is invalid.');
    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35)*(source.waterBodyVolume===2?2:1))))
     throw Error('A saved water or snow amount is invalid.');
@@ -2065,7 +2084,7 @@ export function annexWorld(host,source){
  }catch(e){return atlasFailure(e.message);}
  // Commit once all collision and reference validation is complete.
  for(const [field,contents] of Object.entries(staged)){
-  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds','terrainGrade'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
   host[field]={...host[field],...contents};
  }
  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']

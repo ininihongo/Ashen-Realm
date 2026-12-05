@@ -1,0 +1,596 @@
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -25,8 +25,8 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 094">094</span><span>Grass Clearing &amp; Terrain Heights</span></summary>
+-<ul><li>Gathering the last fiber clears the clump. Partially cut grass still regrows.</li><li>Toggle Nearby terrain height in the Field Menu to see the construction-style labels without placing a building. Zoom in to read the labels.</li></ul></details>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 094">094</span><span>Grass Clearing &amp; Terrain Work</span></summary>
++<ul><li>Gathering the last fiber clears the clump. Partially cut grass still regrows.</li><li>Toggle Nearby terrain height in the Field Menu to see the construction-style labels without placing a building. Zoom in to read the labels.</li><li>Digging, filling, and pouring share a short cooldown. Flatten ground rounds the selected tile to the nearest tenth.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 093">093</span><span>Bed Rest, Body Drop &amp; Fuller Water</span></summary>
+ <ul><li>Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.</li><li>Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.</li><li>Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
+--- a/docs/patch-history.json
++++ b/docs/patch-history.json
+@@ -1 +1 @@
+-{"version":94,"patches":[{"version":94,"title":"Grass Clearing & Terrain Heights","bullets":["Gathering the last fiber clears the clump. Partially cut grass still regrows.","Toggle Nearby terrain height in the Field Menu to see the construction-style labels without placing a building. Zoom in to read the labels."]},{"version":93,"title":"Bed Rest, Body Drop & Fuller Water","bullets":["Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.","Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.","Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same."]},{"version":92,"title":"Faction Permissions","bullets":["Faction owners can grant Building, Interaction and Jobs separately under Friends → Faction. Membership alone grants no access.","Authorized builders can cancel work or demolish empty buildings. Stored goods remain with the faction owner."]},{"version":91,"title":"Clear Construction","bullets":["Completed buildings and upgrades clear people and movable objects from the footprint before the new hitbox takes effect.","Use Field Menu → Unstuck to check whether your character can walk. It only moves a trapped character to a safe nearby space."]},{"version":90,"title":"Living Bonds & Hauling","bullets":["Use Interact beside another player for party, faction, friendship and marriage offers. Review invitations and friends from the Field Menu.","Carry remains by hand or use a handcart. Haulers bring harvested animals back to the Gatherer."]},{"version":89,"title":"Movable Interface","bullets":["Unlock the HUD and game menus with F8 or the Move interface button. Arrange panels with a mouse, touch, or a controller.","Each menu remembers its position in this browser. Lock the layout to play normally."]},{"version":88,"title":"River Intake Flow","bullets":["Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water."]},{"version":87,"title":"Deeper SPECIAL","bullets":["The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.","Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.","Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20."]},{"version":86,"title":"SPECIAL Mastery","bullets":["All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.","Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.","Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves."]},{"version":85,"title":"Feedback Pause","bullets":["In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now."]},{"version":84,"title":"Guarded Camps","bullets":["Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.","Goblins start clearing when the party arrives and tackle new building plots together.","Natural bodies of water hold about 20% more water. Each bucket still draws the same amount."]},{"version":83,"title":"Bridge Routes","bullets":["NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.","Blue oozes can take the water route and swim at twice their base speed."]},{"version":82,"title":"Finer Water","bullets":["The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.","Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged."]},{"version":81,"title":"Captains and Crowns","bullets":["Settlement residents earn levels from life, work, and combat. Soldiers who reach level 10 become Captains and can lead regiments.","Regiments escort caravans, hunt nearby threats, and build guarded field camps. Kings muster every regiment before marching and wait for the siege line before ordering a charge.","Living heirs inherit a fallen king’s realm. A rival faction can take the lands and troops if there is no heir. Captured towns can be governed by Captains and advisors."]},{"version":80,"title":"Wider Rivers, Lower Water","bullets":["Each vertical tile now holds 40 units of water instead of 20. The same amount of water sits half as high.","Wider rivers gain shallow banks. Existing earthworks, structures and roads stay intact. Sea level and how much water you gather per draw are unchanged."]},{"version":79,"title":"Soft Riverbanks","bullets":["Riverbeds are about half as deep and ease into the shoreline.","Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.","Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore."]},{"version":78,"title":"Character Creation","bullets":["Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.","Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.","Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character."]},{"version":77,"title":"Deep Rivers and Clear Water","bullets":["Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.","Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.","The signed host update also includes the existing 076 river-mouth repair and player feedback forms."]},{"version":76,"title":"Smooth, Faster Water","bullets":["Wave peaks glide between positions instead of stopping at each update.","Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.","Fixed river mouths drying into disconnected pools during normal flow.","Added Bug report and Recommendation forms under Menu → Feedback."]},{"version":75,"title":"Steady Water Flow","bullets":["Moving water takes another open outlet before reversing through its recent inlet.","Small staggered work batches spread out liquid updates while water levels still balance and flood spillways remain immediate."]},{"version":74,"title":"Quarter-Size Water Voxels","bullets":["Nearby 3D water now shows four diamond facets across each terrain tile, with no seams between tiles.","Fine detail fades out at a distance. Water depth, shoreline flow and existing saves are unchanged."]},{"version":73,"title":"Goblin Warbands","bullets":["Goblins roam on individual routes, close enough to regroup. They stay faster than Orcs, even in a mixed company.","Independent bands challenge smaller or evenly matched rivals. Wounded Goblins flee, and a band that suffers enough real losses can surrender and join the winner.","Goblin bands harass settlements and withdraw instead of claiming land. An Orc chieftain who settles can turn Goblin followers into a working camp crew."]},{"version":72,"title":"Downstream Spillways","bullets":["Once water clears a river bank, it can spill across a chain of lower tiles without stopping at shallow rims.","Water still has to rise high enough to cross real banks and dams. Spreading water does not add to the realm’s total supply."]},{"version":71,"title":"River Bank Overflow","bullets":["Built-up river water shares with neighboring water and terrain below its surface. A slightly higher riverbank no longer traps a stack that already stands above it.","Downstream current keeps flowing, but excess can spill sideways. Walls and high banks still hold. Existing pools continue to level out in the fog without losing water."]},{"version":70,"title":"Dynasties & Schools","bullets":["Ask your spouse to try for a child. If they agree, they walk to your shared bed. They are less likely to agree with each child already born.","Follow the family tree across generations. Everyone ages, and living descendants may inherit part of the fallen character's stats. With no heirs, the run ends and the world is archived.","Build schools. Children attend in the morning, return to their mothers after class, and take up a local profession at age 18. Older family can guide their choice. When the town bell rings, mothers bring children home."]},{"version":69,"title":"Heirs & Households","bullets":["Residents build favor through visits and gifts, can court, and can choose to marry. The player can earn favor with gifts and quests. Oozes remain genderless.","A full night in a shared private bed can bring a child at dawn. Children follow their mother, grow up, and are available as heirs while alive.","Major assaults ring the town bell. Mothers take children to shelter and fathers rally for temporary defense, then return to work. The regular watch still handles small incidents."]},{"version":68,"title":"Wells & River Currents","bullets":["Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.","Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.","Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water."]},{"version":67,"title":"Elite Hostiles","bullets":["Hostiles level through kills and survival to level 10. Health, damage, and movement scale gradually, capped at 1.5 times base.","Veteran Orcs can take charge of leaderless parties. Elites under a chief lead scouting and raiding regiments. Wild alphas have gold sparks and can recruit or fight rival packs of their own kind.","Click or tap a fallen hostile to loot its belongings. Harvest finite portions of Meat from hunted wildlife."]},{"version":66,"title":"Timber Camps","bullets":["At a new faction site, Goblins clear resources together before raising the wooden claim flag. The Orcs remain the fighting force.","Goblin settlements build tents and basic wooden structures, assign jobs and claim open tents as they grow. They do not build stone structures or upgrade housing.","If founding fails, the warband packs up and resumes scouting instead of staying frozen at an empty camp."]},{"version":65,"title":"Mobile Control Clearance","bullets":["Sprint, Block, Use Target, and zoom sit higher in mobile fullscreen to give edge gestures more room.","The fullscreen buttons have full-size tap targets. The combat and zoom groups stay separate even when extra actions appear."]},{"version":64,"title":"Release Notices","bullets":["The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.","Open Recent changes from the Field Menu any time without leaving your realm."]},{"version":63,"title":"Two-Finger Camera Drag","bullets":["Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.","Pinch or spread to zoom. Start walking to bring the camera back to your hero."]},{"version":62,"title":"Mobile Facing & Patch History","bullets":["On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.","Browse recent patch notes beside the main menu. Open a preview to see what changed."]},{"version":61,"title":"Banner Reputation","bullets":["Smaller roaming Goblin and Orc bands without a chief can sometimes join a much larger chieftain without fighting.","Recruits walk to the new party. Rival chieftains still challenge each other."]},{"version":60,"title":"Goblin Morale","bullets":["Roaming Goblins can surrender to the nearby Orc chieftain after losing two bandmates in the same clash, even if they still outnumber the Orcs.","Only losses to that warband count toward this early surrender. Camp diplomacy and succession are unchanged."]},{"version":59,"title":"Lived-in Roads","bullets":["Road edges follow the ground and blend into the terrain in Classic and 3D views.","Town workers build handcarts, baskets, shelves, cooking gear and other props with supplies they haul from the local Storehouse."]},{"version":58,"title":"Controller, Mouse & Touch Handoff","bullets":["An idle connected controller no longer takes over placement.","Switch between a controller, mouse and touch without unplugging the controller."]},{"version":57,"title":"Browser Gamepad Controls","bullets":["Standard Xbox and PlayStation controllers can move, aim, sprint, fight, interact and place structures in compatible browsers.","Use a controller to navigate menus and enter text. See Field Guide → Controls for the bindings."]},{"version":56,"title":"Field Guide Handbook","bullets":["The Field Guide now has expandable chapters on survival, combat, quests, trade, settlements and controls.","Includes shortcuts to the Quest Journal, Town Ledger and detailed controls. Works offline once cached."]},{"version":55,"title":"Steady Sprint & Screenshots","bullets":["Late multiplayer updates no longer pull the hero backward while a valid sprint step is advancing.","Use the camera button for a HUD-free PNG. The owner can also save captures to the hosting PC."]},{"version":54,"title":"Camp to Citizen","bullets":["Release a companion near your own town to make them a resident instead of sending them home.","New residents take a free bed if available and can work even if housing is full."]},{"version":53,"title":"Touch Zoom","bullets":["Pinch in or spread two fingers to zoom the map in Classic and Orthographic 3D.","A finished pinch will not accidentally move or attack when one finger lifts first."]},{"version":52,"title":"Roaming Founders","bullets":["Distant terrain loads in small visual batches while the realm continues to simulate. The Field Guide opens after one second of steady hover.","Orc chieftains cast spells. Their traveling parties forage, and a chief with enough Goblin followers can found a defended camp."]},{"version":51,"title":"Field Guide","bullets":["Hover over items, creatures, structures, abilities or terrain for details. Build cards show costs and estimated work time.","Detailed scenery and dropped items stay visible from farther away in the hosted 3D views."]},{"version":50,"title":"Meadow Fiber & Chieftain Rivalries","bullets":["Harvest grass for fiber. Clumps regrow on dry ground but die after a prolonged flood. Roads stay clear.","Independent Orc and Goblin bands can fight over a chieftain. Survivors can yield, or a new Orc can take command."]},{"version":49,"title":"Battle Lines","bullets":["Melee fighters spread across the front instead of crowding one target. Bowmen form lines and coordinate shots.","Wounded fighters may withdraw to recover or seek healing from a nearby friendly mage."]},{"version":48,"title":"Watch and Banners","bullets":["Guards patrol in pairs and call for backup. Captains muster larger responses while some guards stay on patrol.","Towns build and recruit as supplies allow. Choose your faction color and name when placing your first flag.","New worlds have more room between settlements. Finished buildings can claim adjacent neutral land, including diagonals."]},{"version":47,"title":"Deep Groves and Warbands","bullets":["Forests are denser. Trees, bushes and mineral deposits vary in size and hold more resources.","Orcs are slower and tougher. Goblins are faster and gather in larger groups. Nearby allies can answer a rally call.","Reed raptors are weaker individually, but their packs can be larger."]}]}
++{"version":94,"patches":[{"version":94,"title":"Grass Clearing & Terrain Work","bullets":["Gathering the last fiber clears the clump. Partially cut grass still regrows.","Toggle Nearby terrain height in the Field Menu to see the construction-style labels without placing a building. Zoom in to read the labels.","Digging, filling, and pouring share a short cooldown. Flatten ground rounds the selected tile to the nearest tenth."]},{"version":93,"title":"Bed Rest, Body Drop & Fuller Water","bullets":["Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.","Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.","Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same."]},{"version":92,"title":"Faction Permissions","bullets":["Faction owners can grant Building, Interaction and Jobs separately under Friends → Faction. Membership alone grants no access.","Authorized builders can cancel work or demolish empty buildings. Stored goods remain with the faction owner."]},{"version":91,"title":"Clear Construction","bullets":["Completed buildings and upgrades clear people and movable objects from the footprint before the new hitbox takes effect.","Use Field Menu → Unstuck to check whether your character can walk. It only moves a trapped character to a safe nearby space."]},{"version":90,"title":"Living Bonds & Hauling","bullets":["Use Interact beside another player for party, faction, friendship and marriage offers. Review invitations and friends from the Field Menu.","Carry remains by hand or use a handcart. Haulers bring harvested animals back to the Gatherer."]},{"version":89,"title":"Movable Interface","bullets":["Unlock the HUD and game menus with F8 or the Move interface button. Arrange panels with a mouse, touch, or a controller.","Each menu remembers its position in this browser. Lock the layout to play normally."]},{"version":88,"title":"River Intake Flow","bullets":["Nearby river water flows into a draw immediately when a gatherer, well, or player collects it. Existing dips even out faster without generating extra water."]},{"version":87,"title":"Deeper SPECIAL","bullets":["The seven SPECIAL trees now have 3, 5, 7 and 3 choices by tier: 126 upgrades in all.","Higher passive tiers generally grant stronger, more situational buffs. The last three choices in each tree are still major moves.","Previously learned perks and equipped moves are retained; the first signature move is still reachable at rank 20."]},{"version":86,"title":"SPECIAL Mastery","bullets":["All seven SPECIAL letters now have twelve unique upgrades split over four tiers. Every five ranks grants a sub-point to that letter.","Learn one upgrade per row to reveal the next. The first three rows grant small passive buffs; the last has three signature moves.","Equip up to three signature moves on the action bar. Existing characters keep their stats, saves, and original rank-4 moves."]},{"version":85,"title":"Feedback Pause","bullets":["In-game bug reports and recommendations are paused. Post bug reports on the game’s itch.io project page for now."]},{"version":84,"title":"Guarded Camps","bullets":["Orcs spread out on guard duty and patrol in pairs as their camp goes up. Once tents and storage are ready, patrols cover the camp perimeter.","Goblins start clearing when the party arrives and tackle new building plots together.","Natural bodies of water hold about 20% more water. Each bucket still draws the same amount."]},{"version":83,"title":"Bridge Routes","bullets":["NPCs favor bridge decks over wading when crossing water. They can still use underpasses and ford a crossing when needed.","Blue oozes can take the water route and swim at twice their base speed."]},{"version":82,"title":"Finer Water","bullets":["The same amount of water takes up half as much height. A vertical tile holds 80 units instead of 40.","Rivers keep their widened banks. Natural beds adjust to keep the shallows and main channel connected; ocean tides and bucket yields are unchanged."]},{"version":81,"title":"Captains and Crowns","bullets":["Settlement residents earn levels from life, work, and combat. Soldiers who reach level 10 become Captains and can lead regiments.","Regiments escort caravans, hunt nearby threats, and build guarded field camps. Kings muster every regiment before marching and wait for the siege line before ordering a charge.","Living heirs inherit a fallen king’s realm. A rival faction can take the lands and troops if there is no heir. Captured towns can be governed by Captains and advisors."]},{"version":80,"title":"Wider Rivers, Lower Water","bullets":["Each vertical tile now holds 40 units of water instead of 20. The same amount of water sits half as high.","Wider rivers gain shallow banks. Existing earthworks, structures and roads stay intact. Sea level and how much water you gather per draw are unchanged."]},{"version":79,"title":"Soft Riverbanks","bullets":["Riverbeds are about half as deep and ease into the shoreline.","Each air tile can hold 20 tenths of water instead of 10, so the same amount sits lower without losing water.","Water stays translucent and darkens with depth. Surface lines are gone, and the edges blend softly into the shore."]},{"version":78,"title":"Character Creation","bullets":["Create a hero before entering a new realm. Customize six appearance categories with a rotating model preview.","Base appearance and gender stay with each hero. Armor changes the outfit without replacing the character underneath.","Human residents use the same appearance options. Existing saves and transferred heroes continue without rebuilding a character."]},{"version":77,"title":"Deep Rivers and Clear Water","bullets":["Riverbeds now have deep centers and shallow shores under a shared, gently sloping water surface.","Water is smooth and translucent instead of diamond-patterned, and darkens naturally as the column gets deeper.","The signed host update also includes the existing 076 river-mouth repair and player feedback forms."]},{"version":76,"title":"Smooth, Faster Water","bullets":["Wave peaks glide between positions instead of stopping at each update.","Water flow and waves run twice as fast. Weather, tides and the world clock keep their previous pace.","Fixed river mouths drying into disconnected pools during normal flow.","Added Bug report and Recommendation forms under Menu → Feedback."]},{"version":75,"title":"Steady Water Flow","bullets":["Moving water takes another open outlet before reversing through its recent inlet.","Small staggered work batches spread out liquid updates while water levels still balance and flood spillways remain immediate."]},{"version":74,"title":"Quarter-Size Water Voxels","bullets":["Nearby 3D water now shows four diamond facets across each terrain tile, with no seams between tiles.","Fine detail fades out at a distance. Water depth, shoreline flow and existing saves are unchanged."]},{"version":73,"title":"Goblin Warbands","bullets":["Goblins roam on individual routes, close enough to regroup. They stay faster than Orcs, even in a mixed company.","Independent bands challenge smaller or evenly matched rivals. Wounded Goblins flee, and a band that suffers enough real losses can surrender and join the winner.","Goblin bands harass settlements and withdraw instead of claiming land. An Orc chieftain who settles can turn Goblin followers into a working camp crew."]},{"version":72,"title":"Downstream Spillways","bullets":["Once water clears a river bank, it can spill across a chain of lower tiles without stopping at shallow rims.","Water still has to rise high enough to cross real banks and dams. Spreading water does not add to the realm’s total supply."]},{"version":71,"title":"River Bank Overflow","bullets":["Built-up river water shares with neighboring water and terrain below its surface. A slightly higher riverbank no longer traps a stack that already stands above it.","Downstream current keeps flowing, but excess can spill sideways. Walls and high banks still hold. Existing pools continue to level out in the fog without losing water."]},{"version":70,"title":"Dynasties & Schools","bullets":["Ask your spouse to try for a child. If they agree, they walk to your shared bed. They are less likely to agree with each child already born.","Follow the family tree across generations. Everyone ages, and living descendants may inherit part of the fallen character's stats. With no heirs, the run ends and the world is archived.","Build schools. Children attend in the morning, return to their mothers after class, and take up a local profession at age 18. Older family can guide their choice. When the town bell rings, mothers bring children home."]},{"version":69,"title":"Heirs & Households","bullets":["Residents build favor through visits and gifts, can court, and can choose to marry. The player can earn favor with gifts and quests. Oozes remain genderless.","A full night in a shared private bed can bring a child at dawn. Children follow their mother, grow up, and are available as heirs while alive.","Major assaults ring the town bell. Mothers take children to shelter and fathers rally for temporary defense, then return to work. The regular watch still handles small incidents."]},{"version":68,"title":"Wells & River Currents","bullets":["Draw one bucket at a time. Each draw removes 0.1 from its tile, and the Field Guide shows the remaining supply.","Build an outdoor Well near connected fresh water. Gatherers prefer a working settlement well and fall back to surface sources if it dries up.","Rivers carry water downstream along their beds. Bed resistance slows shallow runoff, and visible currents follow the transferred water."]},{"version":67,"title":"Elite Hostiles","bullets":["Hostiles level through kills and survival to level 10. Health, damage, and movement scale gradually, capped at 1.5 times base.","Veteran Orcs can take charge of leaderless parties. Elites under a chief lead scouting and raiding regiments. Wild alphas have gold sparks and can recruit or fight rival packs of their own kind.","Click or tap a fallen hostile to loot its belongings. Harvest finite portions of Meat from hunted wildlife."]},{"version":66,"title":"Timber Camps","bullets":["At a new faction site, Goblins clear resources together before raising the wooden claim flag. The Orcs remain the fighting force.","Goblin settlements build tents and basic wooden structures, assign jobs and claim open tents as they grow. They do not build stone structures or upgrade housing.","If founding fails, the warband packs up and resumes scouting instead of staying frozen at an empty camp."]},{"version":65,"title":"Mobile Control Clearance","bullets":["Sprint, Block, Use Target, and zoom sit higher in mobile fullscreen to give edge gestures more room.","The fullscreen buttons have full-size tap targets. The combat and zoom groups stay separate even when extra actions appear."]},{"version":64,"title":"Release Notices","bullets":["The game shows a five-second notice when it hears about an update. Open it to see your version and the newer patches.","Open Recent changes from the Field Menu any time without leaving your realm."]},{"version":63,"title":"Two-Finger Camera Drag","bullets":["Hold two fingers on the map briefly, then drag them together to move the camera without moving the hero.","Pinch or spread to zoom. Start walking to bring the camera back to your hero."]},{"version":62,"title":"Mobile Facing & Patch History","bullets":["On mobile, the hero faces the direction of travel. Attack in a different direction without changing where you are moving.","Browse recent patch notes beside the main menu. Open a preview to see what changed."]},{"version":61,"title":"Banner Reputation","bullets":["Smaller roaming Goblin and Orc bands without a chief can sometimes join a much larger chieftain without fighting.","Recruits walk to the new party. Rival chieftains still challenge each other."]},{"version":60,"title":"Goblin Morale","bullets":["Roaming Goblins can surrender to the nearby Orc chieftain after losing two bandmates in the same clash, even if they still outnumber the Orcs.","Only losses to that warband count toward this early surrender. Camp diplomacy and succession are unchanged."]},{"version":59,"title":"Lived-in Roads","bullets":["Road edges follow the ground and blend into the terrain in Classic and 3D views.","Town workers build handcarts, baskets, shelves, cooking gear and other props with supplies they haul from the local Storehouse."]},{"version":58,"title":"Controller, Mouse & Touch Handoff","bullets":["An idle connected controller no longer takes over placement.","Switch between a controller, mouse and touch without unplugging the controller."]},{"version":57,"title":"Browser Gamepad Controls","bullets":["Standard Xbox and PlayStation controllers can move, aim, sprint, fight, interact and place structures in compatible browsers.","Use a controller to navigate menus and enter text. See Field Guide → Controls for the bindings."]},{"version":56,"title":"Field Guide Handbook","bullets":["The Field Guide now has expandable chapters on survival, combat, quests, trade, settlements and controls.","Includes shortcuts to the Quest Journal, Town Ledger and detailed controls. Works offline once cached."]},{"version":55,"title":"Steady Sprint & Screenshots","bullets":["Late multiplayer updates no longer pull the hero backward while a valid sprint step is advancing.","Use the camera button for a HUD-free PNG. The owner can also save captures to the hosting PC."]},{"version":54,"title":"Camp to Citizen","bullets":["Release a companion near your own town to make them a resident instead of sending them home.","New residents take a free bed if available and can work even if housing is full."]},{"version":53,"title":"Touch Zoom","bullets":["Pinch in or spread two fingers to zoom the map in Classic and Orthographic 3D.","A finished pinch will not accidentally move or attack when one finger lifts first."]},{"version":52,"title":"Roaming Founders","bullets":["Distant terrain loads in small visual batches while the realm continues to simulate. The Field Guide opens after one second of steady hover.","Orc chieftains cast spells. Their traveling parties forage, and a chief with enough Goblin followers can found a defended camp."]},{"version":51,"title":"Field Guide","bullets":["Hover over items, creatures, structures, abilities or terrain for details. Build cards show costs and estimated work time.","Detailed scenery and dropped items stay visible from farther away in the hosted 3D views."]},{"version":50,"title":"Meadow Fiber & Chieftain Rivalries","bullets":["Harvest grass for fiber. Clumps regrow on dry ground but die after a prolonged flood. Roads stay clear.","Independent Orc and Goblin bands can fight over a chieftain. Survivors can yield, or a new Orc can take command."]},{"version":49,"title":"Battle Lines","bullets":["Melee fighters spread across the front instead of crowding one target. Bowmen form lines and coordinate shots.","Wounded fighters may withdraw to recover or seek healing from a nearby friendly mage."]},{"version":48,"title":"Watch and Banners","bullets":["Guards patrol in pairs and call for backup. Captains muster larger responses while some guards stay on patrol.","Towns build and recruit as supplies allow. Choose your faction color and name when placing your first flag.","New worlds have more room between settlements. Finished buildings can claim adjacent neutral land, including diagonals."]},{"version":47,"title":"Deep Groves and Warbands","bullets":["Forests are denser. Trees, bushes and mineral deposits vary in size and hold more resources.","Orcs are slower and tougher. Goblins are faster and gather in larger groups. Nearby allies can answer a rally call.","Reed raptors are weaker individually, but their packs can be larger."]}]}
+--- a/docs/realms/hydrology.mjs
++++ b/docs/realms/hydrology.mjs
+@@ -16,7 +16,7 @@
+ const riverNaturalCorner=(s,x,y)=>(riverNaturalHeight(s,x-1,y-1)+riverNaturalHeight(s,x,y-1)+riverNaturalHeight(s,x-1,y)+riverNaturalHeight(s,x,y))*.25;
+ const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
+ function hydroNaturalRiverTile(s,x,y){
+- return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
++ return !s.tileEarth?.[cellKey(x,y)]&&!s.terrainGrade?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
+ }
+ function hydroRiverMouth(s,x,y){
+  if(riverNaturalHeight(s,x,y)>.24||!hydroNaturalRiverTile(s,x,y))return false;
+--- a/docs/realms/render3d.mjs
++++ b/docs/realms/render3d.mjs
+@@ -788,13 +788,13 @@
+     let entry=cache.get(id);
+     if(!entry||entry.rev!==s.mapRevision||entry.env!==environment||entry.fog!==fog){
+      // A one-tile halo covers shared corners and the central normals.
+-     const banks=[s.tileEarth,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
++     const banks=[s.tileEarth,s.terrainGrade,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
+      const edits=[];
+      for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++)edits.push(s.earth?.[cellKey(i,j)]??0);
+      if(banks.some(Boolean))for(let v=y0-1;v<=y0+SIDE;v++)for(let u=x0-1;u<=x0+SIDE;u++){
+       const key=cellKey(u,v),level=s.tileEarth?.[key]??0;
+-      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key];
+-      if(level||soil||foot||bed||channel)edits.push(key,level,soil,foot,bed,channel);
++      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key],grade=s.terrainGrade?.[key];
++      if(level||soil||foot||bed||channel||grade)edits.push(key,level,soil,foot,bed,channel,grade);
+      }
+      const data=edits.join('|');
+      if(!entry||entry.env!==environment||entry.fog!==fog||entry.data!==data){
+--- a/docs/realms/sim.mjs
++++ b/docs/realms/sim.mjs
+@@ -5704,7 +5704,7 @@
+   }
+   break;
+  }
+- case 'earth':err=alterGround(s,p,a);break;
++ case 'earth':err=alterGround(s,p,a);if(!err&&a.mode==='flatten')dialogue=msg(true,'Ground rounded to '+groundHeight(s,Math.floor(a.x)+.5,Math.floor(a.y)+.5).toFixed(1)+'.');break;
+  case 'industry':{
+   if(a.mode!=='recover'&&!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
+   const result=workshopAction(s,p,b,a);
+@@ -6862,7 +6862,7 @@
+   return r;
+  };
+  const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths'];
+- const solidFields=['tileEarth','voxelStrata','sedimentBed'];
++ const solidFields=['tileEarth','terrainGrade','voxelStrata','sedimentBed'];
+  const offsets=s.plateTileOffsets??{},roadPoints=[];
+  for(const k of new Set([...tilesFields,...solidFields].flatMap(field=>Object.keys(s[field]??{})))){
+   const [i,j]=k.split(',').map(Number),o=offsets[k],x=i+.5+(o?.x??0),y=j+.5+(o?.y??0);
+@@ -7922,22 +7922,44 @@
+  if([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>waterAt(s,x+dx,y+dy)>0))return 'clay';
+  return null;
+ }
++const EARTH_WORK_COOLDOWN=REALM_PLAY_RATE; // one second of normal play
++function roundGroundTenth(n){return Math.sign(n)*Math.round(Math.abs(n)*10+EARTH_EPSILON)/10;}
++function flattenRealmTile(s,p,x,y,key){
++ if(p.ghost||roadAt(s,x,y)||wallBlocks(s,x+.5,y+.5,.65)||buildingAt(s,x+.5,y+.5,.6)||
++    Object.values(s.construction??{}).some(q=>Math.hypot(q.x-x-.5,q.y-y-.5)<(q.radius??1)+.6))
++  return 'Choose an open tile clear of buildings, construction, walls, and roads.';
++ const height=groundHeight(s,x+.5,y+.5),wanted=roundGroundTenth(height),delta=wanted-height;
++ if(Math.abs(delta)<EARTH_EPSILON)return 'This tile is already rounded to the nearest tenth.';
++ const grade=s.terrainGrade??={},prior=grade[key]??0,next=prior+delta;
++ if(!Object.hasOwn(grade,key)&&Object.keys(grade).length>=VOXEL_EDIT_MAX||Math.abs(next)>1)
++  return 'This tile cannot be graded farther by hand.';
++ if(Math.abs(next)<EARTH_EPSILON)delete grade[key];else grade[key]=next;
++ wakeVoxelEdit(s,x,y);bumpMap(s);
++ noteWorld(s,'terrain.shaped',{tile:key,x,y,delta,height:wanted,mode:'flatten'});
++ return null;
++}
+ function alterGround(s,p,a){
+  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
+  const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
+  if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
+  const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y),claim=s.claims[chunk];
+  if(claim&&!canBuildProperty(s,p,s.buildings[claim]))return 'Another faction protects this ground.';
++ if((p.earthReady??0)>s.time+EARTH_EPSILON)return 'Wait a moment before working the terrain again.';
++ const worked=()=>{p.earthReady=s.time+EARTH_WORK_COOLDOWN;return null;};
++ if(a.mode==='flatten'){
++  const err=flattenRealmTile(s,p,x,y,tile);
++  return err??worked();
++ }
+  if(a.mode==='pour'){
+   if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
+   if(!(s.waterCycle&&marineWaterAt(s,x,y)&&returnOceanWater(s,1))&&!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
+   pay(p.pack,{water:1});
+-  noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
++  noteWorld(s,'terrain.water_poured',{tile,units:1});return worked();
+  }
+  const field=a.mode==='collectMaterial'?industryEarthMaterial(s,x,y):null;
+  if(a.mode==='collectMaterial'&&(!field||field!==a.item||p.ghost||roadAt(s,x,y)||buildingAt(s,x+.5,y+.5)))return 'Choose a clear deposit with matching soil.';
+  const change=a.mode==='dig'||field?-1:a.mode==='fill'||a.mode==='stone'?1:0;
+- if(!change)return 'Choose dig, fill, place stone, or pour water.';
++ if(!change)return 'Choose dig, fill, place stone, pour water, or flatten.';
+  const edits=s.tileEarth??={},current=edits[tile]??0,top=voxelType(s,x,y);
+  if(Object.keys(edits).length>=VOXEL_EDIT_MAX&&!Object.hasOwn(edits,tile))return 'The realm has reached its terrain edit limit.';
+  // Shaping removes existing path wear. Earth can cave manually; bare stone does not.
+@@ -7959,7 +7981,7 @@
+  }
+  bumpMap(s);
+  noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:net/10,...(donor?{caveInFrom:donor.tile,caveInDelta:-.1}:{})});
+- return null;
++ return worked();
+ }
+ 
+ function warKey(a,b){return [a,b].sort().join('|');}
+--- a/docs/realms/terrain3d.mjs
++++ b/docs/realms/terrain3d.mjs
+@@ -6,7 +6,7 @@
+ export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
+ const centers=new WeakMap(),edges=new WeakMap();
+ function sampleCache(bank,s){
+- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
++ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.terrainGrade,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
+  let value=bank.get(s);
+  if(!value||signature.some((v,i)=>v!==value.signature[i])){
+   value={signature,map:new Map()};bank.set(s,value);
+@@ -16,7 +16,7 @@
+ }
+ // Map drawing only needs the land and fog in its buffered view. A tree
+ // falling in another district must not re-upload the visible terrain or water.
+-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','riverBeds','voxelStrata','sedimentBed'];
++const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','terrainGrade','riverBeds','voxelStrata','sedimentBed'];
+ const stampChunkFields=['earth','claims'];
+ export function regionMapStamp(cache,s,p,l,t,r,b){
+  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+--- a/docs/realms/ui.mjs
++++ b/docs/realms/ui.mjs
+@@ -1884,10 +1884,10 @@
+   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
+   const snow=s.snowWater?.[cellKey(x,y)]??0,deposit=industryEarthMaterial(s,x,y);
+   out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+(snow?' · snow '+snow:'')+'</p>'+
+-    '<p class="dim">Dig or add one layer at a time. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
++    '<p class="dim">Terrain work has a short cooldown. Flatten rounds this tile to the nearest tenth without a full layer of dirt. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
+     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
+     button('Dig (1 '+(material==='dirt'?'dirt':'stone')+')',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y})+' '+
+-    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
++    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+' '+button('Flatten ground',{act:'earth',mode:'flatten',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
+  }
+  if(which==='site')out=sitePane(context);
+  if(which==='parley'){
+--- a/docs/realms/world.mjs
++++ b/docs/realms/world.mjs
+@@ -1422,6 +1422,7 @@
+  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1):elevation(s,x,y);
+  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+  // and sediment keep their exact independent units on the shaped bed.
++ const grading=s.terrainGrade?.[tile]??0;
+  const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
+  // Keep the complete intertidal profile unchanged. Farther down, the
+  // unchanged tide lies over a seafloor that is one fifth deeper.
+@@ -1430,7 +1431,7 @@
+    !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
+    bed*.2*terrainFade((-bed-.20)/.12):0;
+  const extraSea=doubled&&seaDepth?(bed+seaDepth)*terrainFade((-bed-.20)/.12):0;
+- return bed+seaDepth+extraSea+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ return bed+seaDepth+extraSea+grading+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -1836,7 +1837,7 @@
+ const atlasFailure=message=>({ok:false,message});
+ const atlasCoords=/^(-?\d+),(-?\d+)$/;
+ const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
+-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
++const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','plateTileOffsets','waters','tileEarth','terrainGrade','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+ const atlasChunkMaps=['claims','earth','riverChart'];
+ const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs','bodyCarts'];
+ const mapRows=(s,k)=>Object.entries(s[k]??{});
+@@ -1958,6 +1959,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
++   if(field==='terrainGrade'&&(!Number.isFinite(value)||Math.abs(value)>1))throw Error('A saved terrain grade is invalid.');
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35)*(source.waterBodyVolume===2?2:1))))
+     throw Error('A saved water or snow amount is invalid.');
+@@ -2082,7 +2084,7 @@
+  }catch(e){return atlasFailure(e.message);}
+  // Commit once all collision and reference validation is complete.
+  for(const [field,contents] of Object.entries(staged)){
+-  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
++  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds','terrainGrade'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+   host[field]={...host[field],...contents};
+  }
+  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']
+--- a/docs/sw.js
++++ b/docs/sw.js
+@@ -1,6 +1,6 @@
+ /* Generated manifest includes SHA-256 of every file. Never mix builds. */
+-const CACHE="387b5842efdd99bcbd1c";
+-const FILES=[["browser.mjs","4f820ce294e86bee36a22c28790a8105a33f9045ae13bcc026bf5c407a291f18"],["index.html","522f6293ad8d0a11363c2c8017e92c933a997aee48b910cb48b4e8485849163b"],["realms/advisor.mjs","0a6d88a84b521e772bbe0c696db6f0487e14545809dfdf8efc18b1dc265a8d5e"],["realms/architecture.mjs","9b31007c53773ee9f474615c7a2cd4485c8e90861a708bb16c7ef4c2a2681b72"],["realms/assets3d.mjs","81548797d6d8001d9a25b279809381f8eee2a418ec691881d107478a028cca3a"],["realms/campaign.mjs","cbd10a015f6e5d4e93c84ed2c745ab0ccae0b6d3b3182e199144b24c6715ca49"],["realms/civic-economy.mjs","d65ede187af9bf50cf7ceac48c50e94093c5e1915808f7f5acde491c5bbc0360"],["realms/detail-water.mjs","d46ed5d314b214c670f59a7f43ef30fee6d7a58144bc0b3f83ebd003f02c9b00"],["realms/display.mjs","6f8833bb4c4f570abf01bbfb166c91a0ebf35d382f3a605cc3f75f325a6d5d44"],["realms/distance-fog.mjs","6782b1e15c51c2e47d52b6ec2aa6799f6b94d99b6e40730050d0b2962f7efb74"],["realms/gear-ui.mjs","285c6c03bbfd1d75356a02e4058fdd8ad6903ebe881ec45bafcb7f35b0b9f105"],["realms/gear.mjs","9c5b97255176aeaaa212e42378622e6be777fed271414229e76a84a42f18a3e1"],["realms/hud-ui.mjs","a56c11a6ebb2e0643be3b15fc9c96095b2da1043a6fff2de60fc84cdbec867d4"],["realms/hydrology.mjs","231ddd318109f62ac6aff4eb0660d091ef19be44ed9b44e2a7e9a43687313bcf"],["realms/impact-audio.mjs","6ac6f15f5b652d8262841667d5f5af176115bcbc2a72e598dca967f408be7fee"],["realms/industry-ui.mjs","8a20ce999a5c54e28655785ab8c0ed27d7211b3486341bf624dc59b3c16a3008"],["realms/industry.mjs","e84ccf35564667fe2b51a898c7bad53e39be0dd7d49cffd4b925c2a29080744f"],["realms/march.mjs","32e781870e6af5321bd1c7d8a89649315fcb8f77c9600e308e1329355da33d8c"],["realms/motion.mjs","7faf5e18cfd6db6bacbc99dddb0841c8e0160e88dea14b71e5126193e8ef3035"],["realms/ocean-swell.mjs","03f8b4352d3a1b1ad8a45c9a9e8f9bcc48d5aa2f539ec77276777be26d321364"],["realms/party-ui.mjs","11470eb9b7512f16da685c3dd8304a917c5c3ad714392fd14ee1f44afb523757"],["realms/radio.mjs","1d57fdeb47f66e2db3c373e9976f0d389a64165753cd93d76903fef673a04eea"],["realms/render.mjs","f816420d661b4b0fe52bb8233e78752e52063c4be29c50b96911fe8b768f34a4"],["realms/render3d.mjs","b313c02f46ba11fff45da21245811eee8a4a962a8515e7eaefe68a0d47e66392"],["realms/road-alignment.mjs","eddbd049949033666f32a2007146c8b5b64603788ccc2daf58ee60f592b1d65f"],["realms/rpg-menu.css","b77c6a9c2d6538a59cae18c060d35d086a98e4e442b512baf1660edeccab52ff"],["realms/rpg-menu.mjs","8fe90c5bf53009e539d612d42aa133d6eb7742dcae4c2f0faf5d793d2dba755f"],["realms/rules.mjs","eca502c578d4d1816de9cebbe408e80185d69c0620ce155d0635245057fd16db"],["realms/shop-ui.mjs","7b17c6f8c782de3719e1a5f8120cbad810371cae89b3cef1e58c7e058b554b23"],["realms/shop.mjs","796ee4d712f0f2f01407da40f0fdd26a2997c8e91a04619a0db625d4ceba2c07"],["realms/sim.mjs","a28931b2969a5453577e615f601c569088d189b1e6c5833b5d505dbe861490b1"],["realms/speech.mjs","551d448e9fbb36db2e69faefeac94c50bfd8f13497c6395c193dfd7a4c09e747"],["realms/terrain3d.mjs","97500ef1b868123158aa9f5e45d459e4f6c8696387e0765850af30da954203ce"],["realms/touch.mjs","ea4135d353825b64e435e2010b740b6d847b9cc648a651063a9a06f6b1ca046e"],["realms/ui.mjs","19dde574d3469c5f7955ab019ecd1ebb7b1a557135616a393b7941a6507f2dc5"],["realms/view.css","08d9c8c83a9a0c468e16c8eb9999560a90313311b8b6eebdce44de8809c5722c"],["realms/voxels.mjs","83336a68372764d5bf7d9efb9a91bdfabe681d58e0519e48f6de78c149f0cbe5"],["realms/waves.mjs","0a18280b9fc2720a3bd030ceb23f8af3770e75b12fdbef62b4a07b0dc6b35859"],["realms/weather.mjs","18fc456eb1cde0a3f31bad3eba38c273b4fff6d06dec996f373594f0aeea815c"],["realms/wildlife.mjs","0c79e8124dcd7e38788118b4e95e6a39ad1731f1c75b0f31cea24ecf27644637"],["realms/world.mjs","379b8192fa81a7a22806f8f25e4d816253616f64cd297d31417bef0fb15ca87b"],["touch.css","92c3b8cccdb3b65094296081867f2c243bde516534d4a908b74552bcb2554c3b"],["realms/precipitation.mjs","d530b559198bd282ad139b5b2ddc9ef395fb68a9a0ebac085858de76736010e9"],["realms/factions.mjs","9f85f450b69a541529b3ae4a00fabac8525b0e3e508e4438a4bf0ae4a575ca87"],["realms/hover-card.mjs","3a500a7ac36d834060252f9c8a2588443ba7e0ae803e7b6b01e9684de482a0c3"],["realms/field-guide.mjs","afc8aa475d703260560287c923c563ebb47d4af938648747739574cea3baa5b0"],["realms/field-items.mjs","e63a3ddcdf33169db7ff3aaa4be23a9fcd58f937c650b70d8f1dc3a55e16e062"],["realms/field-buildings.mjs","17de0b8beca412a62a3a012c33e8497f12c8246bd96fa805f450efafb5d04804"],["realms/screenshot.mjs","70d64ad1a4a6a4f0478bd2cb812f8423455a94c578cea1b32b636fb8c8a340e1"],["realms/gameplay-guide.mjs","5f90e48648120acfba2a49cedf43ad38b9dcc914191d9aed4641b8e121519a4f"],["realms/gamepad.mjs","405f7ad203d9e67d012a142ccc61178714271f0b58fd0ce0c05fda7315c41ec8"],["realms/road-surfaces.mjs","cc3d809e3a7c1611d9ab372a870356e89f17e361f853c057f5e25774f3d98345"],["realms/release-notices.mjs","f12535927fe4059e61ac695611e24d2052f7257e6bf9c5ed82a66a79d424e1c2"],["patch-history.json","5d1d3186e2f048113abab8a9563e5039855a8dbbed8b7a5c93f19ac8dd01f0c6"],["realms/dynasty-saves.mjs","66666b1986db77e3f4b2e956c4ae177bb301cf7cbdb50835545ebdee423419b7"],["realms/appearance.mjs","352b8f1915785e6d0d28071ce63484e3e8faa947d551c9aae8dd37dc8391bac9"],["realms/character-create.mjs","abfa8e9207ff33f8958af5ed3a30fac624bc9962905e8e7fdd4e9024291334ce"],["realms/civic-ranks.mjs","8763fa5345e85d8ba9f01682d5d78cb5e0716e97450353bfcf460f5928d76b78"],["realms/royal-regiments.mjs","3435d8308336a9732e217c0cb225fe8251f9e120d9030ee0caf9d260bc533380"],["realms/royal-campaigns.mjs","e995fff61a0eb831eeb5ef9ef12490bfda17b2d9a1628510f61afe43744bc10e"],["realms/royal-succession.mjs","770dbf774a9055add5a3f3a65b89d20e3ac57902e5e56700f52b8f90a0ccfb55"],["realms/special-tree.mjs","3da9c1e4c115a5b8864db67f20089e8d2293dee213472265e94e203c6f4299e9"],["realms/special-panel.mjs","f9989af4dce92d034dc7b602ceb9afd625aaaa607793d75f5dc3fbb7bfe76861"],["realms/layout-editor.mjs","39612056fcf97bcd159948af2b9f585a6b2f00bf3b3e9bb24de7b778a0169a26"],["realms/social-ui.mjs","28d17801047af50f6f14623318be5dd788d0ff4c1f0a386f3dfede99c47d5009"]];
++const CACHE="173794962e06b71153a4";
++const FILES=[["browser.mjs","4f820ce294e86bee36a22c28790a8105a33f9045ae13bcc026bf5c407a291f18"],["index.html","68c964695313e6a5cf41f1c3aeff5d4a7c78801202b21b048e9e1cdca91e6171"],["realms/advisor.mjs","0a6d88a84b521e772bbe0c696db6f0487e14545809dfdf8efc18b1dc265a8d5e"],["realms/architecture.mjs","9b31007c53773ee9f474615c7a2cd4485c8e90861a708bb16c7ef4c2a2681b72"],["realms/assets3d.mjs","81548797d6d8001d9a25b279809381f8eee2a418ec691881d107478a028cca3a"],["realms/campaign.mjs","cbd10a015f6e5d4e93c84ed2c745ab0ccae0b6d3b3182e199144b24c6715ca49"],["realms/civic-economy.mjs","d65ede187af9bf50cf7ceac48c50e94093c5e1915808f7f5acde491c5bbc0360"],["realms/detail-water.mjs","d46ed5d314b214c670f59a7f43ef30fee6d7a58144bc0b3f83ebd003f02c9b00"],["realms/display.mjs","6f8833bb4c4f570abf01bbfb166c91a0ebf35d382f3a605cc3f75f325a6d5d44"],["realms/distance-fog.mjs","6782b1e15c51c2e47d52b6ec2aa6799f6b94d99b6e40730050d0b2962f7efb74"],["realms/gear-ui.mjs","285c6c03bbfd1d75356a02e4058fdd8ad6903ebe881ec45bafcb7f35b0b9f105"],["realms/gear.mjs","9c5b97255176aeaaa212e42378622e6be777fed271414229e76a84a42f18a3e1"],["realms/hud-ui.mjs","a56c11a6ebb2e0643be3b15fc9c96095b2da1043a6fff2de60fc84cdbec867d4"],["realms/hydrology.mjs","c3587265fe8527c1c6004f97c26c4b17600be12c6ece0e124b18611c83976460"],["realms/impact-audio.mjs","6ac6f15f5b652d8262841667d5f5af176115bcbc2a72e598dca967f408be7fee"],["realms/industry-ui.mjs","8a20ce999a5c54e28655785ab8c0ed27d7211b3486341bf624dc59b3c16a3008"],["realms/industry.mjs","e84ccf35564667fe2b51a898c7bad53e39be0dd7d49cffd4b925c2a29080744f"],["realms/march.mjs","32e781870e6af5321bd1c7d8a89649315fcb8f77c9600e308e1329355da33d8c"],["realms/motion.mjs","7faf5e18cfd6db6bacbc99dddb0841c8e0160e88dea14b71e5126193e8ef3035"],["realms/ocean-swell.mjs","03f8b4352d3a1b1ad8a45c9a9e8f9bcc48d5aa2f539ec77276777be26d321364"],["realms/party-ui.mjs","11470eb9b7512f16da685c3dd8304a917c5c3ad714392fd14ee1f44afb523757"],["realms/radio.mjs","1d57fdeb47f66e2db3c373e9976f0d389a64165753cd93d76903fef673a04eea"],["realms/render.mjs","f816420d661b4b0fe52bb8233e78752e52063c4be29c50b96911fe8b768f34a4"],["realms/render3d.mjs","b0cf21042deda9c0904c9ab2d0a33ec944e5f3c0fec7f6410a23e106c004f57c"],["realms/road-alignment.mjs","eddbd049949033666f32a2007146c8b5b64603788ccc2daf58ee60f592b1d65f"],["realms/rpg-menu.css","b77c6a9c2d6538a59cae18c060d35d086a98e4e442b512baf1660edeccab52ff"],["realms/rpg-menu.mjs","8fe90c5bf53009e539d612d42aa133d6eb7742dcae4c2f0faf5d793d2dba755f"],["realms/rules.mjs","eca502c578d4d1816de9cebbe408e80185d69c0620ce155d0635245057fd16db"],["realms/shop-ui.mjs","7b17c6f8c782de3719e1a5f8120cbad810371cae89b3cef1e58c7e058b554b23"],["realms/shop.mjs","796ee4d712f0f2f01407da40f0fdd26a2997c8e91a04619a0db625d4ceba2c07"],["realms/sim.mjs","9bff56fa2392e93194ffad1f80a23d0b84f76ab81beac706e38c15c85e29ae17"],["realms/speech.mjs","551d448e9fbb36db2e69faefeac94c50bfd8f13497c6395c193dfd7a4c09e747"],["realms/terrain3d.mjs","9892926389f1cf311b880d8feafc7501dec1378f0abedf33584194f722a9346f"],["realms/touch.mjs","ea4135d353825b64e435e2010b740b6d847b9cc648a651063a9a06f6b1ca046e"],["realms/ui.mjs","8c03251db7d299083b1d3ab2d0ce0d3478f2864a24f4c7c81bcd69718b54d627"],["realms/view.css","08d9c8c83a9a0c468e16c8eb9999560a90313311b8b6eebdce44de8809c5722c"],["realms/voxels.mjs","83336a68372764d5bf7d9efb9a91bdfabe681d58e0519e48f6de78c149f0cbe5"],["realms/waves.mjs","0a18280b9fc2720a3bd030ceb23f8af3770e75b12fdbef62b4a07b0dc6b35859"],["realms/weather.mjs","18fc456eb1cde0a3f31bad3eba38c273b4fff6d06dec996f373594f0aeea815c"],["realms/wildlife.mjs","0c79e8124dcd7e38788118b4e95e6a39ad1731f1c75b0f31cea24ecf27644637"],["realms/world.mjs","6e37ec6a1aa91a715d6a2933820d26f8660de63731d32c74190ab2b8db019612"],["touch.css","92c3b8cccdb3b65094296081867f2c243bde516534d4a908b74552bcb2554c3b"],["realms/precipitation.mjs","d530b559198bd282ad139b5b2ddc9ef395fb68a9a0ebac085858de76736010e9"],["realms/factions.mjs","9f85f450b69a541529b3ae4a00fabac8525b0e3e508e4438a4bf0ae4a575ca87"],["realms/hover-card.mjs","3a500a7ac36d834060252f9c8a2588443ba7e0ae803e7b6b01e9684de482a0c3"],["realms/field-guide.mjs","afc8aa475d703260560287c923c563ebb47d4af938648747739574cea3baa5b0"],["realms/field-items.mjs","e63a3ddcdf33169db7ff3aaa4be23a9fcd58f937c650b70d8f1dc3a55e16e062"],["realms/field-buildings.mjs","17de0b8beca412a62a3a012c33e8497f12c8246bd96fa805f450efafb5d04804"],["realms/screenshot.mjs","70d64ad1a4a6a4f0478bd2cb812f8423455a94c578cea1b32b636fb8c8a340e1"],["realms/gameplay-guide.mjs","5f90e48648120acfba2a49cedf43ad38b9dcc914191d9aed4641b8e121519a4f"],["realms/gamepad.mjs","405f7ad203d9e67d012a142ccc61178714271f0b58fd0ce0c05fda7315c41ec8"],["realms/road-surfaces.mjs","cc3d809e3a7c1611d9ab372a870356e89f17e361f853c057f5e25774f3d98345"],["realms/release-notices.mjs","f12535927fe4059e61ac695611e24d2052f7257e6bf9c5ed82a66a79d424e1c2"],["patch-history.json","7e498abd683123cc4a7e0f48897e35fdacac9a5c3d6548988b4d6c4f4ba4164a"],["realms/dynasty-saves.mjs","66666b1986db77e3f4b2e956c4ae177bb301cf7cbdb50835545ebdee423419b7"],["realms/appearance.mjs","352b8f1915785e6d0d28071ce63484e3e8faa947d551c9aae8dd37dc8391bac9"],["realms/character-create.mjs","abfa8e9207ff33f8958af5ed3a30fac624bc9962905e8e7fdd4e9024291334ce"],["realms/civic-ranks.mjs","8763fa5345e85d8ba9f01682d5d78cb5e0716e97450353bfcf460f5928d76b78"],["realms/royal-regiments.mjs","3435d8308336a9732e217c0cb225fe8251f9e120d9030ee0caf9d260bc533380"],["realms/royal-campaigns.mjs","e995fff61a0eb831eeb5ef9ef12490bfda17b2d9a1628510f61afe43744bc10e"],["realms/royal-succession.mjs","770dbf774a9055add5a3f3a65b89d20e3ac57902e5e56700f52b8f90a0ccfb55"],["realms/special-tree.mjs","3da9c1e4c115a5b8864db67f20089e8d2293dee213472265e94e203c6f4299e9"],["realms/special-panel.mjs","f9989af4dce92d034dc7b602ceb9afd625aaaa607793d75f5dc3fbb7bfe76861"],["realms/layout-editor.mjs","39612056fcf97bcd159948af2b9f585a6b2f00bf3b3e9bb24de7b778a0169a26"],["realms/social-ui.mjs","28d17801047af50f6f14623318be5dd788d0ff4c1f0a386f3dfede99c47d5009"]];
+ const SCOPE=self.registration.scope;
+ const PREFIX='nan-browser-preview:'+SCOPE+':';
+ const url=path=>new URL(path,SCOPE).href;
+--- a/host/public/realms/field-guide.mjs
++++ b/host/public/realms/field-guide.mjs
+@@ -179,7 +179,7 @@
+    const desc=water.draws?'Draw one bucket at a time. Each bucket removes 0.1 from this supply.':'Dry. There is nothing to draw until water returns.';
+    return {...caption(labels[water.type],desc,[['Water available',water.amount.toFixed(1)],['Draws left',water.draws]]),key:'node:'+id};
+   }
+-  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
++  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Take the last fiber to clear the clump. Partly cut grass can regrow on dry ground.',
+    tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
+    bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
+    spring:'Collect water while the source has a supply.',water:'Collect water if there is enough here.'};
+--- a/host/public/realms/hydrology.mjs
++++ b/host/public/realms/hydrology.mjs
+@@ -16,7 +16,7 @@
+ const riverNaturalCorner=(s,x,y)=>(riverNaturalHeight(s,x-1,y-1)+riverNaturalHeight(s,x,y-1)+riverNaturalHeight(s,x-1,y)+riverNaturalHeight(s,x,y))*.25;
+ const riverSteps=[[0,-1],[-1,0],[1,0],[0,1]];
+ function hydroNaturalRiverTile(s,x,y){
+- return !s.tileEarth?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
++ return !s.tileEarth?.[cellKey(x,y)]&&!s.terrainGrade?.[cellKey(x,y)]&&!s.waters?.[cellKey(x,y)]?.used;
+ }
+ function hydroRiverMouth(s,x,y){
+  if(riverNaturalHeight(s,x,y)>.24||!hydroNaturalRiverTile(s,x,y))return false;
+--- a/host/public/realms/index.html
++++ b/host/public/realms/index.html
+@@ -25,7 +25,9 @@
+ <aside class="lobby-history" aria-labelledby="lobbyHistoryTitle">
+ <div class="lobby-history-heading"><p class="rpg-kicker">The realm evolves</p><h2 id="lobbyHistoryTitle">Recent changes</h2></div>
+ <div class="lobby-history-list" role="region" aria-label="Scrollable patch notes" tabindex="0">
+-<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 093">093</span><span>Bed Rest, Body Drop &amp; Fuller Water</span></summary>
++<details class="lobby-patch" open><summary><span class="lobby-patch-version" aria-label="Preview 094">094</span><span>Grass Clearing &amp; Terrain Work</span></summary>
++<ul><li>Gathering the last fiber clears the clump. Partially cut grass still regrows.</li><li>Toggle Nearby terrain height in the Field Menu to see the construction-style labels without placing a building. Zoom in to read the labels.</li><li>Digging, filling, and pouring share a short cooldown. Flatten ground rounds the selected tile to the nearest tenth.</li></ul></details>
++<details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 093">093</span><span>Bed Rest, Body Drop &amp; Fuller Water</span></summary>
+ <ul><li>Walking, sprinting and queued multiplayer movement no longer wake or move a sleeping hero. Select Wake or press Escape to get up early.</li><li>Attack puts down a carried body instead of striking. Works with Space, combat clicks, mobile taps and the controller attack trigger. The menu button remains.</li><li>Double water volume in rivers, pools and oceans. Existing saves convert once; bucket yield and the tide line stay the same.</li></ul></details>
+ <details class="lobby-patch"><summary><span class="lobby-patch-version" aria-label="Preview 092">092</span><span>Faction Permissions</span></summary>
+ <ul><li>Faction owners can grant Building, Interaction and Jobs separately under Friends → Faction. Membership alone grants no access.</li><li>Authorized builders can cancel work or demolish empty buildings. Stored goods remain with the faction owner.</li></ul></details>
+@@ -132,7 +134,7 @@
+ <nav class="game-menu ui-surface" id="gameMenu" aria-label="Game menu" hidden>
+  <div class="menu-heading"><div><span class="rpg-kicker">New Age Nights</span><b>Field Menu</b></div><button id="menuClose" type="button" aria-label="Close menu">×</button></div>
+  <div data-in-play class="menu-section"><h2>Character</h2><div><button id="pack">Inventory <kbd>I</kbd></button><button id="spellbook">Spellbook <kbd>X</kbd></button><button id="special">SPECIAL</button><button id="quests">Quests</button></div></div>
+- <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
++ <div data-in-play class="menu-section"><h2>World</h2><div><button id="build">Build <kbd>B</kbd></button><button id="nearbyHeights" type="button" aria-pressed="false">Nearby terrain height: Off</button><button id="ledger">Town ledger</button><button id="chronicle">Chronicle</button></div></div>
+  <div class="menu-section"><h2>Session</h2><div><button id="talk" data-in-play>Talk <kbd>Enter</kbd></button><button id="room" data-in-play>Realm</button><button id="friendsMenu" data-in-play type="button" hidden>Friends</button><button id="options">Settings</button><button id="unstuck" data-in-play type="button">Unstuck</button><button id="help">Field Guide</button><button id="recentChanges" type="button">Recent changes</button><button id="layoutMenu" type="button" data-in-play aria-pressed="false">Move interface <kbd>F8</kbd></button><button id="layoutReset" type="button" hidden>Reset all positions</button></div></div>
+  <p class="menu-section dim">For bug reports, visit the game’s itch.io project page.</p>
+  <details data-in-play class="menu-section"><summary>Companies</summary><div class="commands"><button data-kind="melee"><kbd>1</kbd> Melee</button><button data-kind="ranged"><kbd>2</kbd> Ranged</button><button data-kind="magic"><kbd>3</kbd> Magic</button><button data-order="charge">Charge</button><button data-order="hold">Hold</button><button data-order="follow">Follow</button></div></details>
+--- a/host/public/realms/render3d.mjs
++++ b/host/public/realms/render3d.mjs
+@@ -848,13 +848,13 @@
+     let entry=cache.get(id);
+     if(!entry||entry.rev!==s.mapRevision||entry.env!==environment||entry.fog!==fog){
+      // A one-tile halo covers shared corners and the central normals.
+-     const banks=[s.tileEarth,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
++     const banks=[s.tileEarth,s.terrainGrade,s.riverBeds,s.sedimentBed,s.footpaths,s.voxelStrata];
+      const edits=[];
+      for(let j=cy-1;j<=cy+1;j++)for(let i=cx-1;i<=cx+1;i++)edits.push(s.earth?.[cellKey(i,j)]??0);
+      if(banks.some(Boolean))for(let v=y0-1;v<=y0+SIDE;v++)for(let u=x0-1;u<=x0+SIDE;u++){
+       const key=cellKey(u,v),level=s.tileEarth?.[key]??0;
+-      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key];
+-      if(level||soil||foot||bed||channel)edits.push(key,level,soil,foot,bed,channel);
++      const soil=s.voxelStrata?.[key]?.[level],foot=s.footpaths?.[key],bed=s.sedimentBed?.[key],channel=s.riverBeds?.[key],grade=s.terrainGrade?.[key];
++      if(level||soil||foot||bed||channel||grade)edits.push(key,level,soil,foot,bed,channel,grade);
+      }
+      const data=edits.join('|');
+      if(!entry||entry.env!==environment||entry.fog!==fog||entry.data!==data){
+--- a/host/public/realms/sim.mjs
++++ b/host/public/realms/sim.mjs
+@@ -1026,10 +1026,11 @@
+  if(kindHere==='grass'){
+   if(distance(p,pos)>1.7)return 'Walk within reach first.';
+   const q=resourceNodeAt(s,x,y);if(!q)return 'There is no dry grass to gather here.';
+-  if(q.amount<1)return 'This grass is growing back.';
++  if(q.amount<1)return 'This grass is already depleted.';
+   const start=realmCalendarTime(s),amount=q.amount-1;
+-  s.nodes[k]={kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
+-   ...resourceOffset(q.x,q.y)};
++  s.nodes[k]=amount?{kind:'grass',cap:q.cap,amount,growthStart:start,growthEnd:start+2*DAY/Math.max(.025,option(s,'resourceRegrow')),
++   ...resourceOffset(q.x,q.y)}:{kind:'clear',ready:0};
++  if(!amount&&s.grassFlood)delete s.grassFlood[k];
+   add(p.pack,'fiber',1);bumpMap(s);return null;
+  }
+  if(distance(p,pos)>1.7)return 'Walk within reach first.';
+@@ -5825,7 +5826,7 @@
+   }
+   break;
+  }
+- case 'earth':err=alterGround(s,p,a);break;
++ case 'earth':err=alterGround(s,p,a);if(!err&&a.mode==='flatten')dialogue=msg(true,'Ground rounded to '+groundHeight(s,Math.floor(a.x)+.5,Math.floor(a.y)+.5).toFixed(1)+'.');break;
+  case 'industry':{
+   if(a.mode!=='recover'&&!canUseFactionService(s,p,b))return msg(false,'This faction has not given you Interaction permission.');
+   const result=workshopAction(s,p,b,a);
+@@ -6989,7 +6990,7 @@
+   return r;
+  };
+  const tilesFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','roadLines'];
+- const solidFields=['tileEarth','voxelStrata','sedimentBed'];
++ const solidFields=['tileEarth','terrainGrade','voxelStrata','sedimentBed'];
+  const offsets=s.plateTileOffsets??{},roadPoints=[];
+  for(const k of new Set([...tilesFields,...solidFields].flatMap(field=>Object.keys(s[field]??{})))){
+   const [i,j]=k.split(',').map(Number),o=offsets[k],x=i+.5+(o?.x??0),y=j+.5+(o?.y??0);
+@@ -8052,22 +8053,44 @@
+  if([[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dy])=>waterAt(s,x+dx,y+dy)>0))return 'clay';
+  return null;
+ }
++const EARTH_WORK_COOLDOWN=REALM_PLAY_RATE; // one second of normal play
++function roundGroundTenth(n){return Math.sign(n)*Math.round(Math.abs(n)*10+EARTH_EPSILON)/10;}
++function flattenRealmTile(s,p,x,y,key){
++ if(p.ghost||roadAt(s,x,y)||wallBlocks(s,x+.5,y+.5,.65)||buildingAt(s,x+.5,y+.5,.6)||
++    Object.values(s.construction??{}).some(q=>Math.hypot(q.x-x-.5,q.y-y-.5)<(q.radius??1)+.6))
++  return 'Choose an open tile clear of buildings, construction, walls, and roads.';
++ const height=groundHeight(s,x+.5,y+.5),wanted=roundGroundTenth(height),delta=wanted-height;
++ if(Math.abs(delta)<EARTH_EPSILON)return 'This tile is already rounded to the nearest tenth.';
++ const grade=s.terrainGrade??={},prior=grade[key]??0,next=prior+delta;
++ if(!Object.hasOwn(grade,key)&&Object.keys(grade).length>=VOXEL_EDIT_MAX||Math.abs(next)>1)
++  return 'This tile cannot be graded farther by hand.';
++ if(Math.abs(next)<EARTH_EPSILON)delete grade[key];else grade[key]=next;
++ wakeVoxelEdit(s,x,y);bumpMap(s);
++ noteWorld(s,'terrain.shaped',{tile:key,x,y,delta,height:wanted,mode:'flatten'});
++ return null;
++}
+ function alterGround(s,p,a){
+  if(!s.directed||p.inside)return 'Work on the terrain outdoors.';
+  const x=Math.floor(Number(a.x)),y=Math.floor(Number(a.y));
+  if(!Number.isFinite(x+y)||distance(p,{x:x+.5,y:y+.5})>3)return 'Choose a tile within three tiles of you.';
+  const chunk=cellKey(...chunkAt(x,y)),tile=cellKey(x,y),claim=s.claims[chunk];
+  if(claim&&!canBuildProperty(s,p,s.buildings[claim]))return 'Another faction protects this ground.';
++ if((p.earthReady??0)>s.time+EARTH_EPSILON)return 'Wait a moment before working the terrain again.';
++ const worked=()=>{p.earthReady=s.time+EARTH_WORK_COOLDOWN;return null;};
++ if(a.mode==='flatten'){
++  const err=flattenRealmTile(s,p,x,y,tile);
++  return err??worked();
++ }
+  if(a.mode==='pour'){
+   if(!has(p.pack,{water:1}))return 'You need one water in your pack.';
+   if(!(s.waterCycle&&marineWaterAt(s,x,y)&&returnOceanWater(s,1))&&!placeLooseWater(s,x,y,1))return 'This tile cannot hold more water.';
+   pay(p.pack,{water:1});
+-  noteWorld(s,'terrain.water_poured',{tile,units:1});return null;
++  noteWorld(s,'terrain.water_poured',{tile,units:1});return worked();
+  }
+  const field=a.mode==='collectMaterial'?industryEarthMaterial(s,x,y):null;
+  if(a.mode==='collectMaterial'&&(!field||field!==a.item||p.ghost||roadAt(s,x,y)||buildingAt(s,x+.5,y+.5)))return 'Choose a clear deposit with matching soil.';
+  const change=a.mode==='dig'||field?-1:a.mode==='fill'||a.mode==='stone'?1:0;
+- if(!change)return 'Choose dig, fill, place stone, or pour water.';
++ if(!change)return 'Choose dig, fill, place stone, pour water, or flatten.';
+  const edits=s.tileEarth??={},current=edits[tile]??0,top=voxelType(s,x,y);
+  if(Object.keys(edits).length>=VOXEL_EDIT_MAX&&!Object.hasOwn(edits,tile))return 'The realm has reached its terrain edit limit.';
+  // Shaping removes existing path wear. Earth can cave manually; bare stone does not.
+@@ -8089,7 +8112,7 @@
+  }
+  bumpMap(s);
+  noteWorld(s,'terrain.shaped',{chunk,tile,x,y,delta:net/10,...(donor?{caveInFrom:donor.tile,caveInDelta:-.1}:{})});
+- return null;
++ return worked();
+ }
+ 
+ function warKey(a,b){return [a,b].sort().join('|');}
+--- a/host/public/realms/terrain3d.mjs
++++ b/host/public/realms/terrain3d.mjs
+@@ -6,7 +6,7 @@
+ export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
+ const centers=new WeakMap(),edges=new WeakMap();
+ function sampleCache(bank,s){
+- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
++ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.terrainGrade,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
+  let value=bank.get(s);
+  if(!value||signature.some((v,i)=>v!==value.signature[i])){
+   value={signature,map:new Map()};bank.set(s,value);
+@@ -16,7 +16,7 @@
+ }
+ // Map drawing only needs the land and fog in its buffered view. A tree
+ // falling in another district must not re-upload the visible terrain or water.
+-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','grassFlood','tileEarth','riverBeds','voxelStrata','sedimentBed'];
++const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','grassFlood','tileEarth','terrainGrade','riverBeds','voxelStrata','sedimentBed'];
+ const stampChunkFields=['earth','claims'];
+ export function regionMapStamp(cache,s,p,l,t,r,b){
+  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;
+--- a/host/public/realms/ui.mjs
++++ b/host/public/realms/ui.mjs
+@@ -791,6 +791,16 @@
+ for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
+ $('options').onclick=()=>open('settings');
+ $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
++const terrainHeightPlan=Object.freeze({heightOnly:true});
++let terrainHeightsOn=false;
++$('nearbyHeights').onclick=()=>{
++ if(!mode||layoutEditor.active())return;
++ terrainHeightsOn=!terrainHeightsOn;
++ $('nearbyHeights').setAttribute('aria-pressed',String(terrainHeightsOn));
++ $('nearbyHeights').textContent='Nearby terrain height: '+(terrainHeightsOn?'On':'Off');
++ interactiveMenu(false,true);
++ hint(terrainHeightsOn?(cam.scale<12?'Terrain heights on. Zoom in to see the labels.':'Nearby terrain heights on.'):'Nearby terrain heights off.');
++};
+ $('interact').onclick=()=>placing?.type==='marketZone'||!selected?interact():useSelected();
+ $('attack').onclick=()=>{interactiveMenu();attack();};
+ $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
+@@ -1970,10 +1980,10 @@
+   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
+   const snow=s.snowWater?.[cellKey(x,y)]??0,deposit=industryEarthMaterial(s,x,y);
+   out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+(snow?' · snow '+snow:'')+'</p>'+
+-    '<p class="dim">Dig or add one layer at a time. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
++    '<p class="dim">Terrain work has a short cooldown. Flatten rounds this tile to the nearest tenth without a full layer of dirt. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
+     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
+     button('Dig (1 '+(material==='dirt'?'dirt':'stone')+')',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y})+' '+
+-    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
++    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+' '+button('Flatten ground',{act:'earth',mode:'flatten',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
+  }
+  if(which==='site')out=sitePane(context);
+  if(which==='parley'){
+@@ -1995,7 +2005,7 @@
+   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
+    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
+    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
+-   kind==='grass'?'Gather 1 fiber by hand. Cut grass grows back on dry ground.':
++   kind==='grass'?'Gather 1 fiber by hand. Taking the last fiber clears the clump.':
+    stagedBush?(s.wildernessGrowth===1?'Gather fruit first, then fiber. New shoots take four in-game days to mature.':'Left-click for food first, then fiber. The bush disappears when stripped.'):
+    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
+    (stock?.remainingDays>0&&(stock?.growth!=null||kind==='bush'&&stock.form<1)?'<p>Full size in '+stock.remainingDays.toFixed(1)+' in-game days.</p>':'')+
+@@ -2679,19 +2689,19 @@
+ function placementCandidates(plan){
+  // Keep both render modes readable at a distance. The seven-tile building
+  // range fits in this viewport; longer routes retain a full traced preview.
+- const p=me(),r=plan.type==='road'?14:9,u=Math.floor(cam.x),v=Math.floor(cam.y);
+- const key=[s.mapRevision,p.fogRevision,Math.floor(s.time*3),Math.round(p.x*4),Math.round(p.y*4),u,v,Math.round(cam.scale),Number(drawingRelief)].join('/');
++ const p=me(),r=plan.type==='road'?14:9,u=Math.floor(plan.heightOnly?p.x:cam.x),v=Math.floor(plan.heightOnly?p.y:cam.y);
++ const key=[s.mapRevision,p.fogRevision,Math.floor(s.time*3),Math.round(p.x*4),Math.round(p.y*4),u,v,Math.floor(cam.x),Math.floor(cam.y),Math.round(cam.scale),Number(drawingRelief)].join('/');
+  if(placementPreview?.world===s&&placementPreview.plan===plan&&placementPreview.key===key)return placementPreview;
+  const visible=[];
+  const span=Math.min(r,Math.ceil(Math.max(cam.w,cam.h)/Math.max(1,cam.scale)*.71)+2);
+  for(let y=v-span;y<=v+span;y++)for(let x=u-span;x<=u+span;x++){
+-  if(!explored(p,x,y))continue;
++  if(!explored(p,x,y)||plan.heightOnly&&!fogShown(cam.mist,x+.5,y+.5,1))continue;
+   const q=mapPoint(x+.5,y+.5);
+-  if(q.x<-cam.scale||q.y<-cam.scale||q.x>cam.w+cam.scale||q.y>cam.h+cam.scale)continue;
++  if(q.behind||q.x<-cam.scale||q.y<-cam.scale||q.x>cam.w+cam.scale||q.y>cam.h+cam.scale)continue;
+   // Road cells classify local ground even after setting a start. The
+   // highlighted trace below additionally validates the complete route.
+-  const info=plan.type==='road'?inspectRoadTile(s,p,roadChoice(plan,{x,y}),x,y):inspectStructurePlacement(s,p,plan.type,x+.5,y+.5);
+-  visible.push({x,y,ok:info.ok,height:groundHeight(s,x+.5,y+.5)});
++  const info=plan.heightOnly?null:plan.type==='road'?inspectRoadTile(s,p,roadChoice(plan,{x,y}),x,y):inspectStructurePlacement(s,p,plan.type,x+.5,y+.5);
++  visible.push({x,y,ok:info?.ok,height:groundHeight(s,x+.5,y+.5)});
+  }
+  placementPreview={world:s,plan,key,visible,targetKey:null,info:null};
+  return placementPreview;
+@@ -2711,8 +2721,21 @@
+   ctx.globalAlpha=opacity;ctx.strokeStyle='#f0c471';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x,q.y-19);ctx.stroke();
+   ctx.fillStyle='#efb95b';ctx.beginPath();ctx.moveTo(q.x,q.y-19);ctx.lineTo(q.x+11,q.y-16);ctx.lineTo(q.x,q.y-11);ctx.closePath();ctx.fill();ctx.globalAlpha=1;
+  };
++ const drawHeightLabels=area=>{
++  if(z>=12){
++   ctx.font=Math.min(12,Math.max(8,z*.39))+'px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
++   ctx.fillStyle='#fff9df8a';
++   for(const t of area){const q=xy(t.x+.5,t.y+.5,.13);if(!q.behind)ctx.fillText(t.height.toFixed(2),q.x,q.y);}
++  }
++ };
+  ctx.save();
+- if(plan.single){
++ if(plan.heightOnly){
++  if(z>=12){
++   const {visible}=placementCandidates(plan);ctx.lineWidth=.6;
++   for(const t of visible)paint(t.x,t.y,['#0000','#fff9df35'],true);
++   drawHeightLabels(visible);
++  }
++ }else if(plan.single){
+   if(pt&&explored(p,pt.x,pt.y)){
+    const test=plan.type==='plant'?inspectSeedPlacement(s,p,pt.x,pt.y):inspectLoosePlacement(s,p,plan.type,pt.x,pt.y,plan.gear);
+    const q=xy(pt.x,pt.y,.11);ctx.strokeStyle=test.ok?'#afe8aa':'#ff9395';ctx.lineWidth=2;
+@@ -2771,11 +2794,7 @@
+    }
+    ctx.closePath();ctx.fill();ctx.stroke();marker(target,.62);
+   }
+-  if(z>=12){
+-   ctx.font=Math.min(12,Math.max(8,z*.39))+'px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
+-   ctx.fillStyle='#fff9df8a';
+-   for(const t of area){const q=xy(t.x+.5,t.y+.5,.13);ctx.fillText(t.height.toFixed(2),q.x,q.y);}
+-  }
++  drawHeightLabels(area);
+  }
+  ctx.restore();
+ }
+@@ -2925,6 +2944,7 @@
+   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
+   if(cam.fp&&placing)cursor=screen({});
+   if(placing)drawPlacement(placing,cursor);
++  else if(mode&&p.hp>0&&terrainHeightsOn&&!cleanFrame)drawPlacement(terrainHeightPlan,null);
+   if(cam.fp&&document.pointerLockElement===canvas){
+    ctx.fillStyle='#ffe8ba';ctx.fillRect(cam.w*.5-1,cam.h*.5-1,3,3);
+    if(contactUntil>t){
+--- a/host/public/realms/world.mjs
++++ b/host/public/realms/world.mjs
+@@ -778,9 +778,28 @@
+  (s.grassFlood??={})[key]=realmCalendarTime(s);
+  s.mapRevision=(s.mapRevision??0)+1;
+ }
++function grassStockAt(s,saved,cap){
++ const now=realmCalendarTime(s),growth=saved?.growthEnd,start=saved?.growthStart??growth;
++ if(!Number.isFinite(growth)||now>=growth)return cap;
++ const age=Math.max(0,Math.min(1,(now-start)/(growth-start+1e-8))),prior=saved?.amount??cap;
++ return Math.min(cap,prior+Math.floor((cap-prior)*age));
++}
+ export function updateMeadowGrass(s){
+  if(!(s.settlementGen>=3)||(s.grassCheckAt??0)>s.time)return;
+  s.grassCheckAt=s.time+.85;
++ // Convert only clumps that were fully depleted when this save resumed.
++ // Partially harvested or already recovered clumps keep their stock.
++ if(s.grassClearVersion!==1){
++  s.grassClearVersion=1;
++  let cleared=false;
++  for(const [key,n] of Object.entries(s.nodes??{})){
++   if(n.kind!=='grass'||n.amount!==0||grassStockAt(s,n,n.cap??2)>0)continue;
++   s.nodes[key]={kind:'clear',ready:0};
++   if(s.grassFlood)delete s.grassFlood[key];
++   cleared=true;
++  }
++  if(cleared)s.mapRevision=(s.mapRevision??0)+1;
++ }
+  // Reconcile sparse standing water after loading old saves, annexing
+  // and shifting terrain. Active flow records dry/wet transitions directly.
+  if((s.grassSurveyAt??0)<=s.time){
+@@ -833,9 +852,7 @@
+   if(!grassClearGround(s,x,y,position))return null;
+   const here=realmLocalCoordinates(s,...point);
+   const cap=saved?.cap??(2+Math.floor(hash(here.seed,here.x,here.y,6153)*3));
+-  const growth=saved?.growthEnd;
+-  const age=Number.isFinite(growth)?Math.max(0,Math.min(1,(realmCalendarTime(s)-(saved.growthStart??growth))/(growth-(saved.growthStart??growth)+1e-8))):1;
+-  const prior=saved?.amount??cap,amount=realmCalendarTime(s)>=growth||age>=1?cap:Math.min(cap,prior+Math.floor((cap-prior)*age));
++  const amount=grassStockAt(s,saved,cap);
+   return {...position,kind,cap,amount,form:.54+.46*amount/cap};
+  }
+ 
+@@ -1627,6 +1644,7 @@
+  const bed=geo?geologyBed(geo,a?.seed??s.seed,Math.floor(x)+.5-(a?.dx??0),Math.floor(y)+.5-(a?.dy??0),Math.floor(x)+.5,Math.floor(y)+.5,(a?a.gen:s.settlementGen)??1,a?a.basinRelief:s.basinRelief):elevation(s,x,y);
+  // Legacy chunk adjustments are never rewritten; shovel layers, footpaths,
+  // and sediment keep their exact independent units on the shaped bed.
++ const grading=s.terrainGrade?.[tile]??0;
+  const naturalSea=s.waterVolumeVersion===1&&bed<-.20&&naturalRealmTerrain(s,Math.floor(x),Math.floor(y))==='ocean';
+  // Keep the complete intertidal profile unchanged. Farther down, the
+  // unchanged tide lies over a seafloor that is one fifth deeper.
+@@ -1635,7 +1653,7 @@
+    !s.roadBridges?.[tile]&&!s.roads?.[tile]&&!s.roadLines?.[tile]?
+    bed*.2*terrainFade((-bed-.20)/.12):0;
+  const extraSea=doubled&&seaDepth?(bed+seaDepth)*terrainFade((-bed-.20)/.12):0;
+- return bed+seaDepth+extraSea+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
++ return bed+seaDepth+extraSea+grading+((s.earth?.[cellKey(...chunkAt(x,y))]??0)+(s.tileEarth?.[tile]??0)-(s.riverBeds?.[tile]??0))/10+((s.sedimentBed?.[tile]??0)-(s.footpaths?.[tile]??0))/100;
+ }
+ // Corners are shared by the four adjacent diamond tiles. Water uses
+ // the same sill as the visible mesh rather than flowing through a ridge.
+@@ -2066,7 +2084,7 @@
+ const atlasFailure=message=>({ok:false,message});
+ const atlasCoords=/^(-?\d+),(-?\d+)$/;
+ const atlasWall=/^([hv]):(-?\d+),(-?\d+)$/;
+-const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','plateTileOffsets','waters','tileEarth','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
++const atlasTileMaps=['nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','footpaths','plateTileOffsets','waters','tileEarth','terrainGrade','riverBeds','voxelWater','voxelStrata','waterFeeds','snowWater','sedimentBed','sedimentLoad'];
+ const atlasChunkMaps=['claims','earth','riverChart'];
+ const atlasObjectMaps=['buildings','drops','people','foes','known','formations','ballistae','roadJobs','bodyCarts'];
+ const mapRows=(s,k)=>Object.entries(s[k]??{});
+@@ -2197,6 +2215,7 @@
+     // partial growth and active falls at the same age in the host realm.
+     for(const key of ['growAt','fellAt'])if(Number.isFinite(value[key]))value[key]+=timeDelta;
+    }
++   if(field==='terrainGrade'&&(!Number.isFinite(value)||Math.abs(value)>1))throw Error('A saved terrain grade is invalid.');
+    if(field==='riverBeds'&&(!Number.isInteger(value*8)||value<.125||value>100))throw Error('A saved riverbed is invalid.');
+    if(['waterFeeds','snowWater'].includes(field)&&(!Number.isInteger(value)||value<0||value>(field==='snowWater'?22:(source.waterVolumeVersion===1?42:35)*(source.waterBodyVolume===2?2:1))))
+     throw Error('A saved water or snow amount is invalid.');
+@@ -2322,7 +2341,7 @@
+  }catch(e){return atlasFailure(e.message);}
+  // Commit once all collision and reference validation is complete.
+  for(const [field,contents] of Object.entries(staged)){
+-  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
++  if(['waterFeeds','snowWater','sedimentBed','sedimentLoad','riverChart','riverBeds','terrainGrade'].includes(field)&&!host[field]&&!Object.keys(contents).length)continue;
+   host[field]={...host[field],...contents};
+  }
+  if(host.waterCycle)host.waterCycle.imported=(host.waterCycle.imported??0)+['waterFeeds','snowWater','voxelWater']
+--- a/host/worker/realm-server.mjs
++++ b/host/worker/realm-server.mjs
+@@ -13,7 +13,7 @@
+  eligible.add(self.id);
+  return realmSpeech.view(room,now,id=>eligible.has(id));
+ }
+-const realmMapFields=new Set(['bodyCarts','players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','lineages','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','riverBeds','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
++const realmMapFields=new Set(['bodyCarts','players','buildings','claims','nodes','roads','roadTypes','roadLinks','roadBridges','roadLines','walls','footpaths','grassFlood','lineages','roadJobs','construction','drops','people','foes','markets','known','formations','ballistae','earth','tileEarth','terrainGrade','riverBeds','waters','voxelWater','voxelStrata','waterFeeds','snowWater','waterMotion','sedimentBed']);
+ const realmDirectorFields=['reports','towns','catalog','hub','journal','events','wars','alliances','jobs','messengers','disembodied','radioMode','weatherFront'];
+ const omitNpcState=(field,row)=>field==='people'||field==='foes'?Object.fromEntries(Object.entries(row).map(([k,n])=>{
+  const {nav,tread,frontierNeed,nextMeal,nextNeedSearch,battleRally,nextBattleCry,nextBandJoin,watchRecruit,battleRetreat,warKinBalance,hostileBirth,hostileKills,nextEliteSurvey,familyFavor,familyVisit,familyVisitDay,sharedNight,lastFamilyNight,lastBirthDay,familyEscape,tryChildDay,tryChildAccepted,goblinDrift,goblinFear,...publicActor}=n;

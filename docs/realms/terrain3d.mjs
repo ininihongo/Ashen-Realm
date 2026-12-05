@@ -6,7 +6,7 @@ const COS=Math.SQRT1_2,SIN=Math.SQRT1_2,RISE=Math.sqrt(1-QUAD_TILT**2);
 export const projectedAxes=[COS,-SIN,SIN*QUAD_TILT,COS*QUAD_TILT,-RISE];
 const centers=new WeakMap(),edges=new WeakMap();
 function sampleCache(bank,s){
- const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
+ const signature=[s.seed,s.mapRevision??0,s.atlas?.length??0,s.tileEarth,s.terrainGrade,s.riverBeds,s.footpaths,s.earth,s.sedimentBed,s.geology,s.geology?.revision,s.atlas];
  let value=bank.get(s);
  if(!value||signature.some((v,i)=>v!==value.signature[i])){
   value={signature,map:new Map()};bank.set(s,value);
@@ -16,7 +16,7 @@ function sampleCache(bank,s){
 }
 // Map drawing only needs the land and fog in its buffered view. A tree
 // falling in another district must not re-upload the visible terrain or water.
-const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','riverBeds','voxelStrata','sedimentBed'];
+const stampCellFields=['nodes','roads','roadTypes','roadLinks','roadBridges','footpaths','grassFlood','tileEarth','terrainGrade','riverBeds','voxelStrata','sedimentBed'];
 const stampChunkFields=['earth','claims'];
 export function regionMapStamp(cache,s,p,l,t,r,b){
  const ox=Math.floor(l)-4,oy=Math.floor(t)-4,ex=Math.ceil(r)+4,ey=Math.ceil(b)+4;

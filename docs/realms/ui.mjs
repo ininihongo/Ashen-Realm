@@ -707,6 +707,16 @@ $('recentChanges').onclick=()=>open('releaseNotes');
 for(const id of ['pack','spellbook','special','quests','ledger','room','chronicle'])$(id).onclick=()=>open(id);
 $('options').onclick=()=>open('settings');
 $('build').onclick=()=>mode?open('build'):hint('Start or continue a realm first.');
+const terrainHeightPlan=Object.freeze({heightOnly:true});
+let terrainHeightsOn=false;
+$('nearbyHeights').onclick=()=>{
+ if(!mode||layoutEditor.active())return;
+ terrainHeightsOn=!terrainHeightsOn;
+ $('nearbyHeights').setAttribute('aria-pressed',String(terrainHeightsOn));
+ $('nearbyHeights').textContent='Nearby terrain height: '+(terrainHeightsOn?'On':'Off');
+ interactiveMenu(false,true);
+ hint(terrainHeightsOn?(cam.scale<12?'Terrain heights on. Zoom in to see the labels.':'Nearby terrain heights on.'):'Nearby terrain heights off.');
+};
 $('interact').onclick=()=>placing?.type==='marketZone'||!selected?interact():useSelected();
 $('attack').onclick=()=>{interactiveMenu();attack();};
 $('interior').onclick=()=>{const b=visualRoom();if(b)open('building',b.id);};
@@ -1874,10 +1884,10 @@ function body(){
   const x=Math.floor(context.x),y=Math.floor(context.y),tier=roadTier(s,x,y),material=voxelType(s,x,y),water=waterAt(s,x,y);
   const snow=s.snowWater?.[cellKey(x,y)]??0,deposit=industryEarthMaterial(s,x,y);
   out='<p>Tile '+x+', '+y+' · height '+groundHeight(s,x+.5,y+.5).toFixed(2)+' · '+esc(display(material))+' · water '+water+(snow?' · snow '+snow:'')+'</p>'+
-    '<p class="dim">Dig or add one layer at a time. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
+    '<p class="dim">Terrain work has a short cooldown. Flatten rounds this tile to the nearest tenth without a full layer of dirt. Water runs downhill through open channels. Earthquakes and plate movement can slump banks or fracture stone into rubble.</p>'+
     (tier?'<p>'+esc(tier==='foot'?'Worn footpath · '+(s.footpaths[cellKey(x,y)]/100).toFixed(2)+' lower':display(tier)+' road')+'</p>':'')+
     button('Dig (1 '+(material==='dirt'?'dirt':'stone')+')',{act:'earth',mode:'dig',x,y})+' '+button('Add dirt (+0.1 height)',{act:'earth',mode:'fill',x,y})+' '+
-    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
+    button('Place stone',{act:'earth',mode:'stone',x,y})+' '+button('Pour water',{act:'earth',mode:'pour',x,y})+' '+button('Flatten ground',{act:'earth',mode:'flatten',x,y})+(deposit?' '+button('Dig '+display(deposit).toLowerCase(),{act:'earth',mode:'collectMaterial',item:deposit,x,y}):'');
  }
  if(which==='site')out=sitePane(context);
  if(which==='parley'){
@@ -1899,7 +1909,7 @@ function body(){
   out='<p>'+esc((plant?.name??display(name))+quantity)+'. '+(kind==='stump'?
    'Leave the stump to let the tree grow back, or left-click it to uproot it.':
    kind==='sapling'?'A young tree. Leave it to grow, or left-click it to clear the tile.':
-   kind==='grass'?'Gather 1 fiber by hand. Cut grass grows back on dry ground.':
+   kind==='grass'?'Gather 1 fiber by hand. Taking the last fiber clears the clump.':
    stagedBush?'Left-click for food first, then fiber. The bush disappears when stripped.':
    'Walk within reach and left-click this tile to gather one unit.')+'</p>'+
    (region?'<p class="dim">'+esc(region.name+(plant?.fruit?' · Forage: '+display(plant.fruit):''))+'</p>':'')+
@@ -2532,19 +2542,19 @@ function inspectPlacement(plan,pt){
 function placementCandidates(plan){
  // Keep both render modes readable at a distance. The seven-tile building
  // range fits in this viewport; longer routes retain a full traced preview.
- const p=me(),r=plan.type==='road'?14:9,u=Math.floor(cam.x),v=Math.floor(cam.y);
- const key=[s.mapRevision,p.fogRevision,Math.floor(s.time*3),Math.round(p.x*4),Math.round(p.y*4),u,v,Math.round(cam.scale),Number(drawingRelief)].join('/');
+ const p=me(),r=plan.type==='road'?14:9,u=Math.floor(plan.heightOnly?p.x:cam.x),v=Math.floor(plan.heightOnly?p.y:cam.y);
+ const key=[s.mapRevision,p.fogRevision,Math.floor(s.time*3),Math.round(p.x*4),Math.round(p.y*4),u,v,Math.floor(cam.x),Math.floor(cam.y),Math.round(cam.scale),Number(drawingRelief)].join('/');
  if(placementPreview?.world===s&&placementPreview.plan===plan&&placementPreview.key===key)return placementPreview;
  const visible=[];
  const span=Math.min(r,Math.ceil(Math.max(cam.w,cam.h)/Math.max(1,cam.scale)*.71)+2);
  for(let y=v-span;y<=v+span;y++)for(let x=u-span;x<=u+span;x++){
-  if(!explored(p,x,y))continue;
+  if(!explored(p,x,y)||plan.heightOnly&&!fogShown(cam.mist,x+.5,y+.5,1))continue;
   const q=mapPoint(x+.5,y+.5);
-  if(q.x<-cam.scale||q.y<-cam.scale||q.x>cam.w+cam.scale||q.y>cam.h+cam.scale)continue;
+  if(q.behind||q.x<-cam.scale||q.y<-cam.scale||q.x>cam.w+cam.scale||q.y>cam.h+cam.scale)continue;
   // Road cells classify local ground even after setting a start. The
   // highlighted trace below additionally validates the complete route.
-  const info=plan.type==='road'?inspectRoadTile(s,p,roadChoice(plan,{x,y}),x,y):inspectStructurePlacement(s,p,plan.type,x+.5,y+.5);
-  visible.push({x,y,ok:info.ok,height:groundHeight(s,x+.5,y+.5)});
+  const info=plan.heightOnly?null:plan.type==='road'?inspectRoadTile(s,p,roadChoice(plan,{x,y}),x,y):inspectStructurePlacement(s,p,plan.type,x+.5,y+.5);
+  visible.push({x,y,ok:info?.ok,height:groundHeight(s,x+.5,y+.5)});
  }
  placementPreview={world:s,plan,key,visible,targetKey:null,info:null};
  return placementPreview;
@@ -2564,8 +2574,21 @@ function drawPlacement(plan,pt){
   ctx.globalAlpha=opacity;ctx.strokeStyle='#f0c471';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x,q.y);ctx.lineTo(q.x,q.y-19);ctx.stroke();
   ctx.fillStyle='#efb95b';ctx.beginPath();ctx.moveTo(q.x,q.y-19);ctx.lineTo(q.x+11,q.y-16);ctx.lineTo(q.x,q.y-11);ctx.closePath();ctx.fill();ctx.globalAlpha=1;
  };
+ const drawHeightLabels=area=>{
+  if(z>=12){
+   ctx.font=Math.min(12,Math.max(8,z*.39))+'px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
+   ctx.fillStyle='#fff9df8a';
+   for(const t of area){const q=xy(t.x+.5,t.y+.5,.13);if(!q.behind)ctx.fillText(t.height.toFixed(2),q.x,q.y);}
+  }
+ };
  ctx.save();
- if(plan.type==='marketZone'){
+ if(plan.heightOnly){
+  if(z>=12){
+   const {visible}=placementCandidates(plan);ctx.lineWidth=.6;
+   for(const t of visible)paint(t.x,t.y,['#0000','#fff9df35'],true);
+   drawHeightLabels(visible);
+  }
+ }else if(plan.type==='marketZone'){
   const points=plan.points;
   if(points.length){
    ctx.strokeStyle='#f2cb81';ctx.fillStyle='#ebaf5038';ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();
@@ -2607,11 +2630,7 @@ function drawPlacement(plan,pt){
    const r=BUILD[plan.type][2],foot=foundationFootprint(s,x+.5,y+.5,r);
    for(const t of foot.tiles)if(explored(p,t.x,t.y))paint(t.x,t.y,palette,true);
   }
-  if(z>=12){
-   ctx.font=Math.min(12,Math.max(8,z*.39))+'px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
-   ctx.fillStyle='#fff9df8a';
-   for(const t of area){const q=xy(t.x+.5,t.y+.5,.13);ctx.fillText(t.height.toFixed(2),q.x,q.y);}
-  }
+  drawHeightLabels(area);
  }
  ctx.restore();
 }
@@ -2761,6 +2780,7 @@ function frame(t){
   const displayView=cam.fp?'first-person':drawingRelief?'3d':'2d';if(canvas.dataset.renderer!==displayView)canvas.dataset.renderer=displayView;
   if(cam.fp&&placing)cursor=screen({});
   if(placing)drawPlacement(placing,cursor);
+  else if(mode&&p.hp>0&&terrainHeightsOn&&!cleanFrame)drawPlacement(terrainHeightPlan,null);
   if(cam.fp&&document.pointerLockElement===canvas){
    ctx.fillStyle='#ffe8ba';ctx.fillRect(cam.w*.5-1,cam.h*.5-1,3,3);
    if(contactUntil>t){

@@ -179,7 +179,7 @@ export function realmWorldCard(s,p,o,tile,{resourceNodeAt}){
    const desc=water.draws?'Draw one bucket at a time. Each bucket removes 0.1 from this supply.':'Dry. There is nothing to draw until water returns.';
    return {...caption(labels[water.type],desc,[['Water available',water.amount.toFixed(1)],['Draws left',water.draws]]),key:'node:'+id};
   }
-  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Survives brief flooding and regrows on dry ground.',
+  const species=own(REALM_FLORA,q?.species),desc={grass:'Cut by hand for one fiber. Take the last fiber to clear the clump. Partly cut grass can regrow on dry ground.',
    tree:'Gather wood. Leave the stump to regrow; uproot it to clear the ground.',stump:'Leave it in place to regrow if its roots survived.',sapling:'A young tree. Leave it to grow.',
    bush:'Pick the food first, then gather the stems for fiber.',stone:'Gather stone or mineral material from this deposit.',
    spring:'Collect water while the source has a supply.',water:'Collect water if there is enough here.'};
